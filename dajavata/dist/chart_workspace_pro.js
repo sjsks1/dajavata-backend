@@ -466,6 +466,17 @@
         const st = getScannerState();
         if (!st) return [];
         if (ws.ratioActive && Array.isArray(st._cwpRatioCandles) && st._cwpRatioCandles.length) {
+            // [v178 B-04] Zero-lookahead replay slice guard for A/B ratio candles
+            if (st.replayMode && Array.isArray(st.currentCandles) && st.currentCandles.length) {
+                const toTs = (t) => {
+                    if (typeof t === 'number') return t;
+                    if (t && typeof t === 'object' && t.year) return Date.UTC(t.year, t.month - 1, t.day) / 1000;
+                    const p = Date.parse(String(t || ''));
+                    return Number.isFinite(p) ? p / 1000 : 0;
+                };
+                const capTs = toTs(st.currentCandles[st.currentCandles.length - 1].time);
+                return st._cwpRatioCandles.filter(b => toTs(b.time) <= capTs);
+            }
             return st._cwpRatioCandles;
         }
         return Array.isArray(st.currentCandles) ? st.currentCandles : [];
@@ -647,9 +658,45 @@
     // Ratio Expression Candles (A / B)
     function normDateKey(rawTime) {
         if (typeof rawTime === 'number') return String(rawTime);
+        if (rawTime && typeof rawTime === 'object' && rawTime.year) {
+            return `${rawTime.year}-${String(rawTime.month).padStart(2, '0')}-${String(rawTime.day).padStart(2, '0')}`;
+        }
         const s = String(rawTime || '').trim();
+        // [v178 B-04] Normalize 14-digit KST intraday localDateTime to UTC epoch seconds so intraday A/B matches
+        if (/^\d{14}$/.test(s)) {
+            const ms = Date.UTC(
+                Number(s.slice(0, 4)), Number(s.slice(4, 6)) - 1, Number(s.slice(6, 8)),
+                Number(s.slice(8, 10)), Number(s.slice(10, 12)), Number(s.slice(12, 14))
+            ) - 9 * 3600000;
+            if (Number.isFinite(ms)) return String(Math.floor(ms / 1000));
+        }
         if (/^\d{8}$/.test(s)) return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
         return s.slice(0, 10);
+    }
+
+    function clearRatioModeState(st, rerender) {
+        const existingBanner = document.getElementById('cwp-ratio-banner');
+        if (existingBanner) existingBanner.remove();
+        if (!ws.ratioActive && !(st && st._cwpRatioCandles)) return;
+        ws.ratioActive = false;
+        ws.ratioLabel = '';
+        if (st) {
+            st._cwpRatioCandles = null;
+            try {
+                const lastP = st.currentCandles && st.currentCandles.length ? Number(st.currentCandles[st.currentCandles.length - 1].close || 0) : 0;
+                if (st.candlestickSeries) {
+                    st.candlestickSeries.applyOptions({
+                        priceFormat: getSeriesPriceFormat(st.currentStock && st.currentStock.code, lastP, false)
+                    });
+                }
+                if (st.supportLineSeries) st.supportLineSeries.applyOptions({ visible: !!st.showSupportLine });
+                if (st.stoplossLineSeries) st.stoplossLineSeries.applyOptions({ visible: true });
+            } catch (e) {}
+        }
+        if (rerender !== false) {
+            applyChartTypeAndColors();
+            syncUpbitCandleWs();
+        }
     }
 
     function applyRatioModeFromCompare(detail) {
@@ -660,25 +707,8 @@
         const cmpSym = (detail && detail.symbol) || st.compareSymbol || '';
         const cmpLbl = (detail && detail.label) || st.lastCompareLabel || cmpSym;
 
-        const existingBanner = document.getElementById('cwp-ratio-banner');
-
         if (basis !== 'ratio' || !cmpSym || !Array.isArray(cmpRaw) || cmpRaw.length < 5) {
-            if (ws.ratioActive) {
-                ws.ratioActive = false;
-                ws.ratioLabel = '';
-                st._cwpRatioCandles = null;
-                if (existingBanner) existingBanner.remove();
-                try {
-                    const lastP = st.currentCandles && st.currentCandles.length ? Number(st.currentCandles[st.currentCandles.length - 1].close || 0) : 0;
-                    st.candlestickSeries.applyOptions({
-                        priceFormat: getSeriesPriceFormat(st.currentStock && st.currentStock.code, lastP, false)
-                    });
-                    if (st.supportLineSeries) st.supportLineSeries.applyOptions({ visible: !!st.showSupportLine });
-                    if (st.stoplossLineSeries) st.stoplossLineSeries.applyOptions({ visible: true });
-                } catch (e) {}
-                applyChartTypeAndColors();
-                syncUpbitCandleWs();
-            }
+            clearRatioModeState(st, true);
             return;
         }
 
@@ -686,7 +716,7 @@
         const mapB = new Map();
         cmpRaw.forEach(item => {
             if (!item) return;
-            const k = normDateKey(item.localDate || item.localDateTime || item.time || item.date);
+            const k = normDateKey(item.localDateTime || item.localDate || item.time || item.date);
             const o = Number(item.openPrice ?? item.open ?? item.closePrice ?? item.close);
             const h = Number(item.highPrice ?? item.high ?? o);
             const l = Number(item.lowPrice ?? item.low ?? o);
@@ -711,7 +741,11 @@
                 ratioBars.push({ time: a.time, open: ro, high: rh, low: rl, close: rc, volume: a.volume || 0 });
             }
         }
-        if (ratioBars.length < 5) return;
+        // [v178 B-04] Never leave stale ratio candles/banner stuck when TF/stock overlap < 5 bars
+        if (ratioBars.length < 5) {
+            clearRatioModeState(st, true);
+            return;
+        }
 
         ws.ratioActive = true;
         ws.ratioLabel = `${(st.currentStock && st.currentStock.name) || st.selectedStockCode} ÷ ${cmpLbl}`;
@@ -1046,8 +1080,13 @@
             btn.addEventListener('click', () => {
                 const idx = Number(btn.getAttribute('data-cwp-draw-del'));
                 if (!st || !Array.isArray(st.userDrawings) || !st.userDrawings[idx]) return;
-                st.userDrawings.splice(idx, 1);
-                if (api && typeof api.persistAndRedrawDrawings === 'function') api.persistAndRedrawDrawings();
+                // [v178 B-29] Route Object Tree deletion through ChartScanner undo-aware helper
+                if (api && typeof api.deleteDrawingAt === 'function') {
+                    api.deleteDrawingAt(idx);
+                } else {
+                    st.userDrawings.splice(idx, 1);
+                    if (api && typeof api.persistAndRedrawDrawings === 'function') api.persistAndRedrawDrawings();
+                }
                 renderDrawerBody();
             });
         });
@@ -1309,9 +1348,33 @@
         return new Date(ms).toISOString().slice(0, 10);
     }
 
-    // [v176 D-11] Lightweight official REST reconcile right after a crypto WS bar rolls over
+    // [v176 D-11 / v178 B-03] Lightweight official REST reconcile right after a crypto WS bar rolls over
+    // Strictly verifies timestamp match so cached prior-bar OHLC/volume never overwrites the newly opened bar.
     const _reconcileTimers = {};
-    function scheduleCryptoRolloverReconcile(code, tf) {
+    function normalizeCryptoRawBarKey(latest, sampleTime) {
+        if (!latest) return '';
+        const ldt = String(latest.localDateTime || '').trim();
+        if (/^\d{14}$/.test(ldt)) {
+            const ms = Date.UTC(
+                Number(ldt.slice(0, 4)), Number(ldt.slice(4, 6)) - 1, Number(ldt.slice(6, 8)),
+                Number(ldt.slice(8, 10)), Number(ldt.slice(10, 12)), Number(ldt.slice(12, 14))
+            ) - 9 * 3600000;
+            if (typeof sampleTime === 'number' && Number.isFinite(ms)) return String(Math.floor(ms / 1000));
+            return `${ldt.slice(0, 4)}-${ldt.slice(4, 6)}-${ldt.slice(6, 8)}`;
+        }
+        const ld = String(latest.localDate || latest.time || '').trim();
+        if (/^\d{8}$/.test(ld)) return `${ld.slice(0, 4)}-${ld.slice(4, 6)}-${ld.slice(6, 8)}`;
+        return ld.slice(0, 10);
+    }
+    function normalizeCandleTimeKey(t) {
+        if (typeof t === 'number') return String(t);
+        if (t && typeof t === 'object' && t.year) {
+            return `${t.year}-${String(t.month).padStart(2, '0')}-${String(t.day).padStart(2, '0')}`;
+        }
+        return String(t || '').slice(0, 10);
+    }
+    function scheduleCryptoRolloverReconcile(code, tf, attempt) {
+        const tryNo = Number(attempt) || 0;
         const key = `${code}:${tf}`;
         clearTimeout(_reconcileTimers[key]);
         _reconcileTimers[key] = setTimeout(async () => {
@@ -1331,17 +1394,30 @@
                 const raw = (j && (j.priceInfos || j.candles)) || [];
                 if (!Array.isArray(raw) || !raw.length || !Array.isArray(st.currentCandles) || !st.currentCandles.length) return;
                 if (String((st.currentStock && st.currentStock.code) || '').toUpperCase() !== code) return;
-                const latest = raw[raw.length - 1];
                 const lastC = st.currentCandles[st.currentCandles.length - 1];
+                if (!lastC) return;
+                const targetKey = normalizeCandleTimeKey(lastC.time);
+                const latest = raw[raw.length - 1];
+                const latestKey = normalizeCryptoRawBarKey(latest, lastC.time);
+                if (!targetKey || latestKey !== targetKey) {
+                    // Backend 15s cache still returned the previous completed bar — abort & retry once after cache TTL
+                    if (tryNo === 0) scheduleCryptoRolloverReconcile(code, tf, 1);
+                    return;
+                }
                 const vol = Number(latest.accumulatedTradingVolume ?? latest.volume ?? latest.v ?? 0);
                 const o = Number(latest.openPrice ?? latest.open ?? latest.o ?? 0);
                 const h = Number(latest.highPrice ?? latest.high ?? latest.h ?? 0);
                 const l = Number(latest.lowPrice ?? latest.low ?? latest.l ?? 0);
-                if (Number.isFinite(vol) && vol >= 0 && lastC) {
+                if (Number.isFinite(vol) && vol >= 0) {
                     if (vol > (Number(lastC.volume) || 0)) lastC.volume = vol;
                     if (o > 0) lastC.open = o;
                     if (h > Number(lastC.high)) lastC.high = h;
                     if (l > 0 && l < Number(lastC.low)) lastC.low = l;
+                    if (st.candlestickSeries && !ws.altSeries && ws.chartType !== 'heikin') {
+                        try { st.candlestickSeries.update(lastC); } catch (e) {}
+                    } else if (ws.chartType === 'heikin') {
+                        try { applyChartTypeAndColors(); } catch (e) {}
+                    }
                     if (st.volumeSeries && typeof st.volumeSeries.update === 'function') {
                         try {
                             const ux = (window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.getCandleColors === 'function')
@@ -1351,7 +1427,7 @@
                     }
                 }
             } catch (e) {}
-        }, 2500);
+        }, tryNo === 0 ? 2500 : 16500);
     }
 
     const _lastAlertCheckByCode = {};
@@ -1539,6 +1615,20 @@
         ws.upbitListBackoffMs = Math.min(30000, cur * 2);
     }
 
+    function scheduleUpbitCandleBackoff() {
+        const cur = Number(ws.upbitCandleBackoffMs) || 2000;
+        const jitter = Math.floor(Math.random() * 600);
+        ws.upbitCandleNextRetryTs = Date.now() + cur + jitter;
+        ws.upbitCandleBackoffMs = Math.min(30000, cur * 2);
+    }
+
+    function isCodeCoveredByListWs(code) {
+        if (!code || !ws.upbitListWs || !ws.upbitListCodesKey) return false;
+        const rs = ws.upbitListWs.readyState;
+        if (rs !== WebSocket.OPEN && rs !== WebSocket.CONNECTING) return false;
+        return (`,${ws.upbitListCodesKey},`).indexOf(`,${code},`) !== -1;
+    }
+
     function syncUpbitListWs() {
         const st = getScannerState();
         const isCryptoTab = !!(st && st.marketFilter === 'crypto' && isScannerVisible() && !document.hidden);
@@ -1550,12 +1640,32 @@
         }
         const codes = Array.from(document.querySelectorAll('#cs-stock-list .cs-stock-item[data-code^="KRW-"]'))
             .slice(0, 35)
-            .map(el => el.getAttribute('data-code'))
+            .map(el => String(el.getAttribute('data-code') || '').trim().toUpperCase())
             .filter(Boolean);
+        // [v178 B-01] Multiplex active KRW-* coin onto the single list socket to prevent duplicate Upbit WS 429 bursts
+        const activeCode = String((st && st.currentStock && st.currentStock.code) || '').trim().toUpperCase();
+        if (isCryptoCode(activeCode) && codes.indexOf(activeCode) === -1) {
+            codes.unshift(activeCode);
+        }
         if (!codes.length) return;
         const codesKey = codes.join(',');
-        // [v176 D-28] Reuse live socket when code set is unchanged; respect exponential backoff on failure
+        // [v176 D-28 / v178 B-01] Reuse live socket; when code set expands (e.g. list finishes loading), resubscribe in-place over the SAME open socket (0 extra handshakes -> 0 HTTP 429)
         if (ws.upbitListWs && ws.upbitListCodesKey === codesKey) return;
+        if (ws.upbitListWs && ws.upbitListWs.readyState === WebSocket.OPEN) {
+            ws.upbitListCodesKey = codesKey;
+            try {
+                ws.upbitListWs.send(JSON.stringify([
+                    { ticket: 'dajavata-scanner-list' },
+                    { type: 'ticker', codes, isOnlyRealtime: false }
+                ]));
+                return;
+            } catch (e) {}
+        }
+        if (ws.upbitListWs && ws.upbitListWs.readyState === WebSocket.CONNECTING) {
+            ws.upbitListPendingCodes = codes;
+            ws.upbitListCodesKey = codesKey;
+            return;
+        }
         if (!ws.upbitListWs && ws.upbitListNextRetryTs && Date.now() < ws.upbitListNextRetryTs) return;
         if (ws.upbitListWs) closeUpbitListWs();
         try {
@@ -1563,14 +1673,24 @@
             sock.binaryType = 'arraybuffer';
             ws.upbitListWs = sock;
             ws.upbitListCodesKey = codesKey;
+            ws.upbitListPendingCodes = codes;
             sock.onopen = () => {
                 if (ws.upbitListWs !== sock) { try { sock.close(); } catch (e) {} return; }
+                const subCodes = (Array.isArray(ws.upbitListPendingCodes) && ws.upbitListPendingCodes.length) ? ws.upbitListPendingCodes : codes;
+                ws.upbitListCodesKey = subCodes.join(',');
                 try {
                     sock.send(JSON.stringify([
                         { ticket: 'dajavata-scanner-list' },
-                        { type: 'ticker', codes, isOnlyRealtime: false }
+                        { type: 'ticker', codes: subCodes, isOnlyRealtime: false }
                     ]));
                 } catch (e) {}
+                const curSt = getScannerState();
+                const curCd = String((curSt && curSt.currentStock && curSt.currentStock.code) || '').trim().toUpperCase();
+                if (isCryptoCode(curCd) && isCodeCoveredByListWs(curCd)) {
+                    closeUpbitCandleWs();
+                    ws.upbitWsConnected = true;
+                    updateLivePillUi();
+                }
             };
             sock.onmessage = (ev) => {
                 if (ws.upbitListWs !== sock || !isScannerVisible()) return;
@@ -1586,6 +1706,25 @@
                     if (cd.startsWith('KRW-') && Number.isFinite(px) && px > 0) {
                         patchCryptoListCardDom(cd, px, chg);
                         maybeTriggerLiveAlerts(cd, px);
+                        // [v178 B-01] Multiplex live candle update for active KRW-* coin directly from shared socket
+                        const curSt = getScannerState();
+                        const curCd = String((curSt && curSt.currentStock && curSt.currentStock.code) || '').trim().toUpperCase();
+                        if (cd === curCd && !ws.livePaused && !(curSt && (curSt.replayMode || curSt.isBarReplayActive)) && !ws.ratioActive) {
+                            const tsMs = Number(msg.trade_timestamp || msg.timestamp || Date.now());
+                            const tradeVol = Number(msg.trade_volume) || 0;
+                            const seqId = msg.sequential_id || null;
+                            ws.upbitWsConnected = true;
+                            ws._cryptoWsMeta = {
+                                code: cd,
+                                high24: Number(msg.high_price) || 0,
+                                low24: Number(msg.low_price) || 0,
+                                vol24Eok: (Number(msg.acc_trade_price_24h) || 0) / 1e8,
+                                px,
+                                tsMs
+                            };
+                            applyLivePriceToActiveChart(cd, px, chg, tsMs, true, tradeVol, seqId);
+                            updateCryptoMicroStrip(cd);
+                        }
                     }
                 } catch (e) {}
             };
@@ -1593,12 +1732,20 @@
                 if (ws.upbitListWs === sock) {
                     ws.upbitListWs = null;
                     ws.upbitListCodesKey = '';
+                    if (!ws.upbitWs) {
+                        ws.upbitWsConnected = false;
+                        updateLivePillUi();
+                    }
                     scheduleUpbitListBackoff();
                 }
             };
             sock.onerror = () => {
                 if (ws.upbitListWs === sock) {
                     closeUpbitListWs();
+                    if (!ws.upbitWs) {
+                        ws.upbitWsConnected = false;
+                        updateLivePillUi();
+                    }
                     scheduleUpbitListBackoff();
                 }
             };
@@ -1622,9 +1769,29 @@
 
         if (!shouldRun) {
             if (ws.upbitWs) closeUpbitCandleWs();
+            ws.upbitCandleBackoffMs = 0;
+            ws.upbitCandleNextRetryTs = 0;
+            return;
+        }
+        // [v178 B-01] When on Crypto tab, route through the single shared list socket (resubscribes in-place, never opens 2 sockets)
+        if (st && st.marketFilter === 'crypto') {
+            syncUpbitListWs();
+            if (isCodeCoveredByListWs(code)) {
+                if (ws.upbitWs) closeUpbitCandleWs();
+                ws.upbitWsConnected = (ws.upbitListWs.readyState === WebSocket.OPEN);
+                updateLivePillUi();
+                return;
+            }
+        }
+        // [v178 B-01] Reuse multiplexed list socket when it already subscribes to this active coin
+        if (isCodeCoveredByListWs(code)) {
+            if (ws.upbitWs) closeUpbitCandleWs();
+            ws.upbitWsConnected = (ws.upbitListWs.readyState === WebSocket.OPEN);
+            updateLivePillUi();
             return;
         }
         if (ws.upbitWs && ws.upbitWsCode === code) return;
+        if (!ws.upbitWs && ws.upbitCandleNextRetryTs && Date.now() < ws.upbitCandleNextRetryTs) return;
 
         closeUpbitCandleWs();
         try {
@@ -1638,6 +1805,8 @@
                     try { sock.close(); } catch (e) {}
                     return;
                 }
+                ws.upbitCandleBackoffMs = 0;
+                ws.upbitCandleNextRetryTs = 0;
                 ws.upbitWsConnected = true;
                 try {
                     sock.send(JSON.stringify([
@@ -1650,6 +1819,8 @@
 
             sock.onmessage = (ev) => {
                 if (ws.upbitWs !== sock || ws.livePaused || !isScannerVisible()) return;
+                ws.upbitCandleBackoffMs = 0;
+                ws.upbitCandleNextRetryTs = 0;
                 try {
                     let txt = '';
                     if (ev.data instanceof ArrayBuffer) {
@@ -1682,6 +1853,7 @@
 
             sock.onerror = () => {
                 ws.upbitWsConnected = false;
+                scheduleUpbitCandleBackoff();
                 updateLivePillUi();
             };
             sock.onclose = () => {
@@ -1689,11 +1861,13 @@
                     ws.upbitWs = null;
                     ws.upbitWsCode = '';
                     ws.upbitWsConnected = false;
+                    scheduleUpbitCandleBackoff();
                     updateLivePillUi();
                 }
             };
         } catch (e) {
             ws.upbitWsConnected = false;
+            scheduleUpbitCandleBackoff();
         }
     }
 
@@ -1752,11 +1926,19 @@
         return 0;
     }
 
-    function formatBarCountdown(tf) {
+    function formatBarCountdown(tf, code) {
         const secSpan = getTfSeconds(tf);
         if (!secSpan) return '';
-        const nowSec = Math.floor(Date.now() / 1000);
-        const rem = secSpan - (nowSec % secSpan);
+        const nowMs = Date.now();
+        const nowSec = Math.floor(nowMs / 1000);
+        // [v178 B-18] Align KST-resampled crypto TFs (2m/45m/90m/2h/8h) to KST midnight bar boundary
+        let rem;
+        if (isCryptoCode(code) && KST_RESAMPLED_CRYPTO_TFS.has(String(tf || '').trim())) {
+            const barStart = computeCryptoBarTime(nowMs, tf);
+            rem = typeof barStart === 'number' ? Math.max(1, (barStart + secSpan) - nowSec) : (secSpan - (nowSec % secSpan));
+        } else {
+            rem = secSpan - (nowSec % secSpan);
+        }
         const h = Math.floor(rem / 3600);
         const m = Math.floor((rem % 3600) / 60);
         const s = rem % 60;
@@ -1807,7 +1989,7 @@
         if (!code) return;
         const openNow = isMarketOpenNow(code);
         const tf = (st && st.activeTimeframe) || '1D';
-        const cdTxt = openNow ? formatBarCountdown(tf) : '';
+        const cdTxt = openNow ? formatBarCountdown(tf, code) : '';
 
         pill.classList.remove('is-idle', 'is-paused');
         if (!openNow) {
@@ -2154,6 +2336,7 @@
 
         window.addEventListener('dajavata:stock-changing', () => {
             closeUpbitCandleWs();
+            clearRatioModeState(getScannerState(), false);
         });
 
         window.addEventListener('dajavata:replay-step', () => {

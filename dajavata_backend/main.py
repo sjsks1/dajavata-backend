@@ -581,7 +581,11 @@ def sanitize_html_content(raw_html: str) -> str:
     def _scrub_style_attr(m):
         val = m.group(1) if m.group(1) is not None else (m.group(2) if m.group(2) is not None else (m.group(3) or ""))
         dec = _decode_all_entities(val).lower()
-        if re.search(r'expression\s*\(|javascript:|vbscript:|data:|position\s*:\s*fixed|@import|behavior\s*:', dec):
+        # [v178 B-27] Strip CSS comments and reject backslash hex escapes to block UI-spoofing bypasses
+        if "\\" in dec:
+            return ''
+        dec_nc = re.sub(r'/\*.*?\*/', '', dec, flags=re.S)
+        if re.search(r'expression\s*\(|javascript:|vbscript:|data:|position\s*:\s*fixed|@import|behavior\s*:', dec_nc):
             return ''
         return m.group(0)
 
@@ -2543,7 +2547,7 @@ def get_market_heatmap_live(request: Request, response: Response, refresh: bool 
     min_ttl = 20.0 if refresh else 45.0
     if _heatmap_live_cache["data"] and (now_ts - _heatmap_live_cache["ts"] < min_ttl):
         hm_data = _heatmap_live_cache["data"]
-        tag_seed = f"heatmap:{hm_data.get('updated_at', '')}:{len(hm_data.get('indices') or {})}:{len(hm_data.get('stocks') or {})}:{int(_heatmap_live_cache['ts'])}"
+        tag_seed = f"heatmap:{hm_data.get('updated_at', '')}:{len(hm_data.get('indices') or {})}:{len(hm_data.get('stocks') or {})}"
         not_mod = _match_etag_304(request, response, tag_seed)
         if not_mod is not None:
             return not_mod
@@ -4059,17 +4063,28 @@ def _fetch_upbit_candles_sync(code: str, periodType: str = "dayCandle") -> dict:
     pt = pt_alias.get(pt_raw, pt_raw)
     hdrs = {"User-Agent": "Mozilla/5.0"}
 
-    def _fetch_pages(ep: str, pages: int = 2) -> list:
+    def _fetch_pages(ep: str, pages: int = 2):
         global _UPBIT_COOLDOWN_UNTIL
         all_rows = []
         to_param = None
+        last_status = 0
+        had_transient_err = False
         for _ in range(pages):
             url = f"https://api.upbit.com/v1/candles/{ep}?market={clean}&count=200"
             if to_param:
                 url += f"&to={to_param}"
-            r = _FAST_HTTP_SESSION.get(url, headers=hdrs, timeout=8)
+            try:
+                r = _FAST_HTTP_SESSION.get(url, headers=hdrs, timeout=8)
+            except Exception:
+                had_transient_err = True
+                break
+            last_status = int(r.status_code)
             if r.status_code == 429:
                 _UPBIT_COOLDOWN_UNTIL = time.time() + 10.0
+                had_transient_err = True
+                break
+            if r.status_code >= 500:
+                had_transient_err = True
                 break
             if r.status_code != 200:
                 break
@@ -4081,7 +4096,7 @@ def _fetch_upbit_candles_sync(code: str, periodType: str = "dayCandle") -> dict:
             if not oldest_utc or len(chunk) < 200:
                 break
             to_param = oldest_utc
-        return all_rows
+        return all_rows, last_status, had_transient_err
 
     spec = _parse_intraday_spec(pt)
     is_intra = spec is not None
@@ -4130,8 +4145,11 @@ def _fetch_upbit_candles_sync(code: str, periodType: str = "dayCandle") -> dict:
         upbit_ep = "days"
         pages = 2
 
-    raw = _fetch_pages(upbit_ep, pages=pages)
+    raw, last_status, had_transient_err = _fetch_pages(upbit_ep, pages=pages)
     if not raw:
+        # [v178 B-12] Never poison 60s _chart_negative_cache on transient Upbit 429/5xx/network errors
+        if had_transient_err or last_status in (429, 500, 502, 503, 504) or time.time() < _UPBIT_COOLDOWN_UNTIL:
+            raise HTTPException(status_code=503, detail=f"Upbit API temporary unavailable ({last_status or 'timeout'})")
         raise HTTPException(status_code=404, detail=f"Upbit chart data not found for {clean}")
 
     # Upbit returns newest-first -> reverse to chronological ascending & deduplicate
@@ -5019,7 +5037,7 @@ def get_quant_hub(request: Request, response: Response, market: Optional[str] = 
     now_ts = time.time()
     if _quant_hub_live_cache["data"] and (now_ts - _quant_hub_live_cache["ts"] < 60):
         qh_data = _quant_hub_live_cache["data"]
-        tag_seed = f"quanthub:{market or 'all'}:{qh_data.get('updated_at', '')}:{int(_quant_hub_live_cache['ts'])}"
+        tag_seed = f"quanthub:{market or 'all'}:{qh_data.get('updated_at', '')}"
         not_mod = _match_etag_304(request, response, tag_seed)
         if not_mod is not None:
             return not_mod
@@ -6506,7 +6524,7 @@ def get_market_note(request: Request, response: Response):
     now_ts = time.time()
     if _market_note_mem_cache["data"] and (now_ts - _market_note_mem_cache["ts"] < 120):
         mn_data = _market_note_mem_cache["data"]
-        tag_seed = f"marketnote:{mn_data.get('updated_at', '')}:{int(_market_note_mem_cache['ts'])}"
+        tag_seed = f"marketnote:{mn_data.get('updated_at', '')}"
         not_mod = _match_etag_304(request, response, tag_seed)
         if not_mod is not None:
             return not_mod
@@ -6517,7 +6535,7 @@ def get_market_note(request: Request, response: Response):
         return {"error": "market_note_cache.json not found"}
     _market_note_mem_cache["data"] = payload
     _market_note_mem_cache["ts"] = now_ts
-    tag_seed = f"marketnote:{payload.get('updated_at', '')}:{int(now_ts)}"
+    tag_seed = f"marketnote:{payload.get('updated_at', '')}"
     not_mod = _match_etag_304(request, response, tag_seed)
     if not_mod is not None:
         return not_mod
@@ -6849,7 +6867,7 @@ def get_news_wire(request: Request, response: Response, refresh: bool = False):
     if _NEWS_WIRE_MEM.get("payload") and (now - float(_NEWS_WIRE_MEM.get("ts") or 0)) < min_ttl:
         nw_data = _NEWS_WIRE_MEM["payload"]
         nw_upd = nw_data.get("updatedAt") or nw_data.get("updated_at") or ""
-        tag_seed = f"newswire:{nw_upd}:{len(nw_data.get('items') or [])}:{int(float(_NEWS_WIRE_MEM.get('ts') or 0))}"
+        tag_seed = f"newswire:{nw_upd}:{len(nw_data.get('items') or [])}"
         not_mod = _match_etag_304(request, response, tag_seed)
         if not_mod is not None:
             return not_mod
@@ -7074,7 +7092,9 @@ def _get_bitget_fund_intervals(get_json_fn) -> dict:
         with _CRYPTO_DESK_LOCK:
             _BITGET_INTERVAL_CACHE["ts"] = now_t
             _BITGET_INTERVAL_CACHE["map"] = cmap
-    return cmap or dict(_BITGET_INTERVAL_CACHE["map"])
+        return cmap
+    with _CRYPTO_DESK_LOCK:
+        return dict(_BITGET_INTERVAL_CACHE["map"])
 
 
 def _fetch_crypto_desk_live_sync() -> dict:
@@ -7175,9 +7195,21 @@ def _fetch_crypto_desk_live_core(prev_warm=None) -> dict:
                     if mc.startswith("KRW-"):
                         up_tickers[mc.split("-", 1)[1].upper()] = tk
 
-    # Live Upbit USDT/KRW reference rate
+    # [v178 B-13/B-14] Unify warm/disk fallback early & never use a hardcoded static fallback for usdt_krw
+    base_fb = prev_warm if isinstance(prev_warm, dict) else _load_crypto_desk_disk_fallback()
     usdt_tk = up_tickers.get("USDT") or {}
-    usdt_krw = float(usdt_tk.get("trade_price") or 0) or 1380.0
+    usdt_krw = float(usdt_tk.get("trade_price") or 0)
+    usdt_krw_fallback_used = False
+    if usdt_krw <= 0:
+        try:
+            u_retry = _get_json("https://api.upbit.com/v1/ticker?markets=KRW-USDT", timeout=5)
+            if isinstance(u_retry, list) and u_retry and isinstance(u_retry[0], dict):
+                usdt_krw = float(u_retry[0].get("trade_price") or 0)
+        except Exception:
+            pass
+    if usdt_krw <= 0 and isinstance(base_fb, dict) and float(base_fb.get("usdt_krw") or 0) > 0:
+        usdt_krw = float(base_fb["usdt_krw"])
+        usdt_krw_fallback_used = True
 
     # Bithumb KRW prices
     bithumb_map = {}
@@ -7362,31 +7394,40 @@ def _fetch_crypto_desk_live_core(prev_warm=None) -> dict:
     funding_top = funding_rows[:60]
 
     now_kst_str = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9))).strftime("%Y-%m-%d %H:%M:%S KST")
+    # [v178 B-13] Total outage fallback always flags section_stale=True & preserves chg_basis/section_updated
     if not kimp_top and not funding_top:
-        fallback = prev_warm or _load_crypto_desk_disk_fallback()
-        if isinstance(fallback, dict):
-            return fallback
+        if isinstance(base_fb, dict):
+            fb_copy = dict(base_fb)
+            fb_upd = str(fb_copy.get("updated_at") or now_kst_str)
+            fb_sec = fb_copy.get("section_updated") if isinstance(fb_copy.get("section_updated"), dict) else {}
+            fb_copy["chg_basis"] = fb_copy.get("chg_basis") or "utc_day_prev_close"
+            fb_copy["section_updated"] = {
+                "kimp": fb_sec.get("kimp") or fb_upd,
+                "funding": fb_sec.get("funding") or fb_upd,
+            }
+            fb_copy["section_stale"] = {"kimp": True, "funding": True}
+            return fb_copy
 
-    # [v176 D-16] Section-independent warm fallback & explicit per-section freshness timestamps
-    prev_sec_upd = (prev_warm.get("section_updated") if isinstance(prev_warm, dict) and isinstance(prev_warm.get("section_updated"), dict) else {})
-    prev_upd = (prev_warm.get("updated_at") if isinstance(prev_warm, dict) else "") or ""
-    kimp_stale = False
+    # [v176 D-16 / v178 B-13] Section-independent warm/disk fallback & explicit per-section freshness timestamps
+    prev_sec_upd = (base_fb.get("section_updated") if isinstance(base_fb, dict) and isinstance(base_fb.get("section_updated"), dict) else {})
+    prev_upd = (base_fb.get("updated_at") if isinstance(base_fb, dict) else "") or ""
+    kimp_stale = bool(usdt_krw_fallback_used)
     funding_stale = False
     kimp_updated_at = now_kst_str
     funding_updated_at = now_kst_str
 
-    if not kimp_top and isinstance(prev_warm, dict) and prev_warm.get("kimp_rows"):
-        kimp_top = prev_warm["kimp_rows"]
-        caution_rows = ((prev_warm.get("krw_alerts") or {}).get("cautions")) or caution_rows
-        top_gainers = ((prev_warm.get("krw_alerts") or {}).get("top_gainers")) or top_gainers
-        top_volume = ((prev_warm.get("krw_alerts") or {}).get("top_volume")) or top_volume
-        if prev_warm.get("usdt_krw"):
-            usdt_krw = prev_warm["usdt_krw"]
+    if not kimp_top and isinstance(base_fb, dict) and base_fb.get("kimp_rows"):
+        kimp_top = base_fb["kimp_rows"]
+        caution_rows = ((base_fb.get("krw_alerts") or {}).get("cautions")) or caution_rows
+        top_gainers = ((base_fb.get("krw_alerts") or {}).get("top_gainers")) or top_gainers
+        top_volume = ((base_fb.get("krw_alerts") or {}).get("top_volume")) or top_volume
+        if base_fb.get("usdt_krw"):
+            usdt_krw = float(base_fb["usdt_krw"])
         kimp_stale = True
         kimp_updated_at = prev_sec_upd.get("kimp") or prev_upd or now_kst_str
 
-    if not funding_top and isinstance(prev_warm, dict) and prev_warm.get("funding_rows"):
-        funding_top = prev_warm["funding_rows"]
+    if not funding_top and isinstance(base_fb, dict) and base_fb.get("funding_rows"):
+        funding_top = base_fb["funding_rows"]
         funding_stale = True
         funding_updated_at = prev_sec_upd.get("funding") or prev_upd or now_kst_str
 

@@ -1321,8 +1321,16 @@
         return false;
     }
 
-    function exportEventsIcs(filename, rows) {
-        if (!Array.isArray(rows) || !rows.length) return;
+    function exportEventsIcs(filename, rows, triggerBtn) {
+        if (!Array.isArray(rows) || !rows.length) {
+            if (triggerBtn) {
+                const orig = triggerBtn.getAttribute('data-orig-label') || triggerBtn.textContent;
+                triggerBtn.setAttribute('data-orig-label', orig);
+                triggerBtn.textContent = '⚠️ 내보낼 일정 없음';
+                setTimeout(() => { if (triggerBtn) triggerBtn.textContent = orig; }, 1800);
+            }
+            return;
+        }
         const escIcs = (s) => String(s || '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n');
         const fmtYmd = (ds) => String(ds || '').replace(/[^0-9]/g, '').slice(0, 8);
         const nowStamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
@@ -2378,7 +2386,8 @@
                     renderActiveDeskBody();
                     return;
                 }
-                if (ev.target.closest('#mn-lockup-ics-btn')) {
+                const lockupIcsBtn = ev.target.closest('#mn-lockup-ics-btn');
+                if (lockupIcsBtn) {
                     const lockObj = (state.data && state.data.lockup_schedule) || {};
                     const uSet = getUserPortfolioLockupSet();
                     const qLock = (state.lockupQuery || '').trim().toLowerCase();
@@ -2397,18 +2406,23 @@
                         title: `[의무보유 해제] ${it.name} (${Number(it.ratioPct || 0).toFixed(1)}%)`,
                         desc: `해제주식수 ${fmtNum(it.releaseQty)}주 · 사유: ${it.reason || '-'}`
                     }));
-                    exportEventsIcs(`dajavata_lockup_${getKstTodayIso()}.ics`, [...estRows, ...confRows]);
+                    exportEventsIcs(`dajavata_lockup_${getKstTodayIso()}.ics`, [...estRows, ...confRows], lockupIcsBtn);
                     return;
                 }
-                if (ev.target.closest('#mn-ipo-ics-btn')) {
+                const ipoIcsBtn = ev.target.closest('#mn-ipo-ics-btn');
+                if (ipoIcsBtn) {
+                    // [v178 B-32] Respect active IPO status filter (mainList) + empty-set feedback
                     const grp = getFilteredIpoGroups();
-                    const ipoEvs = grp.activeAll.filter(it => it.poStartDate).map(it => ({
+                    const srcRows = (Array.isArray(grp.mainList) && grp.mainList.length)
+                        ? grp.mainList
+                        : (state.ipoStatus === 'all' ? grp.activeAll : []);
+                    const ipoEvs = srcRows.filter(it => it.poStartDate).map(it => ({
                         startDate: it.poStartDate,
                         endDate: it.poEndDate || it.poStartDate,
                         title: `[공모주 청약] ${it.name} (${it.market || 'KRX'})`,
                         desc: `공모가 ${it.fixPrice > 0 ? fmtNum(it.fixPrice) + '원' : (it.hopeRange || '-')} · 주관사 ${it.underwriter || '-'}`
                     }));
-                    exportEventsIcs(`dajavata_ipo_${getKstTodayIso()}.ics`, ipoEvs);
+                    exportEventsIcs(`dajavata_ipo_${getKstTodayIso()}.ics`, ipoEvs, ipoIcsBtn);
                     return;
                 }
                 const riskBtn = ev.target.closest('[data-lockup-risk]');

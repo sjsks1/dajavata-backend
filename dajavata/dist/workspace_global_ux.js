@@ -278,11 +278,14 @@
     function openMacroCalendarForEvent(dateStr) {
         const go = () => {
             if (window.QuantHub && typeof window.QuantHub.navigate === 'function') {
+                // [v178 B-05] calDate already selects the date in QuantHub.navigate; only scroll into view (never toggle-click off)
                 window.QuantHub.navigate('quant-calendar', { market: 'US', calCategory: 'economic', calDate: dateStr });
                 if (dateStr) {
                     setTimeout(() => {
                         const cell = document.querySelector(`.qh-cal-cell[data-cal-date="${dateStr}"]`);
-                        if (cell) cell.click();
+                        if (cell && typeof cell.scrollIntoView === 'function') {
+                            try { cell.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (e) {}
+                        }
                     }, 420);
                 }
             }

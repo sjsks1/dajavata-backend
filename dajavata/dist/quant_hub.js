@@ -3811,9 +3811,10 @@
         const container = document.getElementById('quant-hub-container');
         if (!container) return;
 
+        const isCryptoDeskTab = state.currentTab === 'quant-crypto-desk';
         const _lsRender = state._loadedSlices || (state._loadedSlices = new Set());
         const _activeMktKeyR = state.market === 'US' ? 'us' : 'kr';
-        const _needSliceR = !state.cache || !_lsRender.has(_activeMktKeyR) || (state.currentTab === 'quant-calendar' && state.market === 'US' && !_lsRender.has('calendar'));
+        const _needSliceR = !isCryptoDeskTab && (!state.cache || !_lsRender.has(_activeMktKeyR) || (state.currentTab === 'quant-calendar' && state.market === 'US' && !_lsRender.has('calendar')));
         if (_needSliceR) {
             if (!state.cache) {
                 container.innerHTML = `
@@ -3826,7 +3827,8 @@
             await ensureDataLoaded();
         }
 
-        if (!state.cache) {
+        // [v178 B-21] Do not block quant-crypto-desk on 1.15 MB equity quant_hub_kr.json
+        if (!state.cache && !isCryptoDeskTab) {
             container.innerHTML = `<div style="padding:40px; text-align:center; color:#ef4444;">데이터를 불러오지 못했습니다. 새로고침 해주세요.</div>`;
             return;
         }
@@ -4617,8 +4619,10 @@
                 state.calCategory = opts.calCategory;
             }
             if (opts && opts.calDate && /^\d{4}-\d{2}-\d{2}$/.test(opts.calDate)) {
+                // [v178 B-05] Parse calYear & calMonth as integers (never string "YYYY-MM")
                 state.calSelectedDate = opts.calDate;
-                state.calMonth = opts.calDate.slice(0, 7);
+                state.calYear = Number(opts.calDate.slice(0, 4));
+                state.calMonth = Number(opts.calDate.slice(5, 7));
             }
 
             const defaultView = document.getElementById('default-view-container');

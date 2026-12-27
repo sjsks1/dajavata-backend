@@ -188,6 +188,12 @@
         saveReadIds();
         const cardEl = document.querySelector(`.nw-card[data-nw-card-id="${CSS.escape ? CSS.escape(id) : id.replace(/"/g, '\\"')}"]`);
         if (cardEl) cardEl.classList.add('is-read');
+        // [v178 B-31] Keep unread filter counter live on individual read actions
+        const unreadBtnEl = document.getElementById('nw-btn-unread');
+        if (unreadBtnEl && Array.isArray(state.items)) {
+            const unreadCnt = state.items.filter((x) => !state.readIdSet.has(x.id)).length;
+            unreadBtnEl.textContent = `👁️ 미열람만 (${unreadCnt})`;
+        }
     }
 
     function toggleBookmark(itemId) {

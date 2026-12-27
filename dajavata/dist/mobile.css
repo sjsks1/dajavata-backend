@@ -1142,7 +1142,9 @@
         gap: 6px;
     }
 
-    .qh-title-row h1 {
+    .qh-title-row h1,
+    .qh-title-row .qh-page-title,
+    .qh-title-row h2 {
         font-size: 16.5px !important;
     }
 
@@ -1254,7 +1256,8 @@
         overflow-x: hidden !important;
     }
 
-    .pro-header h1 {
+    .pro-header h1,
+    .pro-header h2 {
         font-size: 17px !important;
     }
 

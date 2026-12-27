@@ -3197,12 +3197,26 @@
 
     function getHeatmapColor(chg) {
         const v = Number(chg) || 0;
+        if (v === 0) return '#2c3242';
+        // [v178 B-26] Respect Global Color Flip (Green Up / Red Down) on Home Treemap tiles
+        const isGlobal = !!(typeof document !== 'undefined' && document.body && document.body.classList.contains('global-colors-theme'));
+        if (isGlobal) {
+            if (v >= 3.5) return '#059669';
+            if (v >= 2.0) return '#0d9488';
+            if (v >= 1.0) return '#0f766e';
+            if (v >= 0.25) return '#115e59';
+            if (v > 0.0) return '#134e4a';
+            if (v <= -3.5) return '#dc2626';
+            if (v <= -2.0) return '#b91c1c';
+            if (v <= -1.0) return '#991b1b';
+            if (v <= -0.25) return '#7f1d1d';
+            return '#5c1f24';
+        }
         if (v >= 3.5) return '#e92928';
         if (v >= 2.0) return '#d82b2b';
         if (v >= 1.0) return '#bd292a';
         if (v >= 0.25) return '#91292d';
         if (v > 0.0) return '#662831';
-        if (v === 0) return '#2c3242';
         if (v <= -3.5) return '#1565c0';
         if (v <= -2.0) return '#1859aa';
         if (v <= -1.0) return '#1d4c91';
@@ -6288,6 +6302,13 @@
                     }
                 } catch (e) {}
             });
+        });
+        // [v178 B-26] Immediately re-paint Home Treemap tiles when Global Color Flip toggles
+        window.addEventListener('dajavata:candle-colors-changed', () => {
+            try {
+                const box = document.getElementById('main-home-dashboard');
+                if (isMainHomeVisible(box)) renderMainHomeDashboardSafe(true);
+            } catch (e) {}
         });
     }
 

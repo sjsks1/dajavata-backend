@@ -95,7 +95,12 @@ def collect_crypto_desk_snapshot() -> dict:
                     if isinstance(tk, dict) and str(tk.get("market") or "").startswith("KRW-"):
                         up_tickers[str(tk["market"]).split("-", 1)[1].upper()] = tk
 
-    usdt_krw = float((up_tickers.get("USDT") or {}).get("trade_price") or 0) or 1380.0
+    # [v178 B-14] Retry KRW-USDT single ticker if chunk failed; never substitute a hardcoded static rate
+    usdt_krw = float((up_tickers.get("USDT") or {}).get("trade_price") or 0)
+    if usdt_krw <= 0:
+        u_retry = _get_json(session, "https://api.upbit.com/v1/ticker?markets=KRW-USDT", timeout=8)
+        if isinstance(u_retry, list) and u_retry and isinstance(u_retry[0], dict):
+            usdt_krw = float(u_retry[0].get("trade_price") or 0)
 
     bithumb_map = {}
     bt_data = bithumb_raw.get("data") if isinstance(bithumb_raw, dict) else {}
@@ -255,8 +260,18 @@ def collect_crypto_desk_snapshot() -> dict:
     top20_k = [r["kimp_pct"] for r in kimp_top[:20] if r["kimp_pct"] is not None]
     avg_kimp = round(sum(top20_k) / len(top20_k), 2) if top20_k else None
 
+    now_kst_str = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9))).strftime("%Y-%m-%d %H:%M:%S KST")
     return {
-        "updated_at": datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9))).strftime("%Y-%m-%d %H:%M:%S KST"),
+        "updated_at": now_kst_str,
+        "chg_basis": "utc_day_prev_close",
+        "section_updated": {
+            "kimp": now_kst_str,
+            "funding": now_kst_str,
+        },
+        "section_stale": {
+            "kimp": False,
+            "funding": False,
+        },
         "usdt_krw": usdt_krw,
         "btc_kimp": _find_kimp("BTC"),
         "eth_kimp": _find_kimp("ETH"),
@@ -285,8 +300,8 @@ def main():
         root / "dajavata" / "dist" / "data" / "crypto_desk_cache.json",
     ]
     snap = collect_crypto_desk_snapshot()
-    if not snap.get("kimp_rows") or not snap.get("funding_rows"):
-        print("[CryptoDesk][WARN] Empty live snapshot; preserving existing cache.")
+    if float(snap.get("usdt_krw") or 0) <= 0 or not snap.get("kimp_rows") or not snap.get("funding_rows"):
+        print("[CryptoDesk][WARN] Incomplete live snapshot (usdt_krw/kimp/funding); preserving existing cache.")
         return
     txt = json.dumps(snap, ensure_ascii=False, separators=(",", ":"))
     for p in targets:

@@ -241,10 +241,15 @@
                     if (!Number.isFinite(px) || px <= 0) return;
 
                     const prev = state.wsPrices[sym] && state.wsPrices[sym].price;
+                    const tickTs = Number(msg.trade_timestamp || msg.timestamp) > 0
+                        ? Number(msg.trade_timestamp || msg.timestamp)
+                        : Date.now();
+                    // [v178 B-06] Persist WS tick timestamp so #qhp-crypto-provenance displays live WS KST clock & lag
                     state.wsPrices[sym] = {
                         price: px,
                         chg: Number.isFinite(chg) ? chg : 0,
-                        dir: (prev && px !== prev) ? (px > prev ? 'up' : 'down') : ''
+                        dir: (prev && px !== prev) ? (px > prev ? 'up' : 'down') : '',
+                        ts: tickTs
                     };
                     if (sym === 'USDT' && state.data) {
                         state.data.usdt_krw = px;
@@ -322,6 +327,23 @@
                 }
             }
         });
+        // [v178 B-06] Keep provenance WS clock & snapshot delta live on every tick
+        const provClockEl = document.getElementById('qhp-prov-ws-clock');
+        if (provClockEl) {
+            const wsBtc = state.wsPrices && state.wsPrices.BTC;
+            const wsUsdt = state.wsPrices && state.wsPrices.USDT;
+            const wsRefMs = (wsBtc && wsBtc.ts) || (wsUsdt && wsUsdt.ts) || 0;
+            if (wsRefMs > 0) {
+                const kstClock = `${new Date(wsRefMs + 9 * 3600000).toISOString().slice(11, 19)} KST`;
+                const d = state.data || {};
+                const secUpd = (d && d.section_updated && typeof d.section_updated === 'object') ? d.section_updated : {};
+                const kimpUpdTxt = String(secUpd.kimp || d.updated_at || '').replace(' KST', '').replace(' ', 'T');
+                const snapEpoch = kimpUpdTxt ? Date.parse(`${kimpUpdTxt}+09:00`) : NaN;
+                const gapSec = Number.isFinite(snapEpoch) ? Math.max(0, Math.round((wsRefMs - snapEpoch) / 1000)) : null;
+                const gapLabel = gapSec == null ? '-' : (gapSec >= 60 ? `${Math.floor(gapSec / 60)}분 ${gapSec % 60}초` : `${gapSec}초`);
+                provClockEl.textContent = `WS ${kstClock} · Δ ${gapLabel}`;
+            }
+        }
     }
 
     // ---------- Data Fetching (Static Snapshot Instant -> Live API Refresh) ----------
@@ -687,7 +709,7 @@
                     <div class="qhp-prov-grid">
                         <div class="qhp-prov-item"><span class="qhp-prov-k">김치 프리미엄 (Upbit/Bithumb/OKX)</span><strong class="qhp-prov-v">${esc(kimpStatusTxt)} · ${esc(kimpUpdTxt)}</strong></div>
                         <div class="qhp-prov-item"><span class="qhp-prov-k">선물 펀딩비 (Bybit/Gate/Bitget 8h)</span><strong class="qhp-prov-v">${esc(fundStatusTxt)} · ${esc(fundUpdTxt)}</strong></div>
-                        <div class="qhp-prov-item"><span class="qhp-prov-k">실시간 WS 체결 · 스냅샷/환율 시각차</span><strong class="qhp-prov-v">${wsRefMs > 0 ? `WS ${fmtKstClock(wsRefMs)}` : 'WS 대기'} · Δ ${esc(gapLabel)}</strong></div>
+                        <div class="qhp-prov-item"><span class="qhp-prov-k">실시간 WS 체결 · 스냅샷/환율 시각차</span><strong class="qhp-prov-v" id="qhp-prov-ws-clock">${wsRefMs > 0 ? `WS ${fmtKstClock(wsRefMs)}` : 'WS 대기'} · Δ ${esc(gapLabel)}</strong></div>
                     </div>
                 </details>
 

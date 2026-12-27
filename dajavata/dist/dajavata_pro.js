@@ -2145,30 +2145,46 @@
         }
     }
 
+    function roundAssetPrice(val, isUs, isCr) {
+        const v = Number(val);
+        if (!Number.isFinite(v) || v <= 0) return 0;
+        if (isUs) return Number(v.toFixed(v < 1 ? 4 : 2));
+        if (isCr) {
+            if (v < 0.1) return Number(v.toFixed(5));
+            if (v < 10) return Number(v.toFixed(4));
+            if (v < 1000) return Number(v.toFixed(2));
+            return Math.round(v);
+        }
+        return Math.round(v);
+    }
+
     function sendStockToCalc(stockObj) {
         if (!stockObj || !window.TraderRoom) return;
         recordRecentStock(stockObj);
-        const isUs = isUsStockSafe(stockObj);
+        const rawCode = String(stockObj.code || '').trim().toUpperCase();
+        const isCr = rawCode.startsWith('KRW-');
+        const isUs = !isCr && isUsStockSafe(stockObj);
         const live = resolveLivePriceChg(stockObj.code, stockObj.current_price || stockObj.price || 0, stockObj.day1 || 0);
         const px = live.price;
         if (typeof window._dajavataUpdateUrlState === 'function') {
             window._dajavataUpdateUrlState({ view: 'trader', tab: 'trader-calc', id: null, name: null, action: null, market: null, page: null });
         }
         let resolvedMkt = stockObj.market || '';
-        if (!resolvedMkt && !isUs && window.allStocks && Array.isArray(window.allStocks)) {
+        if (!resolvedMkt && !isUs && !isCr && window.allStocks && Array.isArray(window.allStocks)) {
             const hit = window.allStocks.find(x => x && String(x.code) === String(stockObj.code) && x.market);
             if (hit && hit.market) resolvedMkt = hit.market;
         }
+        // [v178 B-10] Route KRW-* coins to crypto_krw (UPBIT) and preserve sub-1000 KRW decimals
         window.TraderRoom.navigate('trader-calc', {
-            assetType: isUs ? 'us' : 'krx',
+            assetType: isCr ? 'crypto_krw' : (isUs ? 'us' : 'krx'),
             stockName: stockObj.name || stockObj.code,
-            symbol: stockObj.code,
-            code: stockObj.code,
-            market: resolvedMkt || (isUs ? 'NASDAQ' : 'KRX'),
+            symbol: rawCode || stockObj.code,
+            code: rawCode || stockObj.code,
+            market: isCr ? 'UPBIT' : (resolvedMkt || (isUs ? 'NASDAQ' : 'KRX')),
             source: '워치리스트·조건검색',
-            entryPrice: px > 0 ? (isUs ? Number(px.toFixed(2)) : Math.round(px)) : '',
-            stopPrice: px > 0 ? (isUs ? Number((px * 0.96).toFixed(2)) : Math.round(px * 0.96)) : '',
-            targetPrice: px > 0 ? (isUs ? Number((px * 1.08).toFixed(2)) : Math.round(px * 1.08)) : ''
+            entryPrice: px > 0 ? roundAssetPrice(px, isUs, isCr) : '',
+            stopPrice: px > 0 ? roundAssetPrice(px * 0.96, isUs, isCr) : '',
+            targetPrice: px > 0 ? roundAssetPrice(px * 1.08, isUs, isCr) : ''
         });
     }
 
@@ -3957,8 +3973,9 @@
             if (dirNorm) existing.direction = dirNorm;
             if (curPx > 0) existing.lastPrice = curPx;
         } else {
-            const isUs = isUsStockSafe(stockObj);
-            const roundPx = (v) => isUs ? Number(v.toFixed(2)) : Math.round(v);
+            const isCr = String(code || '').trim().toUpperCase().startsWith('KRW-');
+            const isUs = !isCr && isUsStockSafe(stockObj);
+            const roundPx = (v) => roundAssetPrice(v, isUs, isCr);
             const inferredDir = (!dirNorm && isUs && Number(slV) > 0 && Number(avgV) > 0 && Number(slV) > Number(avgV)) ? 'Short' : 'Long';
             const finalDir = dirNorm || inferredDir;
             const isShort = finalDir === 'Short';
@@ -4209,6 +4226,10 @@
     document.addEventListener('visibilitychange', () => {
         if (document.hidden) closeWlCryptoWs();
         else syncWlCryptoWs();
+    });
+    // [v178 B-11] Re-sync Watchlist Upbit WS after Vault restore
+    window.addEventListener('dajavata:vault-restored', () => {
+        syncWlCryptoWs();
     });
 
     function startWatchlistPolling() {
@@ -4682,6 +4703,7 @@
                     }
                 } catch (e) {}
                 saveWatchlist(next);
+                syncWlCryptoWs();
                 renderWatchlistView(container, false);
             });
         });
@@ -5315,27 +5337,38 @@
             cHid.value = '';
             nHid.value = '';
             if (!q) { acBox.style.display = 'none'; return; }
+            if (typeof ensureCryptoPoolLoaded === 'function' && (!proState.cryptoPool || !proState.cryptoPool.length)) {
+                try { ensureCryptoPoolLoaded(); } catch (e) {}
+            }
             const krMatches = (window.allStocks || []).filter(s =>
                 String(s.name || '').toLowerCase().includes(q) || String(s.code || '').toLowerCase().includes(q)
             ).slice(0, 6).map(m => {
                 const live = resolveLivePriceChg(m.code, m.current_price, m.day1);
-                return { code: m.code, name: m.name, px: live.price, isUs: false };
+                return { code: m.code, name: m.name, px: live.price, isUs: false, isCr: false };
+            });
+            const crMatches = (proState.cryptoPool || []).filter(c =>
+                String(c.code || '').toLowerCase().includes(q) || String(c.name || '').toLowerCase().includes(q) || String(c.symbol || '').toLowerCase().includes(q)
+            ).slice(0, 5).map(c => {
+                const live = resolveLivePriceChg(c.code, c.price, c.chg);
+                return { code: c.code, name: c.name || c.code, px: live.price, isUs: false, isCr: true };
             });
             const usMatches = (proState.usPool || []).filter(u =>
                 u.code.toLowerCase().includes(q) || String(u.name || '').toLowerCase().includes(q)
             ).slice(0, 5).map(u => {
                 const live = resolveLivePriceChg(u.code, u.price, u.chg);
-                return { code: u.code, name: u.name, px: live.price, isUs: true };
+                return { code: u.code, name: u.name, px: live.price, isUs: true, isCr: false };
             });
-            const combined = [...krMatches, ...usMatches];
-            if (/^[A-Z]{1,6}([.-][A-Z])?$/.test(qUp) && !combined.some(x => x.code === qUp)) {
-                combined.unshift({ code: qUp, name: `${qUp} (미국 티커)`, px: 0, isUs: true });
+            const combined = [...crMatches, ...krMatches, ...usMatches];
+            if (/^KRW-[A-Z0-9]{1,12}$/.test(qUp) && !combined.some(x => x.code === qUp)) {
+                combined.unshift({ code: qUp, name: `${qUp} (업비트 원화)`, px: 0, isUs: false, isCr: true });
+            } else if (/^[A-Z]{1,6}([.-][A-Z])?$/.test(qUp) && !combined.some(x => x.code === qUp)) {
+                combined.unshift({ code: qUp, name: `${qUp} (미국 티커)`, px: 0, isUs: true, isCr: false });
             }
             if (combined.length === 0) { acBox.style.display = 'none'; return; }
             acBox.innerHTML = combined.slice(0, 10).map(m => `
-                <div class="pro-ac-item" data-code="${esc(m.code)}" data-name="${esc(m.name)}" data-px="${m.px}" data-us="${m.isUs ? '1' : '0'}">
+                <div class="pro-ac-item" data-code="${esc(m.code)}" data-name="${esc(m.name)}" data-px="${m.px}" data-us="${m.isUs ? '1' : '0'}" data-cr="${m.isCr ? '1' : '0'}">
                     <span><strong>${esc(m.name)}</strong> <small style="color:#64748b;">${esc(m.code)}</small></span>
-                    <span>${m.px > 0 ? (m.isUs ? '$' + fmtNum(m.px, 2) : fmtNum(m.px) + '원') : 'US 실시간'}</span>
+                    <span>${m.px > 0 ? (m.isUs ? '$' + fmtNum(m.px, m.px < 1 ? 4 : 2) : (m.isCr && m.px < 1000 ? roundAssetPrice(m.px, false, true) + '원' : fmtNum(m.px) + '원')) : (m.isCr ? 'UPBIT 실시간' : 'US 실시간')}</span>
                 </div>
             `).join('');
             acBox.style.display = 'block';
@@ -5345,12 +5378,13 @@
                     const nm = it.getAttribute('data-name');
                     const px = Number(it.getAttribute('data-px') || 0);
                     const isUs = it.getAttribute('data-us') === '1';
+                    const isCr = it.getAttribute('data-cr') === '1' || String(cd || '').toUpperCase().startsWith('KRW-');
                     sInp.value = `${nm} (${cd})`;
                     cHid.value = cd;
                     nHid.value = nm;
                     if (px > 0) {
-                        if (!tpInp.value) tpInp.value = isUs ? Number((px * 1.1).toFixed(2)) : Math.round(px * 1.1);
-                        if (!slInp.value) slInp.value = isUs ? Number((px * 0.95).toFixed(2)) : Math.round(px * 0.95);
+                        if (!tpInp.value) tpInp.value = roundAssetPrice(px * 1.1, isUs, isCr);
+                        if (!slInp.value) slInp.value = roundAssetPrice(px * 0.95, isUs, isCr);
                     }
                     acBox.style.display = 'none';
                 });
@@ -5374,16 +5408,19 @@
                 const raw = sInp.value.trim();
                 const rawUp = raw.toUpperCase();
                 const found = (window.allStocks || []).find(s => s.code === raw || s.name === raw);
+                const foundCr = (proState.cryptoPool || []).find(c => String(c.code || '').toUpperCase() === rawUp || String(c.symbol || '').toUpperCase() === rawUp || String(c.name || '').toUpperCase() === rawUp);
                 const foundUs = (proState.usPool || []).find(u => u.code === rawUp || String(u.name || '').toUpperCase() === rawUp);
                 if (found) { code = found.code; name = found.name; }
+                else if (foundCr) { code = foundCr.code; name = foundCr.name || foundCr.code; }
                 else if (foundUs) { code = foundUs.code; name = foundUs.name; }
-                else if (isKrStockCode(rawUp) || /^[A-Z]{1,6}([.-][A-Z])?$/.test(rawUp)) { code = rawUp; name = rawUp; }
+                else if (isKrStockCode(rawUp) || /^KRW-[A-Z0-9]{1,12}$/.test(rawUp) || /^[A-Z]{1,6}([.-][A-Z])?$/.test(rawUp)) { code = rawUp; name = rawUp; }
             }
             if (!code) {
-                showProToast('목록에서 종목을 선택하거나 국내 6자리 코드 또는 미국 티커(예: NVDA)를 입력하세요.', true);
+                showProToast('목록에서 종목을 선택하거나 국내 6자리 코드, 미국 티커(예: NVDA), 업비트 코인(예: KRW-BTC)을 입력하세요.', true);
                 return;
             }
             const foundSt = (window.allStocks || []).find(s => s.code === code)
+                || (proState.cryptoPool || []).find(c => String(c.code || '').toUpperCase() === code)
                 || (proState.usPool || []).find(u => u.code === code)
                 || { code, name };
             addToWatchlist(foundSt, {
@@ -5431,6 +5468,8 @@
         if (doLiveFetch && list.length > 0) {
             refreshWatchlistLivePrices(true);
         }
+        // [v178 B-11] Connect/update Watchlist Upbit WS whenever Watchlist renders
+        syncWlCryptoWs();
     }
 
     // =========================================================================
@@ -5440,6 +5479,8 @@
         const box = document.getElementById('pro-workspace-container');
         if (box) box.style.display = 'none';
         proState.activeView = null;
+        // [v178 B-11] Close Watchlist Upbit WS immediately on leaving Pro views
+        closeWlCryptoWs();
     }
 
     function closeMobileSidebarIfOpen() {
@@ -5496,6 +5537,7 @@
         box.scrollTop = 0;
 
         if (viewName === 'custom-screener') {
+            closeWlCryptoWs();
             renderCustomScreenerView(box);
         } else if (viewName === 'pro-watchlist') {
             renderWatchlistView(box, true);

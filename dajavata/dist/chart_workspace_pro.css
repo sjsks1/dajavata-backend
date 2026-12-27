@@ -270,6 +270,7 @@ body.light-theme .dj-ux-bm-add input {
 body.oled-black-theme:not(.light-theme) {
     background: #000000 !important;
     --bg-dark: #000000;
+    --bg-main: #000000;
     --bg-sidebar: #000000;
     --bg-card: #07080d;
     --bg-card-hover: #0e1118;
@@ -286,6 +287,7 @@ body.oled-black-theme:not(.light-theme) .cs-chart-panel,
 body.oled-black-theme:not(.light-theme) .cs-chart-wrapper,
 body.oled-black-theme:not(.light-theme) .quant-hub-container,
 body.oled-black-theme:not(.light-theme) .trader-workspace-container,
+body.oled-black-theme:not(.light-theme) .pro-workspace-container,
 body.oled-black-theme:not(.light-theme) .mn-container,
 body.oled-black-theme:not(.light-theme) .nw-container,
 body.oled-black-theme:not(.light-theme) .dajavata-global-footer {
@@ -298,38 +300,65 @@ body.oled-black-theme:not(.light-theme) .qh-kpi-card,
 body.oled-black-theme:not(.light-theme) .qh-table-card,
 body.oled-black-theme:not(.light-theme) .qhp-card,
 body.oled-black-theme:not(.light-theme) .qhp-ws-strip,
+body.oled-black-theme:not(.light-theme) .pro-card,
+body.oled-black-theme:not(.light-theme) .pro-kpi-card,
 body.oled-black-theme:not(.light-theme) .tw-section-card {
     background: #07080d !important;
     border-color: rgba(148, 163, 184, 0.22) !important;
 }
 
-/* ---------- 3.5. Site-Wide Global Color Flip (Choice 1: Green↑ / Red↓ across Charts & Badges) ---------- */
+/* ---------- 3.5. Site-Wide Global Color Flip (Choice 1: Green↑ / Red↓ across Charts, Scanner, Pro, Suite & Market Intel) ---------- */
 body.global-colors-theme {
     --pos: #10b981;
     --neg: #ef4444;
+    --cs-up: #10b981;
+    --cs-up-bg: rgba(16, 185, 129, 0.14);
+    --cs-down: #ef4444;
+    --cs-down-bg: rgba(239, 68, 68, 0.14);
 }
 
 body.global-colors-theme .text-up,
 body.global-colors-theme .qhp-up,
-body.global-colors-theme .qh-pos {
+body.global-colors-theme .qh-pos,
+body.global-colors-theme .pro-pos,
+body.global-colors-theme .dj-pos,
+body.global-colors-theme .mn-chg-up,
+body.global-colors-theme .mh-rrg-ret-up {
     color: #10b981 !important;
 }
 
 body.global-colors-theme .text-down,
 body.global-colors-theme .qhp-down,
-body.global-colors-theme .qh-neg {
+body.global-colors-theme .qh-neg,
+body.global-colors-theme .pro-neg,
+body.global-colors-theme .dj-neg,
+body.global-colors-theme .mn-chg-down,
+body.global-colors-theme .mh-rrg-ret-dn {
     color: #ef4444 !important;
+}
+
+body.light-theme.global-colors-theme {
+    --cs-up: #047857;
+    --cs-down: #dc2626;
 }
 
 body.light-theme.global-colors-theme .text-up,
 body.light-theme.global-colors-theme .qhp-up,
-body.light-theme.global-colors-theme .qh-pos {
+body.light-theme.global-colors-theme .qh-pos,
+body.light-theme.global-colors-theme .pro-pos,
+body.light-theme.global-colors-theme .dj-pos,
+body.light-theme.global-colors-theme .mn-chg-up,
+body.light-theme.global-colors-theme .mh-rrg-ret-up {
     color: #047857 !important;
 }
 
 body.light-theme.global-colors-theme .text-down,
 body.light-theme.global-colors-theme .qhp-down,
-body.light-theme.global-colors-theme .qh-neg {
+body.light-theme.global-colors-theme .qh-neg,
+body.light-theme.global-colors-theme .pro-neg,
+body.light-theme.global-colors-theme .dj-neg,
+body.light-theme.global-colors-theme .mn-chg-down,
+body.light-theme.global-colors-theme .mh-rrg-ret-dn {
     color: #dc2626 !important;
 }
 

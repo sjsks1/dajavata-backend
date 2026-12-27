@@ -770,7 +770,11 @@
         if (isKr6Code && assetType === 'us') {
             assetType = 'krx';
         }
-        if (!['krx', 'us', 'futures', 'crypto', 'custom'].includes(assetType)) {
+        // [v178 B-08/B-10] Preserve crypto_krw assetType & auto-detect KRW-* Upbit coins on handoff
+        if (code.toUpperCase().startsWith('KRW-') && (!assetType || assetType === 'krx')) {
+            assetType = 'crypto_krw';
+        }
+        if (!['krx', 'us', 'futures', 'crypto', 'crypto_krw', 'custom'].includes(assetType)) {
             assetType = detectedUs ? 'us' : 'krx';
         }
         const entryRaw = (p.entryPrice !== undefined && p.entryPrice !== '') ? p.entryPrice : p.entry;
@@ -797,7 +801,7 @@
             code,
             symbol: code || stockName,
             stockName,
-            market: market || (assetType === 'us' ? 'NASDAQ' : 'KOSPI'),
+            market: market || (assetType === 'crypto_krw' ? 'UPBIT' : (assetType === 'us' ? 'NASDAQ' : 'KOSPI')),
             currency: assetType === 'us' ? 'USD' : (assetType === 'crypto' ? 'USDT' : 'KRW'),
             direction: direction || 'Long',
             timeframe: String(p.timeframe || '').trim(),
@@ -2663,7 +2667,19 @@
     }
 
     function formatAssetVal(val, assetType, decimals = 2) {
-        if (assetType === 'krx' || assetType === 'custom' || assetType === 'crypto_krw') return formatKRW(val);
+        if (assetType === 'crypto_krw') {
+            // [v178 B-08] Respect sub-1000 KRW decimals for Upbit spot coins
+            const num = Number(val);
+            if (!Number.isFinite(num)) return "0원";
+            const useDec = (decimals > 0 && (Math.abs(num) < 1000 || !Number.isInteger(num)))
+                ? decimals
+                : (Math.abs(num) > 0 && Math.abs(num) < 0.1 ? 5 : (Math.abs(num) > 0 && Math.abs(num) < 10 ? 4 : (Math.abs(num) > 0 && Math.abs(num) < 100 ? 2 : 0)));
+            if (useDec > 0) {
+                return num.toLocaleString('ko-KR', { minimumFractionDigits: useDec, maximumFractionDigits: useDec }) + "원";
+            }
+            return formatKRW(num);
+        }
+        if (assetType === 'krx' || assetType === 'custom') return formatKRW(val);
         if (assetType === 'crypto') return Number(val).toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals }) + " USDT";
         return formatUSD(val, decimals);
     }
@@ -3622,7 +3638,8 @@
                     const isOv = initialParams.assetType === 'us';
                     const isInitEtf = !isOv && /\b(KODEX|TIGER|ACE|RISE|SOL|PLUS|HANARO|TIMEFOLIO|ARIRANG|KOSEF|KBSTAR|KOACT|WON|1Q|ETF|ETN)\b|ETF|ETN/i.test(`${initialParams.stockName || ''} ${initialParams.market || ''}`);
                     const snapTick = (v, m = 'nearest') => {
-                        if (isOv) return Number(v.toFixed(2));
+                        if (initialParams.assetType === 'crypto_krw') return snapUpbitKrwPrice(v, m);
+                        if (isOv) return Number(v.toFixed(v < 1 ? 4 : 2));
                         const u = isInitEtf
                             ? (v < 2000 ? 1 : 5)
                             : (v < 2000 ? 1 : (v < 5000 ? 5 : (v < 20000 ? 10 : (v < 50000 ? 50 : (v < 200000 ? 100 : (v < 500000 ? 500 : 1000))))));
@@ -4410,6 +4427,7 @@
                     capitalUnit.textContent = "원";
                     if (riskMode === 'fixed') {
                         riskUnit.textContent = "원";
+                        if (parseFloat(riskInput.value) < 5000) riskInput.value = "100000";
                     }
                     unitEntry.textContent = "원";
                     unitStop.textContent = "원";
@@ -5001,6 +5019,8 @@
                 } else if (currentAsset === 'futures') {
                     const fSym = container.querySelector('#calc-futures-symbol')?.value || 'NQ';
                     displayName = (FUTURES_SPECS[fSym]?.name || fSym) + ` [${fSym}]`;
+                } else if (currentAsset === 'crypto_krw') {
+                    displayName = container.querySelector('#calc-item-name')?.value?.trim() || '업비트 원화 코인';
                 } else if (currentAsset === 'crypto') {
                     displayName = (container.querySelector('#calc-crypto-symbol')?.value || 'BTCUSDT');
                 } else if (currentAsset === 'custom') {
@@ -5040,7 +5060,8 @@
 
                     ${(() => {
                         const ht = computePortfolioHeatAndTilt();
-                        const addRiskKrw = (currentAsset === 'krx' || currentAsset === 'custom')
+                        // [v178 B-07] crypto_krw netLoss is already in KRW (never multiply by USD/KRW FX)
+                        const addRiskKrw = (currentAsset === 'krx' || currentAsset === 'custom' || currentAsset === 'crypto_krw')
                             ? (res.qty > 0 ? res.netLoss : 0)
                             : (res.qty > 0 ? res.netLoss * ht.fx : 0);
                         const nextHeatPct = ht.capKrw > 0 ? ((ht.openRiskKrw + addRiskKrw) / ht.capKrw) * 100 : 0;
@@ -5080,7 +5101,7 @@
 
                     <div class="tw-calc-result-row">
                         <span class="k">단위당 손절 가격폭</span>
-                        <span class="v neg">-${formatNumber(res.priceDiff, 2)} (${formatNumber(res.lossPercent, 2)}%)</span>
+                        <span class="v neg">-${formatNumber(res.priceDiff, Number.isFinite(res.priceDecimals) ? res.priceDecimals : 2)} (${formatNumber(res.lossPercent, 2)}%)</span>
                     </div>
 
                     ${currentAsset === 'futures' ? `
@@ -5173,12 +5194,13 @@
                         const hasTarget = targetVal > 0 && res.rrRatio > 0;
                         const rrOk = !hasTarget || (effRr >= 1.5);
                         const capNum = Number(params.capital) || 0;
-                        const capOk = !(capNum > 0 && res.notionalValue > capNum && (currentAsset === 'krx' || currentAsset === 'us'));
+                        // [v178 B-07] Include crypto_krw in both capital cap check and KRW-native heat accumulation
+                        const capOk = !(capNum > 0 && res.notionalValue > capNum && (currentAsset === 'krx' || currentAsset === 'us' || currentAsset === 'crypto_krw'));
                         const effRiskPct = capNum > 0 ? (res.allowedRisk / capNum) * 100 : 0;
                         const dbCur = Storage.load();
                         const htGuard = computePortfolioHeatAndTilt();
                         const maxHeat = Number((dbCur.profile && dbCur.profile.maxHeatPct) || htGuard.maxHeatPct || 5.0);
-                        const addRiskKrwG = (currentAsset === 'krx' || currentAsset === 'custom')
+                        const addRiskKrwG = (currentAsset === 'krx' || currentAsset === 'custom' || currentAsset === 'crypto_krw')
                             ? (res.qty > 0 ? res.netLoss : 0)
                             : (res.qty > 0 ? res.netLoss * htGuard.fx : 0);
                         const curOpenHeatPct = htGuard.capKrw > 0 ? (htGuard.openRiskKrw / htGuard.capKrw) * 100 : 0;
@@ -5363,6 +5385,8 @@
                             if (currentAsset === 'krx') return (inNotional * krxEntryRt) + (qUse * pxOut * res.multiplier * krxExitRt);
                             if (currentAsset === 'futures') return qUse * 4.5;
                             if (currentAsset === 'us') return Math.max(1, inNotional * 0.0005);
+                            // [v178 B-09] Upbit KRW spot 0.05% per leg fee on blended tranche ladder
+                            if (currentAsset === 'crypto_krw') return (inNotional * 0.0005) + (qUse * pxOut * res.multiplier * 0.0005);
                             if (currentAsset === 'crypto') return inNotional * 0.0008;
                             if (currentAsset === 'custom') return inNotional * customFeeRt;
                             return 0;
@@ -5396,9 +5420,11 @@
                         const pDec = Number.isFinite(res.priceDecimals) ? res.priceDecimals : 2;
                         const fmtP = (v) => currentAsset === 'krx'
                             ? `${Math.round(v).toLocaleString()}원`
-                            : (currentAsset === 'custom'
-                                ? `${Number(v).toLocaleString('en-US', { minimumFractionDigits: Math.min(2, pDec), maximumFractionDigits: Math.max(2, pDec) })}pt`
-                                : `$${Number(v).toLocaleString('en-US', { minimumFractionDigits: Math.min(2, pDec), maximumFractionDigits: Math.max(2, pDec) })}`);
+                            : (currentAsset === 'crypto_krw'
+                                ? `${Number(v).toLocaleString('ko-KR', { minimumFractionDigits: pDec, maximumFractionDigits: pDec })}원`
+                                : (currentAsset === 'custom'
+                                    ? `${Number(v).toLocaleString('en-US', { minimumFractionDigits: Math.min(2, pDec), maximumFractionDigits: Math.max(2, pDec) })}pt`
+                                    : `$${Number(v).toLocaleString('en-US', { minimumFractionDigits: Math.min(2, pDec), maximumFractionDigits: Math.max(2, pDec) })}`));
                         return `
                             <details id="tw-tranche-ladder-box" class="tw-tranche-ladder-box" ${trancheLadderOpen ? 'open' : ''}>
                                 <summary class="tw-tranche-summary">
@@ -5558,9 +5584,10 @@
                         }
                         const resolvedMarket = currentAsset === 'krx'
                             ? (container.querySelector('#calc-market')?.value || 'KOSDAQ')
-                            : (currentAsset === 'futures' ? 'CME Futures'
-                                : (currentAsset === 'us' ? 'US Equity'
-                                    : (currentAsset === 'custom' ? 'Custom' : 'Crypto')));
+                            : (currentAsset === 'crypto_krw' ? 'Upbit KRW'
+                                : (currentAsset === 'futures' ? 'CME Futures'
+                                    : (currentAsset === 'us' ? 'US Equity'
+                                        : (currentAsset === 'custom' ? 'Custom' : 'Crypto'))));
                         window.TraderRoom.navigate('trader-plan', {
                             action: 'newFromCalc',
                             calcData: {

@@ -460,6 +460,8 @@
             }
             if (!(px > 0)) continue;
             const barTs = Date.parse(bar.date + 'T00:00:00Z');
+            // [v178 B-19] Track actual first invested bar so causal FX skips never double-invest monthlyMan on Day 1
+            const isFirstBar = !firstInvested;
             if (!firstInvested) {
                 firstInvested = true;
                 if (lumpMan > 0) {
@@ -471,7 +473,7 @@
             const ym = bar.date.slice(0, 7);
             if (monthlyMan > 0 && ym !== lastMonth) {
                 lastMonth = ym;
-                if (i > 0 || lumpMan === 0) {
+                if (!isFirstBar || lumpMan === 0) {
                     shares += monthlyMan / px;
                     invested += monthlyMan;
                     cashflows.push({ ts: barTs, amt: -monthlyMan });
@@ -939,10 +941,10 @@
         getState: () => ({ ...state })
     };
 
-    // [v174 P0-06] Self-bootstrap if quant_hub.js already rendered before this script loaded
+    // [v174 P0-06 / v178 B-20] Self-bootstrap if quant_hub.js already rendered before this script loaded
     if (window.QuantHub && !window.QuantHub.__isStub && document.getElementById('qh-body-root')) {
-        const activeBtn = document.querySelector('#quant-hub-container .qh-tab-btn.active');
-        const curTab = activeBtn ? activeBtn.getAttribute('data-qh-tab') : '';
+        const activeBtn = document.querySelector('#quant-hub-container .qh-mod-tab.active');
+        const curTab = activeBtn ? activeBtn.getAttribute('data-tab') : '';
         if (curTab) {
             onQuantRendered({ tab: curTab, cache: (window.QuantHub.getCache && window.QuantHub.getCache()) || null });
         }

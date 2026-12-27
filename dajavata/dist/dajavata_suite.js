@@ -2674,7 +2674,10 @@
                                     wlArr.forEach(w => {
                                         if (w && w.code && Number(w.qty) > 0) {
                                             const k = String(w.code).toUpperCase();
-                                            curSharesByCode.set(k, Math.round(Number(w.qty)));
+                                            const qRaw = Number(w.qty);
+                                            // [v178 B-24] Preserve fractional quantities for KRW-* crypto & fractional US holdings
+                                            const keepFrac = k.startsWith('KRW-') || !Number.isInteger(qRaw);
+                                            curSharesByCode.set(k, keepFrac ? Number(qRaw.toFixed(6)) : Math.round(qRaw));
                                             hasRealQtyByCode.add(k);
                                         }
                                     });
@@ -4005,8 +4008,21 @@
             const isUs = isUsStockSafe({ code, market: active.market, currency: active.currency });
             const rawPx = Number(active.price || 0);
             const rawChg = active.dailyChangeRate !== undefined ? Number(active.dailyChangeRate) : Number(active.changeRate || 0);
+            const isKrCrypto = String(code || '').trim().toUpperCase().startsWith('KRW-');
+            // [v178 B-23] Preserve sub-1000 KRW crypto decimals & sub-$1 US decimals on 2400x1260 Snapshot PNG card
+            const fmtCardPx = (v) => {
+                if (isUs) {
+                    const dec = v < 1 ? 4 : 2;
+                    return `$${v.toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec })}`;
+                }
+                if (isKrCrypto && v < 1000) {
+                    const dec = v < 0.1 ? 5 : (v < 10 ? 4 : 2);
+                    return `${v.toLocaleString('ko-KR', { minimumFractionDigits: dec, maximumFractionDigits: dec })}원`;
+                }
+                return `${Math.round(v).toLocaleString('ko-KR')}원`;
+            };
             const priceTxt = rawPx > 0
-                ? (isUs ? `$${rawPx.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : `${Math.round(rawPx).toLocaleString('ko-KR')}원`)
+                ? fmtCardPx(rawPx)
                 : (document.querySelector('#cs-stock-header .cs-sh-price, #cs-chart-price')?.textContent || '').trim();
             const chgTxt = Number.isFinite(rawChg)
                 ? `(${rawChg >= 0 ? '+' : ''}${rawChg.toFixed(2)}%)`

@@ -2895,8 +2895,15 @@
         }
         const bar = state.candles[idx];
         const dateStr = fmtAxisDate(bar.time, isIntradayTf(state.tf));
+        const fmtKrwSub = (v) => {
+            const abs = Math.abs(v);
+            if (abs > 0 && abs < 0.1) return `${v.toFixed(5)}원`;
+            if (abs > 0 && abs < 10) return `${v.toFixed(4)}원`;
+            if (abs > 0 && abs < 1000) return `${v.toFixed(2)}원`;
+            return `${Math.round(v).toLocaleString()}원`;
+        };
         const closeStr = Number.isFinite(bar.close)
-            ? (state.isOverseas ? `$${Number(bar.close).toLocaleString(undefined, { maximumFractionDigits: 2 })}` : `${Math.round(bar.close).toLocaleString()}원`)
+            ? (state.isOverseas ? `$${Number(bar.close).toLocaleString(undefined, { maximumFractionDigits: Number(bar.close) < 1 ? 4 : 2 })}` : fmtKrwSub(Number(bar.close)))
             : '-';
         tip.style.display = 'block';
         tip.innerHTML = `
@@ -4709,7 +4716,12 @@
         const fmtPxLocal = (p) => {
             const v = Number(p);
             if (!Number.isFinite(v)) return '-';
-            return state.isOverseas ? (v >= 100 ? `$${v.toFixed(2)}` : `$${v.toFixed(3)}`) : `${Math.round(v).toLocaleString()}원`;
+            if (state.isOverseas) return v >= 100 ? `$${v.toFixed(2)}` : (v < 1 ? `$${v.toFixed(4)}` : `$${v.toFixed(3)}`);
+            const abs = Math.abs(v);
+            if (abs > 0 && abs < 0.1) return `${v.toFixed(5)}원`;
+            if (abs > 0 && abs < 10) return `${v.toFixed(4)}원`;
+            if (abs > 0 && abs < 1000) return `${v.toFixed(2)}원`;
+            return `${Math.round(v).toLocaleString()}원`;
         };
         const fmtDateStr = (t) => {
             if (t == null) return '';

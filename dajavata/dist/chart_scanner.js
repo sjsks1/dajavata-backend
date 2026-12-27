@@ -16320,6 +16320,22 @@
             persistAndRedrawDrawings() {
                 persistCurrentDrawings();
                 redrawDrawings();
+            },
+            // [v178 B-29] Undo-aware drawing deletion for Object Tree
+            deleteDrawingAt(idx) {
+                const i = Number(idx);
+                if (!Array.isArray(state.userDrawings) || i < 0 || i >= state.userDrawings.length) return;
+                pushDrawingHistory();
+                state.userDrawings.splice(i, 1);
+                if (state.selectedDrawingIdx === i) {
+                    state.selectedDrawingIdx = -1;
+                    const selBar = document.getElementById('cs-draw-sel-bar');
+                    if (selBar) selBar.style.display = 'none';
+                } else if (state.selectedDrawingIdx > i) {
+                    state.selectedDrawingIdx -= 1;
+                }
+                persistCurrentDrawings();
+                redrawDrawings();
             }
         },
         _p0TestHooks: {
@@ -16462,7 +16478,14 @@
                 state.marketFilter = 'crypto';
                 const marketBtns = document.querySelectorAll('.cs-market-tab-btn');
                 marketBtns.forEach(b => b.classList.toggle('active', b.getAttribute('data-market') === 'crypto'));
-                if (!state.cryptoUniverse || !state.cryptoUniverse.length) loadScannerCryptoUniverse(false);
+                state.searchQuery = '';
+                const searchInput = document.getElementById('cs-search-input');
+                if (searchInput) searchInput.value = '';
+                if (!state.cryptoUniverse || !state.cryptoUniverse.length) {
+                    loadScannerCryptoUniverse(false);
+                } else {
+                    updateStockList({ skipAutoSelect: true });
+                }
             } else if (isOverseasStock(cleanCode)) {
                 state.marketFilter = 'overseas';
                 const marketBtns = document.querySelectorAll('.cs-market-tab-btn');
@@ -16485,6 +16508,15 @@
                     }, 0);
                     state.overseasUniverse.unshift(newEntry);
                 }
+                updateStockList({ skipAutoSelect: true });
+            } else if (state.marketFilter === 'crypto' || state.marketFilter === 'overseas') {
+                // [v178 B-15] Reset sidebar market tab when switching from crypto/US back to a KR stock
+                state.marketFilter = 'all';
+                const marketBtns = document.querySelectorAll('.cs-market-tab-btn');
+                marketBtns.forEach(b => b.classList.toggle('active', b.getAttribute('data-market') === 'all'));
+                state.searchQuery = '';
+                const searchInput = document.getElementById('cs-search-input');
+                if (searchInput) searchInput.value = '';
                 updateStockList({ skipAutoSelect: true });
             }
             return selectStock(cleanCode, optionalName, opts);
@@ -17740,7 +17772,8 @@
                 if (subRaw.length >= 2) {
                     const aIdx = subRaw.length - 2;
                     const ratio = subRaw[aIdx].stockClose / subRaw[aIdx].compClose;
-                    slicedCmp = subRaw.map(m => ({ time: m.time, value: Number((m.compClose * ratio).toFixed(2)) }));
+                    const _cmpDec = subRaw[aIdx].stockClose < 0.1 ? 6 : (subRaw[aIdx].stockClose < 10 ? 4 : 2);
+                    slicedCmp = subRaw.map(m => ({ time: m.time, value: Number((m.compClose * ratio).toFixed(_cmpDec)) }));
                 } else {
                     slicedCmp = [];
                 }

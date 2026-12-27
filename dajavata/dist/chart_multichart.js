@@ -1465,7 +1465,7 @@
                 ctx.lineWidth = isKey ? 1.1 : 0.8;
                 ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(rightEdge, y); ctx.stroke();
                 ctx.fillStyle = isKey ? (isLight ? '#b45309' : '#fde047') : (isLight ? '#475569' : '#94a3b8');
-                ctx.fillText(`${lv.label} · ${formatPx(lv.price, isUs)}`, 6, y - 3);
+                ctx.fillText(`${lv.label} · ${formatPx(lv.price, isUs, inst.code)}`, 6, y - 3);
             });
             ctx.setLineDash([]);
         }
@@ -1814,19 +1814,11 @@
                 addRef(pos.stop, '#ef4444', '손절가');
                 addRef(pos.target, '#10b981', '목표가');
             }
-            // [v152 U-03 / v153 P1-03] Sync saved main-scanner horizontal drawings via DrawingsVault + real key dajavata_user_drawings_v1
+            // [v152 U-03 / v153 P1-03 / v178 B-17] Sync saved main-scanner horizontal drawings via unified IDB + items fallback helper
             try {
-                const uCode = String(inst.code || '').toUpperCase();
-                let codeDrawings = [];
-                if (window.DajavataDrawingsVault && typeof window.DajavataDrawingsVault.getForStock === 'function') {
-                    codeDrawings = window.DajavataDrawingsVault.getForStock(inst.code) || window.DajavataDrawingsVault.getForStock(uCode) || [];
-                }
-                if (!Array.isArray(codeDrawings) || !codeDrawings.length) {
-                    const rawDr = JSON.parse(localStorage.getItem('dajavata_user_drawings_v1') || '{}') || {};
-                    codeDrawings = rawDr[inst.code] || rawDr[uCode] || [];
-                }
-                const hList = (Array.isArray(codeDrawings) ? codeDrawings : [])
-                    .filter(d => d && (d.type === 'horizontal' || d.type === 'ray' || d.type === 'hline') && Number(d.p1?.price ?? d.price) > 0)
+                const codeDrawings = getSavedDrawingsForCode(inst.code);
+                const hList = codeDrawings
+                    .filter(d => d && !d.hidden && (d.type === 'horizontal' || d.type === 'ray' || d.type === 'hline') && Number(d.p1?.price ?? d.price) > 0)
                     .slice(0, 8);
                 hList.forEach((d, idx) => {
                     const px = Number(d.p1?.price ?? d.price);
@@ -2627,7 +2619,7 @@
                                 <td style="font-family:monospace;">${esc(r.timeLabel)}</td>
                                 <td><span class="cs-mc-an-src">${esc(r.source)}</span></td>
                                 <td><span class="cs-mc-an-sig ${r.type === 'Buy' ? 'buy' : 'sell'}">${r.type === 'Buy' ? '▲ 매수' : '▼ 매도'}</span></td>
-                                <td style="font-family:monospace;">${esc(formatPx(r.price, isUs))}</td>
+                                <td style="font-family:monospace;">${esc(formatPx(r.price, isUs, inst.code))}</td>
                                 <td>${esc(r.reason)}</td>
                                 <td>${fmtPct(r.fwd5)}</td>
                                 <td>${fmtPct(r.fwd10)}</td>
@@ -2664,6 +2656,24 @@
     // =========================================================================
     // Formatting, Theme, Popovers & Resizer
     // =========================================================================
+    function getSavedDrawingsForCode(code) {
+        try {
+            const rawCode = String(code || '').trim();
+            const uCode = rawCode.toUpperCase();
+            if (!uCode) return [];
+            if (window.DajavataDrawingsVault && typeof window.DajavataDrawingsVault.getForStock === 'function') {
+                const v = window.DajavataDrawingsVault.getForStock(rawCode) || window.DajavataDrawingsVault.getForStock(uCode);
+                if (Array.isArray(v) && v.length) return v;
+            }
+            const rawDr = JSON.parse(localStorage.getItem('dajavata_user_drawings_v1') || '{}') || {};
+            const itemsMap = (rawDr && rawDr.items && typeof rawDr.items === 'object') ? rawDr.items : {};
+            const list = itemsMap[uCode] || itemsMap[rawCode] || rawDr[uCode] || rawDr[rawCode] || [];
+            return Array.isArray(list) ? list : [];
+        } catch (e) {
+            return [];
+        }
+    }
+
     function formatPx(px, isUs, code) {
         if (!(px > 0)) return '-';
         if (isUs) return px < 1 ? `$${px.toFixed(4)}` : `$${px.toFixed(2)}`;
@@ -3550,7 +3560,7 @@
             }
             if (metaEl) {
                 metaEl.innerHTML = `
-                    <span>MA20 <strong style="color:#f59e0b;">${lastMa20 ? formatPx(lastMa20, isUs) : '-'}</strong> · RSI(14) <strong style="color:#38bdf8;">${rsi != null ? rsi.toFixed(1) : '-'}</strong></span>
+                    <span>MA20 <strong style="color:#f59e0b;">${lastMa20 ? formatPx(lastMa20, isUs, item.code) : '-'}</strong> · RSI(14) <strong style="color:#38bdf8;">${rsi != null ? rsi.toFixed(1) : '-'}</strong></span>
                     <span class="cs-mc-pill ${trendCls}">${trendTxt}</span>
                 `;
             }
@@ -3636,19 +3646,18 @@
             applyTileIndicators(slotIdx);
             if (state.syncDrawings && item && item.code) {
                 try {
-                    const rawDr = JSON.parse(localStorage.getItem('dajavata_user_drawings_v1') || '{}');
-                    const dList = (rawDr && rawDr.items && Array.isArray(rawDr.items[String(item.code).toUpperCase()]))
-                        ? rawDr.items[String(item.code).toUpperCase()] : [];
+                    const dList = getSavedDrawingsForCode(item.code);
                     const lineHost = rec.altSeries || cSeries;
-                    dList.filter(d => d && !d.hidden && d.type === 'horizontal' && Number.isFinite(Number(d.price))).slice(0, 8).forEach(d => {
-                        lineHost.createPriceLine({
-                            price: Number(d.price),
+                    dList.filter(d => d && !d.hidden && (d.type === 'horizontal' || d.type === 'ray' || d.type === 'hline') && Number.isFinite(Number(d.p1?.price ?? d.price)) && Number(d.p1?.price ?? d.price) > 0).slice(0, 8).forEach(d => {
+                        const pl = lineHost.createPriceLine({
+                            price: Number(d.p1?.price ?? d.price),
                             color: d.color || '#f59e0b',
                             lineWidth: 1,
                             lineStyle: 2,
                             axisLabelVisible: true,
                             title: d.label || '작도선'
                         });
+                        if (pl && Array.isArray(rec.priceLines)) rec.priceLines.push(pl);
                     });
                 } catch (e) {}
             }
@@ -4013,7 +4022,8 @@
                         }
                         if (subVis && subStack) {
                             const subRect = subStack.getBoundingClientRect();
-                            const destW = cellW - 16;
+                            // [v178 B-30] Use actual tile width tw (handles 2+3 layout wide top-row tiles)
+                            const destW = tw - 16;
                             const subDestH = totalAvailH - mainDestH - 4;
                             const sx = destW / Math.max(1, subRect.width);
                             const sy = subDestH / Math.max(1, subRect.height);
@@ -4107,12 +4117,14 @@
         });
     }
 
-    // [v175 U-05 / v176 D-12·D-13·D-14·D-22] Single shared Upbit WebSocket updating all visible KRW-* Multi-Chart tiles
-    const MC_KST_RESAMPLED_TFS = new Set(['2m', '45m', '90m', '2h', '8h']);
+    // [v175 U-05 / v176 D-12·D-13·D-14·D-22 / v178 B-02] Single shared Upbit WebSocket updating all visible KRW-* Multi-Chart tiles
+    const MC_KST_RESAMPLED_TFS = new Set(['2m', '45m', '90m', '2h', '8h', 'minute2', 'minute45', 'minute90']);
     function getMcTfSec(tf) {
         const s = String(tf || '').trim();
-        if (/^(\d+)m$/.test(s)) return parseInt(s, 10) * 60;
-        if (/^(\d+)h$/.test(s)) return parseInt(s, 10) * 3600;
+        const mMin = /^minute(\d+)$/i.exec(s);
+        if (mMin) return parseInt(mMin[1], 10) * 60;
+        if (/^(\d+)m$/i.test(s)) return parseInt(s, 10) * 60;
+        if (/^(\d+)h$/i.test(s)) return parseInt(s, 10) * 3600;
         return 0;
     }
     function normalizeMcDayKey(t) {
@@ -4206,9 +4218,11 @@
                         if (!tObj || String(tObj.code || '').toUpperCase() !== cd) return;
                         let last = inst.candles[inst.candles.length - 1];
                         if (!last || last.time == null) return;
-                        const tf = inst.tileTf || state.timeframe || '1D';
+                        const tf = inst.tileTf || state.timeframe || 'dayCandle';
                         const secSpan = getMcTfSec(tf);
-                        // [v176 D-12] Roll over to new bar at bucket boundary (never mutate previous completed bar)
+                        const seqId = msg.sequential_id || null;
+                        let rolled = false;
+                        // [v176 D-12 / v178 B-02] Roll over to new bar at bucket boundary (supports minute5/15/30/60 & dayCandle)
                         if (secSpan > 0 && typeof last.time === 'number') {
                             const bucketSec = computeMcBarTime(tsMs, tf);
                             if (typeof bucketSec === 'number' && bucketSec > last.time) {
@@ -4220,8 +4234,10 @@
                                 }
                                 last = { time: bucketSec, open: px, high: px, low: px, close: px, volume: tradeVol };
                                 inst.candles.push(last);
+                                if (inst.candleByTime) inst.candleByTime.set(String(last.time), last);
+                                rolled = true;
                             }
-                        } else if (tf === '1D') {
+                        } else if (tf === 'dayCandle' || tf === '1D') {
                             const lastDay = normalizeMcDayKey(last.time);
                             const utcDay = computeMcBarTime(tsMs, '1D');
                             if (lastDay && utcDay > lastDay) {
@@ -4233,8 +4249,14 @@
                                 }
                                 last = { time: formatMcDayLike(utcDay, last.time), open: px, high: px, low: px, close: px, volume: tradeVol };
                                 inst.candles.push(last);
+                                if (inst.candleByTime) inst.candleByTime.set(String(last.time), last);
+                                rolled = true;
                             }
                         }
+                        if (!rolled && tradeVol > 0 && (!seqId || inst._lastWsSeqId !== seqId)) {
+                            last.volume = (Number(last.volume) || 0) + tradeVol;
+                        }
+                        if (seqId) inst._lastWsSeqId = seqId;
                         last.close = px;
                         if (px > last.high) last.high = px;
                         if (px < last.low) last.low = px;

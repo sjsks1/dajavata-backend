@@ -13225,7 +13225,7 @@
                                 <tbody>
                                     ${cur.trades.slice().reverse().slice(0, 60).map((t, i) => {
                                         const tIdx = cur.trades.length - 1 - i;
-                                        const pxFmt = (v) => state.isOverseas ? `$${Number(v || 0).toFixed(2)}` : `${Math.round(Number(v || 0)).toLocaleString()}원`;
+                                        const pxFmt = (v) => fmtPx(v, state.isOverseas);
                                         return `
                                         <tr data-bt-jump="${tIdx}" style="cursor:pointer; border-top:1px solid rgba(148,163,184,0.1); text-align:right;">
                                             <td style="text-align:left; padding:6px 8px; font-family:monospace;">${esc(t.dateStr)}${t.confirmLag > 0 ? ` <span style="font-size:10px; color:#38bdf8;" title="신호 A(${esc(t.origDateStr)}) 발생 후 +${t.confirmLag}봉 뒤 B 확정 시점 진입">(+${t.confirmLag}봉)</span>` : ''}</td>
