@@ -17275,13 +17275,61 @@
                     if (ctx) ctx.clearRect(0, 0, ov.width, ov.height);
                 }
             }
-            // [v163 RPL-01 / v176 D-01] Strictly slice 2-Split MTF compare overlay to <= current replay bar timestamp (0% lookahead)
+            // [v163 RPL-01 / v176 D-01 / v177 N-02] Strictly slice 2-Split MTF compare overlay & update Replay Clock Confirmation Panel
             if (state.splitMtfCompare && state.splitMtfCompare.code) {
                 renderSplitMtfCompareFromRows(higherCandles, getReplayCompareEpochCap(slice));
+            } else {
+                updateSplitReplayClockPanel(slice, higherCandles, null);
             }
             const titleEl = document.getElementById('cs-split-mtf-title');
             if (titleEl) titleEl.textContent = `${resolved.titleBase} (${higherCandles.length}봉 · 리플레이)`;
         } catch (e) {}
+    }
+
+    // [v177 N-02] Replay Timestamp & Series Confirmation Readout inside Split MTF legend (zero toolbar impact)
+    function formatReplayTimeLabel(t) {
+        if (typeof t === 'number') {
+            const ms = t > 1e12 ? t : t * 1000;
+            const d = new Date(ms + 9 * 3600000);
+            return `${d.toISOString().slice(0, 10)} ${d.toISOString().slice(11, 16)} KST`;
+        }
+        if (t && typeof t === 'object' && t.year) {
+            return `${t.year}-${String(t.month).padStart(2, '0')}-${String(t.day).padStart(2, '0')}`;
+        }
+        return String(t || '').slice(0, 10);
+    }
+
+    function updateSplitReplayClockPanel(slice, higherCandles, cmpMeta) {
+        const legEl = document.getElementById('cs-split-mtf-legend');
+        if (!legEl) return;
+        const old = legEl.querySelector('#cs-split-replay-clock-chip');
+        if (!state.replayMode) {
+            if (old) old.remove();
+            return;
+        }
+        const srcSlice = Array.isArray(slice) && slice.length ? slice : state.currentCandles;
+        const hiArr = Array.isArray(higherCandles) && higherCandles.length ? higherCandles : state.splitMtfCandles;
+        if (!Array.isArray(srcSlice) || !srcSlice.length) return;
+        const curT = srcSlice[srcSlice.length - 1].time;
+        const isIntra = typeof curT === 'number';
+        const curLbl = formatReplayTimeLabel(curT);
+        const hiLast = (Array.isArray(hiArr) && hiArr.length) ? hiArr[hiArr.length - 1] : null;
+        const hiLbl = hiLast ? formatReplayTimeLabel(hiLast._endDay || hiLast.time) : '-';
+        let cmpPart = '';
+        if (state.splitMtfCompare && state.splitMtfCompare.code) {
+            const cName = String(state.splitMtfCompare.name || state.splitMtfCompare.code).slice(0, 8);
+            if (cmpMeta && cmpMeta.count > 0) {
+                cmpPart = ` · 비교(${cName}) 확정 ${cmpMeta.lastDate} (${cmpMeta.count}봉)`;
+            } else if (cmpMeta && cmpMeta.firstAvailDate) {
+                cmpPart = ` · 비교(${cName}) 관측 전 (첫 유효일 ${cmpMeta.firstAvailDate})`;
+            }
+        }
+        const chip = old || document.createElement('span');
+        chip.id = 'cs-split-replay-clock-chip';
+        chip.className = 'cs-split-leg-chip cs-split-replay-clock';
+        chip.title = '리플레이 시점 인과성 확인: 기준 시각 · 상위봉 확정일 · 비교선 최종 확정일';
+        chip.textContent = `⏱️ 기준 ${curLbl} · 상위봉 ${hiLbl}${isIntra ? ' (장중 누적)' : ''}${cmpPart}`;
+        if (!old) legEl.appendChild(chip);
     }
 
     function startBarReplayAtTime(timeVal) {
@@ -19807,7 +19855,11 @@
         const lastEndTs = toEpoch(baseCandles[baseCandles.length - 1]._endDay || baseCandles[baseCandles.length - 1].time);
         const capTs = Number.isFinite(maxEpochCap) ? maxEpochCap : lastEndTs;
         const cmpRows = allRows.filter(x => x.tk <= capTs);
-        if (cmpRows.length < 4) return;
+        const firstAvailIso = allRows.length ? new Date(allRows[0].tk * 1000).toISOString().slice(0, 10) : '';
+        if (cmpRows.length < 4) {
+            if (state.replayMode) updateSplitReplayClockPanel(state.currentCandles, baseCandles, { count: cmpRows.length, lastDate: '', firstAvailDate: firstAvailIso });
+            return;
+        }
 
         let ci = 0;
         const matched = [];
@@ -19843,6 +19895,10 @@
             chip.style.cssText = '';
             chip.textContent = `⚔️ vs ${String(cmp.name || cmp.code).slice(0, 8)} (${alpha >= 0 ? '+' : ''}${alpha.toFixed(1)}%p)`;
             legEl.appendChild(chip);
+        }
+        if (state.replayMode) {
+            const lastCmpIso = cmpRows.length ? new Date(cmpRows[cmpRows.length - 1].tk * 1000).toISOString().slice(0, 10) : '';
+            updateSplitReplayClockPanel(state.currentCandles, baseCandles, { count: matched.length, lastDate: lastCmpIso, firstAvailDate: firstAvailIso });
         }
     }
 

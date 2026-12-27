@@ -16,6 +16,8 @@
         etfMonthlyMan: 100, // 만원
         etfYears: 3,
         etfCurrency: 'KRW', // 'KRW' | 'USD'
+        etfCommonWindow: false,
+        etfCommonMeta: null,
         etfBusy: false,
         etfResult: null,
         etfError: '',
@@ -415,12 +417,13 @@
         return Number.isFinite(r) ? r * 100 : null;
     }
 
-    function simulateLumpDca(candles, fxMap, isUs, lumpMan, monthlyMan, years, currencyMode) {
+    function simulateLumpDca(candles, fxMap, isUs, lumpMan, monthlyMan, years, currencyMode, windowOverride) {
         if (!Array.isArray(candles) || candles.length < 10) return null;
-        const endDate = candles[candles.length - 1].date;
+        const endDate = (windowOverride && windowOverride.endDate) || candles[candles.length - 1].date;
         const endTs = Date.parse(endDate + 'T00:00:00Z');
-        const startCutoff = new Date(endTs - years * 365.25 * 86400000).toISOString().slice(0, 10);
-        const slice = candles.filter(c => c.date >= startCutoff);
+        const startCutoff = (windowOverride && windowOverride.startDate)
+            || new Date(endTs - years * 365.25 * 86400000).toISOString().slice(0, 10);
+        const slice = candles.filter(c => c.date >= startCutoff && c.date <= endDate);
         if (slice.length < 8) return null;
 
         const hasFxData = !!(fxMap && fxMap.size > 0);
@@ -493,8 +496,9 @@
             : ((Math.pow(Math.max(0.01, finalEq / invested), 1 / actualYears) - 1) * 100);
 
         return {
-            startDate: slice[0].date,
-            endDate: slice[slice.length - 1].date,
+            startDate: curve[0].date,
+            endDate: curve[curve.length - 1].date,
+            fxStartDate: fxStartDate || null,
             invested,
             finalEquity: finalEq,
             totalRet,
@@ -624,6 +628,34 @@
             ]);
             const fxMap = new Map();
             fxCandles.forEach(b => fxMap.set(b.date, b.close));
+            const fxDatesSorted = Array.from(fxMap.keys()).sort();
+            const firstFxDate = fxDatesSorted.length ? fxDatesSorted[0] : '';
+
+            // [v177 N-05] Order-invariant common observation window intersection (no synthetic bars fabricated)
+            let commonOverride = null;
+            state.etfCommonMeta = null;
+            if (state.etfCommonWindow) {
+                const validRanges = [];
+                tickers.forEach((code, idx) => {
+                    const cArr = seriesList[idx];
+                    if (!Array.isArray(cArr) || cArr.length < 10) return;
+                    const lastD = cArr[cArr.length - 1].date;
+                    const cutoffD = new Date(Date.parse(lastD + 'T00:00:00Z') - state.etfYears * 365.25 * 86400000).toISOString().slice(0, 10);
+                    let firstD = (cArr.find(b => b.date >= cutoffD) || cArr[0]).date;
+                    if (state.etfCurrency === 'KRW' && isUsCode(code) && firstFxDate && firstFxDate > firstD) {
+                        firstD = firstFxDate;
+                    }
+                    validRanges.push({ start: firstD, end: lastD });
+                });
+                if (validRanges.length >= 2) {
+                    const cStart = validRanges.map(x => x.start).sort()[validRanges.length - 1];
+                    const cEnd = validRanges.map(x => x.end).sort()[0];
+                    if (cStart && cEnd && cStart < cEnd) {
+                        commonOverride = { startDate: cStart, endDate: cEnd };
+                        state.etfCommonMeta = { startDate: cStart, endDate: cEnd };
+                    }
+                }
+            }
 
             const results = tickers.map((code, idx) => ({
                 code,
@@ -635,7 +667,8 @@
                     lumpV,
                     monthlyV,
                     state.etfYears,
-                    state.etfCurrency
+                    state.etfCurrency,
+                    commonOverride
                 )
             }));
 
@@ -674,6 +707,7 @@
                 ? `<div class="qhp-err">${esc(state.etfError)}</div>`
                 : state.etfResult
                     ? `
+                        ${state.etfCommonWindow && state.etfCommonMeta ? `<div id="qhp-etf-common-info" class="qhp-common-info-bar">📅 <strong>공통 관측 구간:</strong> ${esc(state.etfCommonMeta.startDate)} ~ ${esc(state.etfCommonMeta.endDate)} (가상 봉 보간 없음 · 종목 순서 무관 동일 기준)</div>` : ''}
                         <div class="qhp-hover-readout" id="qhp-etf-hover-readout" style="margin-bottom:6px;">차트 위에 마우스를 올리거나 탭하면 날짜별 3종 ETF 평가금과 투자원금을 비교합니다</div>
                         <div class="qhp-chart-box">${buildEtfCompareSvg(state.etfResult)}</div>
                         <div class="qhp-table-wrap">
@@ -753,6 +787,9 @@
                             <option value="USD"${state.etfCurrency === 'USD' ? ' selected' : ''}>🇺🇸 원통화 그대로</option>
                         </select>
                     </label>
+                    <label class="qhp-chk" style="align-self:flex-end; padding-bottom:6px; white-space:nowrap;" title="모든 종목의 데이터가 동시에 존재하는 공통 기간으로 맞춰 비교 (결측 구간 가상 보간 없음)">
+                        <input type="checkbox" id="qhp-etf-common-window"${state.etfCommonWindow ? ' checked' : ''}>📅 공통 관측일 맞춤
+                    </label>
                     <button type="button" class="qhp-run-btn" id="qhp-etf-run-btn"${state.etfBusy ? ' disabled' : ''}>${state.etfBusy ? '계산 중...' : '▶ 비교 실행'}</button>
                 </div>
             </div>
@@ -784,6 +821,11 @@
         if (yrEl) yrEl.addEventListener('change', () => { state.etfYears = Number(yrEl.value) || 3; });
         const curEl = card.querySelector('#qhp-etf-curr');
         if (curEl) curEl.addEventListener('change', () => { state.etfCurrency = curEl.value || 'KRW'; });
+        const cwEl = card.querySelector('#qhp-etf-common-window');
+        if (cwEl) cwEl.addEventListener('change', () => {
+            state.etfCommonWindow = !!cwEl.checked;
+            if (state.etfResult) runEtfComparison();
+        });
 
         const runBtn = card.querySelector('#qhp-etf-run-btn');
         if (runBtn) runBtn.addEventListener('click', runEtfComparison);

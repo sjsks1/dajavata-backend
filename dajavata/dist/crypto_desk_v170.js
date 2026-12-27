@@ -646,6 +646,30 @@
             ? renderFundingSubTab(d)
             : (state.subTab === 'krw' ? renderKrwRadarSubTab(d) : renderKimpSubTab(d));
 
+        const secUpd = (d && d.section_updated) || {};
+        const secStale = (d && d.section_stale) || {};
+        const kimpUpdTxt = secUpd.kimp || d.updated_at || '-';
+        const fundUpdTxt = secUpd.funding || d.updated_at || '-';
+        const isLiveSrc = String(state.sourceLabel || '').includes('LIVE');
+        const kimpStatusTxt = secStale.kimp ? '직전유효 지연' : (isLiveSrc ? 'LIVE' : '캐시 스냅샷');
+        const fundStatusTxt = secStale.funding ? '직전유효 지연' : (isLiveSrc ? 'LIVE' : '캐시 스냅샷');
+        const wsBtc = state.wsPrices && state.wsPrices.BTC;
+        const wsUsdt = state.wsPrices && state.wsPrices.USDT;
+        const fmtKstClock = (ms) => {
+            if (!Number.isFinite(Number(ms)) || Number(ms) <= 0) return '-';
+            const dt = new Date(Number(ms) + 9 * 3600000);
+            return `${dt.toISOString().slice(11, 19)} KST`;
+        };
+        const snapEpoch = (() => {
+            const raw = String(kimpUpdTxt || '').replace(' KST', '').replace(' ', 'T');
+            const p = raw ? Date.parse(`${raw}+09:00`) : NaN;
+            return Number.isFinite(p) ? p : 0;
+        })();
+        const wsRefMs = (wsBtc && wsBtc.ts) || (wsUsdt && wsUsdt.ts) || 0;
+        const gapSec = (wsRefMs > 0 && snapEpoch > 0) ? Math.max(0, Math.round((wsRefMs - snapEpoch) / 1000)) : null;
+        const gapLabel = gapSec == null ? '-' : (gapSec >= 60 ? `${Math.floor(gapSec / 60)}분 ${gapSec % 60}초` : `${gapSec}초`);
+        const prevProvOpen = !!(root.querySelector('#qhp-crypto-provenance') && root.querySelector('#qhp-crypto-provenance').open);
+
         root.innerHTML = `
             <section class="qhp-card" id="qhp-crypto-desk-card">
                 <div class="qhp-card-head">
@@ -657,6 +681,15 @@
                         <button type="button" class="qhp-action-btn" id="qhp-crypto-refresh-btn">↻ 즉시 갱신</button>
                     </div>
                 </div>
+
+                <details class="qhp-prov-details" id="qhp-crypto-provenance"${prevProvOpen ? ' open' : ''}>
+                    <summary class="qhp-prov-summary">🕒 시세 기준 시각 · 출처 상세 (김프 · 펀딩비 · WS/환율 시각차 · 추가 호출 0건)</summary>
+                    <div class="qhp-prov-grid">
+                        <div class="qhp-prov-item"><span class="qhp-prov-k">김치 프리미엄 (Upbit/Bithumb/OKX)</span><strong class="qhp-prov-v">${esc(kimpStatusTxt)} · ${esc(kimpUpdTxt)}</strong></div>
+                        <div class="qhp-prov-item"><span class="qhp-prov-k">선물 펀딩비 (Bybit/Gate/Bitget 8h)</span><strong class="qhp-prov-v">${esc(fundStatusTxt)} · ${esc(fundUpdTxt)}</strong></div>
+                        <div class="qhp-prov-item"><span class="qhp-prov-k">실시간 WS 체결 · 스냅샷/환율 시각차</span><strong class="qhp-prov-v">${wsRefMs > 0 ? `WS ${fmtKstClock(wsRefMs)}` : 'WS 대기'} · Δ ${esc(gapLabel)}</strong></div>
+                    </div>
+                </details>
 
                 <div class="qhp-ws-strip" id="qhp-crypto-ws-strip">
                     <div class="qhp-ws-status-row">

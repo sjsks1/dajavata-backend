@@ -2843,3 +2843,67 @@ body.light-theme .tw-ptg-chip.is-muted {
 
 
 
+
+/* ==========================================================================
+   v177 N-01 Order/Stop Audit Ledger & N-04 Vault Diff Badges (Dark + Light WCAG AA)
+   ========================================================================== */
+.tw-calc-audit-details {
+    margin-top: 10px;
+    border-radius: 9px;
+    border: 1px solid rgba(56, 189, 248, 0.28);
+    background: rgba(15, 23, 42, 0.52);
+    overflow: hidden;
+}
+.tw-calc-audit-summary {
+    padding: 8px 11px;
+    font-size: 12px;
+    font-weight: 800;
+    color: #e0f2fe;
+    cursor: pointer;
+    user-select: none;
+}
+.tw-calc-audit-grid {
+    padding: 6px 11px 10px;
+    border-top: 1px solid rgba(148, 163, 184, 0.16);
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+.tw-ca-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 11.5px;
+    padding: 3px 0;
+    border-bottom: 1px dashed rgba(148, 163, 184, 0.14);
+}
+.tw-ca-row:last-child { border-bottom: none; }
+.tw-ca-k { color: #94a3b8; font-weight: 600; }
+.tw-ca-v { color: #f8fafc; font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
+
+.tw-vdiff-act {
+    display: inline-block;
+    margin-left: 5px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 800;
+}
+.tw-vdiff-act.is-add { background: rgba(16, 185, 129, 0.18); color: #34d399; }
+.tw-vdiff-act.is-replace { background: rgba(245, 158, 11, 0.18); color: #fbbf24; }
+.tw-vdiff-act.is-keep { background: rgba(148, 163, 184, 0.16); color: #cbd5e1; }
+.tw-vdiff-kb { color: #94a3b8; font-size: 10.5px; margin-left: 4px; }
+
+body.light-theme .tw-calc-audit-details {
+    background: #f8fafc;
+    border-color: #93c5fd;
+}
+body.light-theme .tw-calc-audit-summary { color: #0f172a; }
+body.light-theme .tw-ca-k { color: #475569; }
+body.light-theme .tw-ca-v { color: #0f172a; }
+body.light-theme .tw-vdiff-act.is-add { background: #dcfce7; color: #166534; }
+body.light-theme .tw-vdiff-act.is-replace { background: #fef3c7; color: #92400e; }
+body.light-theme .tw-vdiff-act.is-keep { background: #e2e8f0; color: #334155; }
+body.light-theme .tw-vdiff-kb { color: #475569; }

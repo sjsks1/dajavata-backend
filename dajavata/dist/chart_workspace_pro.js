@@ -2049,12 +2049,31 @@
                 <span class="cwp-cms-v">${fmtPrice(hi24, false)}</span>
             `;
         }
+        const wasProvOpen = !!(strip.querySelector('#cwp-cms-prov-details') && strip.querySelector('#cwp-cms-prov-details').open);
+        const wsTsMs = (meta && meta.tsMs > 0) ? meta.tsMs : 0;
+        const wsClockTxt = wsTsMs > 0 ? `${new Date(wsTsMs + 9 * 3600000).toISOString().slice(11, 19)} KST` : '대기 중';
+        const snapEpoch = (() => {
+            const raw = String(kimpUpd || '').replace(' KST', '').replace(' ', 'T');
+            const p = raw ? Date.parse(`${raw}+09:00`) : NaN;
+            return Number.isFinite(p) ? p : 0;
+        })();
+        const deltaSec = (wsTsMs > 0 && snapEpoch > 0) ? Math.max(0, Math.round((wsTsMs - snapEpoch) / 1000)) : null;
+        const deltaTxt = deltaSec == null ? '-' : (deltaSec >= 60 ? `${Math.floor(deltaSec / 60)}분 ${deltaSec % 60}초` : `${deltaSec}초`);
+
         strip.style.display = 'flex';
         strip.innerHTML = `
             <span class="cwp-cms-chip">🪙 <strong>${esc(code)}</strong></span>
             <span class="cwp-cms-chip">${rangeHtml}</span>
             <span class="cwp-cms-chip"><span class="cwp-cms-k">24h 거래대금</span> <strong>${volEok > 0 ? Math.round(volEok).toLocaleString('ko-KR') + '억' : '-'}</strong></span>
             <span class="cwp-cms-chip" title="${esc(kimpTitle)}"><span class="cwp-cms-k">실질 김프</span> <strong class="${kimpCls}">${esc(kimpBadge)}</strong></span>
+            <details class="cwp-cms-prov" id="cwp-cms-prov-details"${wasProvOpen ? ' open' : ''}>
+                <summary class="cwp-cms-prov-sum" title="현재가·김프 기준 시각 및 출처 확인 (추가 호출 0건)">🕒 출처</summary>
+                <div class="cwp-cms-prov-body">
+                    <span>원화가: Upbit WS (${esc(wsClockTxt)})</span>
+                    <span>해외/USDT 기준: ${esc(kimpUpd || '스냅샷')}</span>
+                    <span>시각차(Δ): ${esc(deltaTxt)}</span>
+                </div>
+            </details>
             <a href="/?view=quant-crypto-desk" class="cwp-cms-link" id="cwp-cms-desk-link" title="크립토 차익 데스크(김프·펀딩비) 열기">⚡ 차익 데스크 ↗</a>
         `;
         const dl = strip.querySelector('#cwp-cms-desk-link');

@@ -1833,3 +1833,102 @@ body.light-theme .qhp-krw-item {
     background: #ffffff;
     border-color: #e2e8f0;
 }
+
+/* ==========================================================================
+   v177 N-02 Replay Clock, N-03 Provenance Details, N-05 ETF Common Window
+   ========================================================================== */
+.cs-split-replay-clock {
+    background: rgba(14, 165, 233, 0.18) !important;
+    border: 1px solid rgba(56, 189, 248, 0.45) !important;
+    color: #e0f2fe !important;
+    font-variant-numeric: tabular-nums;
+}
+body.light-theme .cs-split-replay-clock {
+    background: #e0f2fe !important;
+    border-color: #0284c7 !important;
+    color: #0c4a6e !important;
+}
+
+.qhp-prov-details {
+    border-radius: 9px;
+    border: 1px solid rgba(148, 163, 184, 0.25);
+    background: rgba(15, 23, 42, 0.45);
+    padding: 6px 10px;
+}
+.qhp-prov-summary {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: #cbd5e1;
+    cursor: pointer;
+    user-select: none;
+}
+.qhp-prov-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 8px;
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px dashed rgba(148, 163, 184, 0.2);
+}
+.qhp-prov-item {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 11.5px;
+}
+.qhp-prov-k { color: #94a3b8; font-weight: 600; }
+.qhp-prov-v { color: #f8fafc; font-weight: 700; font-variant-numeric: tabular-nums; }
+body.light-theme .qhp-prov-details {
+    background: #f8fafc;
+    border-color: #cbd5e1;
+}
+body.light-theme .qhp-prov-summary { color: #1e293b; }
+body.light-theme .qhp-prov-k { color: #475569; }
+body.light-theme .qhp-prov-v { color: #0f172a; }
+
+.cwp-cms-prov {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+}
+.cwp-cms-prov-sum {
+    font-size: 11px;
+    font-weight: 700;
+    color: #94a3b8;
+    cursor: pointer;
+    padding: 2px 6px;
+    border-radius: 6px;
+    border: 1px solid rgba(148, 163, 184, 0.28);
+    list-style: none;
+    user-select: none;
+}
+.cwp-cms-prov-sum::-webkit-details-marker { display: none; }
+.cwp-cms-prov-body {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-left: 6px;
+    font-size: 11px;
+    color: #cbd5e1;
+    font-variant-numeric: tabular-nums;
+}
+body.light-theme .cwp-cms-prov-sum {
+    color: #334155;
+    border-color: #cbd5e1;
+    background: #f8fafc;
+}
+body.light-theme .cwp-cms-prov-body { color: #334155; }
+
+.qhp-common-info-bar {
+    font-size: 11.5px;
+    padding: 6px 10px;
+    border-radius: 8px;
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    background: rgba(56, 189, 248, 0.1);
+    color: #e0f2fe;
+}
+body.light-theme .qhp-common-info-bar {
+    background: #e0f2fe;
+    border-color: #0284c7;
+    color: #0c4a6e;
+}

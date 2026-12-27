@@ -153,13 +153,17 @@ vCtx.writeFormulaVaultIdbFallback({ version: 3, formulas: [{ id: 'x' }], favorit
 
         # 3) D-18 / D-23 / D-24: First sidebar coin search + Ctrl+K general coin search & /crypto slash
         page.goto(f"{base_url}/", wait_until="domcontentloaded", timeout=35000)
-        page.wait_for_timeout(1800)
+        page.wait_for_function("() => Array.isArray(window.allThemes) && window.allThemes.length > 0", timeout=20000)
+        page.wait_for_timeout(800)
         # Clear cached pool to test true cold first search
         page.evaluate("() => { delete window._dajavataSidebarCryptoPool; window._dajavataSidebarCryptoLoading = false; }")
         inp = page.locator('input[placeholder="검색어를 입력하세요"]')
         inp.fill("빅타임")
         inp.dispatch_event("input")
-        page.wait_for_timeout(1600)
+        page.wait_for_function(
+            "() => (document.querySelector('#theme-table tbody') || {}).innerText?.includes('KRW-BIGTIME')",
+            timeout=12000,
+        )
         sb_txt = page.locator("#theme-table tbody").inner_text()
         record("D-18 First sidebar coin search auto-renders after async load",
                "KRW-BIGTIME" in sb_txt or "빅타임" in sb_txt, f"tbody_len={len(sb_txt)}")

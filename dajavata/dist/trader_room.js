@@ -1549,6 +1549,29 @@
                                 💾 <b>복원 전 용량 프리플라이트</b>: 현재 LocalStorage <b>${Math.round(usedBytes / 1024).toLocaleString()} KB</b> (${curPct.toFixed(1)}%) · 백업 Local payload 약 <b>${Math.round(candBytes / 1024).toLocaleString()} KB</b> (예상 ~${estPct.toFixed(1)}%)${isHigh ? ' · <b>⚠️ 85% 초과 주의 (일부 모듈만 선택 권장)</b>' : ' · 여유 충분'}
                             </div>`;
                         })()}
+                        ${(() => {
+                            // [v177 N-04] Pure in-memory pre-restore diff classification (Add / Replace / Keep + KB, 0 writes before confirm)
+                            const metaByKey = {};
+                            let addN = 0, repN = 0, keepN = 0, totalKb = 0;
+                            availableSpecs.forEach(spec => {
+                                const hasCur = Object.prototype.hasOwnProperty.call(curStores, spec.key) && curStores[spec.key] != null;
+                                const curSer = hasCur ? (typeof curStores[spec.key] === 'string' ? curStores[spec.key] : JSON.stringify(curStores[spec.key])) : '';
+                                const bakVal = candidateStores[spec.key];
+                                const bakSer = bakVal != null ? (typeof bakVal === 'string' ? bakVal : JSON.stringify(bakVal)) : '';
+                                const kb = Math.max(0.1, Number(((bakSer.length * 2) / 1024).toFixed(1)));
+                                const status = !hasCur ? 'add' : (curSer !== bakSer ? 'replace' : 'keep');
+                                if (status === 'add') addN++;
+                                else if (status === 'replace') repN++;
+                                else keepN++;
+                                totalKb += kb;
+                                metaByKey[spec.key] = { status, kb };
+                            });
+                            modal._vdiffMeta = metaByKey;
+                            return `<div id="tw-vdiff-action-summary" class="tw-vdiff-summary-bar" style="font-size:11.5px; padding:7px 10px; margin-bottom:10px; border-radius:8px; border:1px solid rgba(56,189,248,0.3); background:rgba(56,189,248,0.07); color:var(--text-main); display:flex; justify-content:space-between; flex-wrap:wrap; gap:6px;">
+                                <span>📊 <b>복원 전 변경 비교:</b> 신규 추가 <b data-vd-cnt="add">${addN}</b> · 기존 교체 <b data-vd-cnt="replace">${repN}</b> · 동일 유지 <b data-vd-cnt="keep">${keepN}</b></span>
+                                <span>선택 용량 약 <b data-vd-cnt="kb">${totalKb.toFixed(1)}</b> KB (취소 시 원본 0B 변경)</span>
+                            </div>`;
+                        })()}
                         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; gap:8px; flex-wrap:wrap;">
                             <span style="font-size:12px; color:var(--text-muted);">복원할 모듈을 선택하세요 (총 ${availableSpecs.length}개 모듈 감지됨)</span>
                             <div style="display:flex; gap:6px;">
@@ -1560,19 +1583,26 @@
                             ${availableSpecs.map(spec => {
                                 const curTxt = this.describeStoreValue(spec, curStores[spec.key]);
                                 const bakTxt = this.describeStoreValue(spec, candidateStores[spec.key]);
-                                const isDiff = curTxt !== bakTxt;
+                                const m = (modal._vdiffMeta && modal._vdiffMeta[spec.key]) || { status: 'replace', kb: 0.1 };
+                                const isDiff = m.status !== 'keep' || curTxt !== bakTxt;
                                 const isIdbStore = (spec.key === 'dajavata_user_drawings_v1' || spec.key === 'dajavata_formula_vault_v1');
                                 const mediumTag = isIdbStore
                                     ? '<span class="tw-vdiff-med is-idb">IDB</span>'
                                     : '<span class="tw-vdiff-med is-ls">Local</span>';
+                                const actTag = m.status === 'add'
+                                    ? '<span class="tw-vdiff-act is-add">신규</span>'
+                                    : (m.status === 'replace'
+                                        ? '<span class="tw-vdiff-act is-replace">교체</span>'
+                                        : '<span class="tw-vdiff-act is-keep">유지</span>');
                                 return `
                                     <label class="tw-vdiff-row ${isDiff ? 'changed' : ''}">
-                                        <input type="checkbox" class="tw-vdiff-chk" value="${escTwHtml(spec.key)}" checked>
-                                        <span class="tw-vdiff-name">${escTwHtml(spec.label)}${mediumTag}</span>
+                                        <input type="checkbox" class="tw-vdiff-chk" value="${escTwHtml(spec.key)}" data-vd-status="${m.status}" data-vd-kb="${m.kb}" checked>
+                                        <span class="tw-vdiff-name">${escTwHtml(spec.label)}${mediumTag}${actTag}</span>
                                         <span class="tw-vdiff-diff">
                                             <span class="tw-vdiff-cur">${escTwHtml(curTxt)}</span>
                                             <span class="tw-vdiff-arrow">→</span>
                                             <span class="tw-vdiff-bak">${escTwHtml(bakTxt)}</span>
+                                            <span class="tw-vdiff-kb">(${m.kb.toFixed(1)}KB)</span>
                                         </span>
                                     </label>
                                 `;
@@ -1595,11 +1625,35 @@
             document.addEventListener('keydown', onEscClose);
             modal.addEventListener('click', (ev) => { if (ev.target === modal) close(); });
             modal.querySelectorAll('.btn-close-modal').forEach(b => b.addEventListener('click', close));
+            const refreshVdiffSummary = () => {
+                let a = 0, r = 0, k = 0, kb = 0;
+                modal.querySelectorAll('.tw-vdiff-chk:checked').forEach(c => {
+                    const st = c.getAttribute('data-vd-status');
+                    if (st === 'add') a++;
+                    else if (st === 'replace') r++;
+                    else k++;
+                    kb += Number(c.getAttribute('data-vd-kb')) || 0;
+                });
+                const box = modal.querySelector('#tw-vdiff-action-summary');
+                if (box) {
+                    const sA = box.querySelector('[data-vd-cnt="add"]');
+                    const sR = box.querySelector('[data-vd-cnt="replace"]');
+                    const sK = box.querySelector('[data-vd-cnt="keep"]');
+                    const sKb = box.querySelector('[data-vd-cnt="kb"]');
+                    if (sA) sA.textContent = String(a);
+                    if (sR) sR.textContent = String(r);
+                    if (sK) sK.textContent = String(k);
+                    if (sKb) sKb.textContent = kb.toFixed(1);
+                }
+            };
+            modal.querySelectorAll('.tw-vdiff-chk').forEach(c => c.addEventListener('change', refreshVdiffSummary));
             modal.querySelector('#btn-vdiff-all')?.addEventListener('click', () => {
                 modal.querySelectorAll('.tw-vdiff-chk').forEach(c => { c.checked = true; });
+                refreshVdiffSummary();
             });
             modal.querySelector('#btn-vdiff-none')?.addEventListener('click', () => {
                 modal.querySelectorAll('.tw-vdiff-chk').forEach(c => { c.checked = false; });
+                refreshVdiffSummary();
             });
             modal.querySelector('#btn-vdiff-confirm')?.addEventListener('click', async () => {
                 const selectedKeys = Array.from(modal.querySelectorAll('.tw-vdiff-chk:checked')).map(c => c.value);
@@ -2552,6 +2606,9 @@
             return {
                 assetType,
                 direction,
+                entryPrice,
+                stopLoss,
+                targetPrice,
                 allowedRisk,
                 lossPerUnit,
                 priceDiff,
@@ -5068,6 +5125,19 @@
                                 · 1호가(${res.effectiveTick})당 <b>±${formatTickPnlVal(res.oneTickPnl, currentAsset)}</b>
                             </span>
                         </div>
+                    ` : ''}
+                    ${res.entryPrice > 0 ? `
+                        <details class="tw-calc-audit-details" id="calc-audit-ledger">
+                            <summary class="tw-calc-audit-summary">🧮 손절·주문 계산 검산표 (입력가 → 유효 호가 → 수량 → 비용 → 손절 순손실)</summary>
+                            <div class="tw-calc-audit-grid">
+                                <div class="tw-ca-row"><span class="tw-ca-k">입력 진입가 · 방향</span><span class="tw-ca-v">${formatAssetVal(res.entryPrice, currentAsset, res.priceDecimals)} (${res.direction === 'Short' ? '숏' : '롱'})</span></div>
+                                <div class="tw-ca-row"><span class="tw-ca-k">입력 손절가 · 손절폭</span><span class="tw-ca-v">${formatAssetVal(res.stopLoss, currentAsset, res.priceDecimals)} (-${formatNumber(res.lossPercent, 2)}%)</span></div>
+                                <div class="tw-ca-row"><span class="tw-ca-k">유효 호가 · 1호가 민감도</span><span class="tw-ca-v">${res.effectiveTick} · ±${formatTickPnlVal(res.oneTickPnl, currentAsset)}</span></div>
+                                <div class="tw-ca-row"><span class="tw-ca-k">최종 산출 수량 · 포지션액</span><span class="tw-ca-v">${formatNumber(res.qty, res.qtyDecimals || 0)} ${escTwHtml(res.unitName || '')} · ${formatAssetVal(res.notionalValue, currentAsset)}</span></div>
+                                <div class="tw-ca-row"><span class="tw-ca-k">1R 허용 한도 · 손절 시 순손실</span><span class="tw-ca-v">${formatAssetVal(res.allowedRisk, currentAsset)} / <b>-${formatAssetVal(res.netLoss, currentAsset)}</b>${res.stopFeeCost > 0 ? ` (비용 ${formatAssetVal(res.stopFeeCost, currentAsset)} 포함)` : ''}</span></div>
+                                <div class="tw-ca-row"><span class="tw-ca-k">비용 손익분기 · 목표 순손익</span><span class="tw-ca-v">${res.qty > 0 ? formatAssetVal(res.breakevenPrice, currentAsset, res.priceDecimals) : '-'} · ${res.targetPrice > 0 && res.rrRatio > 0 ? `${res.netProfit < 0 ? '-' : '+'}${formatAssetVal(Math.abs(res.netProfit), currentAsset)}` : '목표가 미입력'}</span></div>
+                            </div>
+                        </details>
                     ` : ''}
 
                     <!-- 경고 및 퀀트 인사이트 박스 -->
