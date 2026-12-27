@@ -356,7 +356,7 @@ def fetch_block_children(block_id: str) -> list:
 def rich_text_to_str(rich_text: list) -> str:
     return "".join([t.get("plain_text", "") for t in rich_text])
 
-def render_block(block) -> dict:
+def render_block(block) -> Optional[dict]:
     """블록 하나를 프론트에서 그리기 쉬운 딕셔너리로 변환."""
     block_type = block.get("type")
     block_data = block.get(block_type, {})
@@ -888,7 +888,7 @@ def delete_insight_post(req: AdminDeletePostRequest):
 # ==============================================================================
 COMPANY_DB_PATH = os.path.join(os.path.dirname(__file__), "data", "company_db.json")
 
-def load_local_company_db():
+def load_local_company_db() -> Dict[str, Any]:
     """로컬 company_db.json에서 기업개요/차트분석 목록을 즉각 로드 (0ms 초고속 캐시)"""
     if os.path.exists(COMPANY_DB_PATH):
         try:
@@ -969,7 +969,7 @@ def delete_company_post(req: AdminDeletePostRequest):
 # ==============================================================================
 LEARNING_DB_PATH = os.path.join(os.path.dirname(__file__), "data", "learning_db.json")
 
-def load_local_learning_db():
+def load_local_learning_db() -> Dict[str, Any]:
     """로컬 learning_db.json에서 학습 자료 목록을 즉각 로드 (0ms 초고속 캐시)"""
     if os.path.exists(LEARNING_DB_PATH):
         try:
@@ -1085,7 +1085,7 @@ def _sanitize_book_meta(meta):
     }
     return clean
 
-def load_local_books_db():
+def load_local_books_db() -> Dict[str, Any]:
     """로컬 books_db.json에서 투자 서재 · 북리뷰 목록을 즉각 로드"""
     if os.path.exists(BOOKS_DB_PATH):
         try:
@@ -1484,7 +1484,7 @@ def sanitize(obj):
         return None
     return obj
 
-_live_naver_theme_cache = {"time": 0, "map": {}}
+_live_naver_theme_cache: Dict[str, Any] = {"time": 0.0, "map": {}}
 
 def fetch_live_naver_theme_rankings():
     """네이버 금융 실시간 테마 등락률을 0.4초 내에 조회 (3분 메모리 캐시)"""
@@ -1559,7 +1559,7 @@ def get_effective_kst_slot(file_kst_dt):
 
     return slot_dt
 
-_themes_response_cache = {"ts": 0.0, "data": None}
+_themes_response_cache: Dict[str, Any] = {"ts": 0.0, "data": None, "etag_seed": None}
 _themes_refresh_lock = threading.Lock()
 _themes_bg_inflight = False
 
@@ -2008,7 +2008,7 @@ def _overlay_live_krx_on_stock_list(stock_items, live_map, update_str=None):
     return stock_items
 
 
-_theme_details_mem_cache = {"path": "", "mtime": 0.0, "data": None}
+_theme_details_mem_cache: Dict[str, Any] = {"path": "", "mtime": 0.0, "data": None}
 
 
 def _load_theme_details_cached(file_path: str):
@@ -2132,12 +2132,13 @@ def get_stocks_fundamentals(response: Response):
         if fb_entry and fb_entry.get("data") is not None:
             raw_stocks_data = fb_entry.get("data")
 
-    if raw_stocks_data or file_path:
+    if isinstance(raw_stocks_data, list) or file_path:
         try:
-            if raw_stocks_data:
+            if isinstance(raw_stocks_data, list):
                 data = [dict(s) for s in raw_stocks_data if isinstance(s, dict)]
                 kst_dt = now_kst()
             else:
+                assert file_path is not None
                 mtime = os.path.getmtime(file_path)
                 kst_dt = datetime.datetime.fromtimestamp(mtime, tz=datetime.timezone(datetime.timedelta(hours=9)))
                 with open(file_path, 'r', encoding='utf-8') as f:
@@ -2445,7 +2446,7 @@ def get_us_stocks_realtime(request: Request, codes: str, fresh: int = 0):
     return {"realtime": out_map}
 
 
-_heatmap_live_cache = {"ts": 0, "data": None, "is_live": False}
+_heatmap_live_cache: Dict[str, Any] = {"ts": 0.0, "data": None, "is_live": False}
 
 GLOBAL_INDEX_YAHOO_SYMBOLS = {
     "KOSPI": "^KS11",
@@ -2822,14 +2823,15 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
                     if val:
                         indices_out[k] = val
                         live_indices_fetched += 1
-                        if val.get("series") and len(val.get("series") or []) >= 2:
+                        _ser_v = val.get("series")
+                        if isinstance(_ser_v, list) and len(_ser_v) >= 2:
                             yahoo_live_keys.add(k)
                 except Exception:
                     pass
             for fut in f_kr:
                 try:
                     c, obj = fut.result()
-                    if obj and obj.get("price", 0) > 0:
+                    if obj and float(obj.get("price") or 0) > 0:
                         live_indices_fetched += 1
                         # Yahoo 최신 스파크라인을 보존하면서 네이버 실시간 시세 필드만 오버레이
                         merged_kr = dict(indices_out.get(c) or {})
@@ -3078,7 +3080,7 @@ def _fetch_stock_briefing_uncached(clean_code: str, now_ts: float):
 
     is_korean = (len(clean_code) == 6 and any(ch.isdigit() for ch in clean_code[:3])) or clean_code.isdigit()
 
-    result = {
+    result: Dict[str, Any] = {
         "code": clean_code,
         "name": clean_code,
         "market": "KRX" if is_korean else "US",
@@ -3330,7 +3332,7 @@ def _fetch_stock_briefing_uncached(clean_code: str, now_ts: float):
         rating_str = q_opt.get("averageAnalystRating") or _fd_raw("recommendationKey") or (stats or {}).get("analystRating") or ""
         if tgt_mean and tgt_mean > 0:
             result["consensus"]["priceTargetMean"] = f"${tgt_mean:,.2f}"
-        analyst_cns = {}
+        analyst_cns: Dict[str, Any] = {}
         if tgt_mean and tgt_mean > 0 and px_now and px_now > 0:
             analyst_cns["targetMean"] = round(tgt_mean, 2)
             analyst_cns["upsidePct"] = round(((tgt_mean / px_now) - 1.0) * 100.0, 2)
@@ -3362,10 +3364,15 @@ def _fetch_stock_briefing_uncached(clean_code: str, now_ts: float):
             if px_now and px_now > 0 and calls:
                 near_calls = sorted(
                     [c for c in calls if isinstance(c, dict) and _try_float(c.get("strike")) and _try_float(c.get("impliedVolatility"))],
-                    key=lambda c: abs(_try_float(c.get("strike")) - px_now)
+                    key=lambda c: abs((_try_float(c.get("strike")) or 0.0) - px_now)
                 )[:2]
                 if near_calls:
-                    iv_vals = [_try_float(c.get("impliedVolatility")) * 100.0 for c in near_calls if _try_float(c.get("impliedVolatility")) and 0.01 < _try_float(c.get("impliedVolatility")) < 5.0]
+                    iv_vals = [
+                        iv_f * 100.0
+                        for c in near_calls
+                        for iv_f in (_try_float(c.get("impliedVolatility")),)
+                        if iv_f is not None and 0.01 < iv_f < 5.0
+                    ]
                     if iv_vals:
                         atm_iv = round(sum(iv_vals) / len(iv_vals), 1)
             if call_oi > 0 or put_oi > 0 or atm_iv is not None:
@@ -3489,10 +3496,13 @@ def _fetch_stock_briefing_uncached(clean_code: str, now_ts: float):
         if td_path:
             td_raw = _load_theme_details_cached(td_path)
             if isinstance(td_raw, dict):
-                best_th_name, best_peers, self_rec, best_score = "", [], None, -1
+                best_th_name: str = ""
+                best_peers: List[Any] = []
+                self_rec: Optional[Dict[str, Any]] = None
+                best_score: int = -1
                 _broad_kw = ("지수", "Index", "밸류업", "배당", "대형주", "시가총액", "그룹", "지주")
                 for th_k, th_v in td_raw.items():
-                    stocks_in_th = th_v.get("stocks") if isinstance(th_v, dict) else (th_v if isinstance(th_v, list) else [])
+                    stocks_in_th: List[Any] = (th_v.get("stocks") or []) if isinstance(th_v, dict) else (th_v if isinstance(th_v, list) else [])
                     matched = next((s for s in stocks_in_th if str((s or {}).get("code") or "").strip().upper() == clean_code), None)
                     if matched is not None and len(stocks_in_th) >= 3:
                         th_nm = (th_v.get("name") if isinstance(th_v, dict) else "") or str(th_k)
@@ -3827,8 +3837,8 @@ def _resample_daily_period(bars: list, periodType: str, vol_key: str = "volume",
         return bars
     if periodType in ("yearCandle", "year"):
         return _aggregate_annual_candles(bars, vol_key=vol_key, price_digits=price_digits)
-    buckets = {}
-    order_keys = []
+    buckets: Dict[str, Dict[str, Any]] = {}
+    order_keys: List[str] = []
     for it in bars:
         dt_s = str(it.get("localDate") or "")
         if len(dt_s) < 8:
@@ -4126,7 +4136,7 @@ def _fetch_upbit_candles_sync(code: str, periodType: str = "dayCandle") -> dict:
 
     # Upbit returns newest-first -> reverse to chronological ascending & deduplicate
     seen_k = set()
-    asc = []
+    asc: List[Dict[str, Any]] = []
     for row in reversed(raw):
         if not isinstance(row, dict):
             continue
@@ -4149,8 +4159,8 @@ def _fetch_upbit_candles_sync(code: str, periodType: str = "dayCandle") -> dict:
 
     # Wall-clock KST bucket resampling for 2m / 45m / 90m / 2h / 8h (zero historical repainting)
     if is_intra and target_bucket_min > 0 and asc:
-        buckets = {}
-        bucket_order = []
+        buckets: Dict[str, Dict[str, Any]] = {}
+        bucket_order: List[str] = []
         for x in asc:
             d_part = x["kst"][:10]
             t_part = x["kst"][11:16]
@@ -4173,7 +4183,7 @@ def _fetch_upbit_candles_sync(code: str, periodType: str = "dayCandle") -> dict:
                 g["v"] += x["v"]
         asc = [buckets[k] for k in bucket_order]
     elif pt == "yearCandle":
-        by_yr = {}
+        by_yr: Dict[str, Dict[str, Any]] = {}
         for x in asc:
             yr = x["kst"][:4]
             if yr not in by_yr:
@@ -4434,7 +4444,7 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                             continue
                         o_f, h_f, l_f, c_f = _sanitize_ohlc_bar(float(row['Open']), float(row['High']), float(row['Low']), c_f)
                         priceInfos.append({
-                            "localDate": dt.strftime('%Y%m%d'),
+                            "localDate": getattr(dt, "strftime", lambda _f: str(dt)[:10].replace("-", ""))('%Y%m%d'),
                             "openPrice": round(o_f, 4),
                             "highPrice": round(h_f, 4),
                             "lowPrice": round(l_f, 4),
@@ -4519,8 +4529,8 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                     if nr.status_code == 200:
                         raw_pts = nr.json().get("priceInfos") or []
                         if raw_pts:
-                            buckets = {}
-                            order_keys = []
+                            buckets: Dict[str, Dict[str, Any]] = {}
+                            order_keys: List[str] = []
                             for pt in raw_pts:
                                 dt_s = str(pt.get("localDateTime") or "")
                                 if len(dt_s) < 12:
@@ -4740,11 +4750,11 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
         print(f"[Chart API] unexpected error ({code}): {e}")
         raise HTTPException(status_code=500, detail="차트 데이터를 불러오는 중 일시적 오류가 발생했습니다.")
 
-_quant_hub_live_cache = {"ts": 0.0, "data": None}
+_quant_hub_live_cache: Dict[str, Any] = {"ts": 0.0, "data": None}
 _quant_hub_refresh_lock = threading.Lock()
 _quant_hub_bg_inflight = False
 _GITHUB_RAW_DATA_BASE = "https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data"
-_RAW_JSON_ETAG_CACHE = {}  # raw_filename -> {"ts": float, "etag": str, "data": dict}
+_RAW_JSON_ETAG_CACHE: Dict[str, Dict[str, Any]] = {}  # raw_filename -> {"ts": float, "etag": str, "data": dict}
 
 
 def _extract_iso_stamp(obj: Any) -> str:
@@ -5103,7 +5113,7 @@ _calendar_month_cache = {}
 
 
 @app.get("/api/quant/calendar")
-def get_quant_calendar_month(request: Request, year: int = None, month: int = None, refresh: int = 0):
+def get_quant_calendar_month(request: Request, year: Optional[int] = None, month: Optional[int] = None, refresh: int = 0):
     """임의의 연·월(YYYY, MM)에 대한 5대 증시 캘린더(실적·IPO·분할·배당·거시경제) 실시간 조회"""
     import calendar as pycal
     now_dt = now_kst()
@@ -5376,7 +5386,7 @@ def _fetch_quant_calendar_month_locked(y: int, m: int, ym_key: str):
     return data
 
 
-_daily_briefing_cache = {"ts": 0.0, "data": None}
+_daily_briefing_cache: Dict[str, Any] = {"ts": 0.0, "data": None}
 _DAILY_BRIEFING_RAW_URL = "https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/daily_briefing.json"
 
 
@@ -5605,7 +5615,7 @@ def _recompute_user_tiers(profiles_map: dict):
             profiles_map[uid]["tier"] = 5
 
 
-_COMMUNITY_READ_SNAP = {"ts": 0.0, "data": None}
+_COMMUNITY_READ_SNAP: Dict[str, Any] = {"ts": 0.0, "data": None}
 
 
 @app.get("/api/community/data")
@@ -5630,7 +5640,7 @@ def get_community_data(request: Request, user_id: Optional[str] = None, is_admin
             }
             _COMMUNITY_READ_SNAP["ts"] = now_ts
             _COMMUNITY_READ_SNAP["data"] = snap
-    profiles = snap["profiles"]
+    profiles: Dict[str, Any] = snap["profiles"] if isinstance(snap.get("profiles"), dict) else {}
     vault_items = snap["vaultItems"]
     lounge_posts = snap["loungePosts"]
     research_requests = snap["researchRequests"]
@@ -5645,6 +5655,8 @@ def get_community_data(request: Request, user_id: Optional[str] = None, is_admin
     # 비밀 문의글 마스킹 보호 (토큰 검증된 관리자 또는 작성자 본인의 소유권 시크릿 일치 시에만 열람 가능)
     safe_tickets = []
     for t in raw_tickets:
+        if not isinstance(t, dict):
+            continue
         t_copy = dict(t)
         stored_owner_hash = str(t_copy.pop("ownerSecretHash", "") or "")
         t_copy.pop("password", None)
@@ -6288,7 +6300,7 @@ def _classify_referrer(ref_url: str, utm_source: str = "") -> str:
     return "기타 외부 링크 (Referral)"
 
 
-def _default_analytics_db():
+def _default_analytics_db() -> Dict[str, Any]:
     return {
         "daily": {},
         "hourly": {f"{h:02d}": 0 for h in range(24)},
@@ -6484,7 +6496,7 @@ LONG_SHORT_DB_PATHS = [
     os.path.join(os.path.dirname(__file__), "..", "data", "long_short_votes_db.json"),
     os.path.join(os.path.dirname(__file__), "..", "dajavata", "dist", "data", "long_short_votes_db.json"),
 ]
-_market_note_mem_cache = {"ts": 0.0, "data": None}
+_market_note_mem_cache: Dict[str, Any] = {"ts": 0.0, "data": None}
 
 
 @app.get("/api/market/note")
@@ -6570,7 +6582,7 @@ def _get_unsettled_long_short_dates(db: dict) -> list:
     ]
 
 
-def _settle_past_long_short_sessions(db: dict, price_map: dict = None) -> bool:
+def _settle_past_long_short_sessions(db: dict, price_map: Optional[dict] = None) -> bool:
     """Auto-settle past sessions against real Naver KOSPI daily close ratio (15:40 KST 마감 후 정산, 장중 조기 정산 방지)."""
     sessions = db.get("sessions") or {}
     unsettled_dates = _get_unsettled_long_short_dates(db)
@@ -7219,7 +7231,10 @@ def _fetch_crypto_desk_live_core(prev_warm=None) -> dict:
             continue
         sym = sym_raw[:-4].upper()
         try:
-            fr = float(it.get("fundingRate"))
+            _fr_raw = it.get("fundingRate")
+            if _fr_raw is None:
+                continue
+            fr = float(_fr_raw)
             iv_h = float(it.get("fundingIntervalHour") or 8)
             norm_8h = fr * 100.0 * (8.0 / max(1.0, iv_h))
             mp = float(it.get("markPrice") or it.get("lastPrice") or 0)
@@ -7237,7 +7252,10 @@ def _fetch_crypto_desk_live_core(prev_warm=None) -> dict:
                 continue
             sym = nm[:-5].upper()
             try:
-                fr = float(it.get("funding_rate"))
+                _fr_raw = it.get("funding_rate")
+                if _fr_raw is None:
+                    continue
+                fr = float(_fr_raw)
                 iv_s = float(it.get("funding_interval") or 28800)
                 norm_8h = fr * 100.0 * (28800.0 / max(3600.0, iv_s))
                 mp = float(it.get("mark_price") or it.get("last_price") or 0)
@@ -7255,7 +7273,10 @@ def _fetch_crypto_desk_live_core(prev_warm=None) -> dict:
             continue
         sym = sym_raw[:-4].upper()
         try:
-            fr = float(it.get("fundingRate"))
+            _fr_raw = it.get("fundingRate")
+            if _fr_raw is None:
+                continue
+            fr = float(_fr_raw)
             iv_h = float(bitget_iv_map.get(sym, 8.0) or 8.0)
             norm_8h = fr * 100.0 * (8.0 / max(1.0, iv_h))
             mp = float(it.get("markPrice") or it.get("lastPr") or 0)
@@ -7264,9 +7285,9 @@ def _fetch_crypto_desk_live_core(prev_warm=None) -> dict:
             pass
 
     # 3. Build Kimp Rows & KRW Alerts
-    kimp_rows = []
-    caution_rows = []
-    krw_all_rows = []
+    kimp_rows: List[Dict[str, Any]] = []
+    caution_rows: List[Dict[str, Any]] = []
+    krw_all_rows: List[Dict[str, Any]] = []
 
     for sym, tk in up_tickers.items():
         if sym == "USDT":
@@ -7375,7 +7396,7 @@ def _fetch_crypto_desk_live_core(prev_warm=None) -> dict:
                 return r["kimp_pct"]
         return None
 
-    top20_k = [r["kimp_pct"] for r in kimp_top[:20] if r["kimp_pct"] is not None]
+    top20_k: List[float] = [float(r["kimp_pct"]) for r in kimp_top[:20] if r["kimp_pct"] is not None]
     avg_kimp = round(sum(top20_k) / len(top20_k), 2) if top20_k else None
 
     result = {
