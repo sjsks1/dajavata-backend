@@ -2327,13 +2327,24 @@ document.addEventListener('DOMContentLoaded', () => {
                     return name.includes(term) || code.includes(term);
                 });
 
-            // [v174 P2-06 / v175 U-03] Unified sidebar crypto search (lazy-indexed 90+ Korean/English Upbit coins + direct KRW-*)
+            // [v174 P2-06 / v175 U-03 / v176 D-18] Unified sidebar crypto search with automatic post-load re-evaluation
+            if (searchInput && !searchInput._imeBound) {
+                searchInput._imeBound = true;
+                searchInput.addEventListener('compositionstart', () => { searchInput._isComposing = true; });
+                searchInput.addEventListener('compositionend', () => { searchInput._isComposing = false; });
+            }
             if (!window._dajavataSidebarCryptoPool && !window._dajavataSidebarCryptoLoading) {
                 window._dajavataSidebarCryptoLoading = true;
+                const reqTermSnap = rawTerm;
                 fetch('data/crypto_desk_cache.json', { cache: 'default' })
                     .then(r => (r.ok ? r.json() : null))
                     .then(d => {
                         window._dajavataSidebarCryptoPool = (d && Array.isArray(d.kimp_rows)) ? d.kimp_rows : [];
+                        const defCont = document.getElementById('default-view-container');
+                        const defVis = !!(defCont && defCont.style.display !== 'none');
+                        if (window._dajavataSidebarCryptoPool.length && defVis && searchInput && !searchInput._isComposing && searchInput.value.trim() === reqTermSnap) {
+                            renderCurrentPage();
+                        }
                     })
                     .catch(() => { window._dajavataSidebarCryptoPool = []; })
                     .finally(() => { window._dajavataSidebarCryptoLoading = false; });

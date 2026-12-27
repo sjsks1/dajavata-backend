@@ -3166,6 +3166,22 @@
         return { label: '장마감', color: closedColor, dot: closedDot, isOpen: false };
     }
 
+    // [v176 D-17] Share official KRX/US holiday & delayed-open session state with Chart Scanner
+    window.dajavataGetMarketSessionStatus = function (mktType) {
+        const res = getLiveMarketStatus(mktType);
+        if (mktType === 'KR') {
+            const t = getTzParts('Asia/Seoul');
+            const isHol = !!(t.isWeekend || (t.ymd && KRX_HOLIDAYS_2026_2027.has(t.ymd)));
+            return { ...res, isHoliday: isHol, ymd: t.ymd, delayedOpen10am: !!(t.ymd && KRX_DELAYED_OPEN_10AM.has(t.ymd)) };
+        }
+        if (mktType === 'US') {
+            const t = getTzParts('America/New_York');
+            const isHol = !!(t.isWeekend || (t.ymd && US_HOLIDAYS_2026_2027.has(t.ymd)));
+            return { ...res, isHoliday: isHol, ymd: t.ymd };
+        }
+        return res;
+    };
+
     function renderStatusBadgeHtml(mktType, apiStatus, compact = false) {
         const st = getLiveMarketStatus(mktType, apiStatus);
         const dotSize = compact ? 5 : 6;

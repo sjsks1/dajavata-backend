@@ -7340,10 +7340,20 @@ def _fetch_crypto_desk_live_core(prev_warm=None) -> dict:
     funding_rows.sort(key=lambda x: x["spread_8h_pct"], reverse=True)
     funding_top = funding_rows[:60]
 
+    now_kst_str = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9))).strftime("%Y-%m-%d %H:%M:%S KST")
     if not kimp_top and not funding_top:
         fallback = prev_warm or _load_crypto_desk_disk_fallback()
         if isinstance(fallback, dict):
             return fallback
+
+    # [v176 D-16] Section-independent warm fallback & explicit per-section freshness timestamps
+    prev_sec_upd = (prev_warm.get("section_updated") if isinstance(prev_warm, dict) and isinstance(prev_warm.get("section_updated"), dict) else {})
+    prev_upd = (prev_warm.get("updated_at") if isinstance(prev_warm, dict) else "") or ""
+    kimp_stale = False
+    funding_stale = False
+    kimp_updated_at = now_kst_str
+    funding_updated_at = now_kst_str
+
     if not kimp_top and isinstance(prev_warm, dict) and prev_warm.get("kimp_rows"):
         kimp_top = prev_warm["kimp_rows"]
         caution_rows = ((prev_warm.get("krw_alerts") or {}).get("cautions")) or caution_rows
@@ -7351,6 +7361,13 @@ def _fetch_crypto_desk_live_core(prev_warm=None) -> dict:
         top_volume = ((prev_warm.get("krw_alerts") or {}).get("top_volume")) or top_volume
         if prev_warm.get("usdt_krw"):
             usdt_krw = prev_warm["usdt_krw"]
+        kimp_stale = True
+        kimp_updated_at = prev_sec_upd.get("kimp") or prev_upd or now_kst_str
+
+    if not funding_top and isinstance(prev_warm, dict) and prev_warm.get("funding_rows"):
+        funding_top = prev_warm["funding_rows"]
+        funding_stale = True
+        funding_updated_at = prev_sec_upd.get("funding") or prev_upd or now_kst_str
 
     def _find_kimp(s):
         for r in kimp_top:
@@ -7362,7 +7379,16 @@ def _fetch_crypto_desk_live_core(prev_warm=None) -> dict:
     avg_kimp = round(sum(top20_k) / len(top20_k), 2) if top20_k else None
 
     result = {
-        "updated_at": datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9))).strftime("%Y-%m-%d %H:%M:%S KST"),
+        "updated_at": now_kst_str,
+        "chg_basis": "utc_day_prev_close",
+        "section_updated": {
+            "kimp": kimp_updated_at,
+            "funding": funding_updated_at,
+        },
+        "section_stale": {
+            "kimp": kimp_stale,
+            "funding": funding_stale,
+        },
         "usdt_krw": usdt_krw,
         "btc_kimp": _find_kimp("BTC"),
         "eth_kimp": _find_kimp("ETH"),

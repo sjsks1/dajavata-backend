@@ -2214,6 +2214,7 @@
         { cmd: '/watch', needsTicker: true, label: '/watch <종목>', desc: '실시간 워치리스트에 종목 즉시 등록' },
         { cmd: '/xray', needsTicker: false, label: '/xray', desc: '포트폴리오 X-Ray 백테스트 & 상관계수 열기' },
         { cmd: '/news', needsTicker: false, label: '/news [검색어]', desc: '실시간 속보·공시 와이어 열기 (검색어 자동 필터 지원)' },
+        { cmd: '/crypto', needsTicker: false, label: '/crypto', desc: '실시간 크립토 김프·펀딩비 차익 데스크 열기' },
         { cmd: '/book', needsTicker: false, label: '/book', desc: '투자 서재 · 북리뷰 아카이브로 즉시 이동' },
         { cmd: '/backup', needsTicker: false, label: '/backup', desc: '전체 워크스페이스 통합 백업 (Vault v3 JSON) 즉시 저장' },
         { cmd: '/theme', needsTicker: false, label: '/theme', desc: '다크 / 라이트 테마 즉시 전환' }
@@ -2474,25 +2475,8 @@
                 }
             });
 
-            // [v175 U-03] Lazy-indexed Upbit KRW crypto pool in Ctrl+K Quick Search (BTC/비트코인/KRW-*)
-            if (!proState.cryptoPool && !proState._cryptoPoolLoading) {
-                proState._cryptoPoolLoading = true;
-                fetch('data/crypto_desk_cache.json', { cache: 'default' })
-                    .then(r => (r.ok ? r.json() : null))
-                    .then(d => {
-                        const rows = (d && Array.isArray(d.kimp_rows)) ? d.kimp_rows : [];
-                        proState.cryptoPool = rows.filter(x => x && x.symbol).map(x => ({
-                            code: `KRW-${String(x.symbol).toUpperCase()}`,
-                            sym: String(x.symbol).toUpperCase(),
-                            name: `${x.name_ko || x.symbol} (${String(x.symbol).toUpperCase()})`,
-                            price: Number(x.upbit_krw) || 0,
-                            chg: Number(x.chg_24h) || 0,
-                            kimp: x.kimp_pct != null ? Number(x.kimp_pct) : null
-                        }));
-                    })
-                    .catch(() => { proState.cryptoPool = []; })
-                    .finally(() => { proState._cryptoPoolLoading = false; });
-            }
+            // [v175 U-03 / v176 D-23] Lazy-indexed Upbit KRW crypto pool in Ctrl+K (shared by slash & general search)
+            ensureCryptoPoolLoaded();
             if (Array.isArray(proState.cryptoPool) && proState.cryptoPool.length) {
                 proState.cryptoPool.filter(c =>
                     c.code.toLowerCase().includes(q) || c.sym.toLowerCase().includes(q) || c.name.toLowerCase().includes(q)
@@ -2522,6 +2506,41 @@
             });
         }
         return results.slice(0, limit);
+    }
+
+    function ensureCryptoPoolLoaded(onReady) {
+        if (Array.isArray(proState.cryptoPool)) {
+            return Promise.resolve(proState.cryptoPool);
+        }
+        if (proState._cryptoPoolPromise) {
+            if (typeof onReady === 'function') proState._cryptoPoolPromise.then(onReady);
+            return proState._cryptoPoolPromise;
+        }
+        proState._cryptoPoolLoading = true;
+        proState._cryptoPoolPromise = fetch('data/crypto_desk_cache.json', { cache: 'default' })
+            .then(r => (r.ok ? r.json() : null))
+            .then(d => {
+                const rows = (d && Array.isArray(d.kimp_rows)) ? d.kimp_rows : [];
+                proState.cryptoPool = rows.filter(x => x && x.symbol).map(x => ({
+                    code: `KRW-${String(x.symbol).toUpperCase()}`,
+                    sym: String(x.symbol).toUpperCase(),
+                    name: `${x.name_ko || x.symbol} (${String(x.symbol).toUpperCase()})`,
+                    price: Number(x.upbit_krw) || 0,
+                    chg: Number(x.chg_24h) || 0,
+                    kimp: x.kimp_pct != null ? Number(x.kimp_pct) : null
+                }));
+                if (typeof onReady === 'function') onReady(proState.cryptoPool);
+                return proState.cryptoPool;
+            })
+            .catch(() => {
+                proState.cryptoPool = [];
+                return [];
+            })
+            .finally(() => {
+                proState._cryptoPoolLoading = false;
+                proState._cryptoPoolPromise = null;
+            });
+        return proState._cryptoPoolPromise;
     }
 
     function executeSlashCommand(cmd, stockObj = null, extraText = '', noteMode = 'overwrite') {
@@ -3086,6 +3105,56 @@
                     `;
                 });
             }
+
+            // [v176 D-23] 2.5. 업비트 원화 코인 통합 검색 (한글/영문/KRW-*)
+            ensureCryptoPoolLoaded(() => {
+                const ov = document.getElementById('pro-cmdk-overlay');
+                const inp = document.getElementById('pro-cmdk-input');
+                if (ov && ov.classList.contains('open') && inp && inp.value.trim()) {
+                    renderCmdkResults(inp.value);
+                }
+            });
+            const crMatches = [];
+            const crSeen = new Set();
+            if (Array.isArray(proState.cryptoPool) && proState.cryptoPool.length) {
+                proState.cryptoPool.filter(c =>
+                    c.code.toLowerCase().includes(q) || c.sym.toLowerCase().includes(q) || c.name.toLowerCase().includes(q)
+                ).slice(0, 5).forEach(c => {
+                    if (!crSeen.has(c.code)) {
+                        crSeen.add(c.code);
+                        crMatches.push(c);
+                    }
+                });
+            }
+            if (/^KRW-[A-Z0-9]{1,12}$/.test(qUpper) && !crSeen.has(qUpper)) {
+                crMatches.unshift({ code: qUpper, sym: qUpper.replace('KRW-', ''), name: `${qUpper} (업비트 실시간 코인)`, price: 0, chg: 0, kimp: null });
+            }
+            if (crMatches.length > 0) {
+                html += `<div class="pro-cmdk-group-title">🪙 업비트 원화 코인 (실시간 차트)</div>`;
+                crMatches.forEach(c => {
+                    const idx = cmdkFlatItems.length;
+                    const pxDisp = c.price > 0
+                        ? (c.price >= 1000 ? `${Math.round(c.price).toLocaleString()}원` : `${c.price.toFixed(c.price < 0.1 ? 5 : (c.price < 10 ? 4 : 2))}원`)
+                        : '실시간 조회';
+                    const kpDisp = (c.kimp != null && Number.isFinite(c.kimp)) ? ` · 김프 ${c.kimp >= 0 ? '+' : ''}${c.kimp.toFixed(2)}%` : '';
+                    const chgDisp = Number.isFinite(c.chg) ? ` · <span class="${c.chg >= 0 ? 'pro-pos' : 'pro-neg'}">${c.chg >= 0 ? '+' : ''}${c.chg.toFixed(2)}%</span>` : '';
+                    cmdkFlatItems.push({ kind: 'kr', code: c.code, name: c.name, price: c.price, chg: c.chg, raw: { code: c.code, name: c.name, current_price: c.price, day1: c.chg, market: 'UPBIT', isCrypto: true } });
+                    html += `
+                        <div class="pro-cmdk-item ${idx === 0 ? 'active' : ''}" data-cmdk-idx="${idx}">
+                            <div class="pro-cmdk-item-main">
+                                <span class="pro-cmdk-badge kr" style="background:rgba(245,158,11,0.18);color:#f59e0b;">COIN</span>
+                                <span class="pro-cmdk-name">${esc(c.name)}</span>
+                                <span class="pro-cmdk-meta">${esc(c.code)} · ${pxDisp}${chgDisp}${kpDisp}</span>
+                            </div>
+                            <div class="pro-cmdk-actions">
+                                <button type="button" class="pro-cmdk-act-btn" data-sub="chart">AI차트</button>
+                                <button type="button" class="pro-cmdk-act-btn" data-sub="calc">계산기</button>
+                                <button type="button" class="pro-cmdk-act-btn" data-sub="watch">+감시</button>
+                            </div>
+                        </div>
+                    `;
+                });
+            }
         }
 
         // 3. 테마 검색
@@ -3440,7 +3509,7 @@
         container.innerHTML = `
             <div class="pro-header">
                 <div>
-                    <h1><i class="ph-fill ph-sliders-horizontal" style="color:#38bdf8;"></i> 나만의 멀티 조건검색식 (한·미 커스텀 스크리너)</h1>
+                    <h2><i class="ph-fill ph-sliders-horizontal" style="color:#38bdf8;"></i> 나만의 멀티 조건검색식 (한·미 커스텀 스크리너)</h2>
                     <div class="pro-header-sub">${isUsMkt ? `🇺🇸 미국 주식 ${fmtNum(stocks.length)}개 종목(로컬 캐시 0ms)` : `🇰🇷 코스피·코스닥 ${fmtNum(stocks.length)}개 전 종목`}을 서버 지연 없이 즉시 복합 필터링합니다. 행을 클릭하면 AI 브리핑 모달이 열립니다.</div>
                 </div>
                 <div class="pro-btn-row">
@@ -4056,7 +4125,29 @@
     // [v175 U-04] Sub-second Upbit WebSocket live ticks for KRW-* coins in Pro Watchlist (auto-closed when hidden/left)
     let _wlCryptoWs = null;
     let _wlCryptoCodesKey = '';
+    // [v176 D-29] In-memory tick buffer with throttled per-code localStorage merge (prevents N synchronous writes per second & cross-tab clobbering)
+    const _wlCryptoPending = new Map();
+    let _wlCryptoLastFlushTs = 0;
+    function flushWlCryptoPending() {
+        if (!_wlCryptoPending.size) return;
+        const list = loadWatchlist();
+        let touched = false;
+        list.forEach(item => {
+            const cd = String(item && item.code || '').toUpperCase();
+            const buf = _wlCryptoPending.get(cd);
+            if (buf) {
+                item.lastPrice = buf.px;
+                if (Number.isFinite(buf.chg)) item.lastDay1 = Number(buf.chg.toFixed(2));
+                touched = true;
+            }
+        });
+        _wlCryptoPending.clear();
+        _wlCryptoLastFlushTs = Date.now();
+        if (touched) saveWatchlist(list);
+    }
+
     function closeWlCryptoWs() {
+        flushWlCryptoPending();
         _wlCryptoCodesKey = '';
         if (_wlCryptoWs) {
             try { _wlCryptoWs.onclose = null; _wlCryptoWs.onerror = null; _wlCryptoWs.close(); } catch (e) {}
@@ -4096,20 +4187,22 @@
                     const px = Number(msg.trade_price);
                     const chg = Number(msg.signed_change_rate) * 100;
                     if (!cd.startsWith('KRW-') || !Number.isFinite(px) || px <= 0) return;
-                    const list = loadWatchlist();
-                    const hit = list.find(x => String(x.code || '').toUpperCase() === cd);
-                    if (!hit) return;
-                    hit.lastPrice = px;
-                    if (Number.isFinite(chg)) hit.lastDay1 = Number(chg.toFixed(2));
-                    saveWatchlist(list);
+                    _wlCryptoPending.set(cd, { px, chg });
                     const now = Date.now();
+                    if (now - _wlCryptoLastFlushTs > 3000) {
+                        flushWlCryptoPending();
+                    }
                     if (now - lastUiTs > 1200) {
                         lastUiTs = now;
-                        if (typeof updateWatchlistPartial === 'function') updateWatchlistPartial(b, list);
+                        const viewList = loadWatchlist().map(x => {
+                            const buf = _wlCryptoPending.get(String(x && x.code || '').toUpperCase());
+                            return buf ? { ...x, lastPrice: buf.px, lastDay1: Number.isFinite(buf.chg) ? Number(buf.chg.toFixed(2)) : x.lastDay1 } : x;
+                        });
+                        if (typeof updateWatchlistPartial === 'function') updateWatchlistPartial(b, viewList);
                     }
                 } catch (e) {}
             };
-            sock.onclose = () => { if (_wlCryptoWs === sock) { _wlCryptoWs = null; _wlCryptoCodesKey = ''; } };
+            sock.onclose = () => { if (_wlCryptoWs === sock) { flushWlCryptoPending(); _wlCryptoWs = null; _wlCryptoCodesKey = ''; } };
             sock.onerror = () => { if (_wlCryptoWs === sock) closeWlCryptoWs(); };
         } catch (e) {}
     }
@@ -5119,7 +5212,7 @@
         container.innerHTML = `
             <div class="pro-header">
                 <div>
-                    <h1><i class="ph-fill ph-bell-ringing" style="color:#fbbf24;"></i> 실시간 워치리스트 · 목표가/손절가 알림 & 평가손익</h1>
+                    <h2><i class="ph-fill ph-bell-ringing" style="color:#fbbf24;"></i> 실시간 워치리스트 · 목표가/손절가 알림 & 평가손익</h2>
                     <div class="pro-header-sub">
                         100% 로컬 저장(Local-First) · 60초 자동 실시간 시세 감시 <span id="pro-wl-sync-time">${proState.watchlistLastUpdated ? `· 최근 동기화 ${proState.watchlistLastUpdated}` : ''}</span>
                     </div>

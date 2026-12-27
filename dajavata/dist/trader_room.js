@@ -1365,11 +1365,24 @@
             const fitsLocal = rawJson.length <= 450000;
             let localSaved = false;
             if (fitsLocal) {
+                // [v176 D-08] Snapshot both keys before dual write and atomically roll back on partial failure
+                const prevVaultRaw = localStorage.getItem('dajavata_formula_vault_v1');
+                const prevMetaRaw = localStorage.getItem('dajavata_formula_meta_v1');
                 try {
                     localStorage.setItem('dajavata_formula_vault_v1', rawJson);
                     localStorage.setItem('dajavata_formula_meta_v1', JSON.stringify(meta));
                     localSaved = true;
-                } catch (e) {}
+                } catch (e) {
+                    localSaved = false;
+                    try {
+                        if (prevVaultRaw === null) localStorage.removeItem('dajavata_formula_vault_v1');
+                        else localStorage.setItem('dajavata_formula_vault_v1', prevVaultRaw);
+                        if (prevMetaRaw === null) localStorage.removeItem('dajavata_formula_meta_v1');
+                        else localStorage.setItem('dajavata_formula_meta_v1', prevMetaRaw);
+                    } catch (rbErr) {
+                        console.error('[Vault Restore Rollback Failed]', rbErr);
+                    }
+                }
             }
             if (typeof indexedDB === 'undefined') {
                 return Promise.resolve(localSaved);
@@ -2068,6 +2081,57 @@
     // -------------------------------------------------------------
     // GLOBAL MULTI-ASSET RISK CALCULATOR ENGINE
     // -------------------------------------------------------------
+    // [v176 D-02/D-05/D-06/D-07] Official Upbit KRW market order price unit table (docs.upbit.com/kr/docs/krw-market-info)
+    function getUpbitKrwTickUnit(px) {
+        const p = Number(px);
+        if (!Number.isFinite(p) || p <= 0) return 0.01;
+        if (p >= 2000000) return 1000;
+        if (p >= 1000000) return 500;
+        if (p >= 500000) return 100;
+        if (p >= 100000) return 50;
+        if (p >= 10000) return 10;
+        if (p >= 100) return 1;
+        if (p >= 10) return 0.1;
+        if (p >= 1) return 0.01;
+        if (p >= 0.1) return 0.001;
+        if (p >= 0.01) return 0.0001;
+        if (p >= 0.001) return 0.00001;
+        if (p >= 0.0001) return 0.000001;
+        return 0.00000001;
+    }
+
+    function snapUpbitKrwPrice(rawPx, mode) {
+        const p = Number(rawPx);
+        if (!Number.isFinite(p) || p <= 0) return 0;
+        let t = getUpbitKrwTickUnit(p);
+        let snapped = mode === 'ceil'
+            ? Math.ceil((p - 1e-12) / t) * t
+            : Math.floor((p + 1e-12) / t) * t;
+        // Re-check tick band after boundary crossing (e.g. 1000.0 -> 999.9 or 9.99 -> 10.0)
+        const tAfter = getUpbitKrwTickUnit(snapped);
+        if (tAfter !== t && snapped > 0) {
+            t = tAfter;
+            snapped = mode === 'ceil'
+                ? Math.ceil((snapped - 1e-12) / t) * t
+                : Math.floor((snapped + 1e-12) / t) * t;
+        }
+        const dec = t >= 1 ? 0 : Math.min(8, Math.max(0, Math.round(-Math.log10(t))));
+        return Number(Math.max(t, snapped).toFixed(dec));
+    }
+
+    function formatTickPnlVal(val, assetType) {
+        const n = Number(val);
+        if (!Number.isFinite(n)) return '0';
+        if (assetType === 'krx' || assetType === 'crypto_krw') {
+            const abs = Math.abs(n);
+            if (abs === 0) return '0원';
+            if (abs < 1) return `${Number(abs.toPrecision(3))}원`;
+            if (abs < 100) return `${Number(abs.toFixed(2))}원`;
+            return `${Math.round(abs).toLocaleString()}원`;
+        }
+        return formatAssetVal(n, assetType);
+    }
+
     const Calculator = {
         calculate(params) {
             const assetType = params.assetType || 'krx'; // 'krx', 'us', 'futures', 'crypto', 'custom'
@@ -2140,7 +2204,7 @@
                 unitName = "계약";
             } else if (assetType === 'crypto_krw') {
                 multiplier = 1;
-                tickSize = entryPrice < 0.1 ? 0.00001 : (entryPrice < 10 ? 0.0001 : (entryPrice < 100 ? 0.01 : (entryPrice < 1000 ? 0.1 : 1)));
+                tickSize = getUpbitKrwTickUnit(entryPrice);
                 tickValue = tickSize;
                 const rawSym = String(params.symbol || params.code || params.cryptoKrwSymbol || '').toUpperCase().replace(/^KRW-/, '');
                 unitName = rawSym || '코인';
@@ -2390,8 +2454,11 @@
                 }
             }
 
-            if (notionalValue > capital && (assetType === 'krx' || assetType === 'us')) {
+            if (notionalValue > capital && (assetType === 'krx' || assetType === 'us' || assetType === 'crypto_krw')) {
                 warnings.push("⚠️ 계좌 총 예수금을 초과하는 포지션 규모입니다! (미수/신용 위험 주의)");
+            }
+            if (assetType === 'crypto_krw' && qty > 0 && notionalValue > 0 && notionalValue < 5000) {
+                warnings.push(`⚠️ 산출 주문금액(${Math.round(notionalValue).toLocaleString()}원)이 업비트 원화 마켓 최소 주문금액(5,000원) 미만입니다. 1R 리스크 한도를 지키기 위해 수량을 강제 증액하지 않았으니 손절폭 또는 허용 리스크를 점검하세요.`);
             }
             if (assetType === 'crypto') {
                 const cryptoLev = Math.max(1, Number(params.cryptoLeverage) || 1);
@@ -2431,7 +2498,7 @@
             const inferTickDecimals = (t) => {
                 if (assetType === 'krx') return 0;
                 if (!Number.isFinite(t) || t <= 0) return assetType === 'crypto' ? 4 : 2;
-                if (t >= 1) return 2;
+                if (t >= 1) return assetType === 'crypto_krw' ? 0 : 2;
                 const s = t.toFixed(10).replace(/0+$/, '');
                 const dot = s.indexOf('.');
                 return dot >= 0 ? Math.min(8, Math.max(2, s.length - dot - 1)) : 2;
@@ -2447,6 +2514,12 @@
                     breakevenPrice = direction === 'Long'
                         ? (entryPrice * (1 + krxEntryRate) / Math.max(0.5, 1 - krxExitRate))
                         : (entryPrice * (1 - krxEntryRate) / (1 + krxExitRate));
+                } else if (assetType === 'crypto_krw') {
+                    // [v176 D-07] Exact net-zero PnL root independent of targetPrice (Upbit 0.05% each leg)
+                    const crLeg = 0.0005;
+                    breakevenPrice = direction === 'Long'
+                        ? (entryPrice * (1 + crLeg) / (1 - crLeg))
+                        : (entryPrice * (1 - crLeg) / (1 + crLeg));
                 } else {
                     beOffsetPerUnit = (feeCost / (qty * multiplier));
                     breakevenPrice = entryPrice + dirSign * beOffsetPerUnit;
@@ -2457,6 +2530,8 @@
                     breakevenPrice = direction === 'Long'
                         ? Math.ceil((breakevenPrice - 1e-12) / beTick) * beTick
                         : Math.floor((breakevenPrice + 1e-12) / beTick) * beTick;
+                } else if (assetType === 'crypto_krw') {
+                    breakevenPrice = snapUpbitKrwPrice(breakevenPrice, direction === 'Long' ? 'ceil' : 'floor');
                 } else if (effectiveTick > 0) {
                     // [v135 P1-08] Snap breakeven price to actual instrument tick grid (e.g., NQ 0.25, 6J 0.0000005)
                     const snapped = direction === 'Long'
@@ -3880,12 +3955,18 @@
             };
 
             // 자산별 실제 호가 틱 크기 및 동적 소수점 도우미
-            const getActiveTickSize = () => {
+            const getActiveTickSize = (priceOverride) => {
                 if (currentAsset === 'futures') {
                     const fSym = container.querySelector('#calc-futures-symbol')?.value || 'NQ';
                     return FUTURES_SPECS[fSym]?.tickSize || 0.25;
                 }
                 if (currentAsset === 'us') return 0.01;
+                if (currentAsset === 'crypto_krw') {
+                    const refPx = Number.isFinite(Number(priceOverride)) && Number(priceOverride) > 0
+                        ? Number(priceOverride)
+                        : parseFloat(container.querySelector('#calc-entry-price')?.value);
+                    return getUpbitKrwTickUnit(refPx);
+                }
                 if (currentAsset === 'crypto') {
                     const cSym = container.querySelector('#calc-crypto-symbol')?.value || 'BTCUSDT';
                     return CRYPTO_SPECS[cSym]?.tickSize || 0.01;
@@ -3898,7 +3979,7 @@
             };
 
             const getTickDecimals = (tickSz) => {
-                if (!Number.isFinite(tickSz) || tickSz >= 1) return currentAsset === 'krx' ? 0 : 2;
+                if (!Number.isFinite(tickSz) || tickSz >= 1) return (currentAsset === 'krx' || currentAsset === 'crypto_krw') ? 0 : 2;
                 const s = tickSz.toFixed(10).replace(/0+$/, '');
                 const dot = s.indexOf('.');
                 return dot >= 0 ? Math.min(8, s.length - dot - 1) : 0;
@@ -4256,11 +4337,14 @@
                             const nmInp = container.querySelector('#calc-item-name');
                             if (nmInp) nmInp.value = opt.dataset.name || opt.value;
                             if (Number.isFinite(px) && px > 0) {
-                                const dec = px < 0.1 ? 5 : (px < 10 ? 4 : (px < 1000 ? 2 : 0));
-                                const fmtV = (v) => dec === 0 ? String(Math.round(v)) : String(Number(v.toFixed(dec)));
-                                entryInput.value = fmtV(px);
-                                stopInput.value = fmtV(currentDirection === 'Short' ? px * 1.04 : px * 0.96);
-                                targetInput.value = fmtV(currentDirection === 'Short' ? px * 0.92 : px * 1.08);
+                                // [v176 D-06] Align auto-filled stop & target prices to official Upbit KRW order price units
+                                const eTick = getUpbitKrwTickUnit(px);
+                                const eDec = eTick >= 1 ? 0 : Math.min(8, Math.round(-Math.log10(eTick)));
+                                entryInput.value = eDec === 0 ? String(Math.round(px)) : String(Number(px.toFixed(eDec)));
+                                const rawStop = currentDirection === 'Short' ? px * 1.04 : px * 0.96;
+                                const rawTarget = currentDirection === 'Short' ? px * 0.92 : px * 1.08;
+                                stopInput.value = String(snapUpbitKrwPrice(rawStop, currentDirection === 'Short' ? 'ceil' : 'floor'));
+                                targetInput.value = String(snapUpbitKrwPrice(rawTarget, currentDirection === 'Short' ? 'floor' : 'ceil'));
                             }
                             recalc();
                         });
@@ -4784,7 +4868,7 @@
                 }
 
                 // 틱/포인트 차이 뱃지 업데이트 (선물·미국·가상자산·사용자정의 실제 tickSize & 동적 소수점 반영)
-                const activeTickSz = getActiveTickSize();
+                const activeTickSz = getActiveTickSize(entryVal);
                 const activeDec = getTickDecimals(activeTickSz);
                 if (entryVal > 0 && stopVal > 0) {
                     const diff = Math.abs(entryVal - stopVal);
@@ -4981,7 +5065,7 @@
                             <span class="k">⚖️ 비용 손익분기 가격 · 1호가 민감도</span>
                             <span class="v" style="font-size:12px; text-align:right;">
                                 <strong>${formatAssetVal(res.breakevenPrice, currentAsset, res.priceDecimals)}</strong> (${res.breakevenPct > 0 ? `${res.direction === 'Long' ? '+' : '-'}${res.breakevenPct.toFixed(2)}%` : '0.00%'})
-                                · 1호가(${res.effectiveTick})당 <b>±${formatAssetVal(res.oneTickPnl, currentAsset)}</b>
+                                · 1호가(${res.effectiveTick})당 <b>±${formatTickPnlVal(res.oneTickPnl, currentAsset)}</b>
                             </span>
                         </div>
                     ` : ''}
@@ -5315,7 +5399,10 @@
                         ? entryPx * (1 + (sigPct * mult) / 100)
                         : entryPx * (1 - (sigPct * mult) / 100);
                     let finalStop;
-                    if (currentAsset === 'krx' && !String(selectedStockCode || initialParams.symbol || '').toUpperCase().startsWith('KRW-')) {
+                    if (currentAsset === 'crypto_krw' || String(selectedStockCode || initialParams.symbol || '').toUpperCase().startsWith('KRW-')) {
+                        // [v176 D-02] Official Upbit KRW tick grid with boundary re-check
+                        finalStop = snapUpbitKrwPrice(rawStop, isShortDir ? 'ceil' : 'floor');
+                    } else if (currentAsset === 'krx') {
                         const p = Math.max(1, rawStop);
                         const isEtf = !!(params && params.krxIsEtf);
                         const tick = isEtf
@@ -5323,7 +5410,7 @@
                             : (p < 2000 ? 1 : p < 5000 ? 5 : p < 20000 ? 10 : p < 50000 ? 50 : p < 200000 ? 100 : p < 500000 ? 500 : 1000);
                         finalStop = Math.max(tick, (isShortDir ? Math.ceil(p / tick) : Math.floor(p / tick)) * tick);
                     } else {
-                        const activeTick = (typeof getActiveTickSize === 'function' ? Number(getActiveTickSize()) : 0) || (rawStop < 1 ? 0.0001 : 0.01);
+                        const activeTick = (typeof getActiveTickSize === 'function' ? Number(getActiveTickSize(rawStop)) : 0) || (rawStop < 1 ? 0.0001 : 0.01);
                         const tickDec = (typeof getTickDecimals === 'function' ? getTickDecimals(activeTick) : (rawStop < 1 ? 4 : 2));
                         const snapped = (isShortDir ? Math.ceil(rawStop / activeTick) : Math.floor(rawStop / activeTick)) * activeTick;
                         finalStop = Number(Math.max(activeTick, snapped).toFixed(Math.min(8, Math.max(0, tickDec))));

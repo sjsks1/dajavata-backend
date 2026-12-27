@@ -1270,20 +1270,88 @@
         }
     }
 
+    const KST_RESAMPLED_CRYPTO_TFS = new Set(['2m', '45m', '90m', '2h', '8h']);
+
+    function normalizeDayKey(t) {
+        if (typeof t === 'string') return t.slice(0, 10);
+        if (t && typeof t === 'object' && t.year) {
+            return `${t.year}-${String(t.month).padStart(2, '0')}-${String(t.day).padStart(2, '0')}`;
+        }
+        return '';
+    }
+
+    function formatDayLike(isoYmd, sampleTime) {
+        if (sampleTime && typeof sampleTime === 'object' && sampleTime.year) {
+            const p = String(isoYmd).split('-').map(Number);
+            if (p.length === 3 && p[0]) return { year: p[0], month: p[1], day: p[2] };
+        }
+        return String(isoYmd).slice(0, 10);
+    }
+
     function computeCryptoBarTime(tradeTsMs, tf) {
         const secSpan = getTfSeconds(tf);
         const ms = Number.isFinite(tradeTsMs) && tradeTsMs > 0 ? tradeTsMs : Date.now();
         if (secSpan > 0) {
-            // Match chart_scanner.js KR intraday epoch seconds (KST-aligned UTC epoch)
+            const tfKey = String(tf || '').trim();
+            if (KST_RESAMPLED_CRYPTO_TFS.has(tfKey)) {
+                // [v176 D-09] Match backend KST-midnight wall-clock resampling for 2m/45m/90m/2h/8h
+                const kstMs = ms + 9 * 3600000;
+                const kstDayIndex = Math.floor(kstMs / 86400000);
+                const kstMidnightUtcSec = kstDayIndex * 86400 - 9 * 3600;
+                const kstSecOfDay = Math.floor(kstMs / 1000) - kstDayIndex * 86400;
+                return kstMidnightUtcSec + Math.floor(kstSecOfDay / secSpan) * secSpan;
+            }
+            // Native Upbit minute/4h candles are UTC-epoch anchored
             const sec = Math.floor(ms / 1000);
             return Math.floor(sec / secSpan) * secSpan;
         }
-        // Daily/Weekly/Monthly -> KST YYYY-MM-DD string
-        const kst = new Date(ms + (9 * 60 + new Date().getTimezoneOffset()) * 60000);
-        const y = kst.getFullYear();
-        const m = String(kst.getMonth() + 1).padStart(2, '0');
-        const d = String(kst.getDate()).padStart(2, '0');
-        return `${y}-${m}-${d}`;
+        // Upbit daily candle rolls over at 00:00 UTC (09:00 KST)
+        return new Date(ms).toISOString().slice(0, 10);
+    }
+
+    // [v176 D-11] Lightweight official REST reconcile right after a crypto WS bar rolls over
+    const _reconcileTimers = {};
+    function scheduleCryptoRolloverReconcile(code, tf) {
+        const key = `${code}:${tf}`;
+        clearTimeout(_reconcileTimers[key]);
+        _reconcileTimers[key] = setTimeout(async () => {
+            try {
+                if (document.hidden || !isScannerVisible()) return;
+                const st = getScannerState();
+                if (!st || !st.currentStock || String(st.currentStock.code || '').toUpperCase() !== code) return;
+                if ((st.activeTimeframe || '1D') !== tf || st.replayMode || st.isBarReplayActive || ws.ratioActive) return;
+                const ptMap = { '1D': 'dayCandle', '1W': 'weekCandle', '1M': 'monthCandle', '1Y': 'yearCandle' };
+                const pt = ptMap[tf] || tf;
+                const ctrl = new AbortController();
+                const tid = setTimeout(() => ctrl.abort(), 10000);
+                const res = await fetch(`${getApiHost()}/api/chart/${encodeURIComponent(code)}?periodType=${encodeURIComponent(pt)}`, { signal: ctrl.signal });
+                clearTimeout(tid);
+                if (!res.ok) return;
+                const j = await res.json();
+                const raw = (j && (j.priceInfos || j.candles)) || [];
+                if (!Array.isArray(raw) || !raw.length || !Array.isArray(st.currentCandles) || !st.currentCandles.length) return;
+                if (String((st.currentStock && st.currentStock.code) || '').toUpperCase() !== code) return;
+                const latest = raw[raw.length - 1];
+                const lastC = st.currentCandles[st.currentCandles.length - 1];
+                const vol = Number(latest.accumulatedTradingVolume ?? latest.volume ?? latest.v ?? 0);
+                const o = Number(latest.openPrice ?? latest.open ?? latest.o ?? 0);
+                const h = Number(latest.highPrice ?? latest.high ?? latest.h ?? 0);
+                const l = Number(latest.lowPrice ?? latest.low ?? latest.l ?? 0);
+                if (Number.isFinite(vol) && vol >= 0 && lastC) {
+                    if (vol > (Number(lastC.volume) || 0)) lastC.volume = vol;
+                    if (o > 0) lastC.open = o;
+                    if (h > Number(lastC.high)) lastC.high = h;
+                    if (l > 0 && l < Number(lastC.low)) lastC.low = l;
+                    if (st.volumeSeries && typeof st.volumeSeries.update === 'function') {
+                        try {
+                            const ux = (window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.getCandleColors === 'function')
+                                ? window.DajavataWorkspaceUX.getCandleColors() : { up: '#ef4444', down: '#3b82f6' };
+                            st.volumeSeries.update({ time: lastC.time, value: lastC.volume, color: lastC.close >= lastC.open ? `${ux.up}88` : `${ux.down}88` });
+                        } catch (e) {}
+                    }
+                }
+            } catch (e) {}
+        }, 2500);
     }
 
     const _lastAlertCheckByCode = {};
@@ -1299,7 +1367,9 @@
         } catch (e) {}
     }
 
-    function applyLivePriceToActiveChart(expectedCode, livePrice, liveChg, tradeTsMs, isCryptoTick) {
+    const _lastCryptoSeqByCode = {};
+
+    function applyLivePriceToActiveChart(expectedCode, livePrice, liveChg, tradeTsMs, isCryptoTick, tradeVol, seqId) {
         const st = getScannerState();
         if (!st || !st.currentStock || !st.currentStock.code) return;
         if (st.replayMode || st.isBarReplayActive || ws.ratioActive || st.isLoadingChart) return;
@@ -1317,12 +1387,16 @@
         if (!last || last.time == null) return;
 
         const prevClose = Number(last.close);
+        const volAdd = (isCryptoTick && Number.isFinite(Number(tradeVol)) && Number(tradeVol) > 0 && (!seqId || _lastCryptoSeqByCode[code] !== seqId))
+            ? Number(tradeVol) : 0;
+        if (isCryptoTick && seqId) _lastCryptoSeqByCode[code] = seqId;
+        let rolledOver = false;
 
-        // For live 24/7 crypto candles, smoothly roll over into a brand-new bar when the minute/hour/day bucket advances
+        // [v176 D-09/D-10/D-11] Live 24/7 crypto rollover with KST/UTC anchor parity, BusinessDay 1D support & live trade volume
         if (isCryptoTick && isIntraday && typeof last.time === 'number') {
             const bucketSec = computeCryptoBarTime(tradeTsMs, tf);
             if (typeof bucketSec === 'number' && bucketSec > last.time) {
-                const newBar = { time: bucketSec, open: livePrice, high: livePrice, low: livePrice, close: livePrice, volume: 0 };
+                const newBar = { time: bucketSec, open: livePrice, high: livePrice, low: livePrice, close: livePrice, volume: volAdd };
                 st.currentCandles.push(newBar);
                 if (ws.chartType === 'heikin') {
                     const prevHa = ws._lastHaBar;
@@ -1332,19 +1406,42 @@
                     ws._lastHaBar = { time: prevRaw.time, open: hO, high: Math.max(Number(prevRaw.high), hO, hC), low: Math.min(Number(prevRaw.low), hO, hC), close: hC };
                 }
                 last = newBar;
+                rolledOver = true;
             }
-        } else if (isCryptoTick && tf === '1D' && typeof last.time === 'string') {
-            const utcDay = new Date(Number(tradeTsMs) || Date.now()).toISOString().slice(0, 10);
-            if (utcDay > last.time) {
-                const newBar = { time: utcDay, open: livePrice, high: livePrice, low: livePrice, close: livePrice, volume: 0 };
+        } else if (isCryptoTick && tf === '1D') {
+            const lastDayKey = normalizeDayKey(last.time);
+            const utcDay = computeCryptoBarTime(tradeTsMs, '1D');
+            if (lastDayKey && utcDay > lastDayKey) {
+                const newBar = { time: formatDayLike(utcDay, last.time), open: livePrice, high: livePrice, low: livePrice, close: livePrice, volume: volAdd };
                 st.currentCandles.push(newBar);
+                if (ws.chartType === 'heikin') {
+                    const prevHa = ws._lastHaBar;
+                    const prevRaw = last;
+                    const hC = (Number(prevRaw.open) + Number(prevRaw.high) + Number(prevRaw.low) + Number(prevRaw.close)) / 4;
+                    const hO = prevHa ? (prevHa.open + prevHa.close) / 2 : (Number(prevRaw.open) + Number(prevRaw.close)) / 2;
+                    ws._lastHaBar = { time: prevRaw.time, open: hO, high: Math.max(Number(prevRaw.high), hO, hC), low: Math.min(Number(prevRaw.low), hO, hC), close: hC };
+                }
                 last = newBar;
+                rolledOver = true;
             }
         }
 
         last.close = livePrice;
         if (livePrice > Number(last.high)) last.high = livePrice;
         if (livePrice < Number(last.low)) last.low = livePrice;
+        if (!rolledOver && volAdd > 0) {
+            last.volume = (Number(last.volume) || 0) + volAdd;
+        }
+        if (rolledOver) {
+            scheduleCryptoRolloverReconcile(code, tf);
+        }
+        if (isCryptoTick && st.volumeSeries && typeof st.volumeSeries.update === 'function' && (rolledOver || volAdd > 0)) {
+            try {
+                const ux = (window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.getCandleColors === 'function')
+                    ? window.DajavataWorkspaceUX.getCandleColors() : { up: '#ef4444', down: '#3b82f6' };
+                st.volumeSeries.update({ time: last.time, value: Number(last.volume) || 0, color: last.close >= last.open ? `${ux.up}88` : `${ux.down}88` });
+            } catch (e) {}
+        }
 
         if (ws.altSeries && ws.chartType !== 'candle' && ws.chartType !== 'heikin') {
             try { ws.altSeries.update({ time: last.time, value: livePrice }); } catch (e) {}
@@ -1428,10 +1525,18 @@
     }
 
     function closeUpbitListWs() {
+        ws.upbitListCodesKey = '';
         if (ws.upbitListWs) {
-            try { ws.upbitListWs.onclose = null; ws.upbitListWs.close(); } catch (e) {}
+            try { ws.upbitListWs.onclose = null; ws.upbitListWs.onerror = null; ws.upbitListWs.close(); } catch (e) {}
             ws.upbitListWs = null;
         }
+    }
+
+    function scheduleUpbitListBackoff() {
+        const cur = Number(ws.upbitListBackoffMs) || 1500;
+        const jitter = Math.floor(Math.random() * 500);
+        ws.upbitListNextRetryTs = Date.now() + cur + jitter;
+        ws.upbitListBackoffMs = Math.min(30000, cur * 2);
     }
 
     function syncUpbitListWs() {
@@ -1439,18 +1544,25 @@
         const isCryptoTab = !!(st && st.marketFilter === 'crypto' && isScannerVisible() && !document.hidden);
         if (!isCryptoTab || typeof WebSocket === 'undefined') {
             if (ws.upbitListWs) closeUpbitListWs();
+            ws.upbitListBackoffMs = 0;
+            ws.upbitListNextRetryTs = 0;
             return;
         }
-        if (ws.upbitListWs) return;
         const codes = Array.from(document.querySelectorAll('#cs-stock-list .cs-stock-item[data-code^="KRW-"]'))
             .slice(0, 35)
             .map(el => el.getAttribute('data-code'))
             .filter(Boolean);
         if (!codes.length) return;
+        const codesKey = codes.join(',');
+        // [v176 D-28] Reuse live socket when code set is unchanged; respect exponential backoff on failure
+        if (ws.upbitListWs && ws.upbitListCodesKey === codesKey) return;
+        if (!ws.upbitListWs && ws.upbitListNextRetryTs && Date.now() < ws.upbitListNextRetryTs) return;
+        if (ws.upbitListWs) closeUpbitListWs();
         try {
             const sock = new WebSocket('wss://api.upbit.com/websocket/v1');
             sock.binaryType = 'arraybuffer';
             ws.upbitListWs = sock;
+            ws.upbitListCodesKey = codesKey;
             sock.onopen = () => {
                 if (ws.upbitListWs !== sock) { try { sock.close(); } catch (e) {} return; }
                 try {
@@ -1462,6 +1574,8 @@
             };
             sock.onmessage = (ev) => {
                 if (ws.upbitListWs !== sock || !isScannerVisible()) return;
+                ws.upbitListBackoffMs = 0;
+                ws.upbitListNextRetryTs = 0;
                 try {
                     const txt = ev.data instanceof ArrayBuffer ? new TextDecoder('utf-8').decode(ev.data) : String(ev.data || '');
                     if (!txt) return;
@@ -1475,9 +1589,22 @@
                     }
                 } catch (e) {}
             };
-            sock.onclose = () => { if (ws.upbitListWs === sock) ws.upbitListWs = null; };
-            sock.onerror = () => { if (ws.upbitListWs === sock) closeUpbitListWs(); };
-        } catch (e) {}
+            sock.onclose = () => {
+                if (ws.upbitListWs === sock) {
+                    ws.upbitListWs = null;
+                    ws.upbitListCodesKey = '';
+                    scheduleUpbitListBackoff();
+                }
+            };
+            sock.onerror = () => {
+                if (ws.upbitListWs === sock) {
+                    closeUpbitListWs();
+                    scheduleUpbitListBackoff();
+                }
+            };
+        } catch (e) {
+            scheduleUpbitListBackoff();
+        }
     }
 
     function syncUpbitCandleWs() {
@@ -1536,15 +1663,18 @@
                     const px = Number(msg.trade_price);
                     const chg = Number(msg.signed_change_rate) * 100;
                     const tsMs = Number(msg.trade_timestamp || msg.timestamp || Date.now());
+                    const tradeVol = Number(msg.trade_volume) || 0;
+                    const seqId = msg.sequential_id || null;
                     if (Number.isFinite(px) && px > 0) {
                         ws._cryptoWsMeta = {
                             code,
                             high24: Number(msg.high_price) || 0,
                             low24: Number(msg.low_price) || 0,
                             vol24Eok: (Number(msg.acc_trade_price_24h) || 0) / 1e8,
-                            px
+                            px,
+                            tsMs
                         };
-                        applyLivePriceToActiveChart(code, px, chg, tsMs, true);
+                        applyLivePriceToActiveChart(code, px, chg, tsMs, true, tradeVol, seqId);
                         updateCryptoMicroStrip(code);
                     }
                 } catch (e) {}
@@ -1567,19 +1697,52 @@
         }
     }
 
+    // [v176 D-17] Share official KRX/US holiday & delayed-open (2027-01-04 / 2027-11-18 10:00 KST) calendar with Home
+    const CWP_KRX_HOLIDAYS = new Set([
+        '2026-12-25', '2026-12-31',
+        '2027-01-01', '2027-02-06', '2027-02-07', '2027-02-08', '2027-02-09',
+        '2027-03-01', '2027-05-05', '2027-05-13', '2027-06-06',
+        '2027-08-15', '2027-08-16', '2027-09-14', '2027-09-15', '2027-09-16',
+        '2027-10-03', '2027-10-04', '2027-10-09', '2027-10-11', '2027-12-25', '2027-12-27', '2027-12-31'
+    ]);
+    const CWP_KRX_DELAYED_10AM = new Set(['2027-01-04', '2027-11-18']);
+    const CWP_KRX_CSAT_CLOSE_1630 = new Set(['2027-11-18']);
+
+    function getKstYmd() {
+        try {
+            const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
+            const y = (parts.find(p => p.type === 'year') || {}).value || '';
+            const m = (parts.find(p => p.type === 'month') || {}).value || '';
+            const d = (parts.find(p => p.type === 'day') || {}).value || '';
+            if (y && m && d) return `${y}-${m}-${d}`;
+        } catch (e) {}
+        return new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+    }
+
     function isMarketOpenNow(code) {
         if (isCryptoCode(code)) return true; // 24/7/365 live crypto market
-        const { dow, hm } = getKstParts();
         if (isUsCode(code)) {
-            // US Regular + Extended session roughly Mon 22:00 KST .. Sat 06:30 KST
+            if (typeof window.dajavataGetMarketSessionStatus === 'function') {
+                const st = window.dajavataGetMarketSessionStatus('US');
+                if (st && st.isHoliday) return false;
+            }
+            const { dow, hm } = getKstParts();
             if (dow === 0) return false;
             if (dow === 6) return hm <= 390; // Sat until 06:30 KST
             if (dow === 1) return hm >= 1320; // Mon from 22:00 KST
             return hm >= 1320 || hm <= 390;
         }
-        // KRX Regular session Mon-Fri 09:00 ~ 15:30 KST
-        if (dow === 0 || dow === 6) return false;
-        return hm >= 540 && hm <= 935;
+        // KRX Regular session synced with Home holiday & delayed-open (10:00 KST) table
+        if (typeof window.dajavataGetMarketSessionStatus === 'function') {
+            const st = window.dajavataGetMarketSessionStatus('KR');
+            if (st && typeof st.isOpen === 'boolean') return st.isOpen;
+        }
+        const { dow, hm } = getKstParts();
+        const ymd = getKstYmd();
+        if (dow === 0 || dow === 6 || CWP_KRX_HOLIDAYS.has(ymd)) return false;
+        const openMin = CWP_KRX_DELAYED_10AM.has(ymd) ? 600 : 540;
+        const closeMin = CWP_KRX_CSAT_CLOSE_1630.has(ymd) ? 995 : 935;
+        return hm >= openMin && hm <= closeMin;
     }
 
     function getTfSeconds(tf) {
@@ -1855,9 +2018,26 @@
         const hi24 = meta && meta.high24 > 0 ? meta.high24 : 0;
         const lo24 = meta && meta.low24 > 0 ? meta.low24 : 0;
         const volEok = (meta && meta.vol24Eok > 0) ? meta.vol24Eok : ((crObj && crObj.marcap > 0) ? (crObj.marcap / 1e8) : 0);
-        const themeStr = String((crObj && crObj.theme) || (st && st.currentStock && st.currentStock.theme) || '');
-        const kimpMatch = themeStr.match(/김프\s*([+-]?\d+(?:\.\d+)?%)/);
-        const kimpBadge = kimpMatch ? kimpMatch[1] : '-';
+        // [v176 D-27] Compute live Kimchi Premium from live KRW price + structured globalUsdt * usdtKrw (fallback to snapshot with basis time)
+        const gUsdt = Number((crObj && crObj.globalUsdt) || (st && st.currentStock && st.currentStock.globalUsdt) || 0);
+        const uKrw = Number((crObj && crObj.usdtKrw) || (st && st.currentStock && st.currentStock.usdtKrw) || 0);
+        const kimpUpd = String((crObj && crObj.kimpUpdatedAt) || (st && st.currentStock && st.currentStock.kimpUpdatedAt) || '');
+        let kimpBadge = '-';
+        let kimpTitle = '실질 김프 (업비트 USDT 기준)';
+        if (px > 0 && gUsdt > 0 && uKrw > 0) {
+            const liveKp = ((px / (gUsdt * uKrw)) - 1) * 100;
+            if (Number.isFinite(liveKp) && liveKp >= -60 && liveKp <= 150) {
+                kimpBadge = `${liveKp >= 0 ? '+' : ''}${liveKp.toFixed(2)}%`;
+                kimpTitle = kimpUpd ? `실시간 원화가 반영 · 해외가/USDT 기준 ${kimpUpd}` : '실시간 원화가 반영 실질 김프';
+            }
+        } else {
+            const themeStr = String((crObj && crObj.theme) || (st && st.currentStock && st.currentStock.theme) || '');
+            const kimpMatch = themeStr.match(/김프\s*([+-]?\d+(?:\.\d+)?%)/);
+            if (kimpMatch) {
+                kimpBadge = kimpMatch[1];
+                kimpTitle = kimpUpd ? `스냅샷 기준 ${kimpUpd}` : '스냅샷 기준 실질 김프';
+            }
+        }
         const kimpCls = kimpBadge.startsWith('+') ? 'text-up' : (kimpBadge.startsWith('-') ? 'text-down' : '');
         let rangeHtml = '<span class="cwp-cms-muted">24h 고저 WS 수신 중...</span>';
         if (hi24 > lo24 && px > 0) {
@@ -1874,7 +2054,7 @@
             <span class="cwp-cms-chip">🪙 <strong>${esc(code)}</strong></span>
             <span class="cwp-cms-chip">${rangeHtml}</span>
             <span class="cwp-cms-chip"><span class="cwp-cms-k">24h 거래대금</span> <strong>${volEok > 0 ? Math.round(volEok).toLocaleString('ko-KR') + '억' : '-'}</strong></span>
-            <span class="cwp-cms-chip"><span class="cwp-cms-k">실질 김프</span> <strong class="${kimpCls}">${esc(kimpBadge)}</strong></span>
+            <span class="cwp-cms-chip" title="${esc(kimpTitle)}"><span class="cwp-cms-k">실질 김프</span> <strong class="${kimpCls}">${esc(kimpBadge)}</strong></span>
             <a href="/?view=quant-crypto-desk" class="cwp-cms-link" id="cwp-cms-desk-link" title="크립토 차익 데스크(김프·펀딩비) 열기">⚡ 차익 데스크 ↗</a>
         `;
         const dl = strip.querySelector('#cwp-cms-desk-link');

@@ -19,8 +19,15 @@
         } catch (e) { return []; }
     }
     function saveKimpAlerts(list) {
-        try { localStorage.setItem(KIMP_ALERTS_KEY, JSON.stringify((list || []).slice(0, 8))); } catch (e) {}
+        try {
+            const payload = JSON.stringify((list || []).slice(0, 8));
+            localStorage.setItem(KIMP_ALERTS_KEY, payload);
+            return localStorage.getItem(KIMP_ALERTS_KEY) === payload;
+        } catch (e) {
+            return false;
+        }
     }
+    const _lastKimpEvalObsTs = {};
     function showKimpAlertToast(msg) {
         let el = document.getElementById('qhp-kimp-toast');
         if (!el) {
@@ -34,20 +41,25 @@
         clearTimeout(el._tid);
         el._tid = setTimeout(() => { el.style.display = 'none'; }, 5500);
     }
-    function evaluateKimpAlerts(sym, kimpPct) {
+    // [v176 D-19] Monotonic observation timestamp guard prevents older snapshot rows from re-arming triggered live WS alerts
+    function evaluateKimpAlerts(sym, kimpPct, obsTs) {
         if (!sym || !Number.isFinite(kimpPct)) return;
+        const symKey = String(sym).toUpperCase();
+        const tsNum = Number.isFinite(Number(obsTs)) && Number(obsTs) > 0 ? Number(obsTs) : Date.now();
+        if (_lastKimpEvalObsTs[symKey] && tsNum < _lastKimpEvalObsTs[symKey]) return;
+        _lastKimpEvalObsTs[symKey] = tsNum;
         const alerts = loadKimpAlerts();
         if (!alerts.length) return;
         let mutated = false;
         alerts.forEach(a => {
-            if (String(a.sym).toUpperCase() !== sym) return;
+            if (String(a.sym).toUpperCase() !== symKey) return;
             const t = Number(a.targetPct);
             const hit = a.op === '<=' ? (kimpPct <= t) : (kimpPct >= t);
             if (hit && !a.triggered) {
                 a.triggered = true;
                 mutated = true;
                 const opTxt = a.op === '<=' ? '≤' : '≥';
-                showKimpAlertToast(`🔔 김프 목표 도달: ${sym} 실질 김프 ${kimpPct >= 0 ? '+' : ''}${kimpPct.toFixed(2)}% ${opTxt} ${t >= 0 ? '+' : ''}${t.toFixed(2)}%`);
+                showKimpAlertToast(`🔔 김프 목표 도달: ${symKey} 실질 김프 ${kimpPct >= 0 ? '+' : ''}${kimpPct.toFixed(2)}% ${opTxt} ${t >= 0 ? '+' : ''}${t.toFixed(2)}%`);
             } else if (!hit && a.triggered) {
                 a.triggered = false;
                 mutated = true;
@@ -306,7 +318,7 @@
                 if (px > 0 && gPx > 0 && usdtLive > 0) {
                     const liveKimp = (px / (gPx * usdtLive) - 1) * 100;
                     kpEl.innerHTML = `김프 ${fmtSignedPct(liveKimp, 2)}`;
-                    evaluateKimpAlerts(sym, liveKimp);
+                    evaluateKimpAlerts(sym, liveKimp, (live && live.ts) || Date.now());
                 }
             }
         });
@@ -339,7 +351,16 @@
                 const live = await res.json();
                 if (live && Array.isArray(live.kimp_rows) && (live.kimp_rows.length > 0 || !state.data)) {
                     state.data = live;
-                    state.sourceLabel = `실시간 LIVE (${live.updated_at || '-'})`;
+                    const stFlags = live.section_stale || {};
+                    const secUpd = live.section_updated || {};
+                    if (stFlags.kimp || stFlags.funding) {
+                        const staleNote = stFlags.kimp
+                            ? `김프 직전유효(${secUpd.kimp || '-'})`
+                            : `펀딩비 직전유효(${secUpd.funding || '-'})`;
+                        state.sourceLabel = `부분 LIVE (${live.updated_at || '-'} · ${staleNote})`;
+                    } else {
+                        state.sourceLabel = `실시간 LIVE (${live.updated_at || '-'})`;
+                    }
                 }
             }
         } catch (e) {
@@ -486,7 +507,7 @@
                             <th data-kimp-sort="bithumb_gap_pct" style="cursor:pointer;">빗썸 원화 (괴리)${sortArrow(state.kimpSortKey, state.kimpSortDir, 'bithumb_gap_pct')}</th>
                             <th>글로벌 USDT</th>
                             <th data-kimp-sort="kimp_pct" style="cursor:pointer;">실질 김프${sortArrow(state.kimpSortKey, state.kimpSortDir, 'kimp_pct')}</th>
-                            <th data-kimp-sort="chg_24h" style="cursor:pointer;">24h 등락${sortArrow(state.kimpSortKey, state.kimpSortDir, 'chg_24h')}</th>
+                            <th data-kimp-sort="chg_24h" style="cursor:pointer;" title="업비트 전일 종가(UTC 00:00 / KST 09:00) 대비 등락률">전일대비 등락${sortArrow(state.kimpSortKey, state.kimpSortDir, 'chg_24h')}</th>
                             <th data-kimp-sort="vol_24h_eok" style="cursor:pointer;">24h 거래대금${sortArrow(state.kimpSortKey, state.kimpSortDir, 'vol_24h_eok')}</th>
                             <th>경보</th>
                         </tr>
@@ -551,7 +572,7 @@
                     </div>
                 </div>
                 <div class="qhp-krw-box">
-                    <h4 class="qhp-krw-title">🔥 24h 원화 급등률 TOP 12</h4>
+                    <h4 class="qhp-krw-title" title="업비트 전일 종가(UTC 00:00 / KST 09:00) 대비 등락률 기준">🔥 원화 급등률 TOP 12 (전일대비)</h4>
                     <div class="qhp-krw-list">
                         ${gainers.map(r => `
                             <div class="qhp-krw-item" data-qh-chart-code="KRW-${esc(r.symbol)}" style="cursor:pointer;" title="${esc(r.name_ko || r.symbol)} 실시간 코인 차트 열기">
@@ -674,7 +695,18 @@
         updateWsStripDom();
         renderKimpAlertsPills();
         if (d && Array.isArray(d.kimp_rows)) {
-            d.kimp_rows.forEach(r => { if (r && r.symbol && r.kimp_pct != null) evaluateKimpAlerts(String(r.symbol).toUpperCase(), Number(r.kimp_pct)); });
+            const snapTs = (() => {
+                const raw = String(d.updated_at || '').replace(' KST', '').replace(' ', 'T');
+                const parsed = raw ? Date.parse(`${raw}+09:00`) : NaN;
+                return Number.isFinite(parsed) ? parsed : 1;
+            })();
+            d.kimp_rows.forEach(r => {
+                if (!r || !r.symbol || r.kimp_pct == null) return;
+                const sym = String(r.symbol).toUpperCase();
+                // [v176 D-19] Never overwrite newer live WS observation with older snapshot row
+                if (state.wsPrices && state.wsPrices[sym] && state.wsPrices[sym].price > 0) return;
+                evaluateKimpAlerts(sym, Number(r.kimp_pct), snapTs);
+            });
         }
 
         const kaAddBtn = root.querySelector('#qhp-ka-add-btn');
@@ -682,11 +714,31 @@
             kaAddBtn.addEventListener('click', () => {
                 const sym = String((root.querySelector('#qhp-ka-sym') || {}).value || 'BTC').toUpperCase();
                 const op = (root.querySelector('#qhp-ka-op') || {}).value === '<=' ? '<=' : '>=';
-                const val = Number((root.querySelector('#qhp-ka-val') || {}).value);
-                if (!Number.isFinite(val)) return;
+                const valInp = root.querySelector('#qhp-ka-val');
+                const rawStr = String((valInp && valInp.value) || '').trim();
+                // [v176 D-25] Reject empty input before Number() coercion (explicit 0 and negative values remain valid)
+                if (!rawStr) {
+                    showKimpAlertToast('⚠️ 목표 김프(%) 숫자를 입력해 주세요. (예: 3.0 또는 0 또는 -1.5)');
+                    if (valInp) valInp.focus();
+                    return;
+                }
+                const val = Number(rawStr);
+                if (!Number.isFinite(val)) {
+                    showKimpAlertToast('⚠️ 올바른 숫자를 입력해 주세요.');
+                    if (valInp) valInp.focus();
+                    return;
+                }
                 const list = loadKimpAlerts();
+                // [v176 D-26] Enforce 8-alert cap transparently instead of silently dropping the 9th item
+                if (list.length >= 8) {
+                    showKimpAlertToast('⚠️ 김프 알림은 최대 8개까지 등록할 수 있습니다. 기존 알림을 하나 삭제 후 추가해 주세요.');
+                    return;
+                }
                 list.push({ id: `${sym}_${op}_${val}_${Date.now()}`, sym, op, targetPct: Number(val.toFixed(2)), triggered: false });
-                saveKimpAlerts(list);
+                if (!saveKimpAlerts(list)) {
+                    showKimpAlertToast('⚠️ 브라우저 저장소 용량 부족으로 알림을 저장하지 못했습니다.');
+                    return;
+                }
                 renderKimpAlertsPills();
             });
         }

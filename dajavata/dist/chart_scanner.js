@@ -10923,14 +10923,17 @@
     }
 
     let _cryptoUniLoading = false;
-    function mapCryptoRowsToScannerStocks(rows) {
+    function mapCryptoRowsToScannerStocks(rows, usdtKrw, updatedAt) {
         if (!Array.isArray(rows)) return [];
+        const uKrw = Number(usdtKrw);
         return rows.filter(r => r && r.symbol && Number(r.upbit_krw) > 0).map(r => {
             const sym = String(r.symbol).trim().toUpperCase();
             const px = Number(r.upbit_krw);
             const chg = Number(r.chg_24h);
             const volEok = Number(r.vol_24h_eok) || 0;
-            const kimp = r.kimp_pct != null && Number.isFinite(Number(r.kimp_pct)) ? `김프 ${Number(r.kimp_pct) >= 0 ? '+' : ''}${Number(r.kimp_pct).toFixed(2)}%` : '';
+            const gUsdt = Number(r.global_usdt);
+            const kimpVal = (r.kimp_pct != null && Number.isFinite(Number(r.kimp_pct))) ? Number(r.kimp_pct) : null;
+            const kimp = kimpVal != null ? `김프 ${kimpVal >= 0 ? '+' : ''}${kimpVal.toFixed(2)}%` : '';
             const caut = Array.isArray(r.cautions) && r.cautions.length ? ` · 🚨${r.cautions[0]}` : '';
             return {
                 code: `KRW-${sym}`,
@@ -10938,6 +10941,10 @@
                 market: 'UPBIT',
                 currency: 'KRW',
                 isCrypto: true,
+                globalUsdt: (Number.isFinite(gUsdt) && gUsdt > 0) ? gUsdt : null,
+                usdtKrw: (Number.isFinite(uKrw) && uKrw > 0) ? uKrw : null,
+                kimpPct: kimpVal,
+                kimpUpdatedAt: updatedAt || '',
                 price: px,
                 changeRate: Number.isFinite(chg) ? chg : 0,
                 dailyChangeRate: Number.isFinite(chg) ? chg : 0,
@@ -10969,7 +10976,7 @@
                     const rSnap = await fetch('data/crypto_desk_cache.json', { cache: 'default' });
                     if (rSnap.ok) {
                         const d = await rSnap.json();
-                        const mapped = mapCryptoRowsToScannerStocks(d && d.kimp_rows);
+                        const mapped = mapCryptoRowsToScannerStocks(d && d.kimp_rows, d && d.usdt_krw, d && d.updated_at);
                         if (mapped.length) {
                             state.cryptoUniverse = mapped;
                             const btn = document.querySelector('.cs-market-tab-btn[data-market="crypto"]');
@@ -10981,6 +10988,10 @@
                                     state.currentStock.theme = hitC.theme;
                                     state.currentStock.market = 'UPBIT';
                                     state.currentStock.isCrypto = true;
+                                    state.currentStock.globalUsdt = hitC.globalUsdt;
+                                    state.currentStock.usdtKrw = hitC.usdtKrw;
+                                    state.currentStock.kimpPct = hitC.kimpPct;
+                                    state.currentStock.kimpUpdatedAt = hitC.kimpUpdatedAt;
                                     if (state.currentStock.dailyChangeRate == null) state.currentStock.dailyChangeRate = hitC.dailyChangeRate;
                                     const nmEl = document.querySelector('#cs-stock-header .cs-sh-name');
                                     if (nmEl) nmEl.textContent = hitC.name;
@@ -11003,7 +11014,7 @@
                     clearTimeout(tid);
                     if (rLive.ok) {
                         const d = await rLive.json();
-                        const mapped = mapCryptoRowsToScannerStocks(d && d.kimp_rows);
+                        const mapped = mapCryptoRowsToScannerStocks(d && d.kimp_rows, d && d.usdt_krw, d && d.updated_at);
                         if (mapped.length) {
                             state.cryptoUniverse = mapped;
                             const btn = document.querySelector('.cs-market-tab-btn[data-market="crypto"]');
@@ -17230,6 +17241,24 @@
         }
     }
 
+    // [v176 D-01] Single causal replay compare upper-bound shared by step, rewind, and async compare activation
+    function getReplayCompareEpochCap(slice) {
+        if (!Array.isArray(slice) || !slice.length) return null;
+        const lastS = slice[slice.length - 1];
+        const t = lastS && lastS.time;
+        if (typeof t === 'number') {
+            // Intraday replay: cap daily compare rows strictly BEFORE current trading day (prevents matching today's 15:30 close at 10:00 AM)
+            const ms = t > 1e12 ? t : t * 1000;
+            const kstDay = new Date(ms + 9 * 3600000).toISOString().slice(0, 10);
+            return (Date.parse(`${kstDay}T00:00:00Z`) / 1000) - 1;
+        }
+        if (t && typeof t === 'object' && t.year) {
+            const iso = `${t.year}-${String(t.month).padStart(2, '0')}-${String(t.day).padStart(2, '0')}`;
+            return Date.parse(`${iso}T23:59:59Z`) / 1000;
+        }
+        return Date.parse(`${String(t || '').slice(0, 10)}T23:59:59Z`) / 1000;
+    }
+
     function syncSplitMtfForReplaySlice(slice) {
         if (!state.splitMtfEnabled || !state.splitMtfSeries || !Array.isArray(slice) || slice.length < 1) return;
         const resolved = resolveSplitMtfCandles(slice, true);
@@ -17246,20 +17275,9 @@
                     if (ctx) ctx.clearRect(0, 0, ov.width, ov.height);
                 }
             }
-            // [v163 RPL-01] Strictly slice 2-Split MTF compare overlay to <= current replay bar timestamp (0% lookahead)
+            // [v163 RPL-01 / v176 D-01] Strictly slice 2-Split MTF compare overlay to <= current replay bar timestamp (0% lookahead)
             if (state.splitMtfCompare && state.splitMtfCompare.code) {
-                const maxReplayTs = (() => {
-                    const lastS = slice[slice.length - 1];
-                    const t = lastS && lastS.time;
-                    if (typeof t === 'number') {
-                        // Intraday replay: cap daily compare rows strictly BEFORE current trading day (prevents matching today's 15:30 close at 10:00 AM)
-                        const ms = t > 1e12 ? t : t * 1000;
-                        const kstDay = new Date(ms + 9 * 3600000).toISOString().slice(0, 10);
-                        return (Date.parse(`${kstDay}T00:00:00Z`) / 1000) - 1;
-                    }
-                    return Date.parse(`${String(t || '').slice(0, 10)}T23:59:59Z`) / 1000;
-                })();
-                renderSplitMtfCompareFromRows(higherCandles, maxReplayTs);
+                renderSplitMtfCompareFromRows(higherCandles, getReplayCompareEpochCap(slice));
             }
             const titleEl = document.getElementById('cs-split-mtf-title');
             if (titleEl) titleEl.textContent = `${resolved.titleBase} (${higherCandles.length}봉 · 리플레이)`;
@@ -19875,9 +19893,10 @@
                 return { tk: toEpoch(iso), close: px };
             }).filter(x => Number.isFinite(x.tk) && x.close > 0).sort((a, b) => a.tk - b.tk);
             if (cmpRows.length < 4) return;
+            if (mySeq !== state._splitCmpSeq || !state.splitMtfEnabled || !state.splitMtfChart || !state.splitMtfCompare || state.splitMtfCompare.code !== cmp.code) return;
             state.splitMtfCompareRawRows = cmpRows;
             const maxCap = (state.replayMode && Array.isArray(state.currentCandles) && state.currentCandles.length)
-                ? toEpoch(state.currentCandles[state.currentCandles.length - 1].time)
+                ? getReplayCompareEpochCap(state.currentCandles)
                 : null;
             renderSplitMtfCompareFromRows(state.splitMtfCandles, maxCap);
         } catch (e) {}

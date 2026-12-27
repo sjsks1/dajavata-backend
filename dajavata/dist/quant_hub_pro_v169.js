@@ -425,21 +425,16 @@
 
         const hasFxData = !!(fxMap && fxMap.size > 0);
         const applyFx = (currencyMode === 'KRW' && isUs && hasFxData);
+        const sortedFx = applyFx ? Array.from(fxMap.entries()).sort((a, b) => a[0].localeCompare(b[0])) : [];
+        let fxCursor = 0;
         let lastFx = 0;
-        if (applyFx) {
-            // Seed initial FX from the closest date on or before slice[0].date (never arbitrary 1350 jump)
-            const sortedFx = Array.from(fxMap.entries()).sort((a, b) => a[0].localeCompare(b[0]));
-            for (let i = 0; i < sortedFx.length; i++) {
-                lastFx = sortedFx[i][1];
-                if (sortedFx[i][0] >= slice[0].date) break;
+        const getFxAtOrBefore = (d) => {
+            while (fxCursor < sortedFx.length && sortedFx[fxCursor][0] <= d) {
+                lastFx = sortedFx[fxCursor][1];
+                fxCursor++;
             }
-        }
-        const getFx = (d) => {
-            if (fxMap && fxMap.has(d)) lastFx = fxMap.get(d);
-            return lastFx || 1380;
+            return lastFx;
         };
-
-        const effPrice = (bar) => applyFx ? (bar.close * getFx(bar.date)) : bar.close;
 
         let shares = 0;
         let invested = 0;
@@ -448,16 +443,27 @@
         let maxDd = 0;
         const curve = [];
         const cashflows = [];
+        let firstInvested = false;
+        let fxStartDate = null;
 
         for (let i = 0; i < slice.length; i++) {
             const bar = slice[i];
-            const px = effPrice(bar);
+            let px = bar.close;
+            if (applyFx) {
+                const fxVal = getFxAtOrBefore(bar.date);
+                if (!(fxVal > 0)) continue; // [v176 D-03] Never look ahead to future FX dates before first FX observation
+                if (!fxStartDate) fxStartDate = bar.date;
+                px = bar.close * fxVal;
+            }
             if (!(px > 0)) continue;
             const barTs = Date.parse(bar.date + 'T00:00:00Z');
-            if (i === 0 && lumpMan > 0) {
-                shares += lumpMan / px;
-                invested += lumpMan;
-                cashflows.push({ ts: barTs, amt: -lumpMan });
+            if (!firstInvested) {
+                firstInvested = true;
+                if (lumpMan > 0) {
+                    shares += lumpMan / px;
+                    invested += lumpMan;
+                    cashflows.push({ ts: barTs, amt: -lumpMan });
+                }
             }
             const ym = bar.date.slice(0, 7);
             if (monthlyMan > 0 && ym !== lastMonth) {
@@ -794,24 +800,27 @@
                     xhairLine.setAttribute('x2', xCoord);
                     xhairLine.style.display = '';
                 }
-                let refDate = new Date(targetTs).toISOString().slice(0, 10);
-                let refInv = null;
-                const parts = [];
-                validRes.forEach(r => {
+                const refDate = new Date(targetTs).toISOString().slice(0, 10);
+                const invVals = new Set();
+                const seriesData = validRes.map(r => {
                     const c = r.sim.curve;
-                    let best = c[0];
-                    let bestDiff = Math.abs(c[0].ts - targetTs);
-                    for (let i = 1; i < c.length; i++) {
-                        const d = Math.abs(c[i].ts - targetTs);
-                        if (d < bestDiff) { bestDiff = d; best = c[i]; }
+                    // [v176 D-04] Causal lookup: last observation at or before targetTs; never show future equity before series start
+                    let best = null;
+                    for (let i = 0; i < c.length; i++) {
+                        if (c[i].ts <= targetTs) best = c[i];
+                        else break;
                     }
-                    if (best) {
-                        refDate = best.date;
-                        if (refInv == null) refInv = best.invested;
-                        parts.push(`${r.code} ${fmtManwon(best.equity)}`);
-                    }
+                    if (best) invVals.add(Math.round(best.invested));
+                    return { code: r.code, best, startDate: c[0] ? c[0].date : '' };
                 });
-                etfReadout.textContent = `[${refDate}] ${parts.join(' · ')}${refInv != null ? ` (원금 ${fmtManwon(refInv)})` : ''}`;
+                const sharedInv = invVals.size === 1 ? Array.from(invVals)[0] : null;
+                const parts = seriesData.map(item => {
+                    if (!item.best) return `${item.code} 미관측(${item.startDate} 시작)`;
+                    const dateNote = item.best.date !== refDate ? `(${item.best.date})` : '';
+                    const invNote = sharedInv == null ? `/원금 ${fmtManwon(item.best.invested)}` : '';
+                    return `${item.code} ${fmtManwon(item.best.equity)}${dateNote}${invNote}`;
+                });
+                etfReadout.textContent = `[${refDate}] ${parts.join(' · ')}${sharedInv != null ? ` (공통 원금 ${fmtManwon(sharedInv)})` : ''}`;
             };
             card.querySelectorAll('[data-etf-slice-ts]').forEach(rect => {
                 const ts = Number(rect.getAttribute('data-etf-slice-ts'));

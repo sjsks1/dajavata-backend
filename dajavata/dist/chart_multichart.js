@@ -3508,9 +3508,22 @@
             if (statusEl) statusEl.style.display = 'none';
 
             const isUs = isUsTicker(item.code);
+            const isCr = String(item.code || '').toUpperCase().startsWith('KRW-');
             const last = candles[candles.length - 1];
             const prev = candles.length >= 2 ? candles[candles.length - 2] : last;
-            const chgPct = prev.close > 0 ? ((last.close - prev.close) / prev.close) * 100 : 0;
+            let chgPct = prev.close > 0 ? ((last.close - prev.close) / prev.close) * 100 : 0;
+            // [v176 D-22] Align initial KRW-* tile change % with daily (signed_change_rate) basis used by Upbit WS
+            if (isCr) {
+                try {
+                    const csSt = window.ChartScanner && typeof window.ChartScanner.getState === 'function' ? window.ChartScanner.getState() : null;
+                    const crHit = csSt && Array.isArray(csSt.cryptoUniverse)
+                        ? csSt.cryptoUniverse.find(x => x && String(x.code || '').toUpperCase() === String(item.code || '').toUpperCase())
+                        : null;
+                    if (crHit && Number.isFinite(Number(crHit.dailyChangeRate))) {
+                        chgPct = Number(crHit.dailyChangeRate);
+                    }
+                } catch (e) {}
+            }
             const rsiArr = calcWilderRsiArray(candles, 14);
             const rsi = rsiArr[rsiArr.length - 1];
             const ma20 = calcSmaSeries(candles, 20);
@@ -3518,10 +3531,11 @@
             const lastMa20 = ma20.length ? ma20[ma20.length - 1].value : null;
             const lastMa60 = ma60.length ? ma60[ma60.length - 1].value : null;
 
-            if (priceEl) priceEl.textContent = formatPx(last.close, isUs);
+            if (priceEl) priceEl.textContent = formatPx(last.close, isUs, item.code);
             if (chgEl) {
                 chgEl.textContent = `${chgPct >= 0 ? '+' : ''}${chgPct.toFixed(2)}%`;
                 chgEl.className = `cs-mc-tile-chg ${chgPct > 0.01 ? 'pos' : (chgPct < -0.01 ? 'neg' : 'flat')}`;
+                chgEl.title = isCr ? '전일대비 등락 (UTC 00:00 / KST 09:00 기준)' : '직전 봉 대비 등락';
             }
 
             let trendTxt = '횡보·중립', trendCls = 'neutral';
@@ -3579,6 +3593,8 @@
                     ha.push({ time: b.time, open: hO, high: Math.max(b.high, hO, hC), low: Math.min(b.low, hO, hC), close: hC });
                     pO = hO; pC = hC;
                 }
+                // [v176 D-13] Store previous completed HA bar so live WS ticks smoothly update Heikin-Ashi candle
+                rec._lastHaBar = ha.length >= 2 ? ha[ha.length - 2] : null;
                 plotBars = ha;
             }
             cSeries.setData(plotBars);
@@ -3652,6 +3668,10 @@
 
             if (state.analyzedSlot === slotIdx) {
                 renderTileAnalysisPanel(slotIdx);
+            }
+            // [v176 D-14] Re-sync shared Upbit WS after single-tile swap or mount (no-op when code set unchanged)
+            if (mySeq === state.renderSeq && state.open) {
+                syncMultiChartUpbitWs();
             }
         } catch (err) {
             if (mySeq !== state.renderSeq || state.instances[slotIdx] !== rec || !statusEl) return;
@@ -4087,7 +4107,46 @@
         });
     }
 
-    // [v175 U-05] Single shared Upbit WebSocket updating all visible KRW-* Multi-Chart tiles in real time
+    // [v175 U-05 / v176 D-12·D-13·D-14·D-22] Single shared Upbit WebSocket updating all visible KRW-* Multi-Chart tiles
+    const MC_KST_RESAMPLED_TFS = new Set(['2m', '45m', '90m', '2h', '8h']);
+    function getMcTfSec(tf) {
+        const s = String(tf || '').trim();
+        if (/^(\d+)m$/.test(s)) return parseInt(s, 10) * 60;
+        if (/^(\d+)h$/.test(s)) return parseInt(s, 10) * 3600;
+        return 0;
+    }
+    function normalizeMcDayKey(t) {
+        if (typeof t === 'string') return t.slice(0, 10);
+        if (t && typeof t === 'object' && t.year) {
+            return `${t.year}-${String(t.month).padStart(2, '0')}-${String(t.day).padStart(2, '0')}`;
+        }
+        return '';
+    }
+    function formatMcDayLike(isoYmd, sampleTime) {
+        if (sampleTime && typeof sampleTime === 'object' && sampleTime.year) {
+            const p = String(isoYmd).split('-').map(Number);
+            if (p.length === 3 && p[0]) return { year: p[0], month: p[1], day: p[2] };
+        }
+        return String(isoYmd).slice(0, 10);
+    }
+    function computeMcBarTime(tradeTsMs, tf) {
+        const ms = Number.isFinite(tradeTsMs) && tradeTsMs > 0 ? tradeTsMs : Date.now();
+        const secSpan = getMcTfSec(tf);
+        if (secSpan > 0) {
+            const tfKey = String(tf || '').trim();
+            if (MC_KST_RESAMPLED_TFS.has(tfKey)) {
+                const kstMs = ms + 9 * 3600000;
+                const kstDayIndex = Math.floor(kstMs / 86400000);
+                const kstMidnightUtcSec = kstDayIndex * 86400 - 9 * 3600;
+                const kstSecOfDay = Math.floor(kstMs / 1000) - kstDayIndex * 86400;
+                return kstMidnightUtcSec + Math.floor(kstSecOfDay / secSpan) * secSpan;
+            }
+            const sec = Math.floor(ms / 1000);
+            return Math.floor(sec / secSpan) * secSpan;
+        }
+        return new Date(ms).toISOString().slice(0, 10);
+    }
+
     let mcUpbitWs = null;
     let mcUpbitCodesKey = '';
     function closeMultiChartUpbitWs() {
@@ -4136,6 +4195,8 @@
                     const cd = String(msg.code || '').toUpperCase();
                     const px = Number(msg.trade_price);
                     const chg = Number(msg.signed_change_rate) * 100;
+                    const tsMs = Number(msg.trade_timestamp || msg.timestamp || Date.now());
+                    const tradeVol = Number(msg.trade_volume) || 0;
                     if (!cd.startsWith('KRW-') || !Number.isFinite(px) || px <= 0) return;
                     const ov = document.getElementById('cs-multichart-overlay');
                     if (!ov) return;
@@ -4143,14 +4204,50 @@
                         if (!inst || !inst.candles || !inst.candles.length) return;
                         const tObj = state.tickers[idx];
                         if (!tObj || String(tObj.code || '').toUpperCase() !== cd) return;
-                        const last = inst.candles[inst.candles.length - 1];
+                        let last = inst.candles[inst.candles.length - 1];
                         if (!last || last.time == null) return;
+                        const tf = inst.tileTf || state.timeframe || '1D';
+                        const secSpan = getMcTfSec(tf);
+                        // [v176 D-12] Roll over to new bar at bucket boundary (never mutate previous completed bar)
+                        if (secSpan > 0 && typeof last.time === 'number') {
+                            const bucketSec = computeMcBarTime(tsMs, tf);
+                            if (typeof bucketSec === 'number' && bucketSec > last.time) {
+                                if (state.chartType === 'heikin') {
+                                    const pHa = inst._lastHaBar;
+                                    const hC = (last.open + last.high + last.low + last.close) / 4;
+                                    const hO = pHa ? (pHa.open + pHa.close) / 2 : (last.open + last.close) / 2;
+                                    inst._lastHaBar = { time: last.time, open: hO, high: Math.max(last.high, hO, hC), low: Math.min(last.low, hO, hC), close: hC };
+                                }
+                                last = { time: bucketSec, open: px, high: px, low: px, close: px, volume: tradeVol };
+                                inst.candles.push(last);
+                            }
+                        } else if (tf === '1D') {
+                            const lastDay = normalizeMcDayKey(last.time);
+                            const utcDay = computeMcBarTime(tsMs, '1D');
+                            if (lastDay && utcDay > lastDay) {
+                                if (state.chartType === 'heikin') {
+                                    const pHa = inst._lastHaBar;
+                                    const hC = (last.open + last.high + last.low + last.close) / 4;
+                                    const hO = pHa ? (pHa.open + pHa.close) / 2 : (last.open + last.close) / 2;
+                                    inst._lastHaBar = { time: last.time, open: hO, high: Math.max(last.high, hO, hC), low: Math.min(last.low, hO, hC), close: hC };
+                                }
+                                last = { time: formatMcDayLike(utcDay, last.time), open: px, high: px, low: px, close: px, volume: tradeVol };
+                                inst.candles.push(last);
+                            }
+                        }
                         last.close = px;
                         if (px > last.high) last.high = px;
                         if (px < last.low) last.low = px;
                         if (inst.altSeries) {
                             try { inst.altSeries.update({ time: last.time, value: px }); } catch (e) {}
-                        } else if (inst.cSeries && state.chartType !== 'heikin') {
+                        } else if (inst.cSeries && state.chartType === 'heikin') {
+                            // [v176 D-13] Live Heikin-Ashi candle update from previous completed HA bar + current raw OHLC
+                            const pHa = inst._lastHaBar;
+                            const hC = (last.open + last.high + last.low + last.close) / 4;
+                            const hO = pHa ? (pHa.open + pHa.close) / 2 : (last.open + last.close) / 2;
+                            const haLast = { time: last.time, open: hO, high: Math.max(last.high, hO, hC), low: Math.min(last.low, hO, hC), close: hC };
+                            try { inst.cSeries.update(haLast); } catch (e) {}
+                        } else if (inst.cSeries) {
                             try { inst.cSeries.update(last); } catch (e) {}
                         }
                         const tileEl = ov.querySelector(`.cs-mc-tile[data-mc-slot="${idx}"]`);
@@ -4160,7 +4257,8 @@
                             if (pxEl) pxEl.textContent = formatPx(px, false, cd);
                             if (chgEl && Number.isFinite(chg)) {
                                 chgEl.textContent = `${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%`;
-                                chgEl.className = `cs-mc-tile-chg ${chg > 0 ? 'up' : (chg < 0 ? 'down' : 'flat')}`;
+                                // [v176 D-22] Preserve pos/neg/flat styling classes consistent with initial mount & global color flip
+                                chgEl.className = `cs-mc-tile-chg ${chg > 0.01 ? 'pos' : (chg < -0.01 ? 'neg' : 'flat')}`;
                             }
                         }
                     });
@@ -4240,7 +4338,7 @@
                 norm.push(add);
             }
             state.tickers = norm.slice(0, 6);
-        } else if (opts && typeof opts.source === 'string' && ['mtf', 'watchlist', 'themes', 'kr6', 'us6', 'custom'].includes(opts.source)) {
+        } else if (opts && typeof opts.source === 'string' && ['mtf', 'watchlist', 'themes', 'kr6', 'us6', 'crypto6', 'custom'].includes(opts.source)) {
             state.source = opts.source;
             state.tickers = resolveTickersForSource(state.source);
         }

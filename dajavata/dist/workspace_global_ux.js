@@ -538,9 +538,11 @@
         });
     }
 
-    // [v175 U-07] Main Home 4-Asset Command Strip chips (BTC Kimchi % + US 10Y-2Y Spread, zero extra server calls)
+    // [v175 U-07 / v176 D-30] Main Home 4-Asset Command Strip chips with per-source retryable state
     let _homeXAssetLoading = false;
-    let _homeXAssetLoaded = false;
+    let _homeKimpOk = false;
+    let _homeYcOk = false;
+    let _homeXAssetRetryAfterTs = 0;
     let _homeXAssetCache = { btcKimp: null, spread10_2: null };
     function mountHomeCrossAssetChips() {
         const renderChips = () => {
@@ -579,23 +581,36 @@
             }
         };
 
-        if (_homeXAssetLoaded) {
-            renderChips();
-            return;
-        }
+        renderChips();
+        if (_homeKimpOk && _homeYcOk) return;
         if (_homeXAssetLoading) return;
+        if (_homeXAssetRetryAfterTs && Date.now() < _homeXAssetRetryAfterTs) return;
         _homeXAssetLoading = true;
-        Promise.all([
-            fetch('data/crypto_desk_cache.json', { cache: 'default' }).then(r => (r.ok ? r.json() : null)).catch(() => null),
-            fetch('data/quant_hub_kr.json', { cache: 'default' }).then(r => (r.ok ? r.json() : null)).catch(() => null)
-        ]).then(([cd, qh]) => {
-            _homeXAssetLoaded = true;
+        const pKimp = _homeKimpOk
+            ? Promise.resolve(null)
+            : fetch('data/crypto_desk_cache.json', { cache: 'default' }).then(r => (r.ok ? r.json() : null)).catch(() => null);
+        const pYc = _homeYcOk
+            ? Promise.resolve(null)
+            : fetch('data/quant_hub_kr.json', { cache: 'default' }).then(r => (r.ok ? r.json() : null)).catch(() => null);
+        Promise.all([pKimp, pYc]).then(([cd, qh]) => {
             _homeXAssetLoading = false;
-            if (cd && cd.btc_kimp != null && Number.isFinite(Number(cd.btc_kimp))) _homeXAssetCache.btcKimp = Number(cd.btc_kimp);
+            if (cd && cd.btc_kimp != null && Number.isFinite(Number(cd.btc_kimp))) {
+                _homeXAssetCache.btcKimp = Number(cd.btc_kimp);
+                _homeKimpOk = true;
+            }
             const yc = qh && qh.money_flow && qh.money_flow.treasuryYieldCurve;
-            if (yc && yc.spread_10y_2y != null && Number.isFinite(Number(yc.spread_10y_2y))) _homeXAssetCache.spread10_2 = Number(yc.spread_10y_2y);
+            if (yc && yc.spread_10y_2y != null && Number.isFinite(Number(yc.spread_10y_2y))) {
+                _homeXAssetCache.spread10_2 = Number(yc.spread_10y_2y);
+                _homeYcOk = true;
+            }
+            if (!_homeKimpOk || !_homeYcOk) {
+                _homeXAssetRetryAfterTs = Date.now() + 15000;
+            }
             renderChips();
-        }).catch(() => { _homeXAssetLoading = false; });
+        }).catch(() => {
+            _homeXAssetLoading = false;
+            _homeXAssetRetryAfterTs = Date.now() + 15000;
+        });
     }
 
     function boot() {
