@@ -11591,10 +11591,10 @@
             });
         }
 
-        // [v138 U-03] Watchlist "신호 포착만" filter
+        // [v138 U-03 / v170 UX-BATCH-RESET] Batch scan "신호 포착만" filter works across all market tabs
         const wlHitsMap = (state._wlSignalHits instanceof Map) ? state._wlSignalHits : null;
-        if (state.marketFilter !== 'watchlist') state._wlOnlyHitsFilter = false;
-        const viewFiltered = (state.marketFilter === 'watchlist' && state._wlOnlyHitsFilter && wlHitsMap && wlHitsMap.size > 0)
+        if (!wlHitsMap || wlHitsMap.size === 0) state._wlOnlyHitsFilter = false;
+        const viewFiltered = (state._wlOnlyHitsFilter && wlHitsMap && wlHitsMap.size > 0)
             ? filtered.filter(s => wlHitsMap.has(String(s.code || '').toUpperCase()))
             : filtered;
 
@@ -11626,7 +11626,21 @@
             const wlOpenMcBtnHtml = (wlHitsMap && wlHitsMap.size > 0)
                 ? ` <button type="button" id="cs-wl-open-mc-btn" class="cs-wl-scan-btn" title="방금 스캔 포착된 상위 종목으로 멀티차트(4·6분할) 즉시 열기">📺 상위 ${wlHitsMap.size >= 5 ? 6 : 4} 멀티차트</button>`
                 : '';
-            metaWrap.innerHTML = countHtml + wlScanBtnHtml + wlOnlyHitsBtnHtml + wlOpenMcBtnHtml;
+            const wlResetBtnHtml = (wlHitsMap && state._wlLastScannedCount)
+                ? ` <button type="button" id="cs-wl-scan-reset-btn" class="cs-wl-scan-reset-btn" title="전략 배치스캔 포착 결과와 포착만 필터를 초기화합니다 (실시간 시세는 유지)">↺ 리셋</button>`
+                : '';
+            metaWrap.innerHTML = countHtml + wlScanBtnHtml + wlOnlyHitsBtnHtml + wlOpenMcBtnHtml + wlResetBtnHtml;
+            const resetScanBtn = metaWrap.querySelector('#cs-wl-scan-reset-btn');
+            if (resetScanBtn) {
+                resetScanBtn.addEventListener('click', () => {
+                    state._wlScanSeq = (state._wlScanSeq || 0) + 1;
+                    state._wlSignalHits = null;
+                    state._wlLastScannedCount = 0;
+                    state._wlOnlyHitsFilter = false;
+                    updateStockList({ skipAutoSelect: true });
+                    showScannerToast('↺ 전략 배치스캔 결과를 초기화했습니다.');
+                });
+            }
             const onlyHitsBtn = metaWrap.querySelector('#cs-wl-only-hits-btn');
             if (onlyHitsBtn) {
                 onlyHitsBtn.addEventListener('click', () => {

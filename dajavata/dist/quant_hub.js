@@ -87,6 +87,11 @@
             badge: 'MACRO LIQUIDITY',
             title: '머니 플로우 (Money Flow — IPO · 금리 · 통화량 · 선물 포지셔닝)',
             sub: `2005~${Math.max(2026, new Date().getFullYear())} 연도별 IPO 사이클, 한·미 기준금리 및 국채금리, M2 유동성·MMF 대기 자금, 기관 선물 포지셔닝 대시보드`
+        },
+        'quant-crypto-desk': {
+            badge: 'CRYPTO ARBITRAGE',
+            title: '크립토 실시간 차익 데스크 (김프 · 펀딩비 · 원화 경보)',
+            sub: '업비트 USDT 실거래가 기준 김치 프리미엄, Bybit·Gate·Bitget 8h 정규화 펀딩비 차익, 업비트 실시간 주의·급등 레이더'
         }
     };
 
@@ -898,7 +903,8 @@
             { id: 'quant-etf-finder', icon: 'ph-funnel', label: 'ETF 파인더' },
             { id: 'quant-calendar', icon: 'ph-calendar-check', label: '증시 캘린더' },
             { id: 'quant-guru', icon: 'ph-strategy', label: '대가·큰손 포트폴리오' },
-            { id: 'quant-money-flow', icon: 'ph-currency-circle-dollar', label: '머니 플로우' }
+            { id: 'quant-money-flow', icon: 'ph-currency-circle-dollar', label: '머니 플로우' },
+            { id: 'quant-crypto-desk', icon: 'ph-coins', label: '크립토 차익' }
         ];
 
         return `
@@ -3835,6 +3841,7 @@
                 case 'quant-calendar': return renderCalendarView();
                 case 'quant-guru': return renderGuruView();
                 case 'quant-money-flow': return renderMoneyFlowView();
+                case 'quant-crypto-desk': return '<div id="qhp-crypto-desk-root"></div>';
                 default: return renderRisingView();
             }
         }
@@ -4592,6 +4599,7 @@
         hide() {
             const el = document.getElementById('quant-hub-container');
             if (el) el.style.display = 'none';
+            try { window.dispatchEvent(new CustomEvent('dajavata:quant-hidden')); } catch (e) {}
         },
 
         navigate(tabAction, opts = {}) {
