@@ -2474,7 +2474,41 @@
                 }
             });
 
-            if (/^[A-Z]{1,6}([.-][A-Z])?$/.test(qUpper) && !seen.has(qUpper)) {
+            // [v175 U-03] Lazy-indexed Upbit KRW crypto pool in Ctrl+K Quick Search (BTC/비트코인/KRW-*)
+            if (!proState.cryptoPool && !proState._cryptoPoolLoading) {
+                proState._cryptoPoolLoading = true;
+                fetch('data/crypto_desk_cache.json', { cache: 'default' })
+                    .then(r => (r.ok ? r.json() : null))
+                    .then(d => {
+                        const rows = (d && Array.isArray(d.kimp_rows)) ? d.kimp_rows : [];
+                        proState.cryptoPool = rows.filter(x => x && x.symbol).map(x => ({
+                            code: `KRW-${String(x.symbol).toUpperCase()}`,
+                            sym: String(x.symbol).toUpperCase(),
+                            name: `${x.name_ko || x.symbol} (${String(x.symbol).toUpperCase()})`,
+                            price: Number(x.upbit_krw) || 0,
+                            chg: Number(x.chg_24h) || 0,
+                            kimp: x.kimp_pct != null ? Number(x.kimp_pct) : null
+                        }));
+                    })
+                    .catch(() => { proState.cryptoPool = []; })
+                    .finally(() => { proState._cryptoPoolLoading = false; });
+            }
+            if (Array.isArray(proState.cryptoPool) && proState.cryptoPool.length) {
+                proState.cryptoPool.filter(c =>
+                    c.code.toLowerCase().includes(q) || c.sym.toLowerCase().includes(q) || c.name.toLowerCase().includes(q)
+                ).slice(0, 4).forEach(c => {
+                    if (!seen.has(c.code)) {
+                        seen.add(c.code);
+                        const kpTxt = (c.kimp != null && Number.isFinite(c.kimp)) ? ` · 김프 ${c.kimp >= 0 ? '+' : ''}${c.kimp.toFixed(2)}%` : '';
+                        results.push({ kind: 'kr', code: c.code, name: `🪙 ${c.name}${kpTxt}`, price: c.price, chg: c.chg, raw: { code: c.code, name: c.name, current_price: c.price, day1: c.chg, market: 'UPBIT', isCrypto: true } });
+                    }
+                });
+            }
+
+            if (/^KRW-[A-Z0-9]{1,12}$/.test(qUpper) && !seen.has(qUpper)) {
+                seen.add(qUpper);
+                results.unshift({ kind: 'kr', code: qUpper, name: `🪙 ${qUpper} (업비트 실시간 코인)`, price: 0, chg: 0, raw: { code: qUpper, name: qUpper, current_price: 0, day1: 0, market: 'UPBIT', isCrypto: true } });
+            } else if (/^[A-Z]{1,6}([.-][A-Z])?$/.test(qUpper) && !seen.has(qUpper)) {
                 const live = resolveLivePriceChg(qUpper, 0, 0);
                 results.unshift({ kind: 'us', code: qUpper, name: `${qUpper} (미국 티커)`, price: live.price, chg: live.chg, raw: { code: qUpper, name: qUpper, current_price: live.price, day1: live.chg, isOverseas: true } });
             }
@@ -2493,6 +2527,12 @@
     function executeSlashCommand(cmd, stockObj = null, extraText = '', noteMode = 'overwrite') {
         if (cmd === '/wl') {
             navigateProView('pro-watchlist');
+            return;
+        }
+        if (cmd === '/crypto') {
+            const go = () => { if (window.QuantHub && typeof window.QuantHub.navigate === 'function') window.QuantHub.navigate('quant-crypto-desk'); };
+            if (typeof window.ensureQuantHubLoaded === 'function') Promise.resolve(window.ensureQuantHubLoaded()).then(go);
+            else go();
             return;
         }
         if (cmd === '/heat') {
@@ -4013,7 +4053,73 @@
         }
     }
 
+    // [v175 U-04] Sub-second Upbit WebSocket live ticks for KRW-* coins in Pro Watchlist (auto-closed when hidden/left)
+    let _wlCryptoWs = null;
+    let _wlCryptoCodesKey = '';
+    function closeWlCryptoWs() {
+        _wlCryptoCodesKey = '';
+        if (_wlCryptoWs) {
+            try { _wlCryptoWs.onclose = null; _wlCryptoWs.onerror = null; _wlCryptoWs.close(); } catch (e) {}
+            _wlCryptoWs = null;
+        }
+    }
+    function syncWlCryptoWs() {
+        const box = document.getElementById('pro-workspace-container');
+        const visible = !!(box && box.style.display !== 'none' && proState.activeView === 'pro-watchlist' && !document.hidden);
+        if (!visible || typeof WebSocket === 'undefined') { closeWlCryptoWs(); return; }
+        const codes = Array.from(new Set(
+            loadWatchlist().map(x => String(x && x.code || '').trim().toUpperCase()).filter(c => c.startsWith('KRW-'))
+        )).slice(0, 30);
+        if (!codes.length) { closeWlCryptoWs(); return; }
+        const key = codes.join(',');
+        if (_wlCryptoWs && _wlCryptoCodesKey === key) return;
+        closeWlCryptoWs();
+        _wlCryptoCodesKey = key;
+        try {
+            const sock = new WebSocket('wss://api.upbit.com/websocket/v1');
+            sock.binaryType = 'arraybuffer';
+            _wlCryptoWs = sock;
+            sock.onopen = () => {
+                if (_wlCryptoWs !== sock) { try { sock.close(); } catch (e) {} return; }
+                try { sock.send(JSON.stringify([{ ticket: 'dajavata-pro-wl' }, { type: 'ticker', codes, isOnlyRealtime: false }])); } catch (e) {}
+            };
+            let lastUiTs = 0;
+            sock.onmessage = (ev) => {
+                if (_wlCryptoWs !== sock || document.hidden) return;
+                const b = document.getElementById('pro-workspace-container');
+                if (!b || b.style.display === 'none' || proState.activeView !== 'pro-watchlist') { closeWlCryptoWs(); return; }
+                try {
+                    const txt = ev.data instanceof ArrayBuffer ? new TextDecoder('utf-8').decode(ev.data) : String(ev.data || '');
+                    if (!txt) return;
+                    const msg = JSON.parse(txt);
+                    const cd = String(msg.code || '').toUpperCase();
+                    const px = Number(msg.trade_price);
+                    const chg = Number(msg.signed_change_rate) * 100;
+                    if (!cd.startsWith('KRW-') || !Number.isFinite(px) || px <= 0) return;
+                    const list = loadWatchlist();
+                    const hit = list.find(x => String(x.code || '').toUpperCase() === cd);
+                    if (!hit) return;
+                    hit.lastPrice = px;
+                    if (Number.isFinite(chg)) hit.lastDay1 = Number(chg.toFixed(2));
+                    saveWatchlist(list);
+                    const now = Date.now();
+                    if (now - lastUiTs > 1200) {
+                        lastUiTs = now;
+                        if (typeof updateWatchlistPartial === 'function') updateWatchlistPartial(b, list);
+                    }
+                } catch (e) {}
+            };
+            sock.onclose = () => { if (_wlCryptoWs === sock) { _wlCryptoWs = null; _wlCryptoCodesKey = ''; } };
+            sock.onerror = () => { if (_wlCryptoWs === sock) closeWlCryptoWs(); };
+        } catch (e) {}
+    }
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) closeWlCryptoWs();
+        else syncWlCryptoWs();
+    });
+
     function startWatchlistPolling() {
+        syncWlCryptoWs();
         if (proState.watchlistTimer) return;
         const list = loadWatchlist();
         if (list.length === 0) return;

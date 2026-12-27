@@ -146,6 +146,14 @@
         { code: 'GOOGL', name: 'Alphabet' },
         { code: 'META', name: 'Meta Platforms' }
     ];
+    const PRESET_CRYPTO_TOP6 = [
+        { code: 'KRW-BTC', name: '비트코인 (BTC)' },
+        { code: 'KRW-ETH', name: '이더리움 (ETH)' },
+        { code: 'KRW-XRP', name: '엑스알피 (XRP)' },
+        { code: 'KRW-SOL', name: '솔라나 (SOL)' },
+        { code: 'KRW-DOGE', name: '도지코인 (DOGE)' },
+        { code: 'KRW-SUI', name: '수이 (SUI)' }
+    ];
 
     const candleCache = new Map();
     const state = {
@@ -399,6 +407,14 @@
         if (src === 'themes') return getThemeLeaderTickers();
         if (src === 'us6') return PRESET_US_TOP6.map(x => ({ ...x, tf: state.timeframe, indOverride: null }));
         if (src === 'kr6') return PRESET_KR_TOP6.map(x => ({ ...x, tf: state.timeframe, indOverride: null }));
+        if (src === 'crypto6') {
+            const st = (window.ChartScanner && typeof window.ChartScanner.getState === 'function') ? window.ChartScanner.getState() : null;
+            const liveTop = (st && Array.isArray(st.cryptoUniverse) && st.cryptoUniverse.length >= 4)
+                ? st.cryptoUniverse.slice(0, 6).map(x => ({ code: x.code, name: x.name || x.code }))
+                : PRESET_CRYPTO_TOP6;
+            const crTf = isIntradayTf(state.timeframe) ? state.timeframe : 'minute15';
+            return liveTop.map(x => ({ ...x, tf: crTf, indOverride: null }));
+        }
         if (state.tickers.length >= 4) {
             const out = state.tickers.slice(0, 6).map(x => ({
                 code: x.code,
@@ -2678,10 +2694,11 @@
 
     function getThemeChartOpts(tileTf) {
         const isLight = document.body && document.body.classList.contains('light-theme');
+        const isOled = !isLight && document.body && document.body.classList.contains('oled-black-theme');
         const intra = isIntradayTf(tileTf);
         return {
             layout: {
-                background: { type: 'solid', color: isLight ? '#ffffff' : '#0b101b' },
+                background: { type: 'solid', color: isLight ? '#ffffff' : (isOled ? '#000000' : '#0b101b') },
                 textColor: isLight ? '#334155' : '#94a3b8',
                 fontSize: 10
             },
@@ -3686,7 +3703,8 @@
             { k: 'watchlist', l: '⭐ 관심종목' },
             { k: 'themes', l: '🔥 주도테마' },
             { k: 'kr6', l: '🇰🇷 국장 TOP6' },
-            { k: 'us6', l: '🇺🇸 빅테크 TOP6' }
+            { k: 'us6', l: '🇺🇸 빅테크 TOP6' },
+            { k: 'crypto6', l: '🪙 코인 TOP6' }
         ];
 
         ov.style.setProperty('--cs-mc-tile-h', `${state.tileHeight}px`);
@@ -4062,8 +4080,100 @@
             }
         };
         const concurrency = Math.min(4, activeTickers.length);
-        for (let w = 0; w < concurrency; w++) worker();
+        const workers = [];
+        for (let w = 0; w < concurrency; w++) workers.push(worker());
+        Promise.all(workers).then(() => {
+            if (mySeq === state.renderSeq && state.open) syncMultiChartUpbitWs();
+        });
     }
+
+    // [v175 U-05] Single shared Upbit WebSocket updating all visible KRW-* Multi-Chart tiles in real time
+    let mcUpbitWs = null;
+    let mcUpbitCodesKey = '';
+    function closeMultiChartUpbitWs() {
+        mcUpbitCodesKey = '';
+        if (mcUpbitWs) {
+            try { mcUpbitWs.onclose = null; mcUpbitWs.onerror = null; mcUpbitWs.close(); } catch (e) {}
+            mcUpbitWs = null;
+        }
+    }
+    function syncMultiChartUpbitWs() {
+        if (!state.open || document.hidden || typeof WebSocket === 'undefined') {
+            closeMultiChartUpbitWs();
+            return;
+        }
+        const active = state.tickers.slice(0, state.layout);
+        const codes = Array.from(new Set(
+            active.map(t => String((t && t.code) || '').trim().toUpperCase()).filter(c => c.startsWith('KRW-'))
+        ));
+        if (!codes.length) {
+            closeMultiChartUpbitWs();
+            return;
+        }
+        const key = codes.join(',');
+        if (mcUpbitWs && mcUpbitCodesKey === key) return;
+        closeMultiChartUpbitWs();
+        mcUpbitCodesKey = key;
+        try {
+            const sock = new WebSocket('wss://api.upbit.com/websocket/v1');
+            sock.binaryType = 'arraybuffer';
+            mcUpbitWs = sock;
+            sock.onopen = () => {
+                if (mcUpbitWs !== sock || !state.open) { try { sock.close(); } catch (e) {} return; }
+                try {
+                    sock.send(JSON.stringify([
+                        { ticket: 'dajavata-mc-live' },
+                        { type: 'ticker', codes, isOnlyRealtime: false }
+                    ]));
+                } catch (e) {}
+            };
+            sock.onmessage = (ev) => {
+                if (mcUpbitWs !== sock || !state.open) return;
+                try {
+                    const txt = ev.data instanceof ArrayBuffer ? new TextDecoder('utf-8').decode(ev.data) : String(ev.data || '');
+                    if (!txt) return;
+                    const msg = JSON.parse(txt);
+                    const cd = String(msg.code || '').toUpperCase();
+                    const px = Number(msg.trade_price);
+                    const chg = Number(msg.signed_change_rate) * 100;
+                    if (!cd.startsWith('KRW-') || !Number.isFinite(px) || px <= 0) return;
+                    const ov = document.getElementById('cs-multichart-overlay');
+                    if (!ov) return;
+                    state.instances.forEach((inst, idx) => {
+                        if (!inst || !inst.candles || !inst.candles.length) return;
+                        const tObj = state.tickers[idx];
+                        if (!tObj || String(tObj.code || '').toUpperCase() !== cd) return;
+                        const last = inst.candles[inst.candles.length - 1];
+                        if (!last || last.time == null) return;
+                        last.close = px;
+                        if (px > last.high) last.high = px;
+                        if (px < last.low) last.low = px;
+                        if (inst.altSeries) {
+                            try { inst.altSeries.update({ time: last.time, value: px }); } catch (e) {}
+                        } else if (inst.cSeries && state.chartType !== 'heikin') {
+                            try { inst.cSeries.update(last); } catch (e) {}
+                        }
+                        const tileEl = ov.querySelector(`.cs-mc-tile[data-mc-slot="${idx}"]`);
+                        if (tileEl) {
+                            const pxEl = tileEl.querySelector('.cs-mc-tile-price');
+                            const chgEl = tileEl.querySelector('.cs-mc-tile-chg');
+                            if (pxEl) pxEl.textContent = formatPx(px, false, cd);
+                            if (chgEl && Number.isFinite(chg)) {
+                                chgEl.textContent = `${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%`;
+                                chgEl.className = `cs-mc-tile-chg ${chg > 0 ? 'up' : (chg < 0 ? 'down' : 'flat')}`;
+                            }
+                        }
+                    });
+                } catch (e) {}
+            };
+            sock.onclose = () => { if (mcUpbitWs === sock) { mcUpbitWs = null; mcUpbitCodesKey = ''; } };
+            sock.onerror = () => { if (mcUpbitWs === sock) closeMultiChartUpbitWs(); };
+        } catch (e) {}
+    }
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) closeMultiChartUpbitWs();
+        else if (state.open) syncMultiChartUpbitWs();
+    });
 
     function expandTileToMainScanner(slotIdx) {
         const it = state.tickers[slotIdx];
@@ -4168,6 +4278,7 @@
 
     function close() {
         if (!state.open) return;
+        closeMultiChartUpbitWs();
         state.open = false;
         state.analyzedSlot = null;
         state.renderSeq++;

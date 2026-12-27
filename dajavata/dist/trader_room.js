@@ -1008,7 +1008,8 @@
             { key: 'dajavata_cs_tabs_v1', label: '차트 스캐너 열린 종목 멀티탭', type: 'json' },
             { key: 'dajavata_color_flags_v1', label: '관심종목 4색 우선순위 깃발', type: 'json' },
             { key: 'dajavata_quick_bookmarks_v1', label: '트레이더 퀵 바로가기 북마크', type: 'json' },
-            { key: 'dajavata_workspace_prefs_v1', label: '화면 커스텀(OLED·차트색상·유형)', type: 'json' }
+            { key: 'dajavata_workspace_prefs_v1', label: '화면 커스텀(OLED·차트색상·유형)', type: 'json' },
+            { key: 'dajavata_kimp_alerts_v1', label: '크립토 로컬 김프 목표 알림', type: 'json' }
         ],
         ROLLBACK_KEY: 'dajavata_vault_rollback_v1',
         sanitizeTraderDb(rawObj) {
@@ -4204,19 +4205,66 @@
                     dynamicFields.innerHTML = `
                         <div class="tw-input-grid-2">
                             <div class="tw-form-group">
-                                <label>업비트 원화 코인 (KRW 현물)</label>
+                                <label>업비트 원화 코인 빠른 선택 (실시간 스냅샷 연동)</label>
+                                <div class="tw-input-wrapper">
+                                    <select id="calc-crypto-krw-pick" style="font-weight:600;">
+                                        <option value="">🪙 코인 선택 시 현재가·손절(-4%)·목표(+8%) 자동 입력...</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div class="tw-form-group">
+                                <label>선택 코인명 (업비트 0.05% · 거래세 0%)</label>
                                 <div class="tw-input-wrapper">
                                     <input type="text" id="calc-item-name" value="${escHtml(initName)}" placeholder="예: 비트코인 (KRW-BTC)">
                                 </div>
                             </div>
-                            <div class="tw-form-group">
-                                <label>수수료 · 세금 정책</label>
-                                <div class="tw-input-wrapper">
-                                    <input type="text" readonly value="업비트 현물 0.05% · 증권거래세 0.00% (소수 수량 지원)" style="opacity:0.85; font-size:12px;">
-                                </div>
-                            </div>
                         </div>
                     `;
+                    const pickSel = dynamicFields.querySelector('#calc-crypto-krw-pick');
+                    if (pickSel) {
+                        const populateCoins = (rows) => {
+                            const top = (Array.isArray(rows) ? rows : []).filter(r => r && r.symbol && Number(r.upbit_krw) > 0).slice(0, 35);
+                            top.forEach(r => {
+                                const cd = `KRW-${String(r.symbol).toUpperCase()}`;
+                                const px = Number(r.upbit_krw);
+                                const pxTxt = px >= 1000 ? `${Math.round(px).toLocaleString()}원` : `${px.toFixed(px < 0.1 ? 5 : (px < 10 ? 4 : 2))}원`;
+                                const opt = document.createElement('option');
+                                opt.value = cd;
+                                opt.dataset.px = String(px);
+                                opt.dataset.name = `${r.name_ko || r.symbol} (${r.symbol})`;
+                                opt.textContent = `${r.name_ko || r.symbol} (${r.symbol}) · ${pxTxt}`;
+                                if (cd === initCode) opt.selected = true;
+                                pickSel.appendChild(opt);
+                            });
+                        };
+                        if (Array.isArray(window._twCryptoKrwSnap)) {
+                            populateCoins(window._twCryptoKrwSnap);
+                        } else {
+                            fetch('data/crypto_desk_cache.json', { cache: 'default' })
+                                .then(r => (r.ok ? r.json() : null))
+                                .then(d => {
+                                    window._twCryptoKrwSnap = (d && Array.isArray(d.kimp_rows)) ? d.kimp_rows : [];
+                                    populateCoins(window._twCryptoKrwSnap);
+                                })
+                                .catch(() => {});
+                        }
+                        pickSel.addEventListener('change', () => {
+                            const opt = pickSel.options[pickSel.selectedIndex];
+                            if (!opt || !opt.value) return;
+                            const px = Number(opt.dataset.px);
+                            selectedStockCode = opt.value;
+                            const nmInp = container.querySelector('#calc-item-name');
+                            if (nmInp) nmInp.value = opt.dataset.name || opt.value;
+                            if (Number.isFinite(px) && px > 0) {
+                                const dec = px < 0.1 ? 5 : (px < 10 ? 4 : (px < 1000 ? 2 : 0));
+                                const fmtV = (v) => dec === 0 ? String(Math.round(v)) : String(Number(v.toFixed(dec)));
+                                entryInput.value = fmtV(px);
+                                stopInput.value = fmtV(currentDirection === 'Short' ? px * 1.04 : px * 0.96);
+                                targetInput.value = fmtV(currentDirection === 'Short' ? px * 0.92 : px * 1.08);
+                            }
+                            recalc();
+                        });
+                    }
                     feeLabel.textContent = "업비트 원화 현물 수수료(편도 0.05% · 거래세 0%) 및 소수 수량 반영";
                     capitalUnit.textContent = "원";
                     if (riskMode === 'fixed') {

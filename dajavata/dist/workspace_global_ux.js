@@ -317,6 +317,10 @@
         const homeAnchor = document.getElementById('mh-session-countdown-pill');
         const qhAnchor = document.querySelector('#quant-hub-container .qh-market-switch, #quant-hub-container .qh-controls-right');
 
+        if (homeAnchor && (!document.getElementById('dj-home-kimp-pill') || !document.getElementById('dj-home-yc-pill'))) {
+            mountHomeCrossAssetChips();
+        }
+
         if (!nextEv) {
             ['dj-macro-cd-home', 'dj-macro-cd-qh'].forEach(id => {
                 const el = document.getElementById(id);
@@ -534,10 +538,71 @@
         });
     }
 
+    // [v175 U-07] Main Home 4-Asset Command Strip chips (BTC Kimchi % + US 10Y-2Y Spread, zero extra server calls)
+    let _homeXAssetLoading = false;
+    let _homeXAssetLoaded = false;
+    let _homeXAssetCache = { btcKimp: null, spread10_2: null };
+    function mountHomeCrossAssetChips() {
+        const renderChips = () => {
+            const curAnchor = document.getElementById('dj-macro-cd-home') || document.getElementById('mh-session-countdown-pill');
+            if (!curAnchor || !curAnchor.parentNode) return;
+            const parent = curAnchor.parentNode;
+            if (_homeXAssetCache.btcKimp != null && !document.getElementById('dj-home-kimp-pill')) {
+                const kp = Number(_homeXAssetCache.btcKimp);
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.id = 'dj-home-kimp-pill';
+                btn.className = 'dj-home-xasset-pill';
+                btn.title = '업비트 USDT 기준 비트코인 실질 김치 프리미엄 · 클릭 시 크립토 차익 데스크 이동';
+                btn.innerHTML = `<span>🪙 BTC 김프</span><strong class="${kp >= 0 ? 'text-up' : 'text-down'}">${kp >= 0 ? '+' : ''}${kp.toFixed(2)}%</strong>`;
+                btn.addEventListener('click', () => {
+                    const go = () => { if (window.QuantHub && typeof window.QuantHub.navigate === 'function') window.QuantHub.navigate('quant-crypto-desk'); };
+                    if (typeof window.ensureQuantHubLoaded === 'function') Promise.resolve(window.ensureQuantHubLoaded()).then(go);
+                    else go();
+                });
+                parent.appendChild(btn);
+            }
+            if (_homeXAssetCache.spread10_2 != null && !document.getElementById('dj-home-yc-pill')) {
+                const sp = Number(_homeXAssetCache.spread10_2);
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.id = 'dj-home-yc-pill';
+                btn.className = 'dj-home-xasset-pill';
+                btn.title = '미국 국채 10년-2년 장단기 금리 스프레드 · 클릭 시 1M~30Y 수익률 곡선 열기';
+                btn.innerHTML = `<span>🏛️ 美 10Y-2Y</span><strong class="${sp < 0 ? 'text-down' : 'text-up'}">${sp >= 0 ? '+' : ''}${sp.toFixed(2)}%p</strong>`;
+                btn.addEventListener('click', () => {
+                    const go = () => { if (window.QuantHub && typeof window.QuantHub.navigate === 'function') window.QuantHub.navigate('quant-money-flow'); };
+                    if (typeof window.ensureQuantHubLoaded === 'function') Promise.resolve(window.ensureQuantHubLoaded()).then(go);
+                    else go();
+                });
+                parent.appendChild(btn);
+            }
+        };
+
+        if (_homeXAssetLoaded) {
+            renderChips();
+            return;
+        }
+        if (_homeXAssetLoading) return;
+        _homeXAssetLoading = true;
+        Promise.all([
+            fetch('data/crypto_desk_cache.json', { cache: 'default' }).then(r => (r.ok ? r.json() : null)).catch(() => null),
+            fetch('data/quant_hub_kr.json', { cache: 'default' }).then(r => (r.ok ? r.json() : null)).catch(() => null)
+        ]).then(([cd, qh]) => {
+            _homeXAssetLoaded = true;
+            _homeXAssetLoading = false;
+            if (cd && cd.btc_kimp != null && Number.isFinite(Number(cd.btc_kimp))) _homeXAssetCache.btcKimp = Number(cd.btc_kimp);
+            const yc = qh && qh.money_flow && qh.money_flow.treasuryYieldCurve;
+            if (yc && yc.spread_10y_2y != null && Number.isFinite(Number(yc.spread_10y_2y))) _homeXAssetCache.spread10_2 = Number(yc.spread_10y_2y);
+            renderChips();
+        }).catch(() => { _homeXAssetLoading = false; });
+    }
+
     function boot() {
         applyThemeAndColorPrefs(getPrefs());
         mountFooterUxButton();
         startMacroCountdown();
+        setTimeout(mountHomeCrossAssetChips, 700);
         // Event-driven mounting & theme/vault sync (replaces heavy document.body subtree MutationObserver)
         window.addEventListener('dajavata:quant-rendered', () => updateMacroCountdownPills());
         window.addEventListener('dajavata:theme-changed', () => applyThemeAndColorPrefs(getPrefs()));

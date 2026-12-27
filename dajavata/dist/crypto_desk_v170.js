@@ -10,6 +10,76 @@
     'use strict';
 
     const WS_MARKETS = ['KRW-BTC', 'KRW-ETH', 'KRW-XRP', 'KRW-SOL', 'KRW-DOGE', 'KRW-USDT'];
+    const KIMP_ALERTS_KEY = 'dajavata_kimp_alerts_v1';
+
+    function loadKimpAlerts() {
+        try {
+            const arr = JSON.parse(localStorage.getItem(KIMP_ALERTS_KEY) || '[]');
+            return Array.isArray(arr) ? arr.filter(x => x && x.sym && Number.isFinite(Number(x.targetPct))).slice(0, 8) : [];
+        } catch (e) { return []; }
+    }
+    function saveKimpAlerts(list) {
+        try { localStorage.setItem(KIMP_ALERTS_KEY, JSON.stringify((list || []).slice(0, 8))); } catch (e) {}
+    }
+    function showKimpAlertToast(msg) {
+        let el = document.getElementById('qhp-kimp-toast');
+        if (!el) {
+            el = document.createElement('div');
+            el.id = 'qhp-kimp-toast';
+            el.style.cssText = 'position:fixed;bottom:74px;right:18px;z-index:14000;max-width:340px;padding:10px 14px;border-radius:10px;background:#0f172a;color:#f8fafc;border:1px solid #f59e0b;box-shadow:0 12px 28px rgba(0,0,0,0.4);font-size:12.5px;font-weight:700;';
+            document.body.appendChild(el);
+        }
+        el.textContent = msg;
+        el.style.display = 'block';
+        clearTimeout(el._tid);
+        el._tid = setTimeout(() => { el.style.display = 'none'; }, 5500);
+    }
+    function evaluateKimpAlerts(sym, kimpPct) {
+        if (!sym || !Number.isFinite(kimpPct)) return;
+        const alerts = loadKimpAlerts();
+        if (!alerts.length) return;
+        let mutated = false;
+        alerts.forEach(a => {
+            if (String(a.sym).toUpperCase() !== sym) return;
+            const t = Number(a.targetPct);
+            const hit = a.op === '<=' ? (kimpPct <= t) : (kimpPct >= t);
+            if (hit && !a.triggered) {
+                a.triggered = true;
+                mutated = true;
+                const opTxt = a.op === '<=' ? '≤' : '≥';
+                showKimpAlertToast(`🔔 김프 목표 도달: ${sym} 실질 김프 ${kimpPct >= 0 ? '+' : ''}${kimpPct.toFixed(2)}% ${opTxt} ${t >= 0 ? '+' : ''}${t.toFixed(2)}%`);
+            } else if (!hit && a.triggered) {
+                a.triggered = false;
+                mutated = true;
+            }
+        });
+        if (mutated) {
+            saveKimpAlerts(alerts);
+            renderKimpAlertsPills();
+        }
+    }
+    function renderKimpAlertsPills() {
+        const box = document.getElementById('qhp-kimp-alert-pills');
+        if (!box) return;
+        const alerts = loadKimpAlerts();
+        if (!alerts.length) {
+            box.innerHTML = '<span class="qhp-muted" style="font-size:11.5px;">등록된 목표 김프 알림 없음 (예: BTC ≥ +3.0% 또는 ≤ -1.0%)</span>';
+            return;
+        }
+        box.innerHTML = alerts.map((a, idx) => {
+            const t = Number(a.targetPct);
+            const opTxt = a.op === '<=' ? '≤' : '≥';
+            return `<span class="qhp-kimp-alert-pill${a.triggered ? ' is-hit' : ''}">${a.triggered ? '✅' : '🔔'} ${esc(a.sym)} ${opTxt} ${t >= 0 ? '+' : ''}${t.toFixed(1)}% <button type="button" data-ka-del="${idx}" aria-label="알림 삭제" style="background:none;border:none;color:inherit;cursor:pointer;padding:0 2px;font-weight:900;">×</button></span>`;
+        }).join('');
+        box.querySelectorAll('[data-ka-del]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const i = Number(btn.getAttribute('data-ka-del'));
+                const next = loadKimpAlerts().filter((_, idx) => idx !== i);
+                saveKimpAlerts(next);
+                renderKimpAlertsPills();
+            });
+        });
+    }
 
     const state = {
         active: false,
@@ -236,6 +306,7 @@
                 if (px > 0 && gPx > 0 && usdtLive > 0) {
                     const liveKimp = (px / (gPx * usdtLive) - 1) * 100;
                     kpEl.innerHTML = `김프 ${fmtSignedPct(liveKimp, 2)}`;
+                    evaluateKimpAlerts(sym, liveKimp);
                 }
             }
         });
@@ -576,6 +647,20 @@
                     <div class="qhp-ws-grid">${wsChipsHtml}</div>
                 </div>
 
+                <div class="qhp-kimp-alert-bar" id="qhp-kimp-alert-bar">
+                    <strong style="white-space:nowrap;">🔔 로컬 김프 알림:</strong>
+                    <select id="qhp-ka-sym" class="qhp-inp" style="width:auto;min-width:74px;padding:3px 6px;" aria-label="알림 코인">
+                        <option value="BTC">BTC</option><option value="ETH">ETH</option><option value="XRP">XRP</option><option value="SOL">SOL</option><option value="DOGE">DOGE</option>
+                    </select>
+                    <select id="qhp-ka-op" class="qhp-inp" style="width:auto;padding:3px 6px;" aria-label="알림 조건">
+                        <option value=">=">≥ 이상</option><option value="<=">≤ 이하</option>
+                    </select>
+                    <input type="number" id="qhp-ka-val" class="qhp-inp" step="0.1" value="3.0" style="width:74px;padding:3px 6px;" aria-label="목표 김프 퍼센트">
+                    <span>%</span>
+                    <button type="button" class="qhp-action-btn" id="qhp-ka-add-btn">+ 알림 추가</button>
+                    <div id="qhp-kimp-alert-pills" style="display:inline-flex;gap:6px;flex-wrap:wrap;align-items:center;"></div>
+                </div>
+
                 <div class="qhp-seg-tabs" role="tablist">
                     <button type="button" class="qhp-seg-btn${state.subTab === 'kimp' ? ' active' : ''}" data-cd-tab="kimp">🇰🇷 김치 프리미엄 (${(d.counts && d.counts.kimp) || 0})</button>
                     <button type="button" class="qhp-seg-btn${state.subTab === 'funding' ? ' active' : ''}" data-cd-tab="funding">⚡ 펀딩비 차익 (${(d.counts && d.counts.funding) || 0})</button>
@@ -587,6 +672,24 @@
         `;
 
         updateWsStripDom();
+        renderKimpAlertsPills();
+        if (d && Array.isArray(d.kimp_rows)) {
+            d.kimp_rows.forEach(r => { if (r && r.symbol && r.kimp_pct != null) evaluateKimpAlerts(String(r.symbol).toUpperCase(), Number(r.kimp_pct)); });
+        }
+
+        const kaAddBtn = root.querySelector('#qhp-ka-add-btn');
+        if (kaAddBtn) {
+            kaAddBtn.addEventListener('click', () => {
+                const sym = String((root.querySelector('#qhp-ka-sym') || {}).value || 'BTC').toUpperCase();
+                const op = (root.querySelector('#qhp-ka-op') || {}).value === '<=' ? '<=' : '>=';
+                const val = Number((root.querySelector('#qhp-ka-val') || {}).value);
+                if (!Number.isFinite(val)) return;
+                const list = loadKimpAlerts();
+                list.push({ id: `${sym}_${op}_${val}_${Date.now()}`, sym, op, targetPct: Number(val.toFixed(2)), triggered: false });
+                saveKimpAlerts(list);
+                renderKimpAlertsPills();
+            });
+        }
 
         const refBtn = root.querySelector('#qhp-crypto-refresh-btn');
         if (refBtn) refBtn.addEventListener('click', () => loadCryptoDeskData(true));

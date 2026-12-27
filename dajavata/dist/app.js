@@ -2327,12 +2327,44 @@ document.addEventListener('DOMContentLoaded', () => {
                     return name.includes(term) || code.includes(term);
                 });
 
-            // [v174 P2-06] Support direct KRW-* crypto search in global sidebar search
+            // [v174 P2-06 / v175 U-03] Unified sidebar crypto search (lazy-indexed 90+ Korean/English Upbit coins + direct KRW-*)
+            if (!window._dajavataSidebarCryptoPool && !window._dajavataSidebarCryptoLoading) {
+                window._dajavataSidebarCryptoLoading = true;
+                fetch('data/crypto_desk_cache.json', { cache: 'default' })
+                    .then(r => (r.ok ? r.json() : null))
+                    .then(d => {
+                        window._dajavataSidebarCryptoPool = (d && Array.isArray(d.kimp_rows)) ? d.kimp_rows : [];
+                    })
+                    .catch(() => { window._dajavataSidebarCryptoPool = []; })
+                    .finally(() => { window._dajavataSidebarCryptoLoading = false; });
+            }
             const _upperTerm = term.trim().toUpperCase();
+            if (Array.isArray(window._dajavataSidebarCryptoPool) && window._dajavataSidebarCryptoPool.length) {
+                const crHits = window._dajavataSidebarCryptoPool.filter(c => {
+                    if (!c || !c.symbol) return false;
+                    const sym = String(c.symbol).toUpperCase();
+                    const code = `KRW-${sym}`;
+                    const ko = String(c.name_ko || '').toLowerCase();
+                    return sym.includes(_upperTerm) || code.includes(_upperTerm) || ko.includes(term);
+                }).slice(0, 6);
+                crHits.reverse().forEach(c => {
+                    const code = `KRW-${String(c.symbol).toUpperCase()}`;
+                    if (!stockResults.some(s => String(s.code || '').toUpperCase() === code)) {
+                        const kpStr = c.kimp_pct != null ? ` · 김프 ${Number(c.kimp_pct) >= 0 ? '+' : ''}${Number(c.kimp_pct).toFixed(2)}%` : '';
+                        stockResults.unshift({
+                            code,
+                            name: `🪙 ${c.name_ko || c.symbol} (${c.symbol})${kpStr}`,
+                            market: 'UPBIT',
+                            current_price: Number(c.upbit_krw) || null,
+                            day1: Number.isFinite(Number(c.chg_24h)) ? Number(c.chg_24h) : null
+                        });
+                    }
+                });
+            }
             if (/^KRW-[A-Z0-9]{1,12}$/.test(_upperTerm) && !stockResults.some(s => String(s.code || '').toUpperCase() === _upperTerm)) {
                 stockResults.unshift({
                     code: _upperTerm,
-                    name: `${_upperTerm.replace('KRW-', '')} (업비트 실시간 코인)`,
+                    name: `🪙 ${_upperTerm.replace('KRW-', '')} (업비트 실시간 코인)`,
                     market: 'UPBIT',
                     current_price: null,
                     day1: null

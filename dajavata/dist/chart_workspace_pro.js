@@ -1537,7 +1537,15 @@
                     const chg = Number(msg.signed_change_rate) * 100;
                     const tsMs = Number(msg.trade_timestamp || msg.timestamp || Date.now());
                     if (Number.isFinite(px) && px > 0) {
+                        ws._cryptoWsMeta = {
+                            code,
+                            high24: Number(msg.high_price) || 0,
+                            low24: Number(msg.low_price) || 0,
+                            vol24Eok: (Number(msg.acc_trade_price_24h) || 0) / 1e8,
+                            px
+                        };
                         applyLivePriceToActiveChart(code, px, chg, tsMs, true);
+                        updateCryptoMicroStrip(code);
                     }
                 } catch (e) {}
             };
@@ -1824,6 +1832,76 @@
         }
     }
 
+    // [v175 U-06] Scanner Crypto Micro-Strip (24h High/Low Range Bar · 24h KRW Volume · Live Kimchi Premium % · Zero extra APIs)
+    function updateCryptoMicroStrip(expectedCode) {
+        const hdr = document.getElementById('cs-stock-header');
+        if (!hdr) return;
+        const st = getScannerState();
+        const code = String(expectedCode || (st && st.currentStock && st.currentStock.code) || '').trim().toUpperCase();
+        let strip = document.getElementById('cwp-crypto-micro-strip');
+        if (!isCryptoCode(code)) {
+            if (strip) strip.style.display = 'none';
+            return;
+        }
+        if (!strip) {
+            strip = document.createElement('div');
+            strip.id = 'cwp-crypto-micro-strip';
+            strip.className = 'cwp-crypto-micro-strip';
+            hdr.parentNode.insertBefore(strip, hdr.nextSibling);
+        }
+        const meta = (ws._cryptoWsMeta && ws._cryptoWsMeta.code === code) ? ws._cryptoWsMeta : null;
+        const crObj = (st && Array.isArray(st.cryptoUniverse)) ? st.cryptoUniverse.find(x => x && x.code === code) : null;
+        const px = (meta && meta.px > 0) ? meta.px : Number((st && st.currentStock && st.currentStock.price) || (crObj && crObj.price) || 0);
+        const hi24 = meta && meta.high24 > 0 ? meta.high24 : 0;
+        const lo24 = meta && meta.low24 > 0 ? meta.low24 : 0;
+        const volEok = (meta && meta.vol24Eok > 0) ? meta.vol24Eok : ((crObj && crObj.marcap > 0) ? (crObj.marcap / 1e8) : 0);
+        const themeStr = String((crObj && crObj.theme) || (st && st.currentStock && st.currentStock.theme) || '');
+        const kimpMatch = themeStr.match(/김프\s*([+-]?\d+(?:\.\d+)?%)/);
+        const kimpBadge = kimpMatch ? kimpMatch[1] : '-';
+        const kimpCls = kimpBadge.startsWith('+') ? 'text-up' : (kimpBadge.startsWith('-') ? 'text-down' : '');
+        let rangeHtml = '<span class="cwp-cms-muted">24h 고저 WS 수신 중...</span>';
+        if (hi24 > lo24 && px > 0) {
+            const pct = Math.max(0, Math.min(100, ((px - lo24) / (hi24 - lo24)) * 100));
+            rangeHtml = `
+                <span class="cwp-cms-k">24h 레인지</span>
+                <span class="cwp-cms-v">${fmtPrice(lo24, false)}</span>
+                <span class="cwp-cms-bar" title="현재 위치 ${pct.toFixed(0)}%"><span class="cwp-cms-dot" style="left:${pct.toFixed(1)}%;"></span></span>
+                <span class="cwp-cms-v">${fmtPrice(hi24, false)}</span>
+            `;
+        }
+        strip.style.display = 'flex';
+        strip.innerHTML = `
+            <span class="cwp-cms-chip">🪙 <strong>${esc(code)}</strong></span>
+            <span class="cwp-cms-chip">${rangeHtml}</span>
+            <span class="cwp-cms-chip"><span class="cwp-cms-k">24h 거래대금</span> <strong>${volEok > 0 ? Math.round(volEok).toLocaleString('ko-KR') + '억' : '-'}</strong></span>
+            <span class="cwp-cms-chip"><span class="cwp-cms-k">실질 김프</span> <strong class="${kimpCls}">${esc(kimpBadge)}</strong></span>
+            <a href="/?view=quant-crypto-desk" class="cwp-cms-link" id="cwp-cms-desk-link" title="크립토 차익 데스크(김프·펀딩비) 열기">⚡ 차익 데스크 ↗</a>
+        `;
+        const dl = strip.querySelector('#cwp-cms-desk-link');
+        if (dl) {
+            dl.addEventListener('click', (e) => {
+                e.preventDefault();
+                const go = () => { if (window.QuantHub && typeof window.QuantHub.navigate === 'function') window.QuantHub.navigate('quant-crypto-desk'); };
+                if (typeof window.ensureQuantHubLoaded === 'function') Promise.resolve(window.ensureQuantHubLoaded()).then(go);
+                else go();
+            });
+        }
+    }
+
+    // [v175 U-08] Sync OLED Pure Black into Lightweight Charts canvas background
+    function applyOledChartBg() {
+        const st = getScannerState();
+        if (!st) return;
+        const isLight = !!(document.body && document.body.classList.contains('light-theme'));
+        const isOled = !isLight && !!(document.body && document.body.classList.contains('oled-black-theme'));
+        const bgCol = isLight ? '#ffffff' : (isOled ? '#000000' : '#0f172a');
+        [st.chartInstance, st.splitMtfChart].forEach(ch => {
+            if (ch && typeof ch.applyOptions === 'function') {
+                try { ch.applyOptions({ layout: { background: { type: 'solid', color: bgCol } } }); } catch (e) {}
+            }
+        });
+    }
+
     function refreshAllWorkspaceUi() {
         mountWorkspaceInlineControls();
         mountFlagFilterBar();
@@ -1831,6 +1909,8 @@
         renderTabStrip();
         mountLaserButton();
         mountLiveTickPill();
+        updateCryptoMicroStrip();
+        applyOledChartBg();
         bindChartSubscriptions();
         applyChartTypeAndColors();
         syncUpbitCandleWs();
@@ -1856,7 +1936,11 @@
         });
 
         window.addEventListener('dajavata:candle-colors-changed', () => {
+            applyOledChartBg();
             applyChartTypeAndColors();
+        });
+        window.addEventListener('dajavata:theme-changed', () => {
+            applyOledChartBg();
         });
 
         window.addEventListener('dajavata:color-flags-changed', () => {

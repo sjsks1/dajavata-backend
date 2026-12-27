@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>크립토 실시간 차익 데스크 · 업비트 김프 · 펀딩비 &amp; 24시간 WS 차트 가이드 | DAJAVATA(다자바타)</title>
+  <meta name="description" content="업비트 USDT 기준 김치 프리미엄(90종), Bybit·Gate·Bitget 8시간 정규화 펀딩비 차익(60종), 원화 마켓 주의/급등 경보 및 24시간 업비트 WebSocket 움직이는 캔들 차트 활용 가이드.">
+  <link rel="canonical" href="https://dajavata.com/guide/crypto-desk">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="DAJAVATA">
+  <meta property="og:title" content="크립토 실시간 차익 데스크 · 업비트 김프 &amp; 펀딩비 가이드 | DAJAVATA(다자바타)">
+  <meta property="og:description" content="업비트 USDT 기준 김치 프리미엄, 3거래소 8시간 정규화 펀딩비 차익, 24시간 실시간 WebSocket 캔들 차트 안내.">
+  <meta property="og:url" content="https://dajavata.com/guide/crypto-desk">
+  <meta property="og:image" content="https://dajavata.com/og-image.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="theme-color" content="#0a0b10">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebPage","name":"크립토 실시간 차익 데스크 · 업비트 김프 · 펀딩비 가이드 | DAJAVATA(다자바타)","description":"업비트 USDT 기준 김치 프리미엄, Bybit·Gate·Bitget 8시간 정규화 펀딩비 차익, 24시간 실시간 WebSocket 코인 차트 안내.","url":"https://dajavata.com/guide/crypto-desk","inLanguage":"ko-KR"},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"DAJAVATA 메인","item":"https://dajavata.com/"},{"@type":"ListItem","position":2,"name":"기능 가이드","item":"https://dajavata.com/guide/"},{"@type":"ListItem","position":3,"name":"크립토 차익 데스크","item":"https://dajavata.com/guide/crypto-desk"}]}]}</script>
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin="anonymous">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+  <style>
+    :root { --bg:#0a0b10; --surface:#111622; --border:rgba(148,163,184,0.18); --text:#e2e8f0; --strong:#ffffff; --muted:#94a3b8; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:var(--bg); color:var(--text); font-family:'Pretendard Variable','Pretendard','Malgun Gothic',sans-serif; line-height:1.75; }
+    a { color:#60a5fa; text-decoration:none; } a:hover { text-decoration:underline; }
+    .topbar { position:sticky; top:0; z-index:40; background:rgba(10,11,16,0.92); backdrop-filter:blur(10px); border-bottom:1px solid var(--border); }
+    .topbar-inner { max-width:1040px; margin:0 auto; padding:12px 20px; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+    .brand { font-weight:900; font-size:16px; color:var(--strong); letter-spacing:0.8px; }
+    .nav { display:flex; gap:10px; flex-wrap:wrap; font-size:13px; font-weight:600; }
+    .nav a { color:#cbd5e1; padding:4px 9px; border-radius:6px; }
+    .nav a:hover { background:rgba(59,130,246,0.16); color:#93c5fd; text-decoration:none; }
+    .container { max-width:920px; margin:0 auto; padding:30px 20px 64px; }
+    .card { background:var(--surface); border:1px solid var(--border); border-radius:14px; padding:32px; }
+    .badge { display:inline-block; padding:3px 10px; border-radius:999px; background:rgba(245,158,11,0.16); border:1px solid rgba(245,158,11,0.38); color:#fbbf24; font-size:12px; font-weight:700; }
+    h1 { margin:12px 0 10px; font-size:clamp(22px,3vw,29px); color:var(--strong); line-height:1.35; }
+    .lead { color:var(--muted); font-size:15px; margin:0 0 22px; padding-bottom:18px; border-bottom:1px solid var(--border); }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:14px; margin:20px 0; }
+    .mini { background:rgba(255,255,255,0.03); border:1px solid var(--border); border-radius:10px; padding:16px; }
+    .mini strong { display:block; color:#fbbf24; font-size:14.5px; margin-bottom:6px; }
+    .mini p { margin:0; font-size:13.8px; color:#cbd5e1; }
+    .cta-row { display:flex; gap:10px; flex-wrap:wrap; margin-top:26px; }
+    .btn { display:inline-block; padding:11px 20px; border-radius:9px; font-weight:800; font-size:14px; background:linear-gradient(135deg,#f59e0b,#d97706); color:#0a0b10; }
+    .btn.sec { background:rgba(255,255,255,0.06); border:1px solid var(--border); color:#e2e8f0; }
+    .btn:hover { text-decoration:none; opacity:0.92; }
+    footer { border-top:1px solid var(--border); background:rgba(15,20,30,0.85); padding:22px 20px; font-size:12.5px; color:var(--muted); }
+    .footer-inner { max-width:920px; margin:0 auto; display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+    .footer-links { display:flex; gap:12px; flex-wrap:wrap; }
+    @media (max-width:640px) { .card { padding:20px 16px; } }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/">DAJAVATA</a>
+      <nav class="nav" aria-label="가이드 메뉴">
+        <a href="/">메인 홈</a>
+        <a href="/guide/">전체 가이드</a>
+        <a href="/guide/chart-scanner">차트 스캐너</a>
+        <a href="/guide/formula-studio">보조지표 도서관</a>
+        <a href="/guide/risk-calculator">리스크 계산기</a>
+        <a href="/guide/etf-compare">ETF·RRG</a>
+        <a href="/guide/crypto-desk" aria-current="page">크립토 차익</a>
+        <a href="/guide/portfolio-xray">포트폴리오 X-Ray</a>
+      </nav>
+    </div>
+  </header>
+  <main class="container">
+    <article class="card">
+      <span class="badge">FEATURE GUIDE · REAL-TIME CRYPTO DESK</span>
+      <h1>크립토 실시간 차익 데스크 &amp; 24시간 업비트 WS 코인 차트</h1>
+      <p class="lead">업비트 USDT 기준 실시간 김치 프리미엄(90종), Bybit·Gate·Bitget 8시간 정규화 펀딩비 차익(60종), 원화 마켓 주의/급등 경보 및 AI 차트 스캐너 24시간 실시간 움직이는 코인 캔들 활용법.</p>
+      <div class="grid">
+        <div class="mini"><strong>실질 김프 &amp; 목표 김프 알림</strong><p>업비트 실시간 테더(USDT) 가격 기준으로 90종 코인의 실질 김치 프리미엄과 빗썸 괴리를 계산하며, 로컬 브라우저 목표 김프 알림(Zero-PII)을 제공합니다.</p></div>
+        <div class="mini"><strong>3거래소 8시간 정규화 펀딩비</strong><p>Bybit · Gate · Bitget(1h/4h/8h 계약 주기 자동 보정)의 펀딩비를 8시간 기준으로 통일 비교해 연환산 APR과 숏/롱 차익 방향을 한눈에 보여줍니다.</p></div>
+        <div class="mini"><strong>24시간 실시간 WS 코인 차트 &amp; 원화 1R</strong><p>모든 코인 행을 클릭하면 AI 차트 스캐너(125+ 지표 · 6분할 코인 TOP6 WS 멀티차트)와 트레이더 룸 원화 코인 현물(0% 거래세 · 소수 수량) 리스크 계산기로 즉시 연결됩니다.</p></div>
+      </div>
+      <div class="cta-row">
+        <a class="btn" href="/?view=quant-crypto-desk">크립토 실시간 차익 데스크 열기 →</a>
+        <a class="btn sec" href="/?view=scanner&amp;code=KRW-BTC&amp;tf=1m">비트코인 1분봉 실시간 차트 보기</a>
+      </div>
+    </article>
+  </main>
+  <footer>
+    <div class="footer-inner">
+      <div>© 2026–2027 DAJAVATA(다자바타) · 무료 · 무로그인 · Zero-PII 로컬 우선 금융 데이터 분석</div>
+      <div class="footer-links">
+        <a href="/about">사이트 소개</a>
+        <a href="/privacy">개인정보처리방침</a>
+        <a href="/terms">이용약관·면책</a>
+        <a href="/contact">문의하기</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

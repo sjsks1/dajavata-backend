@@ -569,10 +569,21 @@
 
         const dStart = new Date(minTs).toISOString().slice(0, 10);
         const dEnd = new Date(maxTs).toISOString().slice(0, 10);
+        // [v175 U-09] Interactive date-aligned hover/touch columns (24 slices across time axis)
+        const sliceN = 24;
+        let hitSlices = '';
+        const sliceW = plotW / sliceN;
+        for (let s = 0; s < sliceN; s++) {
+            const sx = padL + s * sliceW;
+            const sTs = minTs + ((s + 0.5) / sliceN) * tsSpan;
+            hitSlices += `<rect x="${sx.toFixed(1)}" y="${padT}" width="${sliceW.toFixed(1)}" height="${plotH}" fill="transparent" data-etf-slice-ts="${Math.round(sTs)}" data-etf-slice-x="${(sx + sliceW / 2).toFixed(1)}" style="cursor:crosshair;"/>`;
+        }
         return `
-            <svg viewBox="0 0 ${W} ${H}" class="qhp-svg-chart" role="img" aria-label="ETF 3종 거치 및 적립식 수익률 비교 곡선">
+            <svg viewBox="0 0 ${W} ${H}" class="qhp-svg-chart" id="qhp-etf-svg" role="img" aria-label="ETF 3종 거치 및 적립식 수익률 비교 곡선">
                 ${gridSvg}
                 ${linesSvg}
+                <line id="qhp-etf-xhair" x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + plotH}" stroke="#38bdf8" stroke-width="1.2" stroke-dasharray="3,3" style="display:none;"/>
+                ${hitSlices}
                 <text x="${padL}" y="${H - 8}" fill="${axisText}" font-size="11.5" font-weight="600">${esc(dStart)}</text>
                 <text x="${W - padR}" y="${H - 8}" text-anchor="end" fill="${axisText}" font-size="11.5" font-weight="600">${esc(dEnd)}</text>
             </svg>
@@ -657,6 +668,7 @@
                 ? `<div class="qhp-err">${esc(state.etfError)}</div>`
                 : state.etfResult
                     ? `
+                        <div class="qhp-hover-readout" id="qhp-etf-hover-readout" style="margin-bottom:6px;">차트 위에 마우스를 올리거나 탭하면 날짜별 3종 ETF 평가금과 투자원금을 비교합니다</div>
                         <div class="qhp-chart-box">${buildEtfCompareSvg(state.etfResult)}</div>
                         <div class="qhp-table-wrap">
                             <table class="qhp-table">
@@ -769,6 +781,45 @@
 
         const runBtn = card.querySelector('#qhp-etf-run-btn');
         if (runBtn) runBtn.addEventListener('click', runEtfComparison);
+
+        // [v175 U-09] Bind interactive date-aligned hover & touch readout on ETF SVG
+        const etfReadout = card.querySelector('#qhp-etf-hover-readout');
+        const xhairLine = card.querySelector('#qhp-etf-xhair');
+        if (etfReadout && state.etfResult) {
+            const validRes = state.etfResult.filter(r => r && r.sim && Array.isArray(r.sim.curve) && r.sim.curve.length);
+            const inspectTs = (targetTs, xCoord) => {
+                if (!Number.isFinite(targetTs) || !validRes.length) return;
+                if (xhairLine && xCoord) {
+                    xhairLine.setAttribute('x1', xCoord);
+                    xhairLine.setAttribute('x2', xCoord);
+                    xhairLine.style.display = '';
+                }
+                let refDate = new Date(targetTs).toISOString().slice(0, 10);
+                let refInv = null;
+                const parts = [];
+                validRes.forEach(r => {
+                    const c = r.sim.curve;
+                    let best = c[0];
+                    let bestDiff = Math.abs(c[0].ts - targetTs);
+                    for (let i = 1; i < c.length; i++) {
+                        const d = Math.abs(c[i].ts - targetTs);
+                        if (d < bestDiff) { bestDiff = d; best = c[i]; }
+                    }
+                    if (best) {
+                        refDate = best.date;
+                        if (refInv == null) refInv = best.invested;
+                        parts.push(`${r.code} ${fmtManwon(best.equity)}`);
+                    }
+                });
+                etfReadout.textContent = `[${refDate}] ${parts.join(' · ')}${refInv != null ? ` (원금 ${fmtManwon(refInv)})` : ''}`;
+            };
+            card.querySelectorAll('[data-etf-slice-ts]').forEach(rect => {
+                const ts = Number(rect.getAttribute('data-etf-slice-ts'));
+                const xc = rect.getAttribute('data-etf-slice-x');
+                rect.addEventListener('mouseenter', () => inspectTs(ts, xc));
+                rect.addEventListener('click', () => inspectTs(ts, xc));
+            });
+        }
     }
 
     // =========================================================================

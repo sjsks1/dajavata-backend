@@ -25,6 +25,7 @@
 - [한·미 증시 실적·배당·IPO·거시 일정 캘린더 가이드](https://dajavata.com/guide/us-calendar)
 - [한·미 ETF 파인더 & RRG 4사분면 자금 순환 레이더 가이드](https://dajavata.com/guide/etf-compare)
 - [포트폴리오 X-Ray · 상관관계·변동성·환노출/환헤지 진단 가이드](https://dajavata.com/guide/portfolio-xray)
+- [크립토 실시간 차익 데스크 · 업비트 김프·펀딩비·24h WS 차트 가이드](https://dajavata.com/guide/crypto-desk)
 
 ## 인터랙티브 학습 가이드 (Static HTML)
 - [외국인·기관 매집 가격대(추정 평단가) & 미국 VPVR 원리](https://dajavata.com/learning/learn_20261213_investor_accum): 잔고 추적형(Running Inventory) 평단가, 30구간 매물대, 미국 대량거래 VPVR (3D 도해 포함)

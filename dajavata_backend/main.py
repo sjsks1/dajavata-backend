@@ -7389,9 +7389,16 @@ def _fetch_crypto_desk_live_core(prev_warm=None) -> dict:
 
 @app.get("/api/crypto/desk")
 async def get_crypto_desk(request: Request):
-    """[v170 CS-11] 실시간 크립토 김프(업비트 USDT 기준) · 3거래소 펀딩비 차익 · 원화 마켓 경보"""
+    """[v175 U-10] 실시간 크립토 김프(업비트 USDT 기준) · 3거래소 펀딩비 차익 · 원화 마켓 경보 (ETag/304 지원)"""
     _check_rate_limit("crypto_desk", get_client_ip(request), max_req=40, window_sec=60.0)
-    return await asyncio.to_thread(_fetch_crypto_desk_live_sync)
+    data = await asyncio.to_thread(_fetch_crypto_desk_live_sync)
+    raw = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    etag = f'W/"cd-{hashlib.md5(raw).hexdigest()[:16]}"'
+    inm = (request.headers.get("if-none-match") or "").strip()
+    hdrs = {"ETag": etag, "Cache-Control": "public, max-age=10, stale-while-revalidate=20"}
+    if inm == etag:
+        return Response(status_code=304, headers=hdrs)
+    return Response(content=raw, media_type="application/json; charset=utf-8", headers=hdrs)
 
 
 @app.on_event("shutdown")
