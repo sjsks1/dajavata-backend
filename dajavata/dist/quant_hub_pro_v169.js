@@ -708,8 +708,16 @@
             : state.etfError
                 ? `<div class="qhp-err">${esc(state.etfError)}</div>`
                 : state.etfResult
-                    ? `
-                        ${state.etfCommonWindow && state.etfCommonMeta ? `<div id="qhp-etf-common-info" class="qhp-common-info-bar">📅 <strong>공통 관측 구간:</strong> ${esc(state.etfCommonMeta.startDate)} ~ ${esc(state.etfCommonMeta.endDate)} (가상 봉 보간 없음 · 종목 순서 무관 동일 기준)</div>` : ''}
+                    ? (() => {
+                        const validSorted = state.etfResult.filter(r => r && r.sim).sort((a, b) => (b.sim.totalRet || -9999) - (a.sim.totalRet || -9999));
+                        const top2Btn = validSorted.length >= 2
+                            ? `<button type="button" class="qhp-preset-btn" id="qhp-etf-open-compare-btn" data-top1="${esc(validSorted[0].code)}" data-top2="${esc(validSorted[1].code)}" title="1위(${esc(validSorted[0].code)}) 차트에 2위(${esc(validSorted[1].code)}) 비교 오버레이를 얹어 AI 차트 스캐너에서 엽니다">📈 1·2위 차트 비교 열기</button>`
+                            : '';
+                        return `
+                        <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:6px;">
+                            ${state.etfCommonWindow && state.etfCommonMeta ? `<div id="qhp-etf-common-info" class="qhp-common-info-bar" style="margin:0; flex:1;">📅 <strong>공통 관측 구간:</strong> ${esc(state.etfCommonMeta.startDate)} ~ ${esc(state.etfCommonMeta.endDate)} (가상 봉 보간 없음 · 종목 순서 무관 동일 기준)</div>` : '<span></span>'}
+                            ${top2Btn}
+                        </div>
                         <div class="qhp-hover-readout" id="qhp-etf-hover-readout" style="margin-bottom:6px;">차트 위에 마우스를 올리거나 탭하면 날짜별 3종 ETF 평가금과 투자원금을 비교합니다</div>
                         <div class="qhp-chart-box">${buildEtfCompareSvg(state.etfResult)}</div>
                         <div class="qhp-table-wrap">
@@ -745,7 +753,8 @@
                                 </tbody>
                             </table>
                         </div>
-                    `
+                    `;
+                    })()
                     : '<div class="qhp-muted" style="padding:10px 2px;">프리셋을 선택하거나 티커 3종·투자 금액을 입력한 뒤 <strong>[비교 실행]</strong>을 누르면 실측 주가와 환율을 반영해 비교합니다.</div>';
 
         card.innerHTML = `
@@ -831,6 +840,55 @@
 
         const runBtn = card.querySelector('#qhp-etf-run-btn');
         if (runBtn) runBtn.addEventListener('click', runEtfComparison);
+
+        // [v179 U-06] Enter key inside any ETF input syncs values & immediately runs comparison
+        card.querySelectorAll('.qhp-inp').forEach(el => {
+            el.addEventListener('keydown', (e) => {
+                if (e.key !== 'Enter') return;
+                e.preventDefault();
+                card.querySelectorAll('[data-etf-t]').forEach(tEl => {
+                    const idx = Number(tEl.getAttribute('data-etf-t'));
+                    state.etfTickers[idx] = tEl.value.trim().toUpperCase();
+                });
+                if (lumpEl) state.etfLumpMan = Math.max(0, Number(lumpEl.value) || 0);
+                if (monEl) state.etfMonthlyMan = Math.max(0, Number(monEl.value) || 0);
+                runEtfComparison();
+            });
+        });
+
+        // [v179 U-06] One-click bridge to open #1 vs #2 ETFs directly in AI Chart Scanner Compare Overlay
+        const openCmpBtn = card.querySelector('#qhp-etf-open-compare-btn');
+        if (openCmpBtn) {
+            openCmpBtn.addEventListener('click', () => {
+                const top1 = String(openCmpBtn.getAttribute('data-top1') || '').trim().toUpperCase();
+                const top2 = String(openCmpBtn.getAttribute('data-top2') || '').trim().toUpperCase();
+                if (!top1) return;
+                const openFlow = () => {
+                    if (typeof window.openInDajavataScanner === 'function') {
+                        window.openInDajavataScanner(top1, top1);
+                    }
+                    if (top2) {
+                        let tries = 0;
+                        const waitApply = () => {
+                            tries += 1;
+                            if (window.ChartScanner && window.ChartScanner.__loaded && typeof window.ChartScanner.applyCompare === 'function') {
+                                setTimeout(() => {
+                                    try { window.ChartScanner.applyCompare(top2, top2); } catch (e) {}
+                                }, 450);
+                                return;
+                            }
+                            if (tries < 25) setTimeout(waitApply, 200);
+                        };
+                        waitApply();
+                    }
+                };
+                if (typeof window.ensureChartScannerLoaded === 'function') {
+                    Promise.resolve(window.ensureChartScannerLoaded()).then(openFlow);
+                } else {
+                    openFlow();
+                }
+            });
+        }
 
         // [v175 U-09] Bind interactive date-aligned hover & touch readout on ETF SVG
         const etfReadout = card.querySelector('#qhp-etf-hover-readout');

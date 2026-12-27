@@ -1696,4 +1696,80 @@ body.light-theme .cs-mob-fs-title {
     body.light-theme .dj-table-wrap::before {
         color: #475569;
     }
+
+    /* [v179 U-12] Mobile-only sticky Risk Calculator live summary strip (0% desktop footprint) */
+    .tw-mob-calc-sticky {
+        position: fixed;
+        left: 8px;
+        right: 8px;
+        bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+        z-index: 950;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 8px 12px;
+        border-radius: 12px;
+        background: rgba(15, 23, 42, 0.96);
+        border: 1px solid rgba(56, 189, 248, 0.42);
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+        color: #f8fafc;
+        font-size: 12px;
+        backdrop-filter: blur(8px);
+    }
+
+    .tw-mob-calc-sticky-metrics {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+        line-height: 1.3;
+    }
+
+    .tw-mob-calc-sticky-metrics strong {
+        color: #38bdf8;
+    }
+
+    .tw-mob-calc-sticky-metrics .is-loss {
+        color: #f87171;
+    }
+
+    .tw-mob-calc-sticky-btn {
+        flex-shrink: 0;
+        padding: 6px 10px;
+        border-radius: 8px;
+        border: 1px solid rgba(56, 189, 248, 0.5);
+        background: rgba(56, 189, 248, 0.16);
+        color: #e0f2fe;
+        font-size: 11.5px;
+        font-weight: 700;
+        min-height: 32px;
+    }
+
+    body.light-theme .tw-mob-calc-sticky {
+        background: rgba(255, 255, 255, 0.97);
+        border-color: rgba(2, 132, 199, 0.42);
+        color: #0f172a;
+        box-shadow: 0 6px 20px rgba(15, 23, 42, 0.16);
+    }
+
+    body.light-theme .tw-mob-calc-sticky-metrics strong {
+        color: #0369a1;
+    }
+
+    body.light-theme .tw-mob-calc-sticky-metrics .is-loss {
+        color: #b91c1c;
+    }
+
+    body.light-theme .tw-mob-calc-sticky-btn {
+        background: #0284c7;
+        border-color: #0284c7;
+        color: #ffffff;
+    }
+}
+
+@media (min-width: 769px) {
+    .tw-mob-calc-sticky {
+        display: none !important;
+    }
 }

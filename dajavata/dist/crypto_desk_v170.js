@@ -276,6 +276,20 @@
         }
     }
 
+    // [v179 U-05] Throttled event bridge to keep Main Home BTC Kimchi chip live at 0 extra API cost
+    let _lastHomeKimpEmitTs = 0;
+    function emitHomeBtcKimpUpdate(btcKimpVal, usdtKrwVal) {
+        if (!Number.isFinite(btcKimpVal)) return;
+        const now = Date.now();
+        if (now - _lastHomeKimpEmitTs < 5000) return;
+        _lastHomeKimpEmitTs = now;
+        try {
+            window.dispatchEvent(new CustomEvent('dajavata:crypto-kimp-updated', {
+                detail: { btcKimp: Number(btcKimpVal.toFixed(2)), usdtKrw: usdtKrwVal || 0, ts: now }
+            }));
+        } catch (e) {}
+    }
+
     function updateWsStripDom(onlySym) {
         const strip = document.getElementById('qhp-crypto-ws-strip');
         if (!strip) return;
@@ -324,6 +338,25 @@
                     const liveKimp = (px / (gPx * usdtLive) - 1) * 100;
                     kpEl.innerHTML = `김프 ${fmtSignedPct(liveKimp, 2)}`;
                     evaluateKimpAlerts(sym, liveKimp, (live && live.ts) || Date.now());
+                    if (sym === 'BTC') emitHomeBtcKimpUpdate(liveKimp, usdtLive);
+                }
+            }
+            // [v179 U-04] In-place live WS sync on the matching row inside #qhp-kimp-tbody (0 DOM rebuild)
+            if (sym !== 'USDT' && px > 0) {
+                const tr = document.querySelector(`#qhp-kimp-tbody tr[data-qh-chart-code="KRW-${sym}"]`);
+                if (tr) {
+                    const tdUp = tr.querySelector('[data-qhp-td="upbit"]');
+                    if (tdUp) tdUp.textContent = fmtKrw(px);
+                    const tdKp = tr.querySelector('[data-qhp-td="kimp"]');
+                    const gPx2 = findGlobal(sym);
+                    if (tdKp && gPx2 > 0 && usdtLive > 0) {
+                        const liveKimp2 = (px / (gPx2 * usdtLive) - 1) * 100;
+                        tdKp.innerHTML = fmtSignedPct(liveKimp2, 2);
+                    }
+                    const tdChg = tr.querySelector('[data-qhp-td="chg"]');
+                    if (tdChg && chg != null && Number.isFinite(chg)) {
+                        tdChg.innerHTML = fmtSignedPct(chg, 2);
+                    }
                 }
             }
         });
@@ -456,11 +489,11 @@
             return `
                 <tr class="qhp-clickable-row" data-qh-chart-code="KRW-${esc(sym)}" title="${esc(r.name_ko || sym)} (${esc(sym)}) 실시간 코인 차트 열기" style="cursor:pointer;">
                     <td><strong>${esc(sym)}</strong> <span class="qhp-muted">${esc(r.name_ko || '')}</span></td>
-                    <td><strong>${fmtKrw(r.upbit_krw)}</strong></td>
+                    <td><strong data-qhp-td="upbit">${fmtKrw(r.upbit_krw)}</strong></td>
                     <td>${r.bithumb_krw ? `${fmtKrw(r.bithumb_krw)}${hasGap ? ` <span class="qhp-muted">(${gapVal >= 0 ? '+' : ''}${gapVal.toFixed(2)}%)</span>` : ''}` : '<span class="qhp-muted">-</span>'}</td>
                     <td>${fmtUsdt(r.global_usdt)}</td>
-                    <td><strong>${fmtSignedPct(r.kimp_pct, 2)}</strong></td>
-                    <td>${fmtSignedPct(r.chg_24h, 2)}</td>
+                    <td><strong data-qhp-td="kimp">${fmtSignedPct(r.kimp_pct, 2)}</strong></td>
+                    <td data-qhp-td="chg">${fmtSignedPct(r.chg_24h, 2)}</td>
                     <td>${Number(r.vol_24h_eok || 0).toLocaleString('ko-KR')}억</td>
                     <td>${(r.cautions || []).map(c => `<span class="qhp-caut-tag">${esc(c)}</span>`).join(' ') || '<span class="qhp-muted">-</span>'}</td>
                 </tr>
@@ -795,6 +828,25 @@
                     return;
                 }
                 renderKimpAlertsPills();
+                // [v179 U-04] Immediately evaluate the newly added alert against live WS or cached Kimchi Premium
+                try {
+                    const liveSym = state.wsPrices && state.wsPrices[sym];
+                    const usdtNow = (state.wsPrices && state.wsPrices.USDT && state.wsPrices.USDT.price > 0)
+                        ? state.wsPrices.USDT.price
+                        : Number((state.data && state.data.usdt_krw) || 0);
+                    const rowHit = (state.data && Array.isArray(state.data.kimp_rows))
+                        ? state.data.kimp_rows.find(r => r && String(r.symbol || '').toUpperCase() === sym)
+                        : null;
+                    let curKimp = null;
+                    if (liveSym && liveSym.price > 0 && rowHit && rowHit.global_usdt > 0 && usdtNow > 0) {
+                        curKimp = (liveSym.price / (rowHit.global_usdt * usdtNow) - 1) * 100;
+                    } else if (rowHit && rowHit.kimp_pct != null && Number.isFinite(Number(rowHit.kimp_pct))) {
+                        curKimp = Number(rowHit.kimp_pct);
+                    }
+                    if (curKimp != null && Number.isFinite(curKimp)) {
+                        evaluateKimpAlerts(sym, curKimp, Date.now());
+                    }
+                } catch (e) {}
             });
         }
 

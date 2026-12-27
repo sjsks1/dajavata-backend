@@ -3504,6 +3504,12 @@
     function persistCurrentDrawings() {
         saveUserDrawingsForStock(state.selectedStockCode, state.userDrawings);
         syncDrawingCountBadge();
+        // [v179 U-09] Broadcast live cross-view drawing updates to 2-Split MTF & 4/6-Split Multi-Chart
+        try {
+            window.dispatchEvent(new CustomEvent('dajavata:drawings-changed', {
+                detail: { code: state.selectedStockCode || '', count: Array.isArray(state.userDrawings) ? state.userDrawings.length : 0 }
+            }));
+        } catch (e) {}
     }
 
     function snapPointWithMagnet(rawX, rawY) {
@@ -15196,6 +15202,7 @@
                             <button type="button" class="cs-sig-mini-btn ${qlSort === 'time' ? 'active' : ''}" data-ql-sig-sort="time">최신순</button>
                             <button type="button" class="cs-sig-mini-btn ${qlSort === 'r5' ? 'active' : ''}" data-ql-sig-sort="r5">+5봉↑</button>
                             <button type="button" class="cs-sig-mini-btn ${qlSort === 'r20' ? 'active' : ''}" data-ql-sig-sort="r20">+20봉↑</button>
+                            ${visibleQlSigs.length > 0 ? `<button type="button" class="cs-sig-mini-btn" id="cs-ql-latest-replay-btn" data-replay-time="${escCsHtml(String(visibleQlSigs[0].time))}" title="가장 최근 포착된 V1·V2·V3·수식 타점 직전봉으로 0% 미래참조 바 리플레이 시작">▶ 최신 타점 리플레이</button>` : ''}
                             <button type="button" class="cs-sig-mini-btn" id="cs-ql-csv-btn" title="현재 필터링된 활성 보조지표 시그널 전체를 CSV로 저장">📥 CSV</button>
                         </span>
                     </div>

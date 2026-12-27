@@ -541,60 +541,78 @@
         });
     }
 
-    // [v175 U-07 / v176 D-30] Main Home 4-Asset Command Strip chips with per-source retryable state
+    // [v175 U-07 / v176 D-30 / v179 U-05] Main Home 4-Asset Command Strip chips with per-source retry & live WS/5m refresh
     let _homeXAssetLoading = false;
     let _homeKimpOk = false;
     let _homeYcOk = false;
     let _homeXAssetRetryAfterTs = 0;
-    let _homeXAssetCache = { btcKimp: null, spread10_2: null };
-    function mountHomeCrossAssetChips() {
+    let _homeXAssetCache = { btcKimp: null, spread10_2: null, ts: 0 };
+    function updateHomeKimpPillDom(kpVal) {
+        if (!Number.isFinite(kpVal)) return;
+        _homeXAssetCache.btcKimp = kpVal;
+        _homeXAssetCache.ts = Date.now();
+        _homeKimpOk = true;
+        const existing = document.getElementById('dj-home-kimp-pill');
+        if (existing) {
+            existing.innerHTML = `<span>🪙 BTC 김프</span><strong class="${kpVal >= 0 ? 'text-up' : 'text-down'}">${kpVal >= 0 ? '+' : ''}${kpVal.toFixed(2)}%</strong>`;
+        } else {
+            mountHomeCrossAssetChips(false);
+        }
+    }
+    function mountHomeCrossAssetChips(forceRefresh) {
         const renderChips = () => {
             const curAnchor = document.getElementById('dj-macro-cd-home') || document.getElementById('mh-session-countdown-pill');
             if (!curAnchor || !curAnchor.parentNode) return;
             const parent = curAnchor.parentNode;
-            if (_homeXAssetCache.btcKimp != null && !document.getElementById('dj-home-kimp-pill')) {
+            if (_homeXAssetCache.btcKimp != null) {
                 const kp = Number(_homeXAssetCache.btcKimp);
-                const btn = document.createElement('button');
-                btn.type = 'button';
-                btn.id = 'dj-home-kimp-pill';
-                btn.className = 'dj-home-xasset-pill';
-                btn.title = '업비트 USDT 기준 비트코인 실질 김치 프리미엄 · 클릭 시 크립토 차익 데스크 이동';
+                let btn = document.getElementById('dj-home-kimp-pill');
+                if (!btn) {
+                    btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.id = 'dj-home-kimp-pill';
+                    btn.className = 'dj-home-xasset-pill';
+                    btn.title = '업비트 USDT 기준 비트코인 실질 김치 프리미엄 · 클릭 시 크립토 차익 데스크 이동';
+                    btn.addEventListener('click', () => {
+                        const go = () => { if (window.QuantHub && typeof window.QuantHub.navigate === 'function') window.QuantHub.navigate('quant-crypto-desk'); };
+                        if (typeof window.ensureQuantHubLoaded === 'function') Promise.resolve(window.ensureQuantHubLoaded()).then(go);
+                        else go();
+                    });
+                    parent.appendChild(btn);
+                }
                 btn.innerHTML = `<span>🪙 BTC 김프</span><strong class="${kp >= 0 ? 'text-up' : 'text-down'}">${kp >= 0 ? '+' : ''}${kp.toFixed(2)}%</strong>`;
-                btn.addEventListener('click', () => {
-                    const go = () => { if (window.QuantHub && typeof window.QuantHub.navigate === 'function') window.QuantHub.navigate('quant-crypto-desk'); };
-                    if (typeof window.ensureQuantHubLoaded === 'function') Promise.resolve(window.ensureQuantHubLoaded()).then(go);
-                    else go();
-                });
-                parent.appendChild(btn);
             }
-            if (_homeXAssetCache.spread10_2 != null && !document.getElementById('dj-home-yc-pill')) {
+            if (_homeXAssetCache.spread10_2 != null) {
                 const sp = Number(_homeXAssetCache.spread10_2);
-                const btn = document.createElement('button');
-                btn.type = 'button';
-                btn.id = 'dj-home-yc-pill';
-                btn.className = 'dj-home-xasset-pill';
-                btn.title = '미국 국채 10년-2년 장단기 금리 스프레드 · 클릭 시 1M~30Y 수익률 곡선 열기';
+                let btn = document.getElementById('dj-home-yc-pill');
+                if (!btn) {
+                    btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.id = 'dj-home-yc-pill';
+                    btn.className = 'dj-home-xasset-pill';
+                    btn.title = '미국 국채 10년-2년 장단기 금리 스프레드 · 클릭 시 1M~30Y 수익률 곡선 열기';
+                    btn.addEventListener('click', () => {
+                        const go = () => { if (window.QuantHub && typeof window.QuantHub.navigate === 'function') window.QuantHub.navigate('quant-money-flow'); };
+                        if (typeof window.ensureQuantHubLoaded === 'function') Promise.resolve(window.ensureQuantHubLoaded()).then(go);
+                        else go();
+                    });
+                    parent.appendChild(btn);
+                }
                 btn.innerHTML = `<span>🏛️ 美 10Y-2Y</span><strong class="${sp < 0 ? 'text-down' : 'text-up'}">${sp >= 0 ? '+' : ''}${sp.toFixed(2)}%p</strong>`;
-                btn.addEventListener('click', () => {
-                    const go = () => { if (window.QuantHub && typeof window.QuantHub.navigate === 'function') window.QuantHub.navigate('quant-money-flow'); };
-                    if (typeof window.ensureQuantHubLoaded === 'function') Promise.resolve(window.ensureQuantHubLoaded()).then(go);
-                    else go();
-                });
-                parent.appendChild(btn);
             }
         };
 
         renderChips();
-        if (_homeKimpOk && _homeYcOk) return;
+        if (!forceRefresh && _homeKimpOk && _homeYcOk) return;
         if (_homeXAssetLoading) return;
-        if (_homeXAssetRetryAfterTs && Date.now() < _homeXAssetRetryAfterTs) return;
+        if (!forceRefresh && _homeXAssetRetryAfterTs && Date.now() < _homeXAssetRetryAfterTs) return;
         _homeXAssetLoading = true;
-        const pKimp = _homeKimpOk
+        const pKimp = (!forceRefresh && _homeKimpOk)
             ? Promise.resolve(null)
-            : fetch('data/crypto_desk_cache.json', { cache: 'default' }).then(r => (r.ok ? r.json() : null)).catch(() => null);
-        const pYc = _homeYcOk
+            : fetch('data/crypto_desk_cache.json', { cache: forceRefresh ? 'no-cache' : 'default' }).then(r => (r.ok ? r.json() : null)).catch(() => null);
+        const pYc = (!forceRefresh && _homeYcOk)
             ? Promise.resolve(null)
-            : fetch('data/quant_hub_kr.json', { cache: 'default' }).then(r => (r.ok ? r.json() : null)).catch(() => null);
+            : fetch('data/quant_hub_kr.json', { cache: forceRefresh ? 'no-cache' : 'default' }).then(r => (r.ok ? r.json() : null)).catch(() => null);
         Promise.all([pKimp, pYc]).then(([cd, qh]) => {
             _homeXAssetLoading = false;
             if (cd && cd.btc_kimp != null && Number.isFinite(Number(cd.btc_kimp))) {
@@ -606,7 +624,9 @@
                 _homeXAssetCache.spread10_2 = Number(yc.spread_10y_2y);
                 _homeYcOk = true;
             }
-            if (!_homeKimpOk || !_homeYcOk) {
+            if (_homeKimpOk && _homeYcOk) {
+                _homeXAssetCache.ts = Date.now();
+            } else {
                 _homeXAssetRetryAfterTs = Date.now() + 15000;
             }
             renderChips();
@@ -620,9 +640,27 @@
         applyThemeAndColorPrefs(getPrefs());
         mountFooterUxButton();
         startMacroCountdown();
-        setTimeout(mountHomeCrossAssetChips, 700);
+        setTimeout(() => mountHomeCrossAssetChips(false), 700);
         // Event-driven mounting & theme/vault sync (replaces heavy document.body subtree MutationObserver)
         window.addEventListener('dajavata:quant-rendered', () => updateMacroCountdownPills());
+        // [v179 U-05] Live BTC Kimchi sync from Crypto Desk WS & 5-minute visibility refresh
+        window.addEventListener('dajavata:crypto-kimp-updated', (ev) => {
+            const kp = ev && ev.detail && Number(ev.detail.btcKimp);
+            if (Number.isFinite(kp)) updateHomeKimpPillDom(kp);
+        });
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden && _homeXAssetCache.ts > 0 && (Date.now() - _homeXAssetCache.ts > 300000)) {
+                mountHomeCrossAssetChips(true);
+            }
+        });
+        // [v179 U-10] Re-apply restored OLED & Global Color Flip prefs immediately after Vault v3 restore
+        window.addEventListener('dajavata:vault-restored', () => {
+            const restored = getPrefs();
+            applyThemeAndColorPrefs(restored);
+            try {
+                window.dispatchEvent(new CustomEvent('dajavata:candle-colors-changed', { detail: { mode: restored.globalColors ? 'global' : 'kr' } }));
+            } catch (e) {}
+        });
         window.addEventListener('dajavata:theme-changed', () => applyThemeAndColorPrefs(getPrefs()));
         window.addEventListener('dajavata:vault-restored', () => applyThemeAndColorPrefs(getPrefs()));
     }

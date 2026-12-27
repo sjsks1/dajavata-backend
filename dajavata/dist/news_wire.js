@@ -1131,6 +1131,20 @@
             `;
         }
         listEl.innerHTML = htmlStr;
+        // [v179 U-11] Preserve visual keyboard triage focus outline across bookmark/AI/read re-renders
+        if (state.focusedIdx >= 0) {
+            const cards = Array.from(listEl.querySelectorAll('.nw-card'));
+            if (cards.length) {
+                const clamped = Math.max(0, Math.min(cards.length - 1, state.focusedIdx));
+                state.focusedIdx = clamped;
+                cards.forEach((c, i) => {
+                    c.classList.toggle('is-kbd-focus', i === clamped);
+                    c.style.outline = i === clamped ? '2px solid #38bdf8' : '';
+                });
+            } else {
+                state.focusedIdx = -1;
+            }
+        }
     }
 
     function computeHotTickers() {
@@ -1299,7 +1313,7 @@
                     <button type="button" class="nw-preset-chip${state.materialityFilter === 'dilution' ? ' active' : ''}" data-nw-mat="dilution">⚠️ 유증·CB·감자</button>
                     <button type="button" class="nw-preset-chip${state.materialityFilter === 'shareholder' ? ' active' : ''}" data-nw-mat="shareholder">🏛️ 자사주·배당</button>
                     <button type="button" class="nw-preset-chip${state.materialityFilter === 'insider' ? ' active' : ''}" data-nw-mat="insider">👤 내부자 Form 4</button>
-                    <span class="nw-kbd-hint" style="margin-left:auto; font-size:11px; color:var(--text-muted); opacity:0.85;" title="키보드 트리아지 단축키">⌨️ J/K 이동 · S 저장 · A AI요약 · O 원문 · / 검색</span>
+                    <span class="nw-kbd-hint" style="margin-left:auto; font-size:11px; color:var(--text-muted); opacity:0.85;" title="키보드 트리아지 단축키">⌨️ J/K 이동 · M 읽음 · S 저장 · A AI요약 · O 원문 · / 검색</span>
                 </section>
 
                 ${state.activeTab === 'disc' ? `
@@ -1481,6 +1495,27 @@
                 } else if (e.key === 'a' || e.key === 'A') {
                     const ab = curCard.querySelector('[data-nw-ai]');
                     if (ab) { e.preventDefault(); ab.click(); }
+                } else if (e.key === 'm' || e.key === 'M') {
+                    // [v179 U-11] Quick read-toggle & advance in unread triage mode
+                    const cid = curCard.getAttribute('data-nw-card-id');
+                    if (cid) {
+                        e.preventDefault();
+                        if (state.readIdSet.has(cid)) {
+                            state.readIdSet.delete(cid);
+                            state.readIds = state.readIds.filter(x => x !== cid);
+                            saveReadIds();
+                            curCard.classList.remove('is-read');
+                            const ub = document.getElementById('nw-btn-unread');
+                            if (ub) ub.textContent = `👁️ 미열람만 (${state.items.filter((x) => !state.readIdSet.has(x.id)).length})`;
+                        } else {
+                            markItemRead(cid);
+                            if (state.unreadOnly) {
+                                renderFeedOnly();
+                            } else if (state.focusedIdx + 1 < cards.length) {
+                                setFocus(state.focusedIdx + 1);
+                            }
+                        }
+                    }
                 } else if (e.key === 'o' || e.key === 'O') {
                     const lnk = curCard.querySelector('a[href^="http"]');
                     if (lnk) {

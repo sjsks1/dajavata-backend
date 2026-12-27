@@ -3057,6 +3057,28 @@ def _fetch_stock_briefing_uncached(clean_code: str, now_ts: float):
                 if isinstance(row, dict) and str(row.get("symbol") or "").upper() == sym:
                     matched = row
                     break
+        # [v179 U-12] Long-tail Upbit KRW-* single-ticker fallback when coin (e.g. KRW-USDT or rank #91+) is outside kimp_rows
+        live_single_px = None
+        live_single_chg = None
+        live_single_vol_eok = None
+        if not matched and _UPBIT_KRW_RE.match(clean_up) and time.time() >= _UPBIT_COOLDOWN_UNTIL:
+            try:
+                r_u = _FAST_HTTP_SESSION.get(
+                    f"https://api.upbit.com/v1/ticker?markets={clean_up}",
+                    headers={"User-Agent": "Mozilla/5.0"},
+                    timeout=5,
+                )
+                if r_u.status_code == 200:
+                    arr_u = r_u.json()
+                    if isinstance(arr_u, list) and arr_u and isinstance(arr_u[0], dict):
+                        tk0 = arr_u[0]
+                        px0 = float(tk0.get("trade_price") or 0)
+                        if px0 > 0:
+                            live_single_px = px0
+                            live_single_chg = round(float(tk0.get("signed_change_rate") or 0) * 100.0, 2)
+                            live_single_vol_eok = round(float(tk0.get("acc_trade_price_24h") or 0) / 1e8, 1)
+            except Exception:
+                pass
         tot_infos = {}
         if matched:
             if matched.get("kimp_pct") is not None:
@@ -3067,14 +3089,17 @@ def _fetch_stock_briefing_uncached(clean_code: str, now_ts: float):
                 tot_infos["해외 USDT"] = f"${matched['global_usdt']}"
             if matched.get("cautions"):
                 tot_infos["주의경보"] = ", ".join(matched["cautions"])
+        elif live_single_vol_eok is not None:
+            tot_infos["24h 거래대금"] = f"{live_single_vol_eok:,.1f}억원"
+            tot_infos["데이터 출처"] = "Upbit 실시간 단건 조회"
         return {
             "code": clean_up,
             "name": (matched.get("name_ko") if matched else sym) or clean_up,
             "market": "UPBIT",
             "isOverseas": False,
             "isCrypto": True,
-            "closePrice": matched.get("upbit_krw") if matched else None,
-            "fluctuationsRatio": matched.get("chg_24h") if matched else None,
+            "closePrice": matched.get("upbit_krw") if matched else live_single_px,
+            "fluctuationsRatio": matched.get("chg_24h") if matched else live_single_chg,
             "totalInfos": tot_infos,
             "dealTrends": [],
             "consensus": {},

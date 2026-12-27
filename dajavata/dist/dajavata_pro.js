@@ -4145,9 +4145,58 @@
     // [v176 D-29] In-memory tick buffer with throttled per-code localStorage merge (prevents N synchronous writes per second & cross-tab clobbering)
     const _wlCryptoPending = new Map();
     let _wlCryptoLastFlushTs = 0;
+    function evaluateWatchlistItemTpSl(item, persistedAlerts, todayKey) {
+        if (!item || !item.code || !(Number(item.lastPrice) > 0)) return false;
+        const isShort = item.direction === 'Short';
+        const hasTp = Number(item.targetPrice) > 0;
+        const hasSl = Number(item.stopPrice) > 0;
+        const hitTp = hasTp && (isShort ? item.lastPrice <= item.targetPrice : item.lastPrice >= item.targetPrice);
+        const hitSl = hasSl && (isShort ? item.lastPrice >= item.stopPrice : item.lastPrice <= item.stopPrice);
+        const statusNow = hitTp ? 'TP' : (hitSl ? 'SL' : 'WAIT');
+        const alertMemKey = `${todayKey}:${item.code}`;
+        const prevNotified = proState.alertedStates[alertMemKey] || (persistedAlerts[item.code] && persistedAlerts[item.code].date === todayKey ? persistedAlerts[item.code].status : '');
+        if ((statusNow === 'TP' || statusNow === 'SL') && prevNotified !== statusNow) {
+            proState.alertedStates[alertMemKey] = statusNow;
+            persistedAlerts[item.code] = { status: statusNow, date: todayKey };
+            saveAlertStates(persistedAlerts);
+            const isCrItem = String(item.code || '').toUpperCase().startsWith('KRW-');
+            const isUs = !isCrItem && isUsStockSafe({ code: item.code });
+            const pxFmt = (v) => {
+                if (typeof window.dajavataFormatAssetPrice === 'function') {
+                    return window.dajavataFormatAssetPrice(v, { code: item.code, isUs, isCryptoKrw: isCrItem });
+                }
+                const n = Number(v);
+                if (isUs) return `$${fmtNum(n, n > 0 && n < 1 ? 4 : 2)}`;
+                if (isCrItem && n > 0 && n < 1000) return `${n.toFixed(n < 0.1 ? 5 : (n < 10 ? 4 : 2))}원`;
+                return `${fmtNum(n)}원`;
+            };
+            const tpOp = isShort ? '≤' : '≥';
+            const slOp = isShort ? '≥' : '≤';
+            const msg = statusNow === 'TP'
+                ? `🎯 [목표가 도달] ${item.name}(${item.code}) 현재가 ${pxFmt(item.lastPrice)} ${tpOp} 목표 ${pxFmt(item.targetPrice)}`
+                : `🚨 [손절선 이탈] ${item.name}(${item.code}) 현재가 ${pxFmt(item.lastPrice)} ${slOp} 손절 ${pxFmt(item.stopPrice)}`;
+            showProToast(msg, statusNow === 'SL');
+            if (proState.watchlistSound) playAlertBeep(statusNow === 'TP');
+            if (window.Notification && Notification.permission === 'granted') {
+                try { new Notification('DAJAVATA 실시간 가격 알림', { body: msg }); } catch (e) {}
+            }
+            return true;
+        }
+        if (statusNow === 'WAIT') {
+            delete proState.alertedStates[alertMemKey];
+            if (persistedAlerts[item.code]) {
+                delete persistedAlerts[item.code];
+                saveAlertStates(persistedAlerts);
+            }
+        }
+        return false;
+    }
+
     function flushWlCryptoPending() {
         if (!_wlCryptoPending.size) return;
         const list = loadWatchlist();
+        const persistedAlerts = loadAlertStates();
+        const todayKey = getProKstTodayIso();
         let touched = false;
         list.forEach(item => {
             const cd = String(item && item.code || '').toUpperCase();
@@ -4156,6 +4205,8 @@
                 item.lastPrice = buf.px;
                 if (Number.isFinite(buf.chg)) item.lastDay1 = Number(buf.chg.toFixed(2));
                 touched = true;
+                // [v179 U-08] Sub-second Upbit WS TP/SL alert evaluation reusing existing deduplication
+                evaluateWatchlistItemTpSl(item, persistedAlerts, todayKey);
             }
         });
         _wlCryptoPending.clear();

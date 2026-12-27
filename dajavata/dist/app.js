@@ -23,6 +23,27 @@ window.dajavataFormatSignedPct = function (v, digits = 1) {
     return safeNum > 0 ? `+${fixed}%` : `${fixed}%`;
 };
 
+// [v179 U-01] Unified cross-module asset price & precision formatter (KR equity / US equity / Upbit KRW / Ratio)
+window.dajavataFormatAssetPrice = function (val, opts) {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return '-';
+    const o = (opts && typeof opts === 'object') ? opts : {};
+    if (o.isRatio) return n.toFixed(4);
+    const code = String(o.code || '').trim().toUpperCase();
+    const isCr = code.startsWith('KRW-') || o.isCryptoKrw === true;
+    const isUs = !isCr && (typeof o.isUs === 'boolean' ? o.isUs : (code ? window.dajavataIsUsStock(code) : false));
+    const abs = Math.abs(n);
+    if (isUs) {
+        const dec = (abs > 0 && abs < 1) ? 4 : 2;
+        return `$${n.toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec })}`;
+    }
+    if ((isCr || (abs > 0 && abs < 100)) && abs > 0 && abs < 1000) {
+        const dec = abs < 0.1 ? 5 : (abs < 10 ? 4 : 2);
+        return `${n.toLocaleString('ko-KR', { minimumFractionDigits: dec, maximumFractionDigits: dec })}원`;
+    }
+    return `${Math.round(n).toLocaleString('ko-KR')}원`;
+};
+
 function dajavataIsValidHigh52Candidate(s) {
     if (!s) return false;
     const px = Number(s.current_price || 0);

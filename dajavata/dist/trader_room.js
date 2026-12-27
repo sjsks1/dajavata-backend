@@ -3829,8 +3829,8 @@
                                 <h3><i class="ph ph-crosshair"></i> 3단계: 진입 호가 & 원칙 손절 타점</h3>
                                 <!-- 포지션 방향 토글러 및 국내주식 전용 배지 -->
                                 <div id="calc-dir-controls" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                                    <button type="button" id="btn-snap-krx-ticks" class="tw-btn tw-btn-outline" style="padding:4px 10px; font-size:11.5px; ${currentAsset === 'krx' ? 'display:inline-flex;' : 'display:none;'}" title="진입가·손절가·목표가를 KRX 정확한 호가 단위로 자동 반올림 맞춤">
-                                        🎯 호가 맞춤
+                                    <button type="button" id="btn-snap-krx-ticks" class="tw-btn tw-btn-outline" style="padding:4px 10px; font-size:11.5px; ${(currentAsset === 'krx' || currentAsset === 'crypto_krw') ? 'display:inline-flex;' : 'display:none;'}" title="진입가·손절가·목표가를 공식 호가 단위(KRX/업비트)로 자동 반올림 맞춤">
+                                        ${currentAsset === 'crypto_krw' ? '🎯 업비트 호가맞춤' : '🎯 호가 맞춤'}
                                     </button>
                                     <div class="tw-dir-badge-lock" id="calc-dir-lock" style="${currentAsset === 'krx' ? 'display:inline-flex;' : 'display:none;'}">
                                         <i class="ph ph-shield-check"></i> 현물 매수(롱) 전용 시장
@@ -3999,14 +3999,22 @@
             };
             if (btnSnapKrxTicks) {
                 btnSnapKrxTicks.addEventListener('click', () => {
-                    if (currentAsset !== 'krx') return;
-                    const isEtfMode = container.querySelector('#calc-krx-tax-mode')?.value === 'etf';
+                    if (currentAsset !== 'krx' && currentAsset !== 'crypto_krw') return;
                     const eV = parseFloat(entryInput?.value);
                     const sV = parseFloat(stopInput?.value);
                     const tV = parseFloat(targetInput?.value);
-                    if (Number.isFinite(eV) && eV > 0) entryInput.value = snapToKrxTick(eV, 'nearest', isEtfMode);
-                    if (Number.isFinite(sV) && sV > 0) stopInput.value = snapToKrxTick(sV, 'floor', isEtfMode);
-                    if (Number.isFinite(tV) && tV > 0) targetInput.value = snapToKrxTick(tV, 'ceil', isEtfMode);
+                    if (currentAsset === 'crypto_krw') {
+                        // [v179 U-07] Snap Entry/Stop/Target to official Upbit KRW tick grid
+                        const isShortCr = currentDirection === 'Short';
+                        if (Number.isFinite(eV) && eV > 0) entryInput.value = snapUpbitKrwPrice(eV, 'nearest');
+                        if (Number.isFinite(sV) && sV > 0) stopInput.value = snapUpbitKrwPrice(sV, isShortCr ? 'ceil' : 'floor');
+                        if (Number.isFinite(tV) && tV > 0) targetInput.value = snapUpbitKrwPrice(tV, isShortCr ? 'floor' : 'ceil');
+                    } else {
+                        const isEtfMode = container.querySelector('#calc-krx-tax-mode')?.value === 'etf';
+                        if (Number.isFinite(eV) && eV > 0) entryInput.value = snapToKrxTick(eV, 'nearest', isEtfMode);
+                        if (Number.isFinite(sV) && sV > 0) stopInput.value = snapToKrxTick(sV, 'floor', isEtfMode);
+                        if (Number.isFinite(tV) && tV > 0) targetInput.value = snapToKrxTick(tV, 'ceil', isEtfMode);
+                    }
                     recalc();
                 });
             }
@@ -4129,14 +4137,21 @@
                 if (asset === 'krx') {
                     // 1. 국내 주식: 숏 버튼 완전 제거, 현물 매수(롱) 전용 시장 락 배지만 단독 표시
                     if (dirLock) dirLock.style.display = 'inline-flex';
-                    if (btnSnapKrxTicks) btnSnapKrxTicks.style.display = 'inline-flex';
+                    if (btnSnapKrxTicks) {
+                        btnSnapKrxTicks.style.display = 'inline-flex';
+                        btnSnapKrxTicks.textContent = '🎯 호가 맞춤';
+                    }
                     if (dirToggle) dirToggle.style.display = 'none';
                     currentDirection = 'Long';
                     userExplicitDir = 'Long';
                 } else {
                     // 2. 해외선물/가상자산/미국주식/사용자정의: 롱/숏 양방향 버튼 활성화
                     if (dirLock) dirLock.style.display = 'none';
-                    if (btnSnapKrxTicks) btnSnapKrxTicks.style.display = 'none';
+                    // [v179 U-07] Keep tick-snap button visible for crypto_krw as Upbit KRW tick snap
+                    if (btnSnapKrxTicks) {
+                        btnSnapKrxTicks.style.display = (asset === 'crypto_krw') ? 'inline-flex' : 'none';
+                        if (asset === 'crypto_krw') btnSnapKrxTicks.textContent = '🎯 업비트 호가맞춤';
+                    }
                     if (dirToggle) dirToggle.style.display = 'inline-flex';
                     if (labelShortBtn) {
                         labelShortBtn.textContent = (asset === 'us') ? "SHORT (공매도)" : "SHORT (매도)";
@@ -4992,7 +5007,43 @@
                     allowFractional: container.querySelector('#calc-us-fractional')?.value === 'frac'
                 };
 
+                const updateMobileCalcSticky = (calcRes) => {
+                    let bar = container.querySelector('#tw-mob-calc-sticky');
+                    if (!calcRes || calcRes.error || !(calcRes.qty > 0)) {
+                        if (bar) bar.remove();
+                        return;
+                    }
+                    if (!bar) {
+                        bar = document.createElement('div');
+                        bar.id = 'tw-mob-calc-sticky';
+                        bar.className = 'tw-mob-calc-sticky';
+                        container.appendChild(bar);
+                    }
+                    const qtyStr = calcRes.isFractional
+                        ? Number(calcRes.qty).toLocaleString('en-US', { maximumFractionDigits: calcRes.qtyDecimals || 4 })
+                        : Number(calcRes.qty).toLocaleString('ko-KR');
+                    const lossStr = formatAssetVal(calcRes.netLoss, currentAsset);
+                    const effRrMob = Number.isFinite(calcRes.netRrRatio) ? calcRes.netRrRatio : calcRes.rrRatio;
+                    const rrStr = effRrMob > 0 ? `1:${effRrMob.toFixed(2)}` : '-';
+                    bar.innerHTML = `
+                        <div class="tw-mob-calc-sticky-metrics">
+                            <span>수량 <strong>${qtyStr} ${calcRes.unitName || ''}</strong></span>
+                            <span>1R <strong class="is-loss">-${lossStr}</strong></span>
+                            <span>순 R:R <strong>${rrStr}</strong></span>
+                        </div>
+                        <button type="button" class="tw-mob-calc-sticky-btn" id="tw-mob-calc-jump-btn">결과 ↓</button>
+                    `;
+                    const jBtn = bar.querySelector('#tw-mob-calc-jump-btn');
+                    if (jBtn) {
+                        jBtn.onclick = () => {
+                            if (resultBox && typeof resultBox.scrollIntoView === 'function') {
+                                resultBox.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                            }
+                        };
+                    }
+                };
                 const res = Calculator.calculate(params);
+                updateMobileCalcSticky(res);
                 if (!res || res.error) {
                     resultBox.innerHTML = `
                         <div style="text-align:center; padding: 40px 15px;">

@@ -1964,6 +1964,7 @@
                     value: Number(c.volume) || 0,
                     color: c.close >= c.open ? volUp : volDn
                 })));
+                inst.volSeries = vSer;
                 inst.extraSeries.push(vSer);
             } catch (e) {}
         }
@@ -2611,7 +2612,7 @@
             <div class="cs-mc-an-table-wrap">
                 <table class="cs-mc-an-table">
                     <thead>
-                        <tr><th>발생 봉 (${esc(tfLbl)})</th><th>지표 엔진</th><th>신호</th><th>진입가</th><th>근거</th><th>+5봉</th><th>+10봉</th><th>+20봉</th></tr>
+                        <tr><th>발생 봉 (${esc(tfLbl)})</th><th>지표 엔진</th><th>신호</th><th>진입가</th><th>근거</th><th>+5봉</th><th>+10봉</th><th>+20봉</th><th style="text-align:center;">리플레이</th></tr>
                     </thead>
                     <tbody>
                         ${rows.length ? rows.map(r => `
@@ -2624,8 +2625,9 @@
                                 <td>${fmtPct(r.fwd5)}</td>
                                 <td>${fmtPct(r.fwd10)}</td>
                                 <td>${fmtPct(r.fwd20)}</td>
+                                <td style="text-align:center;"><button type="button" class="cs-mc-mini-btn" data-mc-an-replay="${esc(String(r.time != null ? r.time : ''))}" title="이 시그널 직전봉으로 0% 미래참조 바 리플레이 시작">▶</button></td>
                             </tr>
-                        `).join('') : '<tr><td colspan="8" style="text-align:center; padding:16px; color:#94a3b8;">활성화된 지표 기준 최근 포착된 타점이 없습니다. 상단 [📊 지표]에서 슈퍼트렌드·ICT·볼린저 등을 켜보세요.</td></tr>'}
+                        `).join('') : '<tr><td colspan="9" style="text-align:center; padding:16px; color:#94a3b8;">활성화된 지표 기준 최근 포착된 타점이 없습니다. 상단 [📊 지표]에서 슈퍼트렌드·ICT·볼린저 등을 켜보세요.</td></tr>'}
                     </tbody>
                 </table>
                 ${filtered.length > 12 ? `<div style="text-align:center; padding-top:8px;"><button type="button" class="cs-mc-mini-btn" id="cs-mc-an-toggle-all">${state.analysisShowAll ? '접기 (최근 12건)' : `전체 ${filtered.length}건 모두 보기 ▾`}</button></div>` : ''}
@@ -2645,6 +2647,28 @@
         const jumpBtn = panel.querySelector('#cs-mc-an-jump');
         if (jumpBtn) jumpBtn.addEventListener('click', () => {
             expandTileToMainScanner(slotIdx);
+        });
+        // [v179 U-02] One-click jump from Multi-Chart tile signal row into 0%-lookahead Bar Replay
+        panel.querySelectorAll('[data-mc-an-replay]').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const rt = btn.getAttribute('data-mc-an-replay');
+                expandTileToMainScanner(slotIdx);
+                if (!rt) return;
+                let tries = 0;
+                const tryStart = () => {
+                    tries += 1;
+                    if (window.ChartScanner && typeof window.ChartScanner.startBarReplayAtTime === 'function') {
+                        const st = window.ChartScanner.getState && window.ChartScanner.getState();
+                        if (st && st.currentStock && String(st.currentStock.code || '').toUpperCase() === String(inst.code || '').toUpperCase() && Array.isArray(st.currentCandles) && st.currentCandles.length >= 15) {
+                            window.ChartScanner.startBarReplayAtTime(rt);
+                            return;
+                        }
+                    }
+                    if (tries < 20) setTimeout(tryStart, 250);
+                };
+                setTimeout(tryStart, 350);
+            });
         });
         const closeBtn = panel.querySelector('#cs-mc-an-close');
         if (closeBtn) closeBtn.addEventListener('click', () => {
@@ -2676,6 +2700,9 @@
 
     function formatPx(px, isUs, code) {
         if (!(px > 0)) return '-';
+        if (typeof window.dajavataFormatAssetPrice === 'function') {
+            return window.dajavataFormatAssetPrice(px, { code, isUs: !!isUs, isCryptoKrw: String(code || '').toUpperCase().startsWith('KRW-') });
+        }
         if (isUs) return px < 1 ? `$${px.toFixed(4)}` : `$${px.toFixed(2)}`;
         const isKrCrypto = String(code || '').toUpperCase().startsWith('KRW-') || (px < 100);
         if (isKrCrypto && px < 1000) {
@@ -3742,6 +3769,7 @@
                 <div class="cs-mc-title-group">
                     <span class="cs-mc-title">📺 멀티차트 워치보드</span>
                     <span class="cs-mc-badge">${state.layout}분할 LIVE</span>
+                    <span class="cs-mc-badge" id="cs-mc-mtf-consensus" style="display:${state.source === 'mtf' ? 'inline-flex' : 'none'}; background:rgba(16,185,129,0.14); border-color:rgba(16,185,129,0.35); color:#6ee7b7;" title="현재종목 다중 타임프레임(MTF) MA20·RSI 추세 합의 (추가 API 호출 0건)">MTF 합의 집계 중...</span>
                     <div class="cs-mc-seg" role="group" aria-label="분할 레이아웃">
                         <button type="button" class="cs-mc-btn${state.layout === 3 ? ' active' : ''}" data-mc-layout="3" title="상단 대형 1 + 하단 2 (3분할)">1+2</button>
                         <button type="button" class="cs-mc-btn${state.layout === 4 ? ' active' : ''}" data-mc-layout="4">2×2</button>
@@ -4113,8 +4141,45 @@
         const workers = [];
         for (let w = 0; w < concurrency; w++) workers.push(worker());
         Promise.all(workers).then(() => {
-            if (mySeq === state.renderSeq && state.open) syncMultiChartUpbitWs();
+            if (mySeq === state.renderSeq && state.open) {
+                syncMultiChartUpbitWs();
+                updateMtfConsensusStrip();
+            }
         });
+    }
+
+    // [v179 U-03] Compute inline MTF consensus badge purely from mounted tile candles/MA20/RSI (0 extra API calls)
+    function updateMtfConsensusStrip() {
+        const el = document.getElementById('cs-mc-mtf-consensus');
+        if (!el) return;
+        if (state.source !== 'mtf' || !state.open) {
+            el.style.display = 'none';
+            return;
+        }
+        const parts = [];
+        let bull = 0, bear = 0, total = 0;
+        const activeCount = Math.min(state.layout, state.instances.length);
+        for (let i = 0; i < activeCount; i++) {
+            const inst = state.instances[i];
+            if (!inst || !Array.isArray(inst.candles) || inst.candles.length < 5) continue;
+            const tfKey = inst.tileTf || (state.tickers[i] && state.tickers[i].tf) || state.timeframe;
+            const tfLbl = TF_LABEL_MAP[tfKey] || tfKey;
+            const closes = inst.candles.map(c => Number(c.close));
+            const last = closes[closes.length - 1];
+            const n = Math.min(20, closes.length);
+            let sum = 0;
+            for (let k = closes.length - n; k < closes.length; k++) sum += closes[k];
+            const ma20 = sum / n;
+            const dir = last > ma20 * 1.002 ? 'bull' : (last < ma20 * 0.998 ? 'bear' : 'neut');
+            total += 1;
+            if (dir === 'bull') bull += 1;
+            else if (dir === 'bear') bear += 1;
+            parts.push(`${tfLbl} ${dir === 'bull' ? '▲' : (dir === 'bear' ? '▼' : '▬')}`);
+        }
+        if (!total) { el.style.display = 'none'; return; }
+        const verdict = bull > bear ? `${bull}/${total} 강세` : (bear > bull ? `${bear}/${total} 약세` : `혼조`);
+        el.textContent = `MTF 합의: ${parts.join(' · ')} (${verdict})`;
+        el.style.display = 'inline-flex';
     }
 
     // [v175 U-05 / v176 D-12·D-13·D-14·D-22 / v178 B-02] Single shared Upbit WebSocket updating all visible KRW-* Multi-Chart tiles
@@ -4272,6 +4337,17 @@
                         } else if (inst.cSeries) {
                             try { inst.cSeries.update(last); } catch (e) {}
                         }
+                        // [v179 U-03] Live volume histogram update alongside crypto WS ticks
+                        if (inst.volSeries && Number.isFinite(Number(last.volume))) {
+                            try {
+                                const ux = (window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.getCandleColors === 'function')
+                                    ? window.DajavataWorkspaceUX.getCandleColors() : { mode: 'kr' };
+                                const vCol = last.close >= last.open
+                                    ? (ux.mode === 'global' ? 'rgba(16, 185, 129, 0.34)' : 'rgba(239, 68, 68, 0.32)')
+                                    : (ux.mode === 'global' ? 'rgba(239, 68, 68, 0.34)' : 'rgba(59, 130, 246, 0.32)');
+                                inst.volSeries.update({ time: last.time, value: Number(last.volume) || 0, color: vCol });
+                            } catch (e) {}
+                        }
                         const tileEl = ov.querySelector(`.cs-mc-tile[data-mc-slot="${idx}"]`);
                         if (tileEl) {
                             const pxEl = tileEl.querySelector('.cs-mc-tile-price');
@@ -4293,6 +4369,17 @@
     document.addEventListener('visibilitychange', () => {
         if (document.hidden) closeMultiChartUpbitWs();
         else if (state.open) syncMultiChartUpbitWs();
+    });
+
+    // [v179 U-09] Live cross-view drawing sync when user edits horizontal lines in main scanner or Object Tree
+    window.addEventListener('dajavata:drawings-changed', (ev) => {
+        if (!state.open || !state.syncDrawings) return;
+        const changedCode = String((ev && ev.detail && ev.detail.code) || '').trim().toUpperCase();
+        if (!changedCode) return;
+        state.instances.forEach((inst, slotIdx) => {
+            if (!inst || String(inst.code || '').trim().toUpperCase() !== changedCode) return;
+            try { applyTileIndicators(slotIdx); } catch (e) {}
+        });
     });
 
     function expandTileToMainScanner(slotIdx) {
