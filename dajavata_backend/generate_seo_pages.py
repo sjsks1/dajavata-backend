@@ -28,7 +28,8 @@ LLMS_PATH = DIST / "llms.txt"
 ARCHIVE_PATH = DATA_DIR / "briefing_archive.json"
 
 SITE_ORIGIN = "https://dajavata.com"
-TOP_THEME_LIMIT = 500  # [v153 U-02] Permanent all-theme (~264) SEO archive — zero daily 404 link rot
+TOP_THEME_LIMIT = 500  # [v153 U-02] Permanent all-theme (~264) HTML archive — zero daily 404 link rot
+SITEMAP_THEME_LIMIT = 20  # [v179.1 SEO Diet] Index only top 20 deepest flagship themes in sitemap; keep all other ~244 as HTTP 200 noindex,follow
 MAX_BRIEFING_DAYS = 14
 
 
@@ -136,9 +137,11 @@ COMMON_CSS = """
 """
 
 
-def render_shell(title: str, desc: str, canonical: str, ld_obj: dict, active_nav: str, body_html: str) -> str:
+def render_shell(title: str, desc: str, canonical: str, ld_obj: dict, active_nav: str, body_html: str, robots: str = "") -> str:
     def nav_attr(k: str) -> str:
         return ' aria-current="page"' if active_nav == k else ""
+
+    robots_meta = f'\n  <meta name="robots" content="{esc(robots)}">' if robots else ""
 
     return f"""<!DOCTYPE html>
 <html lang="ko">
@@ -146,7 +149,7 @@ def render_shell(title: str, desc: str, canonical: str, ld_obj: dict, active_nav
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>{esc(title)}</title>
-  <meta name="description" content="{esc(desc)}">
+  <meta name="description" content="{esc(desc)}">{robots_meta}
   <link rel="canonical" href="{esc(canonical)}">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="DAJAVATA">
@@ -221,6 +224,19 @@ def select_top_themes(themes_raw: list, details_map: dict, limit: int = TOP_THEM
     return candidates[:limit]
 
 
+def select_flagship_theme_ids(selected: list, limit: int = SITEMAP_THEME_LIMIT) -> set:
+    """Stably pick top flagship themes by constituent depth & total market cap (no daily 1d-% flapping)."""
+    scored = []
+    for _, _, _, th, stocks in selected:
+        tid = str(th.get("theme_id") or "").strip()
+        if not tid:
+            continue
+        tot_cap = sum(safe_float(s.get("marcap", 0.0)) for s in stocks)
+        scored.append((len(stocks), tot_cap, tid))
+    scored.sort(key=lambda x: (-x[0], -x[1], x[2]))
+    return {x[2] for x in scored[:limit]}
+
+
 def generate_theme_pages(today_ymd: str, themes_raw: list, details_map: dict) -> list:
     THEMES_OUT.mkdir(parents=True, exist_ok=True)
     selected = select_top_themes(themes_raw, details_map, TOP_THEME_LIMIT)
@@ -228,6 +244,7 @@ def generate_theme_pages(today_ymd: str, themes_raw: list, details_map: dict) ->
         print("[SEO] No valid themes found; skipping /themes/ generation.")
         return []
 
+    flagship_ids = select_flagship_theme_ids(selected, SITEMAP_THEME_LIMIT)
     generated_urls = []
     written_files = {"index.html"}
 
@@ -382,11 +399,21 @@ def generate_theme_pages(today_ymd: str, themes_raw: list, details_map: dict) ->
       </div>
     </article>"""
 
-        html_out = render_shell(title, desc, canonical, ld_obj, "themes", body_html)
+        is_flagship = tid in flagship_ids
+        html_out = render_shell(
+            title,
+            desc,
+            canonical,
+            ld_obj,
+            "themes",
+            body_html,
+            robots="" if is_flagship else "noindex, follow",
+        )
         fname = f"theme-{tid}.html"
         (THEMES_OUT / fname).write_text(html_out, encoding="utf-8")
         written_files.add(fname)
-        generated_urls.append((canonical, today_ymd, "daily", "0.8"))
+        if is_flagship:
+            generated_urls.append((canonical, today_ymd, "daily", "0.75"))
 
     # Build /themes/index.html Hub
     hub_cards = []
@@ -435,14 +462,26 @@ def generate_theme_pages(today_ymd: str, themes_raw: list, details_map: dict) ->
         render_shell(hub_title, hub_desc, hub_canon, hub_ld, "themes", hub_body),
         encoding="utf-8",
     )
-    # [v153 U-02] Permanent all-theme archive: keep previously published theme-*.html pages to prevent 404 link rot
+    # [v153 U-02 / v179.1 SEO Diet] Keep all previously published theme-*.html pages on disk (0 404s)
+    # while ensuring non-flagship historical files stay out of sitemap.xml (no thin-content crawl bloat).
     for existing_f in sorted(THEMES_OUT.glob("theme-*.html")):
         if existing_f.name not in written_files:
-            m_tid = re.fullmatch(r"theme-([A-Za-z0-9_-]+)\.html", existing_f.name)
-            if m_tid:
-                generated_urls.append((f"{SITE_ORIGIN}/themes/theme-{m_tid.group(1)}", today_ymd, "weekly", "0.6"))
+            try:
+                old_html = existing_f.read_text(encoding="utf-8")
+                if 'name="robots"' not in old_html and "<link rel=\"canonical\"" in old_html:
+                    patched = old_html.replace(
+                        '<link rel="canonical"',
+                        '<meta name="robots" content="noindex, follow">\n  <link rel="canonical"',
+                        1,
+                    )
+                    existing_f.write_text(patched, encoding="utf-8")
+            except Exception:
+                pass
     generated_urls.insert(0, (hub_canon, today_ymd, "daily", "0.9"))
-    print(f"[SEO] Generated /themes/index.html + {len(selected)} theme detail pages (permanent archive).")
+    print(
+        f"[SEO] Generated /themes/index.html + {len(selected)} theme detail pages "
+        f"(permanent HTTP 200 archive; {len(flagship_ids)} flagship in sitemap, {max(0, len(selected) - len(flagship_ids))} noindex,follow)."
+    )
     return generated_urls
 
 

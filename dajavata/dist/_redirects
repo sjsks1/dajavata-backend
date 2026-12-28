@@ -5,3 +5,10 @@
 /math /books/ 301
 /math/ /books/ 301
 /math/* /books/ 301
+/dashboard / 301
+/dashboard/ / 301
+/pulse /?view=market-note 301
+/pulse/ /?view=market-note 301
+/ufo / 301
+/ufo/ / 301
+/ufo.html / 301
