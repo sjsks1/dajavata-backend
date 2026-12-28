@@ -34,6 +34,7 @@
 - [볼린저밴드(%B·밴드폭)와 Wilder RSI(14) 모멘텀 해석법](https://dajavata.com/learning/learn_20261210_bb_rsi): 변동성 스퀴즈·과열/침체 구간 점검 기준
 
 ## 최신 기업개요 및 차트분석 리포트 (Static HTML)
+- [한텍(098070) 화공·초저온 장비 실적 체질개선과 퀀트 상방 전환 진단](https://dajavata.com/company/comp_20261228_098070) (2026-12-28)
 - [SK바이오팜(326030) 세노바메이트 실적 고성장과 방사성 항암제 임상 가시화 분석](https://dajavata.com/company/comp_20261223_326030) (2026-12-23)
 - [LG전자(066570) AI 데이터센터 공조 사업 확장과 수급 반등 속 밸류에이션 재평가](https://dajavata.com/company/comp_20261222_066570) (2026-12-22)
 - [오르비텍(046120) 사업 구조 재편과 원전 해체 모멘텀 진단](https://dajavata.com/company/comp_20261219_046120) (2026-12-19)
