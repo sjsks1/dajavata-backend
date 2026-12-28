@@ -4226,6 +4226,9 @@
     function closeWlCryptoWs() {
         flushWlCryptoPending();
         _wlCryptoCodesKey = '';
+        if (window.DajavataUpbitWsHub && typeof window.DajavataUpbitWsHub.unsubscribe === 'function') {
+            window.DajavataUpbitWsHub.unsubscribe('pro_watchlist');
+        }
         if (_wlCryptoWs) {
             try { _wlCryptoWs.onclose = null; _wlCryptoWs.onerror = null; _wlCryptoWs.close(); } catch (e) {}
             _wlCryptoWs = null;
@@ -4240,6 +4243,35 @@
         )).slice(0, 30);
         if (!codes.length) { closeWlCryptoWs(); return; }
         const key = codes.join(',');
+        // [v181 U-02] Route through shared DajavataUpbitWsHub (1 socket across SPA -> 0 HTTP 429)
+        if (window.DajavataUpbitWsHub && typeof window.DajavataUpbitWsHub.subscribe === 'function') {
+            if (_wlCryptoCodesKey === key) return;
+            _wlCryptoCodesKey = key;
+            let lastUiTs = 0;
+            window.DajavataUpbitWsHub.subscribe('pro_watchlist', codes, (tick) => {
+                if (document.hidden) return;
+                const b = document.getElementById('pro-workspace-container');
+                if (!b || b.style.display === 'none' || proState.activeView !== 'pro-watchlist') { closeWlCryptoWs(); return; }
+                const cd = tick.code;
+                const px = tick.price;
+                const chg = tick.chgPct;
+                if (!cd.startsWith('KRW-') || !Number.isFinite(px) || px <= 0) return;
+                _wlCryptoPending.set(cd, { px, chg });
+                const now = Date.now();
+                if (now - _wlCryptoLastFlushTs > 3000) {
+                    flushWlCryptoPending();
+                }
+                if (now - lastUiTs > 1200) {
+                    lastUiTs = now;
+                    const viewList = loadWatchlist().map(x => {
+                        const buf = _wlCryptoPending.get(String(x && x.code || '').toUpperCase());
+                        return buf ? { ...x, lastPrice: buf.px, lastDay1: Number.isFinite(buf.chg) ? Number(buf.chg.toFixed(2)) : x.lastDay1 } : x;
+                    });
+                    if (typeof updateWatchlistPartial === 'function') updateWatchlistPartial(b, viewList);
+                }
+            });
+            return;
+        }
         if (_wlCryptoWs && _wlCryptoCodesKey === key) return;
         closeWlCryptoWs();
         _wlCryptoCodesKey = key;

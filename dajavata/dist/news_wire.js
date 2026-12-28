@@ -1015,6 +1015,7 @@
                                 📝 종목 메모에 추가
                             </button>
                         ` : ''}
+                        <button type="button" class="nw-bm-btn" data-nw-pin-check="${esc(item.id)}" title="이 속보·공시를 트레이더 룸 매매 체크리스트에 고정">📌 체크리스트</button>
                         <button type="button" class="nw-bm-btn${isBookmarked ? ' active' : ''}" data-nw-bookmark="${esc(item.id)}" title="${isBookmarked ? '저장함에서 해제' : '저장함에 보관 (로컬 저장)'}" aria-label="북마크">
                             ${isBookmarked ? '★ 저장됨' : '☆ 저장'}
                         </button>
@@ -1647,6 +1648,29 @@
                 }
                 return;
             }
+            const pinCheckBtn = e.target.closest('[data-nw-pin-check]');
+            if (pinCheckBtn) {
+                const nid = pinCheckBtn.getAttribute('data-nw-pin-check');
+                const found = (state.items || []).find(x => String(x.id) === String(nid));
+                if (found) {
+                    try {
+                        const DB_KEY = 'dajavata_trader_db_v1';
+                        const raw = localStorage.getItem(DB_KEY);
+                        const db = raw ? JSON.parse(raw) : { profile: {}, plans: [], journal: [], skipLogs: [], focusList: [] };
+                        if (!Array.isArray(db.focusList)) db.focusList = [];
+                        const kstDay = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+                        const txt = `[속보 체크 · ${kstDay}] ${found.title}`;
+                        if (!db.focusList.some(f => f && String(f.text || '') === txt)) {
+                            db.focusList.unshift({ id: `nw-pin-${Date.now()}`, text: txt, done: false, createdAt: Date.now() });
+                            localStorage.setItem(DB_KEY, JSON.stringify(db));
+                        }
+                        pinCheckBtn.textContent = '✓ 체크고정';
+                        setTimeout(() => { if (pinCheckBtn) pinCheckBtn.textContent = '📌 체크리스트'; }, 2000);
+                    } catch (err) {}
+                }
+                return;
+            }
+
             const ksBtn = e.target.closest('[data-nw-ks-code]');
             if (ksBtn) {
                 const c = ksBtn.getAttribute('data-nw-ks-code');

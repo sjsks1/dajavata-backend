@@ -17921,7 +17921,41 @@
                    <button type="button" class="cs-dsb-btn" id="cs-rp-short" style="border-color:#ef4444;color:#ef4444;">📉 모의 숏</button>`
                 : `<button type="button" class="cs-dsb-btn" id="cs-rp-close-pos" style="border-color:#f59e0b;color:#f59e0b;">${pp.pos.side === 'short' ? '숏' : '롱'} 청산 (${openPct >= 0 ? '+' : ''}${openPct.toFixed(2)}%)</button>`
             }
-            <span class="cs-rp-pnl">누적: <b style="color:${pp.realizedPct >= 0 ? '#10b981' : '#ef4444'};">${pp.realizedPct >= 0 ? '+' : ''}${pp.realizedPct.toFixed(2)}%</b> (${pp.trades}회${pp.trades ? `·승률${winRate}%` : ''})</span>
+            ${(() => {
+                // [v181 U-05] Real-time Bar Replay paper-trading equity sparkline + Max Drawdown (MDD) badge
+                const hist = Array.isArray(pp.history) ? pp.history : [];
+                const eqPts = [100];
+                let eq = 100;
+                hist.forEach(h => {
+                    const r = Number(h && h.pnlPct) || 0;
+                    eq *= (1 + r / 100);
+                    eqPts.push(eq);
+                });
+                if (pp.pos && Number.isFinite(openPct)) {
+                    eqPts.push(eq * (1 + openPct / 100));
+                }
+                let peak = 100, maxDd = 0;
+                eqPts.forEach(v => {
+                    if (v > peak) peak = v;
+                    const dd = peak > 0 ? ((v - peak) / peak) * 100 : 0;
+                    if (dd < maxDd) maxDd = dd;
+                });
+                const minV = Math.min(...eqPts, 99.5), maxV = Math.max(...eqPts, 100.5);
+                const span = Math.max(0.5, maxV - minV);
+                const W = 56, H = 18;
+                const poly = eqPts.map((v, i) => {
+                    const x = eqPts.length > 1 ? (i / (eqPts.length - 1)) * (W - 2) + 1 : W / 2;
+                    const y = H - 2 - ((v - minV) / span) * (H - 4);
+                    return `${x.toFixed(1)},${y.toFixed(1)}`;
+                }).join(' ');
+                const lastEq = eqPts[eqPts.length - 1];
+                const strokeCol = lastEq >= 100 ? '#10b981' : '#ef4444';
+                const sparkHtml = eqPts.length >= 2
+                    ? `<svg id="cs-replay-eq-spark" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" style="vertical-align:middle;margin:0 4px;" aria-label="리플레이 누적 수익곡선"><polyline fill="none" stroke="${strokeCol}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" points="${poly}"/></svg>`
+                    : `<svg id="cs-replay-eq-spark" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" style="vertical-align:middle;margin:0 4px;" aria-label="리플레이 누적 수익곡선"><line x1="2" y1="9" x2="${W - 2}" y2="9" stroke="#64748b" stroke-width="1.2" stroke-dasharray="2,2"/></svg>`;
+                const mddHtml = `<span id="cs-replay-mdd-badge" style="font-size:10.5px;opacity:0.85;margin-left:3px;" title="바 리플레이 모의투자 누적 최대낙폭(MDD)">MDD ${maxDd.toFixed(1)}%</span>`;
+                return `<span class="cs-rp-pnl">누적: <b style="color:${pp.realizedPct >= 0 ? '#10b981' : '#ef4444'};">${pp.realizedPct >= 0 ? '+' : ''}${pp.realizedPct.toFixed(2)}%</b> (${pp.trades}회${pp.trades ? `·승률${winRate}%` : ''})${sparkHtml}${mddHtml}</span>`;
+            })()}
             <button type="button" class="cs-dsb-btn danger" id="cs-rp-exit">✕ 종료</button>
         `;
         deck.querySelector('#cs-rp-pick-start').addEventListener('click', () => {

@@ -4225,6 +4225,9 @@
     let mcUpbitRetryTimer = null;
     function closeMultiChartUpbitWs() {
         mcUpbitCodesKey = '';
+        if (window.DajavataUpbitWsHub && typeof window.DajavataUpbitWsHub.unsubscribe === 'function') {
+            window.DajavataUpbitWsHub.unsubscribe('multichart');
+        }
         if (mcUpbitRetryTimer) { clearTimeout(mcUpbitRetryTimer); mcUpbitRetryTimer = null; }
         if (mcUpbitWs) {
             try { mcUpbitWs.onclose = null; mcUpbitWs.onerror = null; mcUpbitWs.close(); } catch (e) {}
@@ -4254,6 +4257,93 @@
             return;
         }
         const key = codes.join(',');
+        // [v181 U-02] Route through shared DajavataUpbitWsHub (1 socket across SPA -> 0 HTTP 429)
+        if (window.DajavataUpbitWsHub && typeof window.DajavataUpbitWsHub.subscribe === 'function') {
+            if (mcUpbitCodesKey === key) return;
+            mcUpbitCodesKey = key;
+            window.DajavataUpbitWsHub.subscribe('multichart', codes, (tick) => {
+                if (!state.open) return;
+                const cd = tick.code;
+                const px = tick.price;
+                const chg = tick.chgPct;
+                const tsMs = tick.tsMs;
+                const tradeVol = tick.tradeVol;
+                const seqId = tick.seqId;
+                if (!cd.startsWith('KRW-') || !Number.isFinite(px) || px <= 0) return;
+                const ov = document.getElementById('cs-multichart-overlay');
+                if (!ov) return;
+                state.instances.forEach((inst, idx) => {
+                    if (!inst || !inst.candles || !inst.candles.length) return;
+                    const tObj = state.tickers[idx];
+                    if (!tObj || String(tObj.code || '').toUpperCase() !== cd) return;
+                    const slotTf = normalizeTf(tObj.tf, state.timeframe);
+                    let last = inst.candles[inst.candles.length - 1];
+                    if (!last) return;
+                    const bTime = computeMcBarTime(tsMs, slotTf, last.time);
+                    let rolled = false;
+                    if (bTime != null) {
+                        if (typeof bTime === 'number' && typeof last.time === 'number') {
+                            if (bTime < last.time) return;
+                            if (bTime > last.time) {
+                                last = { time: bTime, open: px, high: px, low: px, close: px, volume: tradeVol };
+                                inst.candles.push(last);
+                                if (inst.candleByTime) inst.candleByTime.set(String(last.time), last);
+                                rolled = true;
+                            }
+                        } else if (typeof bTime !== 'number' && typeof last.time !== 'number') {
+                            const curK = normalizeMcDayKey(last.time);
+                            const newK = normalizeMcDayKey(bTime);
+                            if (newK && curK && newK < curK) return;
+                            if (newK && curK && newK > curK) {
+                                last = { time: bTime, open: px, high: px, low: px, close: px, volume: tradeVol };
+                                inst.candles.push(last);
+                                if (inst.candleByTime) inst.candleByTime.set(String(last.time), last);
+                                rolled = true;
+                            }
+                        }
+                    }
+                    if (!rolled && tradeVol > 0 && (!seqId || inst._lastWsSeqId !== seqId)) {
+                        last.volume = (Number(last.volume) || 0) + tradeVol;
+                    }
+                    if (seqId) inst._lastWsSeqId = seqId;
+                    last.close = px;
+                    if (px > last.high) last.high = px;
+                    if (px < last.low) last.low = px;
+                    if (inst.altSeries) {
+                        try { inst.altSeries.update({ time: last.time, value: px }); } catch (e) {}
+                    } else if (inst.cSeries && state.chartType === 'heikin') {
+                        const pHa = inst._lastHaBar;
+                        const hC = (last.open + last.high + last.low + last.close) / 4;
+                        const hO = pHa ? (pHa.open + pHa.close) / 2 : (last.open + last.close) / 2;
+                        const haLast = { time: last.time, open: hO, high: Math.max(last.high, hO, hC), low: Math.min(last.low, hO, hC), close: hC };
+                        try { inst.cSeries.update(haLast); } catch (e) {}
+                    } else if (inst.cSeries) {
+                        try { inst.cSeries.update(last); } catch (e) {}
+                    }
+                    if (inst.volSeries && Number.isFinite(Number(last.volume))) {
+                        try {
+                            const ux = (window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.getCandleColors === 'function')
+                                ? window.DajavataWorkspaceUX.getCandleColors() : { mode: 'kr' };
+                            const vCol = last.close >= last.open
+                                ? (ux.mode === 'global' ? 'rgba(16, 185, 129, 0.34)' : 'rgba(239, 68, 68, 0.32)')
+                                : (ux.mode === 'global' ? 'rgba(239, 68, 68, 0.34)' : 'rgba(59, 130, 246, 0.32)');
+                            inst.volSeries.update({ time: last.time, value: Number(last.volume) || 0, color: vCol });
+                        } catch (e) {}
+                    }
+                    const tileEl = ov.querySelector(`.cs-mc-tile[data-mc-slot="${idx}"]`);
+                    if (tileEl) {
+                        const pxEl = tileEl.querySelector('.cs-mc-tile-price');
+                        const chgEl = tileEl.querySelector('.cs-mc-tile-chg');
+                        if (pxEl) pxEl.textContent = formatPx(px, false, cd);
+                        if (chgEl && Number.isFinite(chg)) {
+                            chgEl.textContent = `${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%`;
+                            chgEl.className = `cs-mc-tile-chg ${chg > 0.01 ? 'pos' : (chg < -0.01 ? 'neg' : 'flat')}`;
+                        }
+                    }
+                });
+            });
+            return;
+        }
         if (mcUpbitWs && mcUpbitCodesKey === key) return;
         // [v180 D-19] In-place resubscribe on open socket (0 extra handshakes -> 0 Upbit 429)
         if (mcUpbitWs && mcUpbitWs.readyState === WebSocket.OPEN) {

@@ -973,6 +973,7 @@
         };
         const prev = end > 0 ? candles[end - 1] : null;
         return {
+            barIdx: end,
             prevClose: prev ? Number(prev.close) : null,
             ma20: calcSma(20),
             ma60: calcSma(60),
@@ -1001,13 +1002,26 @@
             const colors = getCandleColors();
             const chgColor = chgPct >= 0 ? colors.upText : colors.downText;
 
-            // Active formula studio summary if available
+            // [v181 U-04] Real-time computed formula & indicator numeric readouts at cursor barIdx (0 extra API/eval)
             let extraRows = '';
-            if (window.ChartFormulaVault && typeof window.ChartFormulaVault.getActiveFormulas === 'function') {
+            if (window.ChartFormulaStudio && typeof window.ChartFormulaStudio.getReadoutValuesAt === 'function') {
+                const readouts = window.ChartFormulaStudio.getReadoutValuesAt(ind.barIdx);
+                if (readouts.length) {
+                    extraRows += `<div class="cwp-obj-sec-title">활성 수식 실시간 수치 (${readouts.length}개)</div>` +
+                        readouts.slice(0, 8).map(r => `<div class="cwp-dw-row"><span class="cwp-dw-k">${esc(r.name)}</span><span class="cwp-dw-v"${r.color ? ` style="color:${esc(r.color)};"` : ''}>${esc(r.valueText)}</span></div>`).join('');
+                }
+            } else if (window.ChartFormulaVault && typeof window.ChartFormulaVault.getActiveFormulas === 'function') {
                 const activeFs = window.ChartFormulaVault.getActiveFormulas().filter(f => !window.ChartFormulaVault.isHidden(f.id));
                 if (activeFs.length) {
-                    extraRows = `<div class="cwp-obj-sec-title">활성 수식 지표 (${activeFs.length}개)</div>` +
+                    extraRows += `<div class="cwp-obj-sec-title">활성 수식 지표 (${activeFs.length}개)</div>` +
                         activeFs.slice(0, 6).map(f => `<div class="cwp-dw-row"><span class="cwp-dw-k">${esc(f.name || f.id)}</span><span class="cwp-dw-v">ON</span></div>`).join('');
+                }
+            }
+            if (window.ChartQuantLab && typeof window.ChartQuantLab.getActiveKeys === 'function') {
+                const qKeys = window.ChartQuantLab.getActiveKeys();
+                if (Array.isArray(qKeys) && qKeys.length) {
+                    extraRows += `<div class="cwp-obj-sec-title">퀀트랩 엔진 (${qKeys.length}개)</div>` +
+                        `<div class="cwp-dw-row"><span class="cwp-dw-k">활성</span><span class="cwp-dw-v" style="font-size:10.5px;">${esc(qKeys.slice(0, 5).join(' · '))}</span></div>`;
                 }
             }
 
@@ -1307,6 +1321,9 @@
     function closeUpbitCandleWs() {
         ws.upbitWsConnected = false;
         ws.upbitWsCode = '';
+        if (window.DajavataUpbitWsHub && typeof window.DajavataUpbitWsHub.unsubscribe === 'function') {
+            window.DajavataUpbitWsHub.unsubscribe('scanner_candle');
+        }
         if (ws.upbitWs) {
             try { ws.upbitWs.onclose = null; ws.upbitWs.close(); } catch (e) {}
             ws.upbitWs = null;
@@ -1608,6 +1625,9 @@
 
     function closeUpbitListWs() {
         ws.upbitListCodesKey = '';
+        if (window.DajavataUpbitWsHub && typeof window.DajavataUpbitWsHub.unsubscribe === 'function') {
+            window.DajavataUpbitWsHub.unsubscribe('scanner_list');
+        }
         if (ws.upbitListWs) {
             try { ws.upbitListWs.onclose = null; ws.upbitListWs.onerror = null; ws.upbitListWs.close(); } catch (e) {}
             ws.upbitListWs = null;
@@ -1629,17 +1649,50 @@
     }
 
     function isCodeCoveredByListWs(code) {
-        if (!code || !ws.upbitListWs || !ws.upbitListCodesKey) return false;
+        if (!code || !ws.upbitListCodesKey) return false;
+        if (window.DajavataUpbitWsHub && typeof window.DajavataUpbitWsHub.getStatus === 'function') {
+            const hs = window.DajavataUpbitWsHub.getStatus();
+            if (hs && hs.consumers.indexOf('scanner_list') !== -1) {
+                return (`,${ws.upbitListCodesKey},`).indexOf(`,${code},`) !== -1;
+            }
+        }
+        if (!ws.upbitListWs) return false;
         const rs = ws.upbitListWs.readyState;
         if (rs !== WebSocket.OPEN && rs !== WebSocket.CONNECTING) return false;
         return (`,${ws.upbitListCodesKey},`).indexOf(`,${code},`) !== -1;
+    }
+
+    function handleScannerListHubTick(tick) {
+        if (!isScannerVisible()) return;
+        const cd = tick.code;
+        const px = tick.price;
+        const chg = tick.chgPct;
+        if (!cd.startsWith('KRW-') || !Number.isFinite(px) || px <= 0) return;
+        patchCryptoListCardDom(cd, px, chg);
+        maybeTriggerLiveAlerts(cd, px);
+        const curSt = getScannerState();
+        const curCd = String((curSt && curSt.currentStock && curSt.currentStock.code) || '').trim().toUpperCase();
+        if (cd === curCd && !ws.livePaused && !(curSt && (curSt.replayMode || curSt.isBarReplayActive)) && !ws.ratioActive) {
+            const msg = tick.raw || {};
+            ws.upbitWsConnected = true;
+            ws._cryptoWsMeta = {
+                code: cd,
+                high24: Number(msg.high_price) || 0,
+                low24: Number(msg.low_price) || 0,
+                vol24Eok: (Number(msg.acc_trade_price_24h) || 0) / 1e8,
+                px,
+                tsMs: tick.tsMs
+            };
+            applyLivePriceToActiveChart(cd, px, chg, tick.tsMs, true, tick.tradeVol, tick.seqId || null);
+            updateCryptoMicroStrip(cd);
+        }
     }
 
     function syncUpbitListWs() {
         const st = getScannerState();
         const isCryptoTab = !!(st && st.marketFilter === 'crypto' && isScannerVisible() && !document.hidden);
         if (!isCryptoTab || typeof WebSocket === 'undefined') {
-            if (ws.upbitListWs) closeUpbitListWs();
+            closeUpbitListWs();
             ws.upbitListBackoffMs = 0;
             ws.upbitListNextRetryTs = 0;
             return;
@@ -1655,6 +1708,23 @@
         }
         if (!codes.length) return;
         const codesKey = codes.join(',');
+        // [v181 U-02] Route through shared DajavataUpbitWsHub (1 socket across SPA -> 0 HTTP 429)
+        if (window.DajavataUpbitWsHub && typeof window.DajavataUpbitWsHub.subscribe === 'function') {
+            if (ws.upbitListCodesKey === codesKey) return;
+            ws.upbitListCodesKey = codesKey;
+            window.DajavataUpbitWsHub.subscribe('scanner_list', codes, handleScannerListHubTick, {
+                onStatus: (isConn) => {
+                    const curSt = getScannerState();
+                    const curCd = String((curSt && curSt.currentStock && curSt.currentStock.code) || '').trim().toUpperCase();
+                    if (isCryptoCode(curCd) && isCodeCoveredByListWs(curCd)) {
+                        closeUpbitCandleWs();
+                        ws.upbitWsConnected = !!isConn;
+                        updateLivePillUi();
+                    }
+                }
+            });
+            return;
+        }
         // [v176 D-28 / v178 B-01] Reuse live socket; when code set expands (e.g. list finishes loading), resubscribe in-place over the SAME open socket (0 extra handshakes -> 0 HTTP 429)
         if (ws.upbitListWs && ws.upbitListCodesKey === codesKey) return;
         if (ws.upbitListWs && ws.upbitListWs.readyState === WebSocket.OPEN) {
@@ -1779,7 +1849,7 @@
         );
 
         if (!shouldRun) {
-            if (ws.upbitWs) closeUpbitCandleWs();
+            closeUpbitCandleWs();
             ws.upbitCandleBackoffMs = 0;
             ws.upbitCandleNextRetryTs = 0;
             return;
@@ -1788,17 +1858,45 @@
         if (st && st.marketFilter === 'crypto') {
             syncUpbitListWs();
             if (isCodeCoveredByListWs(code)) {
-                if (ws.upbitWs) closeUpbitCandleWs();
-                ws.upbitWsConnected = (ws.upbitListWs.readyState === WebSocket.OPEN);
+                closeUpbitCandleWs();
+                ws.upbitWsConnected = window.DajavataUpbitWsHub ? !!window.DajavataUpbitWsHub.getStatus().connected : !!(ws.upbitListWs && ws.upbitListWs.readyState === WebSocket.OPEN);
                 updateLivePillUi();
                 return;
             }
         }
         // [v178 B-01] Reuse multiplexed list socket when it already subscribes to this active coin
         if (isCodeCoveredByListWs(code)) {
-            if (ws.upbitWs) closeUpbitCandleWs();
-            ws.upbitWsConnected = (ws.upbitListWs.readyState === WebSocket.OPEN);
+            closeUpbitCandleWs();
+            ws.upbitWsConnected = window.DajavataUpbitWsHub ? !!window.DajavataUpbitWsHub.getStatus().connected : !!(ws.upbitListWs && ws.upbitListWs.readyState === WebSocket.OPEN);
             updateLivePillUi();
+            return;
+        }
+        // [v181 U-02] Route standalone active crypto coin through shared DajavataUpbitWsHub
+        if (window.DajavataUpbitWsHub && typeof window.DajavataUpbitWsHub.subscribe === 'function') {
+            if (ws.upbitWsCode === code) return;
+            ws.upbitWsCode = code;
+            window.DajavataUpbitWsHub.subscribe('scanner_candle', [code], (tick) => {
+                const latestSt = getScannerState();
+                const latestCd = String((latestSt && latestSt.currentStock && latestSt.currentStock.code) || '').trim().toUpperCase();
+                if (tick.code !== latestCd || !isScannerVisible() || ws.livePaused || ws.ratioActive || (latestSt && (latestSt.replayMode || latestSt.isBarReplayActive))) return;
+                const msg = tick.raw || {};
+                ws.upbitWsConnected = true;
+                ws._cryptoWsMeta = {
+                    code: tick.code,
+                    high24: Number(msg.high_price) || 0,
+                    low24: Number(msg.low_price) || 0,
+                    vol24Eok: (Number(msg.acc_trade_price_24h) || 0) / 1e8,
+                    px: tick.price,
+                    tsMs: tick.tsMs
+                };
+                applyLivePriceToActiveChart(tick.code, tick.price, tick.chgPct, tick.tsMs, true, tick.tradeVol, tick.seqId || null);
+                updateCryptoMicroStrip(tick.code);
+            }, {
+                onStatus: (isConn) => {
+                    ws.upbitWsConnected = !!isConn;
+                    updateLivePillUi();
+                }
+            });
             return;
         }
         if (ws.upbitWs && ws.upbitWsCode === code) return;

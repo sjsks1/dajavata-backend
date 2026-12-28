@@ -1428,7 +1428,7 @@
                         </div>
                     </td>
                     <td>${esc(it.reason)}</td>
-                    <td>${it.code ? `<button type="button" class="mn-chart-btn" data-mn-scan="${esc(it.code)}" data-mn-name="${esc(it.name)}">AI 차트</button>` : '-'}</td>
+                    <td style="white-space:nowrap;">${it.code ? `<button type="button" class="mn-chart-btn" data-mn-scan="${esc(it.code)}" data-mn-name="${esc(it.name)}">AI 차트</button> ` : ''}<button type="button" class="mn-chart-btn" data-mn-pin-check="[보호예수 ${esc(it.date)}] ${esc(it.name)}(${esc(it.code || '')}) ${ratio.toFixed(1)}% 해제" title="트레이더 룸 오늘의 매매 체크리스트에 고정">📌</button></td>
                 </tr>
             `;
         }).join('');
@@ -1659,7 +1659,7 @@
                             <td style="font-variant-numeric:tabular-nums;">${esc(it.listedDate || '-')}</td>
                             <td><span class="mn-badge-risk mn-badge-blue">${esc(it.milestone || '-')}</span></td>
                             <td style="font-size:11.5px; color:var(--text-muted);">${esc(it.note || '표준 보호예수 도래 주기 (추정)')}</td>
-                            <td>${it.code ? `<button type="button" class="mn-chart-btn" data-mn-scan="${esc(it.code)}" data-mn-name="${esc(it.name)}">AI 차트</button>` : '-'}</td>
+                            <td style="white-space:nowrap;">${it.code ? `<button type="button" class="mn-chart-btn" data-mn-scan="${esc(it.code)}" data-mn-name="${esc(it.name)}">AI 차트</button> ` : ''}<button type="button" class="mn-chart-btn" data-mn-pin-check="[보호예수 예상 ${esc(it.date)}] ${esc(it.name)}(${esc(it.code || '')}) ${esc(it.milestone || '')}" title="트레이더 룸 오늘의 매매 체크리스트에 고정">📌</button></td>
                         </tr>
                     `;
                 }).join('') || '<tr><td colspan="7" style="text-align:center; padding:18px; color:var(--text-muted);">조건에 맞는 향후 60일 예상 해제 종목이 없습니다.</td></tr>'
@@ -2341,6 +2341,25 @@
                     const evSub = deskEl.getAttribute('data-events-sub');
                     const anc = deskEl.getAttribute('data-mn-anchor');
                     switchDesk(did, { eventsSub: evSub || undefined, anchor: anc || undefined });
+                    return;
+                }
+                const pinCheckEl = ev.target.closest('[data-mn-pin-check]');
+                if (pinCheckEl) {
+                    const txt = String(pinCheckEl.getAttribute('data-mn-pin-check') || '').trim();
+                    if (txt) {
+                        try {
+                            const DB_KEY = 'dajavata_trader_db_v1';
+                            const raw = localStorage.getItem(DB_KEY);
+                            const db = raw ? JSON.parse(raw) : { profile: {}, plans: [], journal: [], skipLogs: [], focusList: [] };
+                            if (!Array.isArray(db.focusList)) db.focusList = [];
+                            if (!db.focusList.some(f => f && String(f.text || '') === txt)) {
+                                db.focusList.unshift({ id: `mn-pin-${Date.now()}`, text: txt, done: false, createdAt: Date.now() });
+                                localStorage.setItem(DB_KEY, JSON.stringify(db));
+                            }
+                            pinCheckEl.textContent = '✓';
+                            setTimeout(() => { if (pinCheckEl) pinCheckEl.textContent = '📌'; }, 2000);
+                        } catch (e) {}
+                    }
                     return;
                 }
                 const scanEl = ev.target.closest('[data-mn-scan]');

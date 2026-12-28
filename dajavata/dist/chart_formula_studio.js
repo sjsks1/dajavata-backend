@@ -4875,6 +4875,64 @@
         };
     }
 
+    // [v181 U-04] Zero-recompute cursor readout for Workspace Pro Data Window (reads already-computed state.results at barIdx)
+    function getReadoutValuesAt(barIdx) {
+        const out = [];
+        if (!window.ChartFormulaVault || typeof window.ChartFormulaVault.getActiveFormulas !== 'function') return out;
+        const n = Array.isArray(state.candles) ? state.candles.length : 0;
+        if (!n) return out;
+        const idx = (Number.isInteger(barIdx) && barIdx >= 0 && barIdx < n) ? barIdx : (n - 1);
+        const activeFs = window.ChartFormulaVault.getActiveFormulas().filter(f => f && !window.ChartFormulaVault.isHidden(f.id));
+        const fmtVal = (v, isOverlay) => {
+            if (!Number.isFinite(v)) return '-';
+            if (isOverlay && typeof window.dajavataFormatAssetPrice === 'function' && state.stock) {
+                return window.dajavataFormatAssetPrice(v, state.stock.code, state.stock.market);
+            }
+            const a = Math.abs(v);
+            if (a >= 1000) return Math.round(v).toLocaleString('ko-KR');
+            if (a >= 10) return v.toFixed(2);
+            if (a >= 0.1) return v.toFixed(3);
+            return v.toFixed(4);
+        };
+        activeFs.forEach(f => {
+            const res = state.results.get(f.id);
+            if (!res) {
+                out.push({ id: f.id, name: f.name || f.id, kind: f.kind, valueText: 'ON', color: '' });
+                return;
+            }
+            const isOverlay = f.kind === 'overlay' || f.kind === 'band';
+            let valTxt = 'ON';
+            let col = '';
+            if (Array.isArray(res.plots) && res.plots.length) {
+                const parts = [];
+                res.plots.slice(0, 3).forEach(pl => {
+                    const arr = pl && pl.values;
+                    const v = arr && idx < arr.length ? Number(arr[idx]) : NaN;
+                    if (Number.isFinite(v)) {
+                        if (!col && pl.color) col = pl.color;
+                        parts.push(fmtVal(v, isOverlay));
+                    }
+                });
+                if (parts.length) valTxt = parts.join(' / ');
+            } else if (f.kind === 'signal') {
+                const isBuy = Array.isArray(res.buy) && !!res.buy[idx];
+                const isSell = Array.isArray(res.sell) && !!res.sell[idx];
+                valTxt = isBuy ? '▲ 매수신호' : (isSell ? '▼ 매도신호' : '대기');
+                col = isBuy ? '#10b981' : (isSell ? '#ef4444' : '');
+            } else if (f.kind === 'barcolor' && Array.isArray(res.ruleHits)) {
+                const hit = res.ruleHits[idx];
+                if (hit && hit.label) {
+                    valTxt = hit.label;
+                    col = hit.color || '';
+                } else {
+                    valTxt = '중립';
+                }
+            }
+            out.push({ id: f.id, name: f.name || f.id, kind: f.kind, valueText: valTxt, color: col });
+        });
+        return out;
+    }
+
     function closeAllModals() {
         closeActiveModal();
         closeParamPop();
@@ -4885,7 +4943,7 @@
     });
 
     window.ChartFormulaStudio = {
-        VERSION: '3.7.0',
+        VERSION: '3.8.0',
         isOwnerStudio,
         closeAllModals,
         bindToolbar,
@@ -4906,6 +4964,7 @@
         getBacktestEntrySets,
         getBottomAnalysisData,
         getCompactSummary,
+        getReadoutValuesAt,
         _debugState: state
     };
 })();

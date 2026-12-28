@@ -1502,6 +1502,56 @@
         return Number.isFinite(r) ? r : null;
     }
 
+    // [v181 U-07] Pure-JS Money-Weighted XIRR (Newton-Raphson with strict convergence + bisection fallback over [-0.95, 10])
+    function computeXrayXirrPct(cashflows) {
+        if (!Array.isArray(cashflows) || cashflows.length < 2) return null;
+        const t0 = cashflows[0].ts;
+        const yrs = cashflows.map(cf => ({ amt: cf.amt, y: (cf.ts - t0) / (365.25 * 86400000) }));
+        const maxY = yrs[yrs.length - 1].y;
+        if (!(maxY >= 0.05)) return null;
+        const npv = (r) => {
+            let s = 0;
+            for (let i = 0; i < yrs.length; i++) {
+                s += yrs[i].amt / Math.pow(1 + r, yrs[i].y);
+            }
+            return s;
+        };
+        const dnpv = (r) => {
+            let s = 0;
+            for (let i = 0; i < yrs.length; i++) {
+                if (yrs[i].y === 0) continue;
+                s -= yrs[i].y * yrs[i].amt / Math.pow(1 + r, yrs[i].y + 1);
+            }
+            return s;
+        };
+        let r = 0.08;
+        let converged = false;
+        for (let iter = 0; iter < 50; iter++) {
+            const f = npv(r);
+            if (!Number.isFinite(f)) break;
+            if (Math.abs(f) < 1e-4) { converged = true; break; }
+            const df = dnpv(r);
+            if (!Number.isFinite(df) || Math.abs(df) < 1e-12) break;
+            const next = r - f / df;
+            if (!Number.isFinite(next) || next <= -0.98 || next > 20) break;
+            if (Math.abs(next - r) < 1e-7 && Math.abs(npv(next)) < 1e-3) { r = next; converged = true; break; }
+            r = next;
+        }
+        if (converged && Number.isFinite(r) && r > -0.99 && r < 20) return r * 100;
+        let lo = -0.95, hi = 10.0;
+        const fLo = npv(lo), fHi = npv(hi);
+        if (!Number.isFinite(fLo) || !Number.isFinite(fHi) || fLo * fHi > 0) return null;
+        let a = lo, b = hi, fa = fLo;
+        for (let iter = 0; iter < 70; iter++) {
+            const mid = (a + b) / 2;
+            const fm = npv(mid);
+            if (!Number.isFinite(fm)) return null;
+            if (Math.abs(fm) < 1e-4 || (b - a) < 1e-7) return mid * 100;
+            if (fa * fm <= 0) { b = mid; } else { a = mid; fa = fm; }
+        }
+        return ((a + b) / 2) * 100;
+    }
+
     function runBacktestMath(seriesMap, holdings, benchRows, opts, fxRows = null) {
         // 공통 날짜 축 생성 (가장 늦은 시작일 ~ 가장 빠른 종료일, 공휴일 차이 forward-fill)
         const validHoldings = holdings.filter(h => seriesMap[h.code] && seriesMap[h.code].length > 15);
@@ -1609,6 +1659,7 @@
         let pendingBenchCash = 0;
 
         let totalInvested = initCap;
+        const xrayCashflows = [{ ts: new Date(`${dates[0]}T00:00:00Z`).getTime(), amt: -initCap }];
         const portEq = [];
         const portRetPct = [];
         const benchRetPct = [];
@@ -1629,6 +1680,7 @@
                 if (dcaCap > 0) {
                     cashFlowToday = dcaCap;
                     totalInvested += dcaCap;
+                    xrayCashflows.push({ ts: new Date(`${dt}T00:00:00Z`).getTime(), amt: -dcaCap });
                     normH.forEach(h => { pendingDcaCash[h.code] += dcaCap * h.w; });
                     if (benchPx) pendingBenchCash += dcaCap;
                 }
@@ -1697,6 +1749,8 @@
         const calendarYears = Math.max(0.1, (endMs - startMs) / (365.25 * 86400000));
         const effPeriodsPerYear = Math.max(50, portDailyRets.length / calendarYears);
         const cagr = (Math.pow(Math.max(1e-6, nav), 1 / calendarYears) - 1) * 100;
+        const finalPortVal = portEq[portEq.length - 1] || 0;
+        const xirrPct = computeXrayXirrPct([...xrayCashflows, { ts: endMs, amt: finalPortVal }]);
         const meanR = portDailyRets.reduce((a, b) => a + b, 0) / portDailyRets.length;
         const varR = portDailyRets.reduce((a, b) => a + (b - meanR) ** 2, 0) / Math.max(1, portDailyRets.length - 1);
         const stdDaily = Math.sqrt(varR);
@@ -1983,6 +2037,7 @@
             benchRetPct,
             ddSeries,
             cagr,
+            xirrPct,
             maxDD,
             annVol,
             sharpe,
@@ -2544,10 +2599,10 @@
                         <span class="k-val ${res.cumRetPct >= 0 ? 'dj-pos' : 'dj-neg'}">${fmtPct(res.cumRetPct)}</span>
                         <span class="k-sub">투자원금 대비 손익률 · 최종 ${fmtNum(Math.round(res.finalValue / 10000))}만 (투입 ${fmtNum(Math.round(res.totalInvested / 10000))}만)</span>
                     </div>
-                    <div class="dj-kpi-card" title="현금흐름 제외 시간가중 수익률(TWR) 연환산(CAGR) = (NAV^(1/경과년수) - 1) × 100. 적립금 유입 왜곡을 배제한 순수 포트폴리오 복리 수익률입니다.">
-                        <span class="k-lbl">연환산 수익률 (CAGR) ⓘ</span>
-                        <span class="k-val ${res.cagr >= 0 ? 'dj-pos' : 'dj-neg'}">${fmtPct(res.cagr)}</span>
-                        <span class="k-sub">현금흐름 제외 시간가중 TWR 연환산${res.benchCumRetPct != null ? ` · 벤치 대비 ${fmtPct(res.cumRetPct - res.benchCumRetPct)}` : ''}</span>
+                    <div class="dj-kpi-card" title="현금흐름 제외 시간가중 수익률(TWR) 연환산(CAGR)과 초기 거치+월 적립(DCA) 시점을 반영한 개인 실제 내부수익률(금액가중 XIRR)을 함께 표시합니다.">
+                        <span class="k-lbl">연환산 CAGR · 금액가중 XIRR ⓘ</span>
+                        <span class="k-val ${res.cagr >= 0 ? 'dj-pos' : 'dj-neg'}">${fmtPct(res.cagr)}${res.xirrPct != null && Number.isFinite(res.xirrPct) ? ` <span id="dj-xr-xirr-val" style="font-size:13px;font-weight:700;opacity:0.88;">(XIRR ${fmtPct(res.xirrPct)})</span>` : ''}</span>
+                        <span class="k-sub">TWR CAGR${res.xirrPct != null && Number.isFinite(res.xirrPct) ? ` · 현금흐름 반영 XIRR ${fmtPct(res.xirrPct)}` : ''}${res.benchCumRetPct != null ? ` · 벤치 대비 ${fmtPct(res.cumRetPct - res.benchCumRetPct)}` : ''}</span>
                     </div>
                     <div class="dj-kpi-card">
                         <span class="k-lbl">최대낙폭 (MDD)</span>

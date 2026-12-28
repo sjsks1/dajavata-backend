@@ -546,7 +546,23 @@
     let _homeKimpOk = false;
     let _homeYcOk = false;
     let _homeXAssetRetryAfterTs = 0;
-    let _homeXAssetCache = { btcKimp: null, spread10_2: null, ts: 0 };
+    let _homeXAssetCache = { btcKimp: null, spread10_2: null, vix: null, ts: 0 };
+    function computeHomeCrossAssetRegime() {
+        const sp = _homeXAssetCache.spread10_2;
+        const vix = _homeXAssetCache.vix;
+        const kp = _homeXAssetCache.btcKimp;
+        if (sp == null && vix == null && kp == null) return null;
+        if ((vix != null && vix >= 25) || (sp != null && sp < -0.15)) {
+            return { label: '방어 · 변동성 주의', cls: 'text-down', tip: `VIX ${vix != null ? vix.toFixed(1) : '-'} · 10Y-2Y ${sp != null ? (sp >= 0 ? '+' : '') + sp.toFixed(2) + '%p' : '-'} · BTC김프 ${kp != null ? (kp >= 0 ? '+' : '') + kp.toFixed(2) + '%' : '-'}` };
+        }
+        if ((vix == null || vix < 18) && (sp == null || sp >= 0) && (kp == null || (kp >= -1 && kp <= 4.5))) {
+            return { label: '리스크온 · 안정', cls: 'text-up', tip: `VIX ${vix != null ? vix.toFixed(1) : '-'} · 10Y-2Y ${sp != null ? (sp >= 0 ? '+' : '') + sp.toFixed(2) + '%p' : '-'} · BTC김프 ${kp != null ? (kp >= 0 ? '+' : '') + kp.toFixed(2) + '%' : '-'}` };
+        }
+        if (kp != null && kp > 4.5) {
+            return { label: '과열 주의 (고김프)', cls: 'text-down', tip: `BTC김프 +${kp.toFixed(2)}% 과열 구간 · VIX ${vix != null ? vix.toFixed(1) : '-'}` };
+        }
+        return { label: '중립 · 혼조', cls: '', tip: `VIX ${vix != null ? vix.toFixed(1) : '-'} · 10Y-2Y ${sp != null ? (sp >= 0 ? '+' : '') + sp.toFixed(2) + '%p' : '-'} · BTC김프 ${kp != null ? (kp >= 0 ? '+' : '') + kp.toFixed(2) + '%' : '-'}` };
+    }
     function updateHomeKimpPillDom(kpVal) {
         if (!Number.isFinite(kpVal)) return;
         _homeXAssetCache.btcKimp = kpVal;
@@ -600,6 +616,25 @@
                 }
                 btn.innerHTML = `<span>🏛️ 美 10Y-2Y</span><strong class="${sp < 0 ? 'text-down' : 'text-up'}">${sp >= 0 ? '+' : ''}${sp.toFixed(2)}%p</strong>`;
             }
+            // [v181 U-09] 0-LLM Cross-Asset Regime summary pill from existing cached VIX + 10Y-2Y + BTC Kimchi
+            const regime = computeHomeCrossAssetRegime();
+            if (regime) {
+                let rBtn = document.getElementById('dj-home-regime-pill');
+                if (!rBtn) {
+                    rBtn = document.createElement('button');
+                    rBtn.type = 'button';
+                    rBtn.id = 'dj-home-regime-pill';
+                    rBtn.className = 'dj-home-xasset-pill';
+                    rBtn.addEventListener('click', () => {
+                        const go = () => { if (window.MarketNote && typeof window.MarketNote.show === 'function') window.MarketNote.show(); else if (typeof window.showMarketNoteView === 'function') window.showMarketNoteView(); };
+                        if (typeof window.ensureMarketNoteLoaded === 'function') Promise.resolve(window.ensureMarketNoteLoaded()).then(go);
+                        else go();
+                    });
+                    parent.appendChild(rBtn);
+                }
+                rBtn.title = `크로스자산 매크로 레짐 요약 (${regime.tip}) · 클릭 시 마켓 인텔 이동`;
+                rBtn.innerHTML = `<span>🧭 레짐</span><strong class="${regime.cls}">${regime.label}</strong>`;
+            }
         };
 
         renderChips();
@@ -623,6 +658,12 @@
             if (yc && yc.spread_10y_2y != null && Number.isFinite(Number(yc.spread_10y_2y))) {
                 _homeXAssetCache.spread10_2 = Number(yc.spread_10y_2y);
                 _homeYcOk = true;
+            }
+            const vixArr = qh && qh.money_flow && Array.isArray(qh.money_flow.vixSeries) ? qh.money_flow.vixSeries : null;
+            if (vixArr && vixArr.length) {
+                const lastVix = vixArr[vixArr.length - 1];
+                const vVal = Number(lastVix && (lastVix.value ?? lastVix.close ?? lastVix.vix));
+                if (Number.isFinite(vVal) && vVal > 0) _homeXAssetCache.vix = vVal;
             }
             if (_homeKimpOk && _homeYcOk) {
                 _homeXAssetCache.ts = Date.now();
@@ -657,6 +698,213 @@
         window.addEventListener('dajavata:theme-changed', () => applyThemeAndColorPrefs(getPrefs()));
         window.addEventListener('dajavata:vault-restored', () => applyThemeAndColorPrefs(getPrefs()));
     }
+
+    // [v181 U-02] Singleton Upbit WebSocket Multiplexer Hub (1 socket across Scanner/MultiChart/Watchlist/CryptoDesk -> 0 HTTP 429)
+    const UpbitWsHub = (() => {
+        const consumers = new Map(); // id -> { codes: Set<string>, onTick: fn, onStatus?: fn }
+        let sock = null;
+        let sentCodesKey = '';
+        let pendingCodes = [];
+        let retryTimer = null;
+        let closeGraceTimer = null;
+        let backoffMs = 0;
+        let connected = false;
+
+        function computeUnionCodes() {
+            const set = new Set();
+            consumers.forEach((c) => {
+                c.codes.forEach((cd) => set.add(cd));
+            });
+            return Array.from(set).sort().slice(0, 60);
+        }
+
+        function notifyStatus(isConn) {
+            connected = !!isConn;
+            consumers.forEach((c) => {
+                if (typeof c.onStatus === 'function') {
+                    try { c.onStatus(connected); } catch (e) {}
+                }
+            });
+        }
+
+        function hardClose() {
+            if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+            if (closeGraceTimer) { clearTimeout(closeGraceTimer); closeGraceTimer = null; }
+            sentCodesKey = '';
+            pendingCodes = [];
+            if (sock) {
+                try { sock.onopen = null; sock.onmessage = null; sock.onclose = null; sock.onerror = null; sock.close(); } catch (e) {}
+                sock = null;
+            }
+            if (connected) notifyStatus(false);
+        }
+
+        function scheduleReconnect() {
+            if (document.hidden || consumers.size === 0 || retryTimer) return;
+            backoffMs = backoffMs ? Math.min(20000, Math.round(backoffMs * 1.75)) : 2000;
+            retryTimer = setTimeout(() => {
+                retryTimer = null;
+                syncSocket();
+            }, backoffMs);
+        }
+
+        function syncSocket() {
+            if (typeof WebSocket === 'undefined') return;
+            if (document.hidden || consumers.size === 0) {
+                if (consumers.size === 0 && sock && !closeGraceTimer && !document.hidden) {
+                    // 450ms grace window keeps the single socket alive across rapid SPA view switches (0 extra handshakes!)
+                    closeGraceTimer = setTimeout(() => {
+                        closeGraceTimer = null;
+                        if (consumers.size === 0) hardClose();
+                    }, 450);
+                    return;
+                }
+                if (document.hidden) hardClose();
+                return;
+            }
+            if (closeGraceTimer) { clearTimeout(closeGraceTimer); closeGraceTimer = null; }
+            const unionCodes = computeUnionCodes();
+            if (!unionCodes.length) { hardClose(); return; }
+            const unionKey = unionCodes.join(',');
+
+            if (sock && sock.readyState === WebSocket.OPEN) {
+                if (sentCodesKey !== unionKey) {
+                    sentCodesKey = unionKey;
+                    try {
+                        sock.send(JSON.stringify([
+                            { ticket: 'dajavata-upbit-hub' },
+                            { type: 'ticker', codes: unionCodes, isOnlyRealtime: false }
+                        ]));
+                    } catch (e) {}
+                }
+                return;
+            }
+            if (sock && sock.readyState === WebSocket.CONNECTING) {
+                pendingCodes = unionCodes;
+                return;
+            }
+            if (retryTimer) return;
+
+            const lastTs = Number(window._dajavataUpbitWsLastConnectTs || 0);
+            const waitMs = 1100 - (Date.now() - lastTs);
+            if (waitMs > 0) {
+                retryTimer = setTimeout(() => {
+                    retryTimer = null;
+                    syncSocket();
+                }, waitMs);
+                return;
+            }
+
+            window._dajavataUpbitWsLastConnectTs = Date.now();
+            pendingCodes = unionCodes;
+            try {
+                const ws = new WebSocket('wss://api.upbit.com/websocket/v1');
+                ws.binaryType = 'arraybuffer';
+                sock = ws;
+                ws.onopen = () => {
+                    if (sock !== ws) { try { ws.close(); } catch (e) {} return; }
+                    backoffMs = 0;
+                    const sendCodes = computeUnionCodes();
+                    if (!sendCodes.length || document.hidden) { hardClose(); return; }
+                    sentCodesKey = sendCodes.join(',');
+                    try {
+                        ws.send(JSON.stringify([
+                            { ticket: 'dajavata-upbit-hub' },
+                            { type: 'ticker', codes: sendCodes, isOnlyRealtime: false }
+                        ]));
+                    } catch (e) {}
+                    notifyStatus(true);
+                };
+                ws.onmessage = (ev) => {
+                    if (sock !== ws || document.hidden) return;
+                    try {
+                        const txt = ev.data instanceof ArrayBuffer ? new TextDecoder('utf-8').decode(ev.data) : String(ev.data || '');
+                        if (!txt) return;
+                        const msg = JSON.parse(txt);
+                        const code = String(msg.code || '').trim().toUpperCase();
+                        const price = Number(msg.trade_price);
+                        if (!code.startsWith('KRW-') || !Number.isFinite(price) || price <= 0) return;
+                        const rawChg = Number(msg.signed_change_rate);
+                        const chgPct = Number.isFinite(rawChg) ? rawChg * 100 : undefined;
+                        const tsMs = Number(msg.trade_timestamp || msg.timestamp) > 0
+                            ? Number(msg.trade_timestamp || msg.timestamp)
+                            : Date.now();
+                        const isSnapshot = String(msg.stream_type || '').toUpperCase() === 'SNAPSHOT';
+                        const tradeVol = isSnapshot ? 0 : (Number(msg.trade_volume) || 0);
+                        const seqId = msg.sequential_id != null ? String(msg.sequential_id) : '';
+                        if (window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.upsertQuotes === 'function') {
+                            const qObj = {};
+                            qObj[code] = { price, chg: chgPct };
+                            window.DajavataLiveQuotes.upsertQuotes(qObj);
+                        }
+                        const tick = { code, price, chgPct, tsMs, tradeVol, isSnapshot, seqId, raw: msg };
+                        consumers.forEach((c) => {
+                            if (c.codes.has(code)) {
+                                try { c.onTick(tick); } catch (e) {}
+                            }
+                        });
+                    } catch (e) {}
+                };
+                ws.onerror = () => {
+                    if (sock === ws) notifyStatus(false);
+                };
+                ws.onclose = () => {
+                    if (sock === ws) {
+                        sock = null;
+                        sentCodesKey = '';
+                        notifyStatus(false);
+                        scheduleReconnect();
+                    }
+                };
+            } catch (e) {
+                sock = null;
+                notifyStatus(false);
+                scheduleReconnect();
+            }
+        }
+
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) hardClose();
+            else if (consumers.size > 0) syncSocket();
+        });
+        window.addEventListener('beforeunload', hardClose);
+
+        return {
+            subscribe(consumerId, codes, onTick, opts = {}) {
+                const id = String(consumerId || '').trim();
+                if (!id || typeof onTick !== 'function') return false;
+                const clean = Array.from(new Set(
+                    (Array.isArray(codes) ? codes : []).map(c => String(c || '').trim().toUpperCase()).filter(c => c.startsWith('KRW-'))
+                ));
+                if (!clean.length) {
+                    this.unsubscribe(id);
+                    return false;
+                }
+                consumers.set(id, { codes: new Set(clean), onTick, onStatus: opts && opts.onStatus });
+                if (typeof (opts && opts.onStatus) === 'function') {
+                    try { opts.onStatus(connected); } catch (e) {}
+                }
+                syncSocket();
+                return true;
+            },
+            unsubscribe(consumerId) {
+                const id = String(consumerId || '').trim();
+                if (!id) return;
+                consumers.delete(id);
+                syncSocket();
+            },
+            getStatus() {
+                return {
+                    connected,
+                    consumerCount: consumers.size,
+                    consumers: Array.from(consumers.keys()),
+                    codeCount: computeUnionCodes().length,
+                    socketState: sock ? sock.readyState : -1
+                };
+            }
+        };
+    })();
+    window.DajavataUpbitWsHub = UpbitWsHub;
 
     window.DajavataWorkspaceUX = {
         getPrefs,

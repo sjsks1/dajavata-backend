@@ -161,7 +161,7 @@
     <link rel="stylesheet" href="style.css?v=29">
     <link rel="stylesheet" href="community_hub.css?v=26">
     <link rel="stylesheet" href="dajavata_pro.css?v=12">
-    <link rel="stylesheet" href="mobile.css?v=17">
+    <link rel="stylesheet" href="mobile.css?v=18">
     <link rel="stylesheet" href="dajavata_suite.css?v=10">
     <link rel="stylesheet" href="dajavata_scorecard.css?v=6">
     <link rel="stylesheet" href="design_tokens_v154.css?v=11">
@@ -842,10 +842,10 @@
                             'chart_quant_lab_v3.js?v=7',
                             'chart_formula_engine.js?v=18',
                             'chart_formula_vault.js?v=20',
-                            'chart_formula_studio.js?v=38',
-                            'chart_multichart.js?v=24',
-                            'chart_scanner.js?v=144',
-                            'chart_workspace_pro.js?v=180'
+                            'chart_formula_studio.js?v=39',
+                            'chart_multichart.js?v=25',
+                            'chart_scanner.js?v=145',
+                            'chart_workspace_pro.js?v=181'
                         ]);
                     })
                     .then(function () {
@@ -994,23 +994,23 @@
             }
             window.ensureSuiteLoaded = function () {
                 if (window.DajavataSuite && !window.DajavataSuite.__isStub) return Promise.resolve(window.DajavataSuite);
-                return loadModuleOnce('suite', ['dajavata_suite.js?v=45'], function () { return window.DajavataSuite; });
+                return loadModuleOnce('suite', ['dajavata_suite.js?v=46'], function () { return window.DajavataSuite; });
             };
             window.ensureTraderRoomLoaded = function () {
                 if (window.TraderRoom && !window.TraderRoom.__isStub) return Promise.resolve(window.TraderRoom);
-                return loadModuleOnce('trader', ['dajavata_suite.js?v=45', 'trader_room.js?v=65'], function () { return window.TraderRoom; });
+                return loadModuleOnce('trader', ['dajavata_suite.js?v=46', 'trader_room.js?v=66'], function () { return window.TraderRoom; });
             };
             window.ensureQuantHubLoaded = function () {
                 if (window.QuantHub && !window.QuantHub.__isStub && window.QuantHubProV169 && window.CryptoDeskV170) return Promise.resolve(window.QuantHub);
-                return loadModuleOnce('quant', ['quant_hub.js?v=62', 'quant_hub_pro_v169.js?v=180', 'crypto_desk_v170.js?v=180'], function () { return window.QuantHub; });
+                return loadModuleOnce('quant', ['quant_hub.js?v=62', 'quant_hub_pro_v169.js?v=181', 'crypto_desk_v170.js?v=181'], function () { return window.QuantHub; });
             };
             window.ensureMarketNoteLoaded = function () {
                 if (window.MarketNote && !window.MarketNote.__isStub) return Promise.resolve(window.MarketNote);
-                return loadModuleOnce('marketNote', ['market_note.js?v=38'], function () { return window.MarketNote; });
+                return loadModuleOnce('marketNote', ['market_note.js?v=39'], function () { return window.MarketNote; });
             };
             window.ensureNewsWireLoaded = function () {
                 if (window.NewsWire && !window.NewsWire.__isStub) return Promise.resolve(window.NewsWire);
-                return loadModuleOnce('newsWire', ['news_wire.js?v=36'], function () { return window.NewsWire; });
+                return loadModuleOnce('newsWire', ['news_wire.js?v=37'], function () { return window.NewsWire; });
             };
             if (!window.TraderRoom) {
                 window.TraderRoom = {
@@ -1156,8 +1156,8 @@
     <script defer src="dajavata_scorecard.js?v=12"></script>
     <script defer src="community_hub.js?v=82"></script>
     <script defer src="app.js?v=124"></script>
-    <script defer src="dajavata_pro.js?v=49"></script>
-    <script defer src="workspace_global_ux.js?v=180"></script>
+    <script defer src="dajavata_pro.js?v=50"></script>
+    <script defer src="workspace_global_ux.js?v=181"></script>
     <script defer src="mobile_ux.js?v=13"></script>
 
     <!-- PWA Service Worker (정적 파일 경량 캐싱 · API/JSON은 항상 Network-First) -->

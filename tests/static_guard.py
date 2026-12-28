@@ -409,7 +409,7 @@ def main():
         and "qh-cal-retry-month" in qh_js
         and "mn-lockup-mine" in (DIST / "market_note.js").read_text(encoding="utf-8")
         and "DART_API_KEY" in (ROOT / ".github" / "workflows" / "update-data.yml").read_text(encoding="utf-8")
-        and "dajavata-static-v180" in (DIST / "sw.js").read_text(encoding="utf-8"),
+        and "dajavata-static-v181" in (DIST / "sw.js").read_text(encoding="utf-8"),
     )
     check(
         "v104 Unified Bidirectional Live Quote Sync (Heatmap <-> Scanner 0ms parity + viewport scroll)",
@@ -1008,7 +1008,7 @@ def main():
     rss_xml = (DIST / "rss.xml").read_text(encoding="utf-8")
     check(
         "v136 Final Full-Site Audit & 10-Upgrade Master Package (P0-01 Backtest Crash Fix, U-01 Visitor Param Tuning w/ 0 Raw Code, U-02..U-10, 0 CSP Violations, IDB Full Clear/Restore, 2026 KRX Tax 0.20%/ETF 0%, Backend SWR + 6-Pass XSS + Auth Lock)",
-        "dajavata-static-v180" in sw_txt
+        "dajavata-static-v181" in sw_txt
         and "warmingRefetchCount" in ch_js
         and "_themesBgRetryDone" in app_js
         and '"warming": True' in main_py
@@ -1101,7 +1101,7 @@ def main():
         and "Content-Security-Policy:" in headers_txt
         and "Content-Security-Policy-Report-Only:" not in headers_txt
         and "Cross-Origin-Opener-Policy:" in headers_txt
-        and "dajavata-static-v180" in sw_txt,
+        and "dajavata-static-v181" in sw_txt,
     )
 
     # [v138] Python AST undefined-global check across core backend scripts (catches NameError like undefined KST at test time)
@@ -1331,7 +1331,7 @@ def main():
         and 'content="0; url=/books/"' in math_idx_txt
         and '"books": {' in pub_py_txt
         and '"@type": "Review"' in pub_py_txt
-        and "dajavata-static-v180" in sw_txt,
+        and "dajavata-static-v181" in sw_txt,
     )
 
     mob_css_txt = read_text(DIST / "mobile.css")
@@ -1401,7 +1401,7 @@ def main():
         and "dajavata_scorecard.js?v=" in idx_html
         and "/chart_multichart.js" in headers_txt
         and "/dajavata_scorecard.js" in headers_txt
-        and "dajavata-static-v180" in sw_txt
+        and "dajavata-static-v181" in sw_txt
         and "KAMA 효율비율 ER(10)" in read_text(DIST / "chart_quant_lab_v2.js")
         and "syncTileCrosshair" in mc_js
         and "setCrosshairPosition" in mc_js
@@ -1494,7 +1494,7 @@ def main():
         and "chart_formula_engine.js?v=" in idx_html
         and "chart_formula_vault.js?v=" in idx_html
         and "chart_formula_studio.js?v=" in idx_html
-        and "dajavata-static-v180" in sw_txt,
+        and "dajavata-static-v181" in sw_txt,
     )
 
     check(
@@ -1516,7 +1516,7 @@ def main():
         and "resolveDynamicPlotName" in cfs_js
         and "resolveDynamicFormulaName" in cfs_js
         and "syncPopDynamicLabels" in cfs_js
-        and "dajavata-static-v180" in sw_txt,
+        and "dajavata-static-v181" in sw_txt,
     )
 
     cql3_path = DIST / "chart_quant_lab_v3.js"
@@ -1564,7 +1564,7 @@ def main():
         and "/chart_quant_lab_v3.js" in headers_txt
         and "dajavata_chart_quant_lab_v3" in tr_js
         and "formula_library.json?v=8" in cfv_js
-        and "dajavata-static-v180" in sw_txt,
+        and "dajavata-static-v181" in sw_txt,
     )
 
     check(
@@ -1633,7 +1633,7 @@ def main():
         and "book-reading-tracker" in app_js
         and "mh-portfolio-triage-strip" in ch_js
         and "rawTrim.startsWith('>')" in pro_js
-        and "dajavata-static-v180" in sw_txt,
+        and "dajavata-static-v181" in sw_txt,
     )
 
     # [v149] External Cross-Audit 37-Bug Fix & 5-Upgrade Master Package (S1, S2, A1, A2, B1)
@@ -1738,7 +1738,7 @@ def main():
         and "update_llms_full_and_rss" in gen_seo_py
         and "class=\"pill-link\" href=\"/briefing/\"" in gen_seo_py
         and "periodFallback" in main_py
-        and "dajavata-static-v180" in sw_txt,
+        and "dajavata-static-v181" in sw_txt,
     )
 
     # [v153] Option C Full Master Package (46 Audited Bugs Fixed + 12 Zero-Regression Upgrades U-01..U-12 + 264 Permanent Theme SEO)
@@ -1800,7 +1800,7 @@ def main():
         and "mimeOk" in sw_txt
         and "form-action 'self'" in hdr_txt
         and "lxml" in req_txt
-        and "dajavata-static-v180" in sw_txt,
+        and "dajavata-static-v181" in sw_txt,
     )
 
     v154_css = (DIST / "design_tokens_v154.css").read_text(encoding="utf-8")
@@ -1818,7 +1818,7 @@ def main():
         and "tabular-nums" in v154_css
         and "design_tokens_v154.css?v=11" in idx_html
         and "vendor/dajavata-floating.min.js?v=1" in idx_html
-        and "dajavata-static-v180" in sw_txt,
+        and "dajavata-static-v181" in sw_txt,
     )
 
     check(
@@ -1829,7 +1829,7 @@ def main():
         and (ROOT / "tests" / "layout_regression_gate.py").exists()
         and "nw-ticker-chart-btn" in v154_css
         and "cs-theme-badge" in v154_css
-        and "dajavata-static-v180" in sw_txt,
+        and "dajavata-static-v181" in sw_txt,
     )
 
     vis_js = (DIST / "dajavata_visual_v157.js").read_text(encoding="utf-8")
@@ -1849,7 +1849,7 @@ def main():
         and "DajavataFloating.positionPopover" in cs_js
         and "DajavataFloating.positionPopover" in sc_js
         and "dajavata_visual_v157.js?v=6" in idx_html
-        and "dajavata-static-v180" in sw_txt,
+        and "dajavata-static-v181" in sw_txt,
     )
 
     check(
@@ -1869,10 +1869,10 @@ def main():
         and "dj-sc-masters-grid" in sc_js
         and "sb-quant-intel-strip" in v154_css
         and "dj-sc-masters-card" in v154_css
-        and "dajavata_suite.js?v=45" in idx_html
+        and "dajavata_suite.js?v=46" in idx_html
         and "dajavata_scorecard.js?v=12" in idx_html
         and "app.js?v=124" in idx_html
-        and "dajavata-static-v180" in sw_txt,
+        and "dajavata-static-v181" in sw_txt,
     )
 
     check(
@@ -1882,11 +1882,11 @@ def main():
         and "savePersistedAlertStates" not in pro_js
         and "Math.max(2, barSpan), cssH)" in mc_js
         and "visible: true,\n                        borderColor: tOpts.timeScale.borderColor," in cs_js
-        and "market_note.js?v=38" in idx_html
-        and "chart_scanner.js?v=144" in idx_html
-        and "chart_multichart.js?v=24" in idx_html
-        and "dajavata_pro.js?v=49" in idx_html
-        and "dajavata-static-v180" in sw_txt,
+        and "market_note.js?v=39" in idx_html
+        and "chart_scanner.js?v=145" in idx_html
+        and "chart_multichart.js?v=25" in idx_html
+        and "dajavata_pro.js?v=50" in idx_html
+        and "dajavata-static-v181" in sw_txt,
     )
 
     check(
@@ -1922,7 +1922,7 @@ def main():
         and "candles.length >= 15 ? 18 : 10" in sc_js
         and 'id="dj-sc-pop-masters-grid"' in sc_js
         and "calc(100vw - 24px)" in sc_css
-        and "dajavata-static-v180" in sw_txt,
+        and "dajavata-static-v181" in sw_txt,
     )
 
     cfs_js = read_text(DIST / "chart_formula_studio.js")
@@ -1967,7 +1967,7 @@ def main():
         and read_text(BACKEND / "update_market_note.py") == read_text(ROOT / "update_market_note.py")
         and "html_escape" in read_text(BACKEND / "daily_market_report.py")
         and "PLUS 우주항공&UAM" in read_text(BACKEND / "report_data" / "theme_etf.py")
-        and "dajavata-static-v180" in sw_txt,
+        and "dajavata-static-v181" in sw_txt,
     )
 
     check(
@@ -1994,7 +1994,7 @@ def main():
         and "qh-guru-overlap-strip" in qh_js
         and "qh-cal-my-week-strip" in qh_js
         and "books-principles-drawer-btn" in app_js
-        and "dajavata-static-v180" in sw_txt,
+        and "dajavata-static-v181" in sw_txt,
     )
 
     qh_css = read_text(DIST / "quant_hub.css")
@@ -2043,7 +2043,7 @@ def main():
         and "background: #0369a1 !important;" in qh_css
         and "krx_holidays" in read_text(BACKEND / "update_market_indices.py")
         and read_text(BACKEND / "fdr_fallback.py") == read_text(ROOT / "fdr_fallback.py")
-        and "dajavata-static-v180" in sw_txt,
+        and "dajavata-static-v181" in sw_txt,
     )
 
     check(
@@ -2066,7 +2066,7 @@ def main():
         and "footer-perf-btn" in idx_html
         and "dj-local-perf-popover" in app_js
         and "DajavataPerfDiag" in app_js
-        and "dajavata-static-v180" in sw_txt,
+        and "dajavata-static-v181" in sw_txt,
     )
 
     check(
@@ -2108,7 +2108,7 @@ def main():
         and read_text(BACKEND / "update_quant_hub.py") == read_text(ROOT / "update_quant_hub.py")
         and read_text(BACKEND / "update_market_note.py") == read_text(ROOT / "update_market_note.py")
         and read_text(BACKEND / "update_news_wire.py") == read_text(ROOT / "update_news_wire.py")
-        and "dajavata-static-v180" in sw_txt,
+        and "dajavata-static-v181" in sw_txt,
     )
 
     check(
@@ -2150,7 +2150,7 @@ def main():
         # U-12: Dataset JSON-LD enrichment & standalone data quality CI gate
         and '"isAccessibleForFree": True' in read_text(BACKEND / "generate_seo_pages.py")
         and (ROOT / "tests" / "verify_data_quality.py").exists()
-        and "dajavata-static-v180" in sw_txt,
+        and "dajavata-static-v181" in sw_txt,
     )
 
     check(
@@ -2187,7 +2187,7 @@ def main():
         and '"long_short_read"' in main_py
         and "fetchWith28s" in pro_js
         and 'rgba(30,41,59,0.55)' in qh_css
-        and "dajavata-static-v180" in sw_txt,
+        and "dajavata-static-v181" in sw_txt,
     )
 
     cwp_js = read_text(DIST / "chart_workspace_pro.js")
@@ -2217,9 +2217,9 @@ def main():
         and "oled-black-theme" in cwp_css
         and "fresh: int = 0" in main_py
         and "chart_workspace_pro.css?v=180" in idx_html
-        and "workspace_global_ux.js?v=180" in idx_html
-        and "chart_workspace_pro.js?v=180" in idx_html
-        and "dajavata-static-v180" in sw_txt,
+        and "workspace_global_ux.js?v=181" in idx_html
+        and "chart_workspace_pro.js?v=181" in idx_html
+        and "dajavata-static-v181" in sw_txt,
     )
 
     qhp_js = read_text(DIST / "quant_hub_pro_v169.js")
@@ -2234,8 +2234,8 @@ def main():
         and "qhp-etf-compare-card" in qhp_js
         and "dajavata:quant-rendered" in qh_js
         and "cwp-quick-filter-bar" in cwp_js
-        and "quant_hub_pro_v169.js?v=180" in idx_html
-        and "dajavata-static-v180" in sw_txt,
+        and "quant_hub_pro_v169.js?v=181" in idx_html
+        and "dajavata-static-v181" in sw_txt,
     )
 
     cd_js = read_text(DIST / "crypto_desk_v170.js")
@@ -2249,8 +2249,8 @@ def main():
         and "qhp-crypto-desk-card" in cd_js
         and "wss://api.upbit.com" in cd_js
         and "wss://api.upbit.com" in hdr_txt
-        and "crypto_desk_v170.js?v=180" in idx_html
-        and "dajavata-static-v180" in sw_txt,
+        and "crypto_desk_v170.js?v=181" in idx_html
+        and "dajavata-static-v181" in sw_txt,
     )
 
     check(
@@ -2263,8 +2263,8 @@ def main():
         and "applyLivePriceToActiveChart" in cwp_js
         and '<option value="hollow">' not in cwp_js
         and "code.startsWith('KRW-')" in app_js
-        and "chart_workspace_pro.js?v=180" in idx_html
-        and "dajavata-static-v180" in sw_txt,
+        and "chart_workspace_pro.js?v=181" in idx_html
+        and "dajavata-static-v181" in sw_txt,
     )
 
     check(
@@ -2277,8 +2277,8 @@ def main():
         and "cs-mc-chart-type-sel" in mc_js
         and "dajavata:split-mtf-rendered" in cs_js
         and "업비트 24시간 대비" in cs_js
-        and "chart_workspace_pro.js?v=180" in idx_html
-        and "dajavata-static-v180" in sw_txt,
+        and "chart_workspace_pro.js?v=181" in idx_html
+        and "dajavata-static-v181" in sw_txt,
     )
 
     cwp_css = read_text(DIST / "chart_workspace_pro.css")
@@ -2302,7 +2302,7 @@ def main():
         and "--bg-dark: #000000" in cwp_css
         and "/crypto_desk_v170.js" in hdr_txt
         and "update_crypto_desk.py" in read_text(ROOT / ".github" / "workflows" / "update-data.yml")
-        and "dajavata-static-v180" in sw_txt,
+        and "dajavata-static-v181" in sw_txt,
     )
 
     check(
@@ -2321,7 +2321,7 @@ def main():
         and "qhp-etf-hover-readout" in qhp_js
         and "if-none-match" in main_py
         and (DIST / "guide" / "crypto-desk.html").is_file()
-        and "dajavata-static-v180" in sw_txt,
+        and "dajavata-static-v181" in sw_txt,
     )
 
     # [v176] External Post-v175 Deep Audit — All 32 Confirmed Bugs Fixed (D-01..D-32)
@@ -2361,7 +2361,7 @@ def main():
         and ".pro-header h2" in pro_css
         and "update_crypto_desk.py" in wf_local
         and "crypto_desk_cache.json" in wf_local
-        and "dajavata-static-v180" in sw_txt,
+        and "dajavata-static-v181" in sw_txt,
     )
 
     # [v177] Option A Stage 2 Master — All 5 Zero-Regression Upgrades (N-01..N-05)
@@ -2378,7 +2378,7 @@ def main():
         and "qhp-etf-common-window" in qhp_js
         and "qhp-etf-common-info" in qhp_js
         and "qhp-prov-details" in cwp_css
-        and "dajavata-static-v180" in sw_txt,
+        and "dajavata-static-v181" in sw_txt,
     )
 
     # [v178] Option A Stage 1 Master — All 34 Post-v177 Audit Bugs Fixed (B-01..B-34)
@@ -2413,7 +2413,7 @@ def main():
         and "https://dajavata.com/guide/crypto-desk" in llms_full_txt
         and "https://dajavata.com/guide/crypto-desk" in rss_xml
         and "8대 핵심 기능 가이드" in guide_idx_html
-        and "dajavata-static-v180" in sw_txt,
+        and "dajavata-static-v181" in sw_txt,
     )
 
     # [v179] Option A Stage 2 Master — All 12 Zero-Regression Upgrades (U-01..U-12)
@@ -2439,7 +2439,7 @@ def main():
         and "tw-mob-calc-sticky" in tr_js
         and ".tw-mob-calc-sticky" in mob_css
         and "Upbit 실시간 단건 조회" in main_py
-        and "dajavata-static-v180" in sw_txt,
+        and "dajavata-static-v181" in sw_txt,
     )
 
 
@@ -2488,7 +2488,37 @@ def main():
         and "pendingRebal" in suite_js
         and "ensureCryptoPoolLoaded" in pro_js
         and "_renderSeq" in qh_js
-        and "dajavata-static-v180" in sw_txt,
+        and "dajavata-static-v181" in sw_txt,
+    )
+
+
+    # [v181] Option A Stage 2 Master — All 10 Zero-Regression Upgrades (U-01..U-10)
+    check(
+        "v181 Option A Stage 2 Master — All 10 Zero-Regression Upgrades (U-01..U-10)",
+        "window.DajavataUpbitWsHub = UpbitWsHub;" in wgu_js
+        and "DajavataUpbitWsHub.subscribe" in cd_js
+        and "DajavataUpbitWsHub.subscribe" in pro_js
+        and "DajavataUpbitWsHub.subscribe" in cwp_js
+        and "DajavataUpbitWsHub.subscribe" in mc_js
+        and "qhp-net-kimp-toggle" in cd_js
+        and "qhp-funding-countdown" in cd_js
+        and "getReadoutValuesAt" in cfs_js
+        and "ChartFormulaStudio.getReadoutValuesAt" in cwp_js
+        and "cs-replay-eq-spark" in cs_js
+        and "cs-replay-mdd-badge" in cs_js
+        and "qhp-etf-mode-mdd" in qhp_js
+        and "qhp-etf-share-url-btn" in qhp_js
+        and "computeXrayXirrPct" in suite_js
+        and "dj-xr-xirr-val" in suite_js
+        and "calc-add-watchlist-tpsl" in tr_js
+        and "liveUnrealizedKrw" in tr_js
+        and "data-mn-pin-check" in mn_js
+        and "data-nw-pin-check" in nw_js
+        and "dj-home-regime-pill" in wgu_js
+        and "tr[data-wl-editing]" in mob_css
+        and '"logo": {"@type": "ImageObject"' in gseo_py
+        and "GITHUB_STEP_SUMMARY" in wf_local
+        and "dajavata-static-v181" in sw_txt,
     )
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")

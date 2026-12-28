@@ -1758,6 +1758,60 @@ body.light-theme .cs-mob-fs-title {
         box-shadow: 0 6px 20px rgba(15, 23, 42, 0.16);
     }
 
+    /* [v181 U-10] Mobile touch-friendly Watchlist inline quick-sheet editing (16px inputs, 0px overflow) */
+    tr[data-wl-editing] {
+        display: flex !important;
+        flex-wrap: wrap !important;
+        gap: 8px !important;
+        padding: 12px !important;
+        border-radius: 12px !important;
+        background: rgba(15, 23, 42, 0.94) !important;
+        border: 1px solid rgba(56, 189, 248, 0.42) !important;
+        margin: 6px 0 !important;
+    }
+
+    tr[data-wl-editing] td {
+        display: flex !important;
+        flex-direction: column !important;
+        flex: 1 1 44% !important;
+        min-width: 0 !important;
+        padding: 2px 0 !important;
+        border: none !important;
+        text-align: left !important;
+    }
+
+    tr[data-wl-editing] td:first-child,
+    tr[data-wl-editing] td:last-child {
+        flex: 1 1 100% !important;
+        flex-direction: row !important;
+        gap: 8px !important;
+        align-items: center !important;
+    }
+
+    tr[data-wl-editing] .pro-input {
+        width: 100% !important;
+        min-height: 40px !important;
+        font-size: 16px !important;
+        padding: 6px 10px !important;
+        box-sizing: border-box !important;
+    }
+
+    tr[data-wl-editing] .pro-btn {
+        min-height: 40px !important;
+        flex: 1 !important;
+        font-size: 14px !important;
+    }
+
+    body.light-theme tr[data-wl-editing] {
+        background: #f8fafc !important;
+        border-color: rgba(2, 132, 199, 0.45) !important;
+    }
+
+    body.oled-black-theme tr[data-wl-editing] {
+        background: #000000 !important;
+        border-color: rgba(56, 189, 248, 0.5) !important;
+    }
+
     body.light-theme .tw-mob-calc-sticky-metrics strong {
         color: #0369a1;
     }

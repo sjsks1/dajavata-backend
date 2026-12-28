@@ -18,6 +18,8 @@
         etfCurrency: 'KRW', // 'KRW' | 'USD'
         etfCommonWindow: false,
         etfCommonMeta: null,
+        etfChartMode: 'equity', // [v181 U-06] 'equity' | 'mdd' (Underwater Drawdown)
+        etfUrlHydrated: false,
         etfBusy: false,
         etfResult: null,
         etfError: '',
@@ -29,6 +31,7 @@
     const ETF_PRESETS = [
         { label: '미국 대표 3종 (SPY·QQQ·SCHD)', tickers: ['SPY', 'QQQ', 'SCHD'] },
         { label: '한·미 핵심 (TIGER S&P·KODEX200·QQQ)', tickers: ['360750', '069500', 'QQQ'] },
+        { label: '한·미·금 분산 (KODEX200·SPY·GLD)', tickers: ['069500', 'SPY', 'GLD'] },
         { label: 'AI 반도체 (NVDA·SOXX·QQQ)', tickers: ['NVDA', 'SOXX', 'QQQ'] }
     ];
 
@@ -534,6 +537,7 @@
         const valid = results.filter(r => r && r.sim && r.sim.curve && r.sim.curve.length >= 2);
         if (!valid.length) return '';
 
+        const isMddMode = state.etfChartMode === 'mdd';
         const W = 820;
         const H = 220;
         const padL = 64;
@@ -543,19 +547,36 @@
         const plotW = W - padL - padR;
         const plotH = H - padT - padB;
 
-        let minV = Infinity;
-        let maxV = -Infinity;
+        // Precompute underwater drawdown (%) series per ETF when needed (100% causal running peak)
+        const ddMaps = isMddMode ? valid.map(r => {
+            let pk = 0;
+            return r.sim.curve.map(pt => {
+                if (pt.equity > pk) pk = pt.equity;
+                const dd = pk > 0 ? ((pt.equity / pk) - 1) * 100 : 0;
+                return { ts: pt.ts, date: pt.date, dd };
+            });
+        }) : null;
+
+        let minV = isMddMode ? -5 : Infinity;
+        let maxV = isMddMode ? 0 : -Infinity;
         let minTs = Infinity;
         let maxTs = -Infinity;
-        valid.forEach(r => {
-            r.sim.curve.forEach(pt => {
-                if (pt.equity < minV) minV = pt.equity;
-                if (pt.equity > maxV) maxV = pt.equity;
-                if (pt.invested < minV) minV = pt.invested;
-                if (pt.invested > maxV) maxV = pt.invested;
+        valid.forEach((r, idx) => {
+            const c = r.sim.curve;
+            for (let i = 0; i < c.length; i++) {
+                const pt = c[i];
                 if (pt.ts < minTs) minTs = pt.ts;
                 if (pt.ts > maxTs) maxTs = pt.ts;
-            });
+                if (isMddMode) {
+                    const dd = ddMaps[idx][i].dd;
+                    if (dd < minV) minV = dd;
+                } else {
+                    if (pt.equity < minV) minV = pt.equity;
+                    if (pt.equity > maxV) maxV = pt.equity;
+                    if (pt.invested < minV) minV = pt.invested;
+                    if (pt.invested > maxV) maxV = pt.invested;
+                }
+            }
         });
         if (!Number.isFinite(minV) || !Number.isFinite(maxV) || !Number.isFinite(minTs)) return '';
         const span = Math.max(1, maxV - minV);
@@ -572,30 +593,47 @@
             const val = minV + (span * i) / 4;
             const y = yAt(val);
             gridSvg += `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="${gridColor}" stroke-width="1"/>`;
-            gridSvg += `<text x="${padL - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="${axisText}" font-size="11.5" font-weight="600">${Math.round(val).toLocaleString('ko-KR')}만</text>`;
+            const lbl = isMddMode ? `${val.toFixed(0)}%` : `${Math.round(val).toLocaleString('ko-KR')}만`;
+            gridSvg += `<text x="${padL - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="${axisText}" font-size="11.5" font-weight="600">${lbl}</text>`;
         }
 
-        // Principal baseline (dashed gray) from longest valid series
-        const baseCurve = valid.reduce((a, b) => (b.sim.curve.length > a.sim.curve.length ? b : a), valid[0]).sim.curve;
-        const stepB = Math.max(1, Math.floor(baseCurve.length / 90));
-        const basePts = [];
-        for (let i = 0; i < baseCurve.length; i += stepB) {
-            basePts.push(`${i === 0 ? 'M' : 'L'}${xAt(baseCurve[i].ts).toFixed(1)},${yAt(baseCurve[i].invested).toFixed(1)}`);
-        }
-        const lastIdx = baseCurve.length - 1;
-        basePts.push(`L${xAt(baseCurve[lastIdx].ts).toFixed(1)},${yAt(baseCurve[lastIdx].invested).toFixed(1)}`);
-        let linesSvg = `<path d="${basePts.join(' ')}" fill="none" stroke="${axisText}" stroke-width="1.5" stroke-dasharray="4,4"/>`;
-
-        valid.forEach((r) => {
-            const c = r.sim.curve;
-            const step = Math.max(1, Math.floor(c.length / 100));
-            const pts = [];
-            for (let i = 0; i < c.length; i += step) {
-                pts.push(`${i === 0 ? 'M' : 'L'}${xAt(c[i].ts).toFixed(1)},${yAt(c[i].equity).toFixed(1)}`);
+        let linesSvg = '';
+        if (isMddMode) {
+            const y0 = yAt(0);
+            linesSvg += `<line x1="${padL}" y1="${y0.toFixed(1)}" x2="${W - padR}" y2="${y0.toFixed(1)}" stroke="${axisText}" stroke-width="1.3" stroke-dasharray="4,4"/>`;
+            valid.forEach((r, idx) => {
+                const c = ddMaps[idx];
+                const step = Math.max(1, Math.floor(c.length / 100));
+                const pts = [];
+                for (let i = 0; i < c.length; i += step) {
+                    pts.push(`${i === 0 ? 'M' : 'L'}${xAt(c[i].ts).toFixed(1)},${yAt(c[i].dd).toFixed(1)}`);
+                }
+                pts.push(`L${xAt(c[c.length - 1].ts).toFixed(1)},${yAt(c[c.length - 1].dd).toFixed(1)}`);
+                linesSvg += `<path d="${pts.join(' ')}" fill="none" stroke="${r.color || ETF_COLORS[0]}" stroke-width="2.4" stroke-linecap="round"/>`;
+            });
+        } else {
+            // Principal baseline (dashed gray) from longest valid series
+            const baseCurve = valid.reduce((a, b) => (b.sim.curve.length > a.sim.curve.length ? b : a), valid[0]).sim.curve;
+            const stepB = Math.max(1, Math.floor(baseCurve.length / 90));
+            const basePts = [];
+            for (let i = 0; i < baseCurve.length; i += stepB) {
+                basePts.push(`${i === 0 ? 'M' : 'L'}${xAt(baseCurve[i].ts).toFixed(1)},${yAt(baseCurve[i].invested).toFixed(1)}`);
             }
-            pts.push(`L${xAt(c[c.length - 1].ts).toFixed(1)},${yAt(c[c.length - 1].equity).toFixed(1)}`);
-            linesSvg += `<path d="${pts.join(' ')}" fill="none" stroke="${r.color || ETF_COLORS[0]}" stroke-width="2.6" stroke-linecap="round"/>`;
-        });
+            const lastIdx = baseCurve.length - 1;
+            basePts.push(`L${xAt(baseCurve[lastIdx].ts).toFixed(1)},${yAt(baseCurve[lastIdx].invested).toFixed(1)}`);
+            linesSvg = `<path d="${basePts.join(' ')}" fill="none" stroke="${axisText}" stroke-width="1.5" stroke-dasharray="4,4"/>`;
+
+            valid.forEach((r) => {
+                const c = r.sim.curve;
+                const step = Math.max(1, Math.floor(c.length / 100));
+                const pts = [];
+                for (let i = 0; i < c.length; i += step) {
+                    pts.push(`${i === 0 ? 'M' : 'L'}${xAt(c[i].ts).toFixed(1)},${yAt(c[i].equity).toFixed(1)}`);
+                }
+                pts.push(`L${xAt(c[c.length - 1].ts).toFixed(1)},${yAt(c[c.length - 1].equity).toFixed(1)}`);
+                linesSvg += `<path d="${pts.join(' ')}" fill="none" stroke="${r.color || ETF_COLORS[0]}" stroke-width="2.6" stroke-linecap="round"/>`;
+            });
+        }
 
         const dStart = new Date(minTs).toISOString().slice(0, 10);
         const dEnd = new Date(maxTs).toISOString().slice(0, 10);
@@ -734,9 +772,14 @@
                         return `
                         <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:6px;">
                             ${state.etfCommonWindow && state.etfCommonMeta ? `<div id="qhp-etf-common-info" class="qhp-common-info-bar" style="margin:0; flex:1;">📅 <strong>공통 관측 구간:</strong> ${esc(state.etfCommonMeta.startDate)} ~ ${esc(state.etfCommonMeta.endDate)} (가상 봉 보간 없음 · 종목 순서 무관 동일 기준)</div>` : '<span></span>'}
-                            ${top2Btn}
+                            <div style="display:inline-flex; gap:6px; flex-wrap:wrap; align-items:center;">
+                                <button type="button" class="qhp-preset-btn${state.etfChartMode !== 'mdd' ? ' active' : ''}" id="qhp-etf-mode-eq" title="누적 평가금 및 투자원금 수익곡선 보기">📈 수익곡선</button>
+                                <button type="button" class="qhp-preset-btn${state.etfChartMode === 'mdd' ? ' active' : ''}" id="qhp-etf-mode-mdd" title="전고점 대비 낙폭(Underwater MDD %) 추이 비교">🌊 낙폭(MDD)</button>
+                                <button type="button" class="qhp-preset-btn" id="qhp-etf-share-url-btn" title="현재 3종 ETF 비교 설정을 URL 링크로 복사">🔗 비교 링크 복사</button>
+                                ${top2Btn}
+                            </div>
                         </div>
-                        <div class="qhp-hover-readout" id="qhp-etf-hover-readout" style="margin-bottom:6px;">차트 위에 마우스를 올리거나 탭하면 날짜별 3종 ETF 평가금과 투자원금을 비교합니다</div>
+                        <div class="qhp-hover-readout" id="qhp-etf-hover-readout" style="margin-bottom:6px;">${state.etfChartMode === 'mdd' ? '차트 위에 마우스를 올리면 날짜별 3종 ETF 전고점 대비 낙폭(Underwater MDD %)을 비교합니다' : '차트 위에 마우스를 올리거나 탭하면 날짜별 3종 ETF 평가금과 투자원금을 비교합니다'}</div>
                         <div class="qhp-chart-box">${buildEtfCompareSvg(state.etfResult)}</div>
                         <div class="qhp-table-wrap">
                             <table class="qhp-table">
@@ -859,6 +902,39 @@
         const runBtn = card.querySelector('#qhp-etf-run-btn');
         if (runBtn) runBtn.addEventListener('click', runEtfComparison);
 
+        // [v181 U-06] Equity vs Underwater MDD mode toggle + Share URL copy
+        const modeEqBtn = card.querySelector('#qhp-etf-mode-eq');
+        if (modeEqBtn) modeEqBtn.addEventListener('click', () => {
+            if (state.etfChartMode !== 'equity') { state.etfChartMode = 'equity'; renderEtfCompareCard(); }
+        });
+        const modeMddBtn = card.querySelector('#qhp-etf-mode-mdd');
+        if (modeMddBtn) modeMddBtn.addEventListener('click', () => {
+            if (state.etfChartMode !== 'mdd') { state.etfChartMode = 'mdd'; renderEtfCompareCard(); }
+        });
+        const shareUrlBtn = card.querySelector('#qhp-etf-share-url-btn');
+        if (shareUrlBtn) shareUrlBtn.addEventListener('click', () => {
+            const p = new URLSearchParams();
+            p.set('view', 'quant');
+            p.set('tab', 'quant-etf-finder');
+            p.set('etfs', state.etfTickers.filter(Boolean).join(','));
+            p.set('lump', String(state.etfLumpMan));
+            p.set('mon', String(state.etfMonthlyMan));
+            p.set('yr', String(state.etfYears));
+            p.set('cur', state.etfCurrency);
+            if (state.etfCommonWindow) p.set('cw', '1');
+            if (state.etfChartMode === 'mdd') p.set('mdd', '1');
+            const shareUrl = `${window.location.origin}/?${p.toString()}`;
+            const done = (ok) => {
+                shareUrlBtn.textContent = ok ? '✅ 링크 복사됨' : '⚠️ 복사 불가 (주소창 확인)';
+                setTimeout(() => { if (shareUrlBtn) shareUrlBtn.textContent = '🔗 비교 링크 복사'; }, 2400);
+            };
+            if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                navigator.clipboard.writeText(shareUrl).then(() => done(true)).catch(() => done(false));
+            } else {
+                done(false);
+            }
+        });
+
         // [v179 U-06] Enter key inside any ETF input syncs values & immediately runs comparison
         card.querySelectorAll('.qhp-inp').forEach(el => {
             el.addEventListener('keydown', (e) => {
@@ -926,21 +1002,29 @@
                     const c = r.sim.curve;
                     // [v176 D-04] Causal lookup: last observation at or before targetTs; never show future equity before series start
                     let best = null;
+                    let pk = 0;
+                    let bestDd = 0;
                     for (let i = 0; i < c.length; i++) {
-                        if (c[i].ts <= targetTs) best = c[i];
-                        else break;
+                        if (c[i].ts <= targetTs) {
+                            best = c[i];
+                            if (c[i].equity > pk) pk = c[i].equity;
+                            bestDd = pk > 0 ? ((c[i].equity / pk) - 1) * 100 : 0;
+                        } else break;
                     }
                     if (best) invVals.add(Math.round(best.invested));
-                    return { code: r.code, best, startDate: c[0] ? c[0].date : '' };
+                    return { code: r.code, best, bestDd, startDate: c[0] ? c[0].date : '' };
                 });
                 const sharedInv = invVals.size === 1 ? Array.from(invVals)[0] : null;
                 const parts = seriesData.map(item => {
                     if (!item.best) return `${item.code} 미관측(${item.startDate} 시작)`;
                     const dateNote = item.best.date !== refDate ? `(${item.best.date})` : '';
+                    if (state.etfChartMode === 'mdd') {
+                        return `${item.code} ${item.bestDd.toFixed(1)}%${dateNote}`;
+                    }
                     const invNote = sharedInv == null ? `/원금 ${fmtManwon(item.best.invested)}` : '';
                     return `${item.code} ${fmtManwon(item.best.equity)}${dateNote}${invNote}`;
                 });
-                etfReadout.textContent = `[${refDate}] ${parts.join(' · ')}${sharedInv != null ? ` (공통 원금 ${fmtManwon(sharedInv)})` : ''}`;
+                etfReadout.textContent = `[${refDate}] ${parts.join(' · ')}${state.etfChartMode !== 'mdd' && sharedInv != null ? ` (공통 원금 ${fmtManwon(sharedInv)})` : ''}`;
             };
             card.querySelectorAll('[data-etf-slice-ts]').forEach(rect => {
                 const ts = Number(rect.getAttribute('data-etf-slice-ts'));
@@ -994,6 +1078,29 @@
                 });
             }
         } else if (tab === 'quant-etf-finder') {
+            // [v181 U-06] Hydrate ETF comparator state from shared URL parameters on first visit
+            if (!state.etfUrlHydrated) {
+                state.etfUrlHydrated = true;
+                try {
+                    const usp = new URLSearchParams(window.location.search);
+                    const etfsParam = usp.get('etfs');
+                    if (etfsParam) {
+                        const list = etfsParam.split(',').map(s => s.trim().toUpperCase()).filter(Boolean).slice(0, 3);
+                        if (list.length) {
+                            state.etfTickers = [list[0] || '', list[1] || '', list[2] || ''];
+                            if (usp.has('lump')) state.etfLumpMan = Math.max(0, Number(usp.get('lump')) || 0);
+                            if (usp.has('mon')) state.etfMonthlyMan = Math.max(0, Number(usp.get('mon')) || 0);
+                            if (usp.has('yr')) state.etfYears = [1, 3, 5].includes(Number(usp.get('yr'))) ? Number(usp.get('yr')) : 3;
+                            if (usp.has('cur')) state.etfCurrency = usp.get('cur') === 'USD' ? 'USD' : 'KRW';
+                            if (usp.get('cw') === '1') state.etfCommonWindow = true;
+                            if (usp.get('mdd') === '1') state.etfChartMode = 'mdd';
+                            renderEtfCompareCard();
+                            runEtfComparison();
+                            return;
+                        }
+                    }
+                } catch (e) {}
+            }
             renderEtfCompareCard();
         }
     }

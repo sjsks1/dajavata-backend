@@ -3036,8 +3036,13 @@
         const dailyLossLimitR = Number(profile.dailyLossLimitR) || 2.0;
         const defaultRiskPercent = Number(profile.defaultRiskPercent) || 1.0;
         let openRiskKrw = 0;
+        let liveUnrealizedKrw = 0;
+        let wsSyncedCount = 0;
         let heldCount = 0;
         let noStopCount = 0;
+        const liveBus = (window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.getAllQuotes === 'function')
+            ? window.DajavataLiveQuotes.getAllQuotes()
+            : null;
         try {
             const wl = JSON.parse(localStorage.getItem('dajavata_watchlist_v1') || '[]');
             if (Array.isArray(wl)) {
@@ -3045,19 +3050,27 @@
                     const qty = Number(it.qty || 0);
                     const avg = Number(it.avgPrice || 0);
                     const sl = Number(it.stopPrice || 0);
+                    const cd = String(it.code || '').trim().toUpperCase();
                     if (qty > 0 && avg > 0) {
                         heldCount++;
                         const isUs = isUsStockSafe(it);
                         const isShort = it.direction === 'Short';
+                        const mult = isUs ? fx : 1;
+                        const liveQ = liveBus && cd ? (liveBus[cd] || liveBus[cd.toLowerCase()]) : null;
+                        const curPx = (liveQ && Number(liveQ.price) > 0) ? Number(liveQ.price) : Number(it.lastPrice || 0);
+                        if (liveQ && Number(liveQ.price) > 0) wsSyncedCount++;
+                        if (curPx > 0) {
+                            liveUnrealizedKrw += (isShort ? (avg - curPx) : (curPx - avg)) * qty * mult;
+                        }
                         if (isShort) {
                             if (sl > avg) {
-                                openRiskKrw += (sl - avg) * qty * (isUs ? fx : 1);
+                                openRiskKrw += (sl - avg) * qty * mult;
                             } else if (!(sl > 0)) {
                                 noStopCount++;
                             }
                         } else {
                             if (sl > 0 && sl < avg) {
-                                openRiskKrw += (avg - sl) * qty * (isUs ? fx : 1);
+                                openRiskKrw += (avg - sl) * qty * mult;
                             } else if (!(sl > 0)) {
                                 noStopCount++;
                             }
@@ -3088,6 +3101,8 @@
             dailyLossLimitR,
             defaultRiskPercent,
             openRiskKrw,
+            liveUnrealizedKrw,
+            wsSyncedCount,
             openHeatPct,
             residualHeatPct,
             residualRiskKrw,
@@ -5401,9 +5416,12 @@
                         `;
                     })()}
 
-                    <div style="margin-top:16px;">
-                        <button class="tw-btn tw-btn-primary" style="width:100%;" id="btn-apply-to-plan">
+                    <div style="margin-top:16px; display:flex; gap:8px; flex-wrap:wrap;">
+                        <button class="tw-btn tw-btn-primary" style="flex:1 1 200px;" id="btn-apply-to-plan">
                             <i class="ph ph-file-plus"></i> 이 조건으로 매매 시나리오 수립하기
+                        </button>
+                        <button type="button" class="tw-btn tw-btn-secondary" style="flex:1 1 170px;" id="calc-add-watchlist-tpsl" title="산출된 진입가·손절가(SL)·목표가(TP)·수량을 워치리스트 실시간 TP/SL 감시에 즉시 등록합니다">
+                            ⭐ 워치리스트 TP/SL 등록
                         </button>
                     </div>
 
@@ -5609,6 +5627,67 @@
                         if (stop15) triggerEl = applyGarchStopValue(1.5, Number(stop15.getAttribute('data-garch-sigma') || 0)) || triggerEl;
                         if (scale1R) triggerEl = applyGarchScaleRValue(Number(scale1R.getAttribute('data-garch-scale-r') || 30)) || triggerEl;
                         if (triggerEl) triggerEl.dispatchEvent(new Event('input', { bubbles: true }));
+                    });
+                }
+                const wlRegBtn = resultBox.querySelector('#calc-add-watchlist-tpsl');
+                if (wlRegBtn) {
+                    wlRegBtn.addEventListener('click', () => {
+                        const rawItemName = (container.querySelector('#calc-item-name')?.value || '').trim();
+                        let cleanName = rawItemName || displayName;
+                        let cleanCode = selectedStockCode;
+                        if (currentAsset === 'crypto_krw') {
+                            const pickSel = container.querySelector('#calc-crypto-krw-pick');
+                            if (!cleanCode && pickSel && pickSel.value) cleanCode = String(pickSel.value).trim().toUpperCase();
+                            if (!cleanCode) cleanCode = 'KRW-BTC';
+                            if (!cleanName || cleanName === displayName) {
+                                const opt = pickSel && pickSel.selectedOptions && pickSel.selectedOptions[0];
+                                cleanName = (opt && opt.dataset && opt.dataset.name) || cleanCode;
+                            }
+                        } else if (currentAsset === 'us') {
+                            cleanName = rawItemName || 'NVDA';
+                            if (!cleanCode && /^[A-Za-z][A-Za-z0-9.\-]{0,9}$/.test(cleanName)) cleanCode = cleanName.toUpperCase();
+                        } else if (currentAsset === 'krx' && !cleanCode && rawItemName) {
+                            const hitKr = (window.allStocks || []).find(s => s && (s.name === rawItemName || String(s.code || '').toUpperCase() === rawItemName.toUpperCase()));
+                            if (hitKr) { cleanCode = String(hitKr.code).toUpperCase(); cleanName = hitKr.name; }
+                        }
+                        if (!cleanCode) {
+                            showTraderToast('⚠️ 종목 코드(예: 005930, NVDA, KRW-BTC)를 먼저 선택하거나 입력해 주세요.');
+                            return;
+                        }
+                        try {
+                            const WL_KEY = 'dajavata_watchlist_v1';
+                            const curList = JSON.parse(localStorage.getItem(WL_KEY) || '[]');
+                            const list = Array.isArray(curList) ? curList : [];
+                            const normCode = String(cleanCode).trim().toUpperCase();
+                            const idx = list.findIndex(x => x && String(x.code || '').trim().toUpperCase() === normCode);
+                            const payload = {
+                                code: normCode,
+                                name: cleanName || normCode,
+                                avgPrice: Number(entryVal) || 0,
+                                qty: Number(res.qty) || 0,
+                                stopPrice: Number(stopVal) || 0,
+                                targetPrice: Number(targetVal) || 0,
+                                direction: res.direction === 'Short' ? 'Short' : 'Long',
+                                lastPrice: Number(entryVal) || 0,
+                                memo: `[계산기 1R] ${res.direction} · ${res.qty}${res.unitName || ''}`,
+                                updatedAt: Date.now()
+                            };
+                            if (idx >= 0) {
+                                list[idx] = Object.assign({}, list[idx], payload);
+                            } else {
+                                list.unshift(Object.assign({ addedAt: Date.now() }, payload));
+                            }
+                            localStorage.setItem(WL_KEY, JSON.stringify(list));
+                            window.dispatchEvent(new CustomEvent('dajavata:watchlist-updated', { detail: { code: normCode, source: 'risk-calc' } }));
+                            if (window.DajavataPro && typeof window.DajavataPro.refreshWatchlist === 'function') {
+                                window.DajavataPro.refreshWatchlist(false);
+                            }
+                            wlRegBtn.textContent = '✅ 워치리스트 등록됨';
+                            setTimeout(() => { if (wlRegBtn) wlRegBtn.textContent = '⭐ 워치리스트 TP/SL 등록'; }, 2200);
+                            showTraderToast(`⭐ [${cleanName || normCode}] 워치리스트 TP/SL 실시간 감시 등록 완료!`);
+                        } catch (e) {
+                            showTraderToast('⚠️ 워치리스트 저장 중 오류가 발생했습니다.');
+                        }
                     });
                 }
                 const applyBtn = resultBox.querySelector('#btn-apply-to-plan');
