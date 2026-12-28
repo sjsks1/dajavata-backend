@@ -229,13 +229,13 @@
     <priority>0.75</priority>
   </url>
   <url>
-    <loc>https://dajavata.com/themes/theme-27</loc>
+    <loc>https://dajavata.com/themes/theme-568</loc>
     <lastmod>2026-12-28</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.75</priority>
   </url>
   <url>
-    <loc>https://dajavata.com/themes/theme-568</loc>
+    <loc>https://dajavata.com/themes/theme-27</loc>
     <lastmod>2026-12-28</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.75</priority>
@@ -265,13 +265,13 @@
     <priority>0.75</priority>
   </url>
   <url>
-    <loc>https://dajavata.com/themes/theme-111</loc>
+    <loc>https://dajavata.com/themes/theme-172</loc>
     <lastmod>2026-12-28</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.75</priority>
   </url>
   <url>
-    <loc>https://dajavata.com/themes/theme-172</loc>
+    <loc>https://dajavata.com/themes/theme-111</loc>
     <lastmod>2026-12-28</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.75</priority>
@@ -283,19 +283,13 @@
     <priority>0.75</priority>
   </url>
   <url>
-    <loc>https://dajavata.com/themes/theme-144</loc>
-    <lastmod>2026-12-28</lastmod>
-    <changefreq>daily</changefreq>
-    <priority>0.75</priority>
-  </url>
-  <url>
     <loc>https://dajavata.com/themes/theme-99</loc>
     <lastmod>2026-12-28</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.75</priority>
   </url>
   <url>
-    <loc>https://dajavata.com/themes/theme-571</loc>
+    <loc>https://dajavata.com/themes/theme-144</loc>
     <lastmod>2026-12-28</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.75</priority>
@@ -307,13 +301,7 @@
     <priority>0.75</priority>
   </url>
   <url>
-    <loc>https://dajavata.com/themes/theme-64</loc>
-    <lastmod>2026-12-28</lastmod>
-    <changefreq>daily</changefreq>
-    <priority>0.75</priority>
-  </url>
-  <url>
-    <loc>https://dajavata.com/themes/theme-446</loc>
+    <loc>https://dajavata.com/themes/theme-571</loc>
     <lastmod>2026-12-28</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.75</priority>
@@ -325,7 +313,19 @@
     <priority>0.75</priority>
   </url>
   <url>
+    <loc>https://dajavata.com/themes/theme-64</loc>
+    <lastmod>2026-12-28</lastmod>
+    <changefreq>daily</changefreq>
+    <priority>0.75</priority>
+  </url>
+  <url>
     <loc>https://dajavata.com/themes/theme-505</loc>
+    <lastmod>2026-12-28</lastmod>
+    <changefreq>daily</changefreq>
+    <priority>0.75</priority>
+  </url>
+  <url>
+    <loc>https://dajavata.com/themes/theme-446</loc>
     <lastmod>2026-12-28</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.75</priority>
