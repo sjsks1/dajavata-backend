@@ -399,22 +399,40 @@
         const t0 = cashflows[0].ts;
         const yrs = cashflows.map(cf => (cf.ts - t0) / (365.25 * 86400000));
         if (yrs[yrs.length - 1] < 0.08) return null;
-        let r = 0.08;
-        for (let iter = 0; iter < 40; iter++) {
+        const evalNpv = (rate) => {
             let npv = 0, dnpv = 0;
             for (let i = 0; i < cashflows.length; i++) {
-                const denom = Math.pow(1 + r, yrs[i]);
-                if (!Number.isFinite(denom) || denom <= 0) return null;
+                const denom = Math.pow(1 + rate, yrs[i]);
+                if (!Number.isFinite(denom) || denom <= 0) return { npv: NaN, dnpv: NaN };
                 npv += cashflows[i].amt / denom;
-                dnpv -= (yrs[i] * cashflows[i].amt) / (denom * (1 + r));
+                dnpv -= (yrs[i] * cashflows[i].amt) / (denom * (1 + rate));
             }
+            return { npv, dnpv };
+        };
+        let r = 0.08;
+        for (let iter = 0; iter < 40; iter++) {
+            const { npv, dnpv } = evalNpv(r);
+            if (!Number.isFinite(npv)) break;
             if (Math.abs(npv) < 1e-6) return r * 100;
             if (!Number.isFinite(dnpv) || Math.abs(dnpv) < 1e-10) break;
             const nextR = r - npv / dnpv;
             if (!Number.isFinite(nextR) || nextR <= -0.98 || nextR > 20) break;
             r = nextR;
         }
-        return Number.isFinite(r) ? r * 100 : null;
+        // [v180 D-13] Bisection fallback over [-0.95, 10] so deep drawdowns never return unconverged +8.00%
+        let lo = -0.95, hi = 10.0;
+        let fLo = evalNpv(lo).npv;
+        let fHi = evalNpv(hi).npv;
+        if (Number.isFinite(fLo) && Number.isFinite(fHi) && fLo * fHi <= 0) {
+            for (let iter = 0; iter < 60; iter++) {
+                const mid = (lo + hi) * 0.5;
+                const fMid = evalNpv(mid).npv;
+                if (!Number.isFinite(fMid)) return null;
+                if (Math.abs(fMid) < 1e-6 || (hi - lo) < 1e-7) return mid * 100;
+                if (fLo * fMid <= 0) { hi = mid; fHi = fMid; } else { lo = mid; fLo = fMid; }
+            }
+        }
+        return null;
     }
 
     function simulateLumpDca(candles, fxMap, isUs, lumpMan, monthlyMan, years, currencyMode, windowOverride) {

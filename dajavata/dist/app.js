@@ -44,6 +44,28 @@ window.dajavataFormatAssetPrice = function (val, opts) {
     return `${Math.round(n).toLocaleString('ko-KR')}원`;
 };
 
+// [v180 D-12] Unified numeric price rounder preserving sub-1,000 KRW Upbit & sub-$1 US precision
+window.dajavataRoundAssetPrice = function (val, codeOrOpts, marketHint) {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return 0;
+    const opts = (codeOrOpts && typeof codeOrOpts === 'object')
+        ? codeOrOpts
+        : { code: String(codeOrOpts || ''), market: marketHint || '' };
+    const codeU = String(opts.code || '').trim().toUpperCase();
+    const isCr = opts.isCryptoKrw === true || codeU.startsWith('KRW-');
+    const isUs = !isCr && (opts.isUs === true || (codeU ? window.dajavataIsUsStock(codeU, opts.market) : false));
+    const abs = Math.abs(n);
+    if (isUs) {
+        const dec = abs > 0 && abs < 1 ? 4 : 2;
+        return Number(n.toFixed(dec));
+    }
+    if (isCr && abs > 0 && abs < 1000) {
+        const dec = abs < 0.1 ? 5 : (abs < 10 ? 4 : 2);
+        return Number(n.toFixed(dec));
+    }
+    return Math.round(n);
+};
+
 function dajavataIsValidHigh52Candidate(s) {
     if (!s) return false;
     const px = Number(s.current_price || 0);
@@ -162,21 +184,27 @@ function dajavataIsValidHigh52Candidate(s) {
                     if (msg.type === 'quotes' && msg.data && msg.data.ok) {
                         const msgTs = Number(msg.ts || 0);
                         const curCache = window._dajavataHeatmapLiveCache;
+                        const msgWarming = msg.data.warming === true;
+                        const curIsLive = Boolean(curCache && curCache.data && curCache.data.warming !== true);
+                        // [v180 D-15] Never overwrite fresh live quotes/FX with stale warming:true cold seeds
+                        if (msgWarming && curIsLive) return;
                         if (curCache && Number(curCache.ts || 0) >= msgTs) return;
                         window._dajavataHeatmapLiveCache = { ts: msgTs || Date.now(), data: msg.data };
                         if (msg.data.stocks) mergeIntoStore(msg.data.stocks, msgTs || Date.now());
                         if (msg.data.indices && msg.data.indices.USDKRW) {
                             const u = msg.data.indices.USDKRW;
                             const px = Number(u.price || u.val || 0);
-                            if (px > 900 && px < 2500) {
+                            const prevFx = window._dajavataMarketIndicesCache;
+                            if (px > 900 && px < 2500 && (!msgWarming || !(prevFx && prevFx._isLive))) {
                                 if (!window._dajavataMarketIndicesCache) window._dajavataMarketIndicesCache = { indices: {} };
                                 if (!window._dajavataMarketIndicesCache.indices) window._dajavataMarketIndicesCache.indices = {};
                                 window._dajavataMarketIndicesCache.indices.USDKRW = u;
-                                window.dispatchEvent(new CustomEvent('dajavata:fx-updated', { detail: { rate: px, source: 'live', fromTab: true, updatedAt: msg.data.updated_at || null } }));
+                                window._dajavataMarketIndicesCache._isLive = !msgWarming;
+                                window.dispatchEvent(new CustomEvent('dajavata:fx-updated', { detail: { rate: px, source: msgWarming ? 'warming' : 'live', fromTab: true, updatedAt: msg.data.updated_at || null } }));
                             }
                         }
-                        if (msg.data.updated_at) window._mainHomeLiveUpdatedAt = String(msg.data.updated_at);
-                        applyToGlobalPools(msg.data);
+                        if (msg.data.updated_at && !msgWarming) window._mainHomeLiveUpdatedAt = String(msg.data.updated_at);
+                        if (!msgWarming) applyToGlobalPools(msg.data);
                         if (typeof window.updateDajavataHeaderBadge === 'function') window.updateDajavataHeaderBadge();
                         const count = (msg.data.stocks && typeof msg.data.stocks === 'object') ? Object.keys(msg.data.stocks).length : 0;
                         window.dispatchEvent(new CustomEvent('dajavata:live-quotes-updated', { detail: { ts: msgTs || Date.now(), count, fromTab: true, source: 'broadcast', quotes: msg.data.stocks || {} } }));
@@ -335,10 +363,15 @@ function dajavataIsValidHigh52Candidate(s) {
                 const data = await res.json();
                 if (!data || !data.ok) return null;
                 const nowTs = Date.now();
-                window._dajavataHeatmapLiveCache = { ts: nowTs, data };
+                const isWarmingPayload = data.warming === true;
+                const prevLiveCache = window._dajavataHeatmapLiveCache;
+                const prevWasLive = Boolean(prevLiveCache && prevLiveCache.data && prevLiveCache.data.warming !== true);
+                if (!isWarmingPayload || !prevWasLive) {
+                    window._dajavataHeatmapLiveCache = { ts: nowTs, data };
+                }
                 // [v138 U-02] Sync live Yahoo/Naver USD/KRW FX into global cache + notify TraderRoom/Pro/Suite
                 if (data.indices && data.indices.USDKRW && Number(data.indices.USDKRW.price) >= 900) {
-                    const isLiveFx = data.warming !== true;
+                    const isLiveFx = !isWarmingPayload;
                     const prevFx = window._dajavataMarketIndicesCache;
                     if (isLiveFx || !(prevFx && prevFx._isLive)) {
                         window._dajavataMarketIndicesCache = {
@@ -354,18 +387,22 @@ function dajavataIsValidHigh52Candidate(s) {
                         } catch (e) {}
                     }
                 }
-                const mergedBatch = data.stocks ? mergeIntoStore(data.stocks, nowTs) : {};
-                if (data.updated_at && data.warming !== true) {
+                const mergedBatch = (!isWarmingPayload || !prevWasLive) && data.stocks ? mergeIntoStore(data.stocks, nowTs) : {};
+                if (data.updated_at && !isWarmingPayload) {
                     window._mainHomeLiveUpdatedAt = String(data.updated_at);
                 }
-                applyToGlobalPools(data);
+                if (!isWarmingPayload) {
+                    applyToGlobalPools(data);
+                }
                 if (typeof window.updateDajavataHeaderBadge === 'function') {
                     window.updateDajavataHeaderBadge();
                 }
                 const count = (data.stocks && typeof data.stocks === 'object') ? Object.keys(data.stocks).length : 0;
-                try {
-                    if (_quotesBc) _quotesBc.postMessage({ type: 'quotes', ts: nowTs, data });
-                } catch (e) {}
+                if (!isWarmingPayload) {
+                    try {
+                        if (_quotesBc) _quotesBc.postMessage({ type: 'quotes', ts: nowTs, data });
+                    } catch (e) {}
+                }
                 try {
                     window.dispatchEvent(new CustomEvent('dajavata:live-quotes-updated', { detail: { ts: nowTs, count, source: 'heatmap-live', market: 'KR', quotes: mergedBatch } }));
                 } catch (e) {}
@@ -7220,11 +7257,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
         function computeAndRenderTargets(stock, candles) {
             if (!activeTargets) activeTargets = { entry: 0, support: 0, stop: 0, tp1: 0, tp2: 0, market: 'KOSDAQ' };
-            const isUs = window.dajavataIsUsStock(stock);
-            const fmt = (n) => isUs
-                ? `$${Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-                : `${new Intl.NumberFormat('ko-KR').format(Math.round(n || 0))}원`;
-            const roundPx = (v) => isUs ? Number(v.toFixed(2)) : Math.round(v);
+            const isCryptoKrw = String(stock && stock.code || '').trim().toUpperCase().startsWith('KRW-');
+            const isUs = !isCryptoKrw && window.dajavataIsUsStock(stock);
+            const fmt = (n) => window.dajavataFormatAssetPrice(n, { code: stock.code, isUs, isCryptoKrw });
+            const roundPx = (v) => window.dajavataRoundAssetPrice(v, { code: stock.code, isUs, isCryptoKrw });
             const last = candles[candles.length - 1];
             const prev = candles.length >= 2 ? candles[candles.length - 2] : last;
             const curPrice = last ? last.close : (stock.current_price || 0);
@@ -7382,10 +7418,16 @@ document.addEventListener('DOMContentLoaded', () => {
             const candles = activeCandles;
             const n = candles.length;
 
-            const isUsCanvas = !!(activeStock && window.dajavataIsUsStock(activeStock));
-            const fmtAxis = (v) => isUsCanvas
-                ? `$${Number(v || 0).toFixed(2)}`
-                : new Intl.NumberFormat('ko-KR').format(Math.round(v || 0));
+            const isCryptoCanvas = !!(activeStock && String(activeStock.code || '').trim().toUpperCase().startsWith('KRW-'));
+            const isUsCanvas = !isCryptoCanvas && !!(activeStock && window.dajavataIsUsStock(activeStock));
+            const fmtAxis = (v) => {
+                if (isUsCanvas) return `$${Number(v || 0).toFixed(Math.abs(v) > 0 && Math.abs(v) < 1 ? 4 : 2)}`;
+                if (isCryptoCanvas && Math.abs(v) > 0 && Math.abs(v) < 1000) {
+                    const dec = Math.abs(v) < 0.1 ? 5 : (Math.abs(v) < 10 ? 4 : 2);
+                    return Number(v).toLocaleString('ko-KR', { minimumFractionDigits: dec, maximumFractionDigits: dec });
+                }
+                return new Intl.NumberFormat('ko-KR').format(Math.round(v || 0));
+            };
 
             // 가격 범위 산출 (타점 라인 포함)
             let minP = Math.min(...candles.map(c => c.low));
@@ -7394,7 +7436,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (activeTargets.stop > 0) minP = Math.min(minP, activeTargets.stop * 0.99);
                 if (activeTargets.tp1 > 0) maxP = Math.max(maxP, activeTargets.tp1 * 1.01);
             }
-            const rangeP = Math.max(maxP - minP, minP * 0.02, isUsCanvas ? 0.05 : 1);
+            const rangeP = Math.max(maxP - minP, minP * 0.02, isCryptoCanvas ? 1e-8 : (isUsCanvas ? 0.05 : 1));
             minP -= rangeP * 0.05;
             maxP += rangeP * 0.05;
             const finalRange = maxP - minP;
@@ -7795,8 +7837,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (sessionId !== briefingSessionId) return;
             }
 
-            // 2차: 국내 종목이면서 백엔드 미배포 시에만 브라우저 CORS 프록시로 네이버 모바일 API 직접 조회 (미국 종목은 절대 네이버 국내 API 호출 금지)
-            const isKrCodeForProxy = !window.dajavataIsUsStock(stock);
+            // 2차: 국내 종목이면서 백엔드 미배포 시에만 브라우저 CORS 프록시로 네이버 모바일 API 직접 조회 (미국 종목 및 업비트 KRW-* 코인은 절대 네이버 국내 API 호출 금지)
+            const isCryptoCodeForProxy = String(stock.code || '').trim().toUpperCase().startsWith('KRW-');
+            const isKrCodeForProxy = !window.dajavataIsUsStock(stock) && !isCryptoCodeForProxy;
             if (isKrCodeForProxy && (!briefingData || (!briefingData.dealTrends?.length && !briefingData.news?.length))) {
                 const fetchViaProxy = async (targetUrl) => {
                     const proxies = [
@@ -8105,14 +8148,14 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         function updateModalHeroPrice(price, day1, day3) {
-            const isUs = !!(activeStock && window.dajavataIsUsStock(activeStock));
+            const isCryptoKrw = !!(activeStock && String(activeStock.code || '').trim().toUpperCase().startsWith('KRW-'));
+            const isUs = !isCryptoKrw && !!(activeStock && window.dajavataIsUsStock(activeStock));
             const heroPriceEl = document.getElementById('sb-price-hero');
             if (heroPriceEl && price > 0) {
-                heroPriceEl.textContent = isUs
-                    ? `$${Number(price).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-                    : `${new Intl.NumberFormat('ko-KR').format(Math.round(price || 0))}원`;
+                heroPriceEl.textContent = window.dajavataFormatAssetPrice(price, { code: activeStock && activeStock.code, isUs, isCryptoKrw });
                 if (day1 != null) {
-                    heroPriceEl.style.color = Number(day1) >= 0 ? '#f87171' : '#60a5fa';
+                    const isGl = document.body.classList.contains('global-colors-theme');
+                    heroPriceEl.style.color = Number(day1) >= 0 ? (isGl ? '#10b981' : '#f87171') : (isGl ? '#ef4444' : '#60a5fa');
                 }
             }
             const chgEl = document.getElementById('sb-change-hero');
@@ -8229,8 +8272,12 @@ document.addEventListener('DOMContentLoaded', () => {
             hydrateBriefingCatalystRibbon(stock, mySessionId);
             hydrateBriefingLocalMemo(stock);
             renderBriefingPeerStrip(stock, mySessionId);
+            const isCryptoKrw = String(stock.code || '').trim().toUpperCase().startsWith('KRW-');
             if (extLink) {
-                if (isUs) {
+                if (isCryptoKrw) {
+                    extLink.href = `https://upbit.com/exchange?code=CRIX.UPBIT.${encodeURIComponent(stock.code)}`;
+                    extLink.textContent = '업비트 원문 ↗';
+                } else if (isUs) {
                     extLink.href = `https://finance.yahoo.com/quote/${encodeURIComponent(stock.code)}`;
                     extLink.textContent = 'Yahoo Finance 원문 ↗';
                 } else {

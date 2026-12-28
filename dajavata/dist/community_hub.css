@@ -646,6 +646,10 @@
 
 .mh-idx-chg.up { color: #f43f5e; }
 .mh-idx-chg.down { color: #3b82f6; }
+body.global-colors-theme .mh-idx-chg.up { color: #10b981; }
+body.global-colors-theme .mh-idx-chg.down { color: #ef4444; }
+body.light-theme.global-colors-theme .mh-idx-chg.up { color: #047857; }
+body.light-theme.global-colors-theme .mh-idx-chg.down { color: #b91c1c; }
 
 .mh-idx-chart-row {
     display: flex;
@@ -713,6 +717,10 @@ body.light-theme .mh-idx-yaxis {
 
 .mh-idx-meta-line b.up { color: #f43f5e; }
 .mh-idx-meta-line b.down { color: #38bdf8; }
+body.global-colors-theme .mh-idx-meta-line b.up { color: #10b981; }
+body.global-colors-theme .mh-idx-meta-line b.down { color: #ef4444; }
+body.light-theme.global-colors-theme .mh-idx-meta-line b.up { color: #047857; }
+body.light-theme.global-colors-theme .mh-idx-meta-line b.down { color: #b91c1c; }
 
 /* 하단 2x2 페어 미니 지수 카드 */
 .mh-idx-pair-grid {
@@ -1651,6 +1659,8 @@ body.light-theme .mh-mp-pill.thesis-breach {
 .mh-bt-up { background: linear-gradient(90deg, #f43f5e, #ef4444); }
 .mh-bt-flat { background: #64748b; }
 .mh-bt-dn { background: linear-gradient(90deg, #0ea5e9, #2563eb); }
+body.global-colors-theme .mh-bt-up { background: linear-gradient(90deg, #10b981, #059669); }
+body.global-colors-theme .mh-bt-dn { background: linear-gradient(90deg, #f43f5e, #dc2626); }
 
 .mh-breadth-sectors {
     display: flex;
@@ -1689,6 +1699,18 @@ body.light-theme .mh-mp-pill.thesis-breach {
     border-color: rgba(56, 189, 248, 0.38);
     color: #7dd3fc;
 }
+body.global-colors-theme .mh-bs-pill.strong {
+    background: rgba(16, 185, 129, 0.14);
+    border-color: rgba(16, 185, 129, 0.38);
+    color: #6ee7b7;
+}
+body.global-colors-theme .mh-bs-pill.weak {
+    background: rgba(239, 68, 68, 0.14);
+    border-color: rgba(239, 68, 68, 0.38);
+    color: #fca5a5;
+}
+body.light-theme.global-colors-theme .mh-bs-pill.strong { color: #047857; }
+body.light-theme.global-colors-theme .mh-bs-pill.weak { color: #b91c1c; }
 
 .mh-tm-search-wrap {
     position: relative;

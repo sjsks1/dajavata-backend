@@ -450,11 +450,16 @@
             try { inst.chart.removeSeries(s); } catch (e) {}
         });
         inst.extraSeries = [];
+        inst.volSeries = null; // [v180 D-19] Never retain removed volSeries handle across WS ticks
         (inst.priceLines || []).forEach(pl => {
-            try { if (inst.cSeries) inst.cSeries.removePriceLine(pl); } catch (e) {}
+            try {
+                if (pl && pl.series && pl.line) pl.series.removePriceLine(pl.line);
+                else if (inst.cSeries && pl) inst.cSeries.removePriceLine(pl);
+            } catch (e) {}
         });
         inst.priceLines = [];
         try { if (inst.cSeries) inst.cSeries.setMarkers([]); } catch (e) {}
+        try { if (inst.altSeries) inst.altSeries.setMarkers([]); } catch (e) {}
         if (inst.ovCanvas) {
             const ctx = inst.ovCanvas.getContext('2d');
             if (ctx) ctx.clearRect(0, 0, inst.ovCanvas.width, inst.ovCanvas.height);
@@ -1490,6 +1495,8 @@
             actives.forEach(f => {
                 try {
                     if (f.kind === 'barcolor') {
+                        // [v180 D-10] Skip painting candle rects over hidden candles in line/area/baseline chart modes
+                        if (state.chartType === 'line' || state.chartType === 'area' || state.chartType === 'baseline') return;
                         const res = cfE.evaluateFormula(f, candles, ufs, dsKey, { isOverseas: isUs });
                         if (!res || !res.ok || !Array.isArray(res.rules)) return;
                         for (let i = fromI; i <= toI; i++) {
@@ -1786,19 +1793,24 @@
         if (ind.vrvp) { ovData.vrvp = calcVrvpProfile(candles, 24); hasOverlay = true; }
         if (ind.autofib) { ovData.autofib = calcAutoFibLevels(candles); hasOverlay = true; }
         if (ind.vcp) { ovData.vcp = calcVcpBase(candles); hasOverlay = true; }
+        const lineHost = inst.altSeries || cs;
+        const addTrackedPriceLine = (opts) => {
+            if (!lineHost || typeof lineHost.createPriceLine !== 'function') return;
+            try {
+                const pl = lineHost.createPriceLine(opts);
+                if (pl) inst.priceLines.push({ series: lineHost, line: pl });
+            } catch (e) {}
+        };
         if (ind.vsr) {
             calcVolumeSrLevels(candles).forEach(lv => {
-                try {
-                    const pl = cs.createPriceLine({
-                        price: lv.price,
-                        color: lv.type === 'res' ? 'rgba(248, 113, 113, 0.7)' : 'rgba(52, 211, 153, 0.7)',
-                        lineWidth: 1,
-                        lineStyle: LWC.LineStyle.Dashed,
-                        axisLabelVisible: false,
-                        title: lv.type === 'res' ? 'VSR 저항' : 'VSR 지지'
-                    });
-                    inst.priceLines.push(pl);
-                } catch (e) {}
+                addTrackedPriceLine({
+                    price: lv.price,
+                    color: lv.type === 'res' ? 'rgba(248, 113, 113, 0.7)' : 'rgba(52, 211, 153, 0.7)',
+                    lineWidth: 1,
+                    lineStyle: LWC.LineStyle.Dashed,
+                    axisLabelVisible: false,
+                    title: lv.type === 'res' ? 'VSR 저항' : 'VSR 지지'
+                });
             });
         }
         if (ind.refLines) {
@@ -1806,15 +1818,15 @@
             if (pos) {
                 const addRef = (px, col, title) => {
                     if (!(px > 0)) return;
-                    try {
-                        inst.priceLines.push(cs.createPriceLine({ price: px, color: col, lineWidth: 1.5, lineStyle: LWC.LineStyle.Solid, axisLabelVisible: true, title }));
-                    } catch (e) {}
+                    addTrackedPriceLine({ price: px, color: col, lineWidth: 1.5, lineStyle: LWC.LineStyle.Solid, axisLabelVisible: true, title });
                 };
                 addRef(pos.entry, '#38bdf8', '내 진입가');
                 addRef(pos.stop, '#ef4444', '손절가');
                 addRef(pos.target, '#10b981', '목표가');
             }
-            // [v152 U-03 / v153 P1-03 / v178 B-17] Sync saved main-scanner horizontal drawings via unified IDB + items fallback helper
+        }
+        // [v152 U-03 / v180 D-11] Unified horizontal drawing sync for BOTH state.syncDrawings and ind.refLines (no wipe on toggle, no duplicate)
+        if (ind.refLines || state.syncDrawings) {
             try {
                 const codeDrawings = getSavedDrawingsForCode(inst.code);
                 const hList = codeDrawings
@@ -1823,14 +1835,14 @@
                 hList.forEach((d, idx) => {
                     const px = Number(d.p1?.price ?? d.price);
                     if (!(px > 0)) return;
-                    inst.priceLines.push(cs.createPriceLine({
+                    addTrackedPriceLine({
                         price: px,
                         color: d.color || '#f59e0b',
                         lineWidth: 1,
                         lineStyle: LWC.LineStyle.Dashed,
                         axisLabelVisible: true,
                         title: (d.label && String(d.label).trim()) ? String(d.label).trim().slice(0, 12) : `작도선 ${idx + 1}`
-                    }));
+                    });
                 });
             } catch (e) {}
         }
@@ -3671,23 +3683,6 @@
             rec.ovCanvas = ovCv;
 
             applyTileIndicators(slotIdx);
-            if (state.syncDrawings && item && item.code) {
-                try {
-                    const dList = getSavedDrawingsForCode(item.code);
-                    const lineHost = rec.altSeries || cSeries;
-                    dList.filter(d => d && !d.hidden && (d.type === 'horizontal' || d.type === 'ray' || d.type === 'hline') && Number.isFinite(Number(d.p1?.price ?? d.price)) && Number(d.p1?.price ?? d.price) > 0).slice(0, 8).forEach(d => {
-                        const pl = lineHost.createPriceLine({
-                            price: Number(d.p1?.price ?? d.price),
-                            color: d.color || '#f59e0b',
-                            lineWidth: 1,
-                            lineStyle: 2,
-                            axisLabelVisible: true,
-                            title: d.label || '작도선'
-                        });
-                        if (pl && Array.isArray(rec.priceLines)) rec.priceLines.push(pl);
-                    });
-                } catch (e) {}
-            }
             chart.timeScale().fitContent();
             if (rec.overlayData) setTimeout(() => scheduleTileOverlayDraw(slotIdx), 40);
 
@@ -4226,16 +4221,28 @@
 
     let mcUpbitWs = null;
     let mcUpbitCodesKey = '';
+    let mcUpbitBackoffMs = 0;
+    let mcUpbitRetryTimer = null;
     function closeMultiChartUpbitWs() {
         mcUpbitCodesKey = '';
+        if (mcUpbitRetryTimer) { clearTimeout(mcUpbitRetryTimer); mcUpbitRetryTimer = null; }
         if (mcUpbitWs) {
             try { mcUpbitWs.onclose = null; mcUpbitWs.onerror = null; mcUpbitWs.close(); } catch (e) {}
             mcUpbitWs = null;
         }
     }
+    function scheduleMcUpbitRetry() {
+        if (!state.open || document.hidden || mcUpbitRetryTimer) return;
+        mcUpbitBackoffMs = mcUpbitBackoffMs ? Math.min(20000, Math.round(mcUpbitBackoffMs * 1.8)) : 2500;
+        mcUpbitRetryTimer = setTimeout(() => {
+            mcUpbitRetryTimer = null;
+            syncMultiChartUpbitWs();
+        }, mcUpbitBackoffMs);
+    }
     function syncMultiChartUpbitWs() {
         if (!state.open || document.hidden || typeof WebSocket === 'undefined') {
             closeMultiChartUpbitWs();
+            mcUpbitBackoffMs = 0;
             return;
         }
         const active = state.tickers.slice(0, state.layout);
@@ -4248,14 +4255,27 @@
         }
         const key = codes.join(',');
         if (mcUpbitWs && mcUpbitCodesKey === key) return;
+        // [v180 D-19] In-place resubscribe on open socket (0 extra handshakes -> 0 Upbit 429)
+        if (mcUpbitWs && mcUpbitWs.readyState === WebSocket.OPEN) {
+            mcUpbitCodesKey = key;
+            try {
+                mcUpbitWs.send(JSON.stringify([
+                    { ticket: 'dajavata-mc-live' },
+                    { type: 'ticker', codes, isOnlyRealtime: false }
+                ]));
+                return;
+            } catch (e) {}
+        }
         closeMultiChartUpbitWs();
         mcUpbitCodesKey = key;
+        window._dajavataUpbitWsLastConnectTs = Date.now();
         try {
             const sock = new WebSocket('wss://api.upbit.com/websocket/v1');
             sock.binaryType = 'arraybuffer';
             mcUpbitWs = sock;
             sock.onopen = () => {
                 if (mcUpbitWs !== sock || !state.open) { try { sock.close(); } catch (e) {} return; }
+                mcUpbitBackoffMs = 0;
                 try {
                     sock.send(JSON.stringify([
                         { ticket: 'dajavata-mc-live' },
@@ -4273,7 +4293,8 @@
                     const px = Number(msg.trade_price);
                     const chg = Number(msg.signed_change_rate) * 100;
                     const tsMs = Number(msg.trade_timestamp || msg.timestamp || Date.now());
-                    const tradeVol = Number(msg.trade_volume) || 0;
+                    // [v180 D-19] Do not double-count SNAPSHOT volume into existing REST candle
+                    const tradeVol = String(msg.stream_type || '').toUpperCase() === 'SNAPSHOT' ? 0 : (Number(msg.trade_volume) || 0);
                     if (!cd.startsWith('KRW-') || !Number.isFinite(px) || px <= 0) return;
                     const ov = document.getElementById('cs-multichart-overlay');
                     if (!ov) return;
@@ -4287,9 +4308,10 @@
                         const secSpan = getMcTfSec(tf);
                         const seqId = msg.sequential_id || null;
                         let rolled = false;
-                        // [v176 D-12 / v178 B-02] Roll over to new bar at bucket boundary (supports minute5/15/30/60 & dayCandle)
+                        // [v176 D-12 / v178 B-02 / v180 D-19] Roll over at bucket boundary & guard stale buckets
                         if (secSpan > 0 && typeof last.time === 'number') {
                             const bucketSec = computeMcBarTime(tsMs, tf);
+                            if (typeof bucketSec === 'number' && bucketSec < last.time) return;
                             if (typeof bucketSec === 'number' && bucketSec > last.time) {
                                 if (state.chartType === 'heikin') {
                                     const pHa = inst._lastHaBar;
@@ -4362,7 +4384,7 @@
                     });
                 } catch (e) {}
             };
-            sock.onclose = () => { if (mcUpbitWs === sock) { mcUpbitWs = null; mcUpbitCodesKey = ''; } };
+            sock.onclose = () => { if (mcUpbitWs === sock) { mcUpbitWs = null; mcUpbitCodesKey = ''; scheduleMcUpbitRetry(); } };
             sock.onerror = () => { if (mcUpbitWs === sock) closeMultiChartUpbitWs(); };
         } catch (e) {}
     }

@@ -23,16 +23,34 @@ def _get_json(session: requests.Session, url: str, timeout: float = 10.0):
     return None
 
 
+def _post_json(session: requests.Session, url: str, body: dict, timeout: float = 10.0):
+    try:
+        r = session.post(url, json=body, headers={"User-Agent": "Mozilla/5.0", "Content-Type": "application/json"}, timeout=timeout)
+        if r.status_code == 200:
+            return r.json()
+    except Exception:
+        pass
+    return None
+
+
 def collect_crypto_desk_snapshot() -> dict:
     session = requests.Session()
-    with ThreadPoolExecutor(max_workers=7) as pool:
+
+    def _get_bybit_or_bytick():
+        d = _get_json(session, "https://api.bybit.com/v5/market/tickers?category=linear")
+        if isinstance(d, dict) and ((d.get("result") or {}).get("list")):
+            return d
+        return _get_json(session, "https://api.bytick.com/v5/market/tickers?category=linear") or {}
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
         f_up_mkt = pool.submit(_get_json, session, "https://api.upbit.com/v1/market/all?isDetails=true")
         f_bithumb = pool.submit(_get_json, session, "https://api.bithumb.com/public/ticker/ALL_KRW")
         f_okx_spot = pool.submit(_get_json, session, "https://www.okx.com/api/v5/market/tickers?instType=SPOT")
         f_gate_fut = pool.submit(_get_json, session, "https://api.gateio.ws/api/v4/futures/usdt/contracts")
-        f_bybit_fut = pool.submit(_get_json, session, "https://api.bybit.com/v5/market/tickers?category=linear")
+        f_bybit_fut = pool.submit(_get_bybit_or_bytick)
         f_bitget_fut = pool.submit(_get_json, session, "https://api.bitget.com/api/v2/mix/market/tickers?productType=USDT-FUTURES")
         f_bitget_con = pool.submit(_get_json, session, "https://api.bitget.com/api/v2/mix/market/contracts?productType=USDT-FUTURES")
+        f_hl_fut = pool.submit(_post_json, session, "https://api.hyperliquid.xyz/info", {"type": "metaAndAssetCtxs"})
 
         up_mkts_raw = f_up_mkt.result() or []
         bithumb_raw = f_bithumb.result() or {}
@@ -41,6 +59,7 @@ def collect_crypto_desk_snapshot() -> dict:
         bybit_fut_raw = f_bybit_fut.result() or {}
         bitget_fut_raw = f_bitget_fut.result() or {}
         bitget_con_raw = f_bitget_con.result() or {}
+        hl_fut_raw = f_hl_fut.result()
 
     bitget_iv_map = {}
     for c in (bitget_con_raw.get("data") if isinstance(bitget_con_raw, dict) else []) or []:
@@ -116,6 +135,7 @@ def collect_crypto_desk_snapshot() -> dict:
                 pass
 
     global_usdt = {}
+    okx_spot_syms = set()
     for row in (okx_spot_raw.get("data") if isinstance(okx_spot_raw, dict) else []) or []:
         if not isinstance(row, dict):
             continue
@@ -124,7 +144,9 @@ def collect_crypto_desk_snapshot() -> dict:
             try:
                 p = float(row.get("last") or 0)
                 if p > 0:
-                    global_usdt[inst[:-5].upper()] = p
+                    sym_o = inst[:-5].upper()
+                    global_usdt[sym_o] = p
+                    okx_spot_syms.add(sym_o)
             except Exception:
                 pass
 
@@ -181,6 +203,20 @@ def collect_crypto_desk_snapshot() -> dict:
             except Exception:
                 pass
 
+    hl_syms = set()
+    if isinstance(hl_fut_raw, list) and len(hl_fut_raw) >= 2 and isinstance(hl_fut_raw[0], dict) and isinstance(hl_fut_raw[1], list):
+        for u_item, ctx in zip(hl_fut_raw[0].get("universe") or [], hl_fut_raw[1]):
+            if not isinstance(u_item, dict) or not isinstance(ctx, dict):
+                continue
+            sym_h = str(u_item.get("name") or "").upper()
+            try:
+                fr_1h = float(ctx.get("funding"))
+                mp = float(ctx.get("markPx") or ctx.get("midPx") or 0)
+                _put_funding(sym_h, "Hyperliquid", fr_1h * 100.0 * 8.0, mp)
+                hl_syms.add(sym_h)
+            except Exception:
+                pass
+
     kimp_rows = []
     caution_rows = []
     krw_all_rows = []
@@ -228,10 +264,24 @@ def collect_crypto_desk_snapshot() -> dict:
     top_gainers = sorted(krw_all_rows, key=lambda x: x["chg_24h"], reverse=True)[:12]
     top_volume = sorted(krw_all_rows, key=lambda x: x["vol_24h_eok"], reverse=True)[:12]
 
+    equity_perp_deny = {
+        "NVD", "NVDA", "KORU", "MSTU", "MSTR", "LGELECTRONICS", "SHEIN", "POPMART",
+        "XIAOMI", "HANMI", "DJT", "CONL", "COIN", "TSLA", "AAPL", "AMZN", "MSFT",
+        "META", "GOOG", "GOOGL", "QQQ", "SPY", "AMD", "PLTR", "NFLX", "CRCL", "HOOD",
+        "ARM", "INTC", "AVGO", "SMCI", "MU", "SOXL", "TQQQ", "TSM", "BABA", "SAMSUNG",
+        "HYNIX", "SKHYNIX", "KODEX", "TIGER", "GOLD", "SILVER", "XAU", "XAG", "WTI",
+        "BRENT", "SPX500", "NAS100", "US30", "DXY", "CIRCLE", "OPENAI", "SPACEX",
+        "ANTHROPIC", "BYTEDANCE", "STRIPE", "DATABRICKS",
+    }
     funding_rows = []
     for sym, info in funding_by_sym.items():
+        if sym in equity_perp_deny:
+            continue
         ex_map = info["ex"]
         if len(ex_map) < 2:
+            continue
+        is_known_crypto = (sym in up_tickers) or (sym in okx_spot_syms) or (sym in bithumb_map) or (sym in hl_syms)
+        if not is_known_crypto and any(abs(v) == 0.0 for v in ex_map.values()):
             continue
         sorted_ex = sorted(ex_map.items(), key=lambda kv: kv[1])
         long_ex, low_r = sorted_ex[0]
@@ -240,6 +290,7 @@ def collect_crypto_desk_snapshot() -> dict:
         funding_rows.append({
             "symbol": sym,
             "bybit_8h": ex_map.get("Bybit"),
+            "hl_8h": ex_map.get("Hyperliquid"),
             "gate_8h": ex_map.get("Gate"),
             "bitget_8h": ex_map.get("Bitget"),
             "spread_8h_pct": spread_8h,
@@ -300,8 +351,9 @@ def main():
         root / "dajavata" / "dist" / "data" / "crypto_desk_cache.json",
     ]
     snap = collect_crypto_desk_snapshot()
-    if float(snap.get("usdt_krw") or 0) <= 0 or not snap.get("kimp_rows") or not snap.get("funding_rows"):
-        print("[CryptoDesk][WARN] Incomplete live snapshot (usdt_krw/kimp/funding); preserving existing cache.")
+    # [v180 D-04] Match update-data.yml smoke gate thresholds (>=20 kimp_rows, >=10 funding_rows)
+    if float(snap.get("usdt_krw") or 0) <= 0 or len(snap.get("kimp_rows") or []) < 20 or len(snap.get("funding_rows") or []) < 10:
+        print("[CryptoDesk][WARN] Incomplete live snapshot (<20 kimp or <10 funding or invalid usdt_krw); preserving existing cache.")
         return
     txt = json.dumps(snap, ensure_ascii=False, separators=(",", ":"))
     for p in targets:

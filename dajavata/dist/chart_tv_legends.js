@@ -37,7 +37,12 @@
     function fmtPx(v, isOverseas) {
         if (v == null || !Number.isFinite(v)) return '-';
         if (isOverseas) {
-            return v >= 100 ? `$${v.toFixed(2)}` : `$${v.toFixed(v >= 10 ? 2 : 3)}`;
+            return Math.abs(v) >= 100 ? `$${v.toFixed(2)}` : `$${v.toFixed(Math.abs(v) >= 1 ? 2 : 4)}`;
+        }
+        const abs = Math.abs(v);
+        if (abs > 0 && abs < 1000) {
+            const dec = abs < 0.1 ? 5 : (abs < 10 ? 4 : 2);
+            return `${v.toLocaleString('ko-KR', { minimumFractionDigits: dec, maximumFractionDigits: dec })}원`;
         }
         return `${Math.round(v).toLocaleString('ko-KR')}원`;
     }

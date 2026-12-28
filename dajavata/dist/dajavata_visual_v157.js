@@ -145,6 +145,7 @@
         const wraps = scope.querySelectorAll('.mh-idx-svg-wrap[data-uplot-series]');
         if (!wraps.length) return;
         const light = isLight();
+        const isGl = document.body.classList.contains('global-colors-theme');
 
         wraps.forEach(wrap => {
             // Remove any stale .mh-uplot-host left over from prior hydration
@@ -153,11 +154,15 @@
             const pts = rawSeries.split(',').map(Number).filter(v => Number.isFinite(v));
             if (pts.length < 3) return;
             const isUp = wrap.getAttribute('data-uplot-up') === '1';
-            const strokeColor = isUp ? (light ? '#dc2626' : '#f43f5e') : (light ? '#0369a1' : '#38bdf8');
-            const fillTop = isUp
-                ? (light ? 'rgba(220, 38, 38, 0.22)' : 'rgba(244, 63, 94, 0.30)')
-                : (light ? 'rgba(3, 105, 161, 0.20)' : 'rgba(56, 189, 248, 0.28)');
-            const fillBot = isUp ? 'rgba(244, 63, 94, 0.01)' : 'rgba(56, 189, 248, 0.01)';
+            const strokeColor = isGl
+                ? (isUp ? (light ? '#047857' : '#10b981') : (light ? '#b91c1c' : '#ef4444'))
+                : (isUp ? (light ? '#dc2626' : '#f43f5e') : (light ? '#0369a1' : '#38bdf8'));
+            const fillTop = isGl
+                ? (isUp ? (light ? 'rgba(4, 120, 87, 0.22)' : 'rgba(16, 185, 129, 0.28)') : (light ? 'rgba(185, 28, 28, 0.22)' : 'rgba(239, 68, 68, 0.28)'))
+                : (isUp ? (light ? 'rgba(220, 38, 38, 0.22)' : 'rgba(244, 63, 94, 0.30)') : (light ? 'rgba(3, 105, 161, 0.20)' : 'rgba(56, 189, 248, 0.28)'));
+            const fillBot = isGl
+                ? (isUp ? 'rgba(16, 185, 129, 0.01)' : 'rgba(239, 68, 68, 0.01)')
+                : (isUp ? 'rgba(244, 63, 94, 0.01)' : 'rgba(56, 189, 248, 0.01)');
 
             const host = document.createElement('div');
             host.className = 'mh-uplot-host';
@@ -327,10 +332,14 @@
                         const v = params.value || [];
                         const d1 = Number(v[2] || 0);
                         const d3 = Number(v[3] || 0);
-                        const c1 = d1 >= 0 ? (light ? '#be123c' : '#f43f5e') : (light ? '#0369a1' : '#38bdf8');
+                        const isGlRrg = document.body.classList.contains('global-colors-theme');
+                        const c1 = isGlRrg
+                            ? (d1 >= 0 ? (light ? '#047857' : '#10b981') : (light ? '#b91c1c' : '#ef4444'))
+                            : (d1 >= 0 ? (light ? '#be123c' : '#f43f5e') : (light ? '#0369a1' : '#38bdf8'));
+                        const cntPart = Number(v[4]) > 0 ? ` · ${v[4]}종목` : '';
                         return `<div style="font-variant-numeric:tabular-nums;">
                             <div style="font-weight:800; margin-bottom:4px;">${escHtml(params.name)}</div>
-                            <div style="font-size:11px; opacity:0.85; margin-bottom:3px;">${escHtml(qLabels[v[5]] || v[5])} · ${v[4]}종목</div>
+                            <div style="font-size:11px; opacity:0.85; margin-bottom:3px;">${escHtml(qLabels[v[5]] || v[5])}${cntPart}</div>
                             <div>당일 등락: <b style="color:${c1};">${d1 >= 0 ? '+' : ''}${d1.toFixed(2)}%</b> · 3일: <b>${d3 >= 0 ? '+' : ''}${d3.toFixed(2)}%</b></div>
                             <div style="font-size:11px; opacity:0.78; margin-top:2px;">상대강도 X: ${v[0]} · 모멘텀 Y: ${v[1]}</div>
                             <div style="font-size:10.5px; color:#38bdf8; margin-top:3px;">클릭 시 해당 테마 상세 이동 →</div>
@@ -438,6 +447,18 @@
 
     function mapChangeToColor(chg, light) {
         const c = Number(chg) || 0;
+        const isGl = document.body.classList.contains('global-colors-theme');
+        if (isGl) {
+            if (c >= 4) return '#059669';
+            if (c >= 2) return '#10b981';
+            if (c >= 0.5) return '#0f766e';
+            if (c > 0.05) return '#115e59';
+            if (c <= -4) return '#dc2626';
+            if (c <= -2) return '#b91c1c';
+            if (c <= -0.5) return '#991b1b';
+            if (c < -0.05) return '#7f1d1d';
+            return light ? '#475569' : '#334155';
+        }
         if (c >= 4) return '#dc2626';
         if (c >= 2) return '#e11d48';
         if (c >= 0.5) return '#b91c1c';
@@ -691,10 +712,13 @@
         if (_themeObserverBound || !document.body || typeof MutationObserver === 'undefined') return;
         _themeObserverBound = true;
         let lastLight = isLight();
+        let lastGlobal = document.body.classList.contains('global-colors-theme');
         const obs = new MutationObserver(() => {
             const nowLight = isLight();
-            if (nowLight === lastLight) return;
+            const nowGlobal = document.body.classList.contains('global-colors-theme');
+            if (nowLight === lastLight && nowGlobal === lastGlobal) return;
             lastLight = nowLight;
+            lastGlobal = nowGlobal;
             const homeRoot = document.getElementById('main-home-dashboard') || document;
             hydrateIndexSparklines(homeRoot);
             if (_rrgModeEcharts) {

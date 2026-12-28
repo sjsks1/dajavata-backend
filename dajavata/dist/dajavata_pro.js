@@ -4091,7 +4091,11 @@
                     if (tpHit) statusNow = 'TP';
                     else if (slHit) statusNow = 'SL';
 
-                    if (notifyAlerts && statusNow !== 'WAIT' && proState.alertedStates[alertMemKey] !== statusNow && persistedAlerts[item.code] !== statusNow) {
+                    const rawPrevAlert = persistedAlerts[item.code];
+                    const prevAlertStatus = typeof rawPrevAlert === 'string'
+                        ? rawPrevAlert
+                        : (rawPrevAlert && rawPrevAlert.date === getProKstTodayIso() ? rawPrevAlert.status : '');
+                    if (notifyAlerts && statusNow !== 'WAIT' && proState.alertedStates[alertMemKey] !== statusNow && prevAlertStatus !== statusNow) {
                         proState.alertedStates[alertMemKey] = statusNow;
                         persistedAlerts[item.code] = statusNow;
                         saveAlertStates(persistedAlerts);
@@ -4154,10 +4158,15 @@
         const hitSl = hasSl && (isShort ? item.lastPrice >= item.stopPrice : item.lastPrice <= item.stopPrice);
         const statusNow = hitTp ? 'TP' : (hitSl ? 'SL' : 'WAIT');
         const alertMemKey = `${todayKey}:${item.code}`;
-        const prevNotified = proState.alertedStates[alertMemKey] || (persistedAlerts[item.code] && persistedAlerts[item.code].date === todayKey ? persistedAlerts[item.code].status : '');
+        const rawPrevWs = persistedAlerts[item.code];
+        const prevPersistedWs = typeof rawPrevWs === 'string'
+            ? rawPrevWs
+            : (rawPrevWs && rawPrevWs.date === todayKey ? rawPrevWs.status : '');
+        const prevNotified = proState.alertedStates[alertMemKey] || prevPersistedWs;
         if ((statusNow === 'TP' || statusNow === 'SL') && prevNotified !== statusNow) {
             proState.alertedStates[alertMemKey] = statusNow;
-            persistedAlerts[item.code] = { status: statusNow, date: todayKey };
+            // [v180 D-17] Store unified string status matching REST poll path (daily reset handled by loadAlertStates _date)
+            persistedAlerts[item.code] = statusNow;
             saveAlertStates(persistedAlerts);
             const isCrItem = String(item.code || '').toUpperCase().startsWith('KRW-');
             const isUs = !isCrItem && isUsStockSafe({ code: item.code });
@@ -4571,7 +4580,7 @@
                     <td class="center" style="white-space:nowrap;">${scCellHtml}</td>
                     <td class="right">
                         ${it.avgPrice > 0 ? fmtWlPx(it.avgPrice) : '-'}
-                        <div style="font-size:11px; color:#64748b;">${it.qty > 0 ? `${fmtNum(it.qty)}주` : ''}</div>
+                        <div style="font-size:11px; color:#64748b;">${it.qty > 0 ? `${Number.isInteger(Number(it.qty)) ? fmtNum(it.qty) : Number(it.qty).toLocaleString('ko-KR', { maximumFractionDigits: 4 })}${String(it.code || '').toUpperCase().startsWith('KRW-') ? '개' : '주'}` : ''}</div>
                     </td>
                     <td class="right ${hasPos ? (pnl >= 0 ? 'pro-pos' : 'pro-neg') : ''}">
                         ${hasPos ? `${pnl >= 0 ? '+' : '-'}${isUs ? '$' + fmtNum(Math.abs(pnl), 2) : fmtNum(Math.abs(pnl)) + '원'}<div style="font-size:11px;">(${pnlPct >= 0 ? '+' : ''}${pnlPct.toFixed(2)}%)</div>` : '-'}
@@ -4699,10 +4708,13 @@
                 const cd = btn.getAttribute('data-wl-journal');
                 const it = list.find(x => x.code === cd);
                 if (!it || !window.TraderRoom || typeof window.TraderRoom.navigate !== 'function') return;
-                const isUs = isUsStockCode(cd);
-                const resolvedKrMkt = isUs
-                    ? 'US Equity'
-                    : (((typeof window.dajavataResolveStockMeta === 'function' ? window.dajavataResolveStockMeta(cd)?.market : '') || ((Array.isArray(window.allStocks) && window.allStocks.find(s => s && String(s.code || '').toUpperCase() === cd)) || {}).market) || 'KOSPI');
+                const isCr = String(cd || '').toUpperCase().startsWith('KRW-');
+                const isUs = !isCr && isUsStockCode(cd);
+                const resolvedKrMkt = isCr
+                    ? 'UPBIT KRW'
+                    : (isUs
+                        ? 'US Equity'
+                        : (((typeof window.dajavataResolveStockMeta === 'function' ? window.dajavataResolveStockMeta(cd)?.market : '') || ((Array.isArray(window.allStocks) && window.allStocks.find(s => s && String(s.code || '').toUpperCase() === cd)) || {}).market) || 'KOSPI'));
                 window.TraderRoom.navigate('trader-journal', {
                     action: 'newFromPlan',
                     plan: {
@@ -5389,7 +5401,7 @@
             nHid.value = '';
             if (!q) { acBox.style.display = 'none'; return; }
             if (typeof ensureCryptoPoolLoaded === 'function' && (!proState.cryptoPool || !proState.cryptoPool.length)) {
-                try { ensureCryptoPoolLoaded(); } catch (e) {}
+                try { ensureCryptoPoolLoaded(() => { if (sInp.value.trim()) sInp.dispatchEvent(new Event('input')); }); } catch (e) {}
             }
             const krMatches = (window.allStocks || []).filter(s =>
                 String(s.name || '').toLowerCase().includes(q) || String(s.code || '').toLowerCase().includes(q)
@@ -5398,7 +5410,7 @@
                 return { code: m.code, name: m.name, px: live.price, isUs: false, isCr: false };
             });
             const crMatches = (proState.cryptoPool || []).filter(c =>
-                String(c.code || '').toLowerCase().includes(q) || String(c.name || '').toLowerCase().includes(q) || String(c.symbol || '').toLowerCase().includes(q)
+                String(c.code || '').toLowerCase().includes(q) || String(c.name || '').toLowerCase().includes(q) || String(c.sym || c.symbol || '').toLowerCase().includes(q)
             ).slice(0, 5).map(c => {
                 const live = resolveLivePriceChg(c.code, c.price, c.chg);
                 return { code: c.code, name: c.name || c.code, px: live.price, isUs: false, isCr: true };
@@ -5459,7 +5471,7 @@
                 const raw = sInp.value.trim();
                 const rawUp = raw.toUpperCase();
                 const found = (window.allStocks || []).find(s => s.code === raw || s.name === raw);
-                const foundCr = (proState.cryptoPool || []).find(c => String(c.code || '').toUpperCase() === rawUp || String(c.symbol || '').toUpperCase() === rawUp || String(c.name || '').toUpperCase() === rawUp);
+                const foundCr = (proState.cryptoPool || []).find(c => String(c.code || '').toUpperCase() === rawUp || String(c.sym || c.symbol || '').toUpperCase() === rawUp || String(c.name || '').toUpperCase() === rawUp);
                 const foundUs = (proState.usPool || []).find(u => u.code === rawUp || String(u.name || '').toUpperCase() === rawUp);
                 if (found) { code = found.code; name = found.name; }
                 else if (foundCr) { code = foundCr.code; name = foundCr.name || foundCr.code; }
@@ -5783,6 +5795,16 @@
                 }
             }, true);
         });
+
+        // [v180 D-35] Auto-close Watchlist Upbit WS immediately when non-sidebar navigation hides #pro-workspace-container
+        const proBoxObsTarget = document.getElementById('pro-workspace-container');
+        if (proBoxObsTarget && typeof MutationObserver !== 'undefined') {
+            new MutationObserver(() => {
+                if (proBoxObsTarget.style.display === 'none' && proState.activeView) {
+                    hideProView();
+                }
+            }).observe(proBoxObsTarget, { attributes: true, attributeFilter: ['style'] });
+        }
 
         // URL 딥링크 지원 (?view=screener 또는 ?view=watchlist)
         try {

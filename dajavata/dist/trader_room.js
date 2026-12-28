@@ -1264,6 +1264,7 @@
                     const isLight = restoredTheme === 'light';
                     if (document.body) document.body.classList.toggle('light-theme', isLight);
                     if (document.documentElement) document.documentElement.setAttribute('data-theme', isLight ? 'light' : 'dark');
+                    window.dispatchEvent(new CustomEvent('dajavata:theme-changed', { detail: { theme: isLight ? 'light' : 'dark', source: 'vault-restore' } }));
                 } catch (e) {}
             }
             if (window.DajavataSuite && typeof window.DajavataSuite.reloadFromStorage === 'function') {
@@ -2162,16 +2163,16 @@
         const p = Number(rawPx);
         if (!Number.isFinite(p) || p <= 0) return 0;
         let t = getUpbitKrwTickUnit(p);
-        let snapped = mode === 'ceil'
-            ? Math.ceil((p - 1e-12) / t) * t
-            : Math.floor((p + 1e-12) / t) * t;
+        let snapped = mode === 'nearest'
+            ? Math.round(p / t) * t
+            : (mode === 'ceil' ? Math.ceil((p - 1e-12) / t) * t : Math.floor((p + 1e-12) / t) * t);
         // Re-check tick band after boundary crossing (e.g. 1000.0 -> 999.9 or 9.99 -> 10.0)
         const tAfter = getUpbitKrwTickUnit(snapped);
         if (tAfter !== t && snapped > 0) {
             t = tAfter;
-            snapped = mode === 'ceil'
-                ? Math.ceil((snapped - 1e-12) / t) * t
-                : Math.floor((snapped + 1e-12) / t) * t;
+            snapped = mode === 'nearest'
+                ? Math.round(snapped / t) * t
+                : (mode === 'ceil' ? Math.ceil((snapped - 1e-12) / t) * t : Math.floor((snapped + 1e-12) / t) * t);
         }
         const dec = t >= 1 ? 0 : Math.min(8, Math.max(0, Math.round(-Math.log10(t))));
         return Number(Math.max(t, snapped).toFixed(dec));
@@ -3935,7 +3936,7 @@
                         syncedJournalPnlUsd: totalsNow.usdPnl
                     } : {});
                     Storage.save(dbNow);
-                    if (currentAsset === 'krx' || currentAsset === 'custom') capitalInput.value = String(krwCap);
+                    if (currentAsset === 'krx' || currentAsset === 'crypto_krw' || currentAsset === 'custom') capitalInput.value = String(krwCap);
                     else if (currentAsset === 'us' || currentAsset === 'futures' || currentAsset === 'crypto') capitalInput.value = String(usdCap);
                     if (riskMode === 'percent') riskValInput.value = String(defR);
                     recalc();
@@ -3944,7 +3945,7 @@
             }
 
             bindRiskProfileSyncPnl(container, 'calc-rp', (nextKrw, nextUsd) => {
-                if (currentAsset === 'krx' || currentAsset === 'custom') capitalInput.value = String(nextKrw);
+                if (currentAsset === 'krx' || currentAsset === 'crypto_krw' || currentAsset === 'custom') capitalInput.value = String(nextKrw);
                 else if (currentAsset === 'us' || currentAsset === 'futures' || currentAsset === 'crypto') capitalInput.value = String(nextUsd);
                 recalc();
             });
@@ -4442,7 +4443,8 @@
                     capitalUnit.textContent = "원";
                     if (riskMode === 'fixed') {
                         riskUnit.textContent = "원";
-                        if (parseFloat(riskInput.value) < 5000) riskInput.value = "100000";
+                        const rv = parseFloat(riskValInput.value);
+                        if (rv > 0 && rv < 5000) riskValInput.value = "100000";
                     }
                     unitEntry.textContent = "원";
                     unitStop.textContent = "원";
@@ -5017,7 +5019,7 @@
                         bar = document.createElement('div');
                         bar.id = 'tw-mob-calc-sticky';
                         bar.className = 'tw-mob-calc-sticky';
-                        container.appendChild(bar);
+                        (container.querySelector('#dj-calc-orig-pane') || container).appendChild(bar);
                     }
                     const qtyStr = calcRes.isFractional
                         ? Number(calcRes.qty).toLocaleString('en-US', { maximumFractionDigits: calcRes.qtyDecimals || 4 })
@@ -5958,6 +5960,7 @@
                                         <option value="KOSDAQ" ${calcData && calcData.market === 'KOSDAQ' ? 'selected' : ''}>코스닥 (KOSDAQ)</option>
                                         <option value="US Equity" ${calcData && (calcData.market === 'US Equity' || calcData.market === 'NASDAQ' || calcData.market === 'NYSE') ? 'selected' : ''}>미국 주식 (US Equity)</option>
                                         <option value="CME Futures" ${calcData && calcData.market === 'CME Futures' ? 'selected' : ''}>해외선물 (CME Futures)</option>
+                                        <option value="Upbit KRW" ${calcData && (calcData.market === 'Upbit KRW' || calcData.market === 'UPBIT KRW') ? 'selected' : ''}>업비트 원화 코인 (Upbit KRW)</option>
                                         <option value="Crypto" ${calcData && calcData.market === 'Crypto' ? 'selected' : ''}>가상자산 (Crypto)</option>
                                         <option value="Custom" ${calcData && calcData.market === 'Custom' ? 'selected' : ''}>사용자 정의 (Custom)</option>
                                     </select>
@@ -7648,11 +7651,18 @@
                 if (!codeInp || !mktSel) return;
                 const codeVal = String(codeInp.value || '').trim().toUpperCase();
                 if (!codeVal) return;
+                if (codeVal.startsWith('KRW-')) {
+                    if (mktSel.value !== 'UPBIT KRW') {
+                        const hasOpt = Array.from(mktSel.options || []).some(o => o.value === 'UPBIT KRW');
+                        if (hasOpt) mktSel.value = 'UPBIT KRW';
+                    }
+                    return;
+                }
                 const isKr6 = /^[0-9][0-9A-Z]{5}$/.test(codeVal);
                 const isUs = !isKr6 && (typeof window.dajavataIsUsStock === 'function'
                     ? !!window.dajavataIsUsStock(codeVal)
                     : (/^[A-Z][A-Z0-9.\-]{0,9}$/.test(codeVal)));
-                if (isUs && (mktSel.value === 'KOSPI' || mktSel.value === 'KOSDAQ')) {
+                if (isUs && (mktSel.value === 'KOSPI' || mktSel.value === 'KOSDAQ' || mktSel.value === 'UPBIT KRW')) {
                     mktSel.value = 'US Equity';
                 } else if (isKr6 && mktSel.value === 'US Equity') {
                     let nextKrMkt = 'KOSPI';
@@ -7704,15 +7714,20 @@
                     if (!Number.isInteger(idx) || idx < 0 || !activeWlHoldings[idx]) return;
                     const w = activeWlHoldings[idx];
                     const code = String(w.code || '').trim().toUpperCase();
-                    const isUs = isUsStockSafe(w);
+                    const isCryptoKrw = code.startsWith('KRW-');
+                    const isUs = !isCryptoKrw && isUsStockSafe(w);
                     const liveQ = getLiveBusQuote(code);
                     const livePx = (liveQ && liveQ.price) || Number(w.lastPrice || w.avgPrice || 0);
                     const avgPx = Number(w.avgPrice || livePx || 0);
-                    const slPx = Number(w.stopPrice || 0) || (avgPx > 0 ? (w.direction === 'Short' ? Number((avgPx * 1.04).toFixed(isUs ? 2 : 0)) : Number((avgPx * 0.96).toFixed(isUs ? 2 : 0))) : 0);
+                    const slPx = Number(w.stopPrice || 0) || (avgPx > 0
+                        ? (isCryptoKrw
+                            ? snapUpbitKrwPrice(w.direction === 'Short' ? avgPx * 1.04 : avgPx * 0.96, w.direction === 'Short' ? 'ceil' : 'floor')
+                            : (w.direction === 'Short' ? Number((avgPx * 1.04).toFixed(isUs ? 2 : 0)) : Number((avgPx * 0.96).toFixed(isUs ? 2 : 0))))
+                        : 0);
                     const setVal = (sel, val) => { const el = container.querySelector(sel); if (el && val !== '' && val !== null && val !== undefined) el.value = String(val); };
                     setVal('#j-stock-name', w.name || code);
                     setVal('#j-stock-code', code);
-                    setVal('#j-market', isUs ? 'US Equity' : (resolveTraderKrMarket(w) === 'KOSDAQ' ? 'KOSDAQ' : 'KOSPI'));
+                    setVal('#j-market', isCryptoKrw ? 'UPBIT KRW' : (isUs ? 'US Equity' : (resolveTraderKrMarket(w) === 'KOSDAQ' ? 'KOSDAQ' : 'KOSPI')));
                     if (avgPx > 0) setVal('#j-entry-price', avgPx);
                     if (slPx > 0) setVal('#j-stop-loss', slPx);
                     if (livePx > 0) setVal('#j-exit-price', livePx);
@@ -7885,20 +7900,20 @@
             modal.className = 'tw-modal-overlay';
             modal.setAttribute('role', 'dialog');
             modal.setAttribute('aria-modal', 'true');
+            const closeModal = () => {
+                document.removeEventListener('keydown', onRevEsc, true);
+                modal.remove();
+            };
             const onRevEsc = (ev) => {
                 if (ev.key === 'Escape') {
                     ev.preventDefault();
                     ev.stopPropagation();
-                    document.removeEventListener('keydown', onRevEsc, true);
-                    modal.remove();
+                    closeModal();
                 }
             };
             document.addEventListener('keydown', onRevEsc, true);
             modal.addEventListener('click', (ev) => {
-                if (ev.target === modal) {
-                    document.removeEventListener('keydown', onRevEsc, true);
-                    modal.remove();
-                }
+                if (ev.target === modal) closeModal();
             });
             modal.innerHTML = `
                 <div class="tw-modal">
@@ -7948,10 +7963,10 @@
             `;
             document.body.appendChild(modal);
 
-            modal.querySelectorAll('.btn-close-modal').forEach(b => b.addEventListener('click', () => modal.remove()));
+            modal.querySelectorAll('.btn-close-modal').forEach(b => b.addEventListener('click', closeModal));
 
             modal.querySelector('#btn-review-edit-trade')?.addEventListener('click', () => {
-                modal.remove();
+                closeModal();
                 this.renderJournalEditor(container, null, null, trade);
             });
             modal.querySelector('#btn-review-del-trade')?.addEventListener('click', () => {
@@ -7959,7 +7974,7 @@
                 const dbNow = Storage.load();
                 dbNow.journal = (dbNow.journal || []).filter(j => j.id !== trade.id);
                 Storage.save(dbNow);
-                modal.remove();
+                closeModal();
                 this.renderJournal(container, { activeTab: this.currentJournalTab });
             });
 
@@ -7990,7 +8005,7 @@
                     target.reviewed = true;
                     Storage.save(db);
                 }
-                modal.remove();
+                closeModal();
                 this.renderJournal(container, { activeTab: this.currentJournalTab });
             });
         },
@@ -8294,14 +8309,31 @@
                     </div>
                 </div>
             `;
+            modal.setAttribute('role', 'dialog');
+            modal.setAttribute('aria-modal', 'true');
+            const closeDayModal = () => {
+                document.removeEventListener('keydown', onDayEsc, true);
+                modal.remove();
+            };
+            const onDayEsc = (ev) => {
+                if (ev.key === 'Escape') {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    closeDayModal();
+                }
+            };
+            document.addEventListener('keydown', onDayEsc, true);
+            modal.addEventListener('click', (ev) => {
+                if (ev.target === modal) closeDayModal();
+            });
             document.body.appendChild(modal);
 
-            modal.querySelectorAll('.btn-close-modal').forEach(b => b.addEventListener('click', () => modal.remove()));
+            modal.querySelectorAll('.btn-close-modal').forEach(b => b.addEventListener('click', closeDayModal));
             modal.querySelectorAll('.btn-open-review-detail').forEach(btn => {
                 btn.addEventListener('click', () => {
                     const tradeId = btn.getAttribute('data-trade-id');
                     const target = trades.find(t => t.id === tradeId);
-                    modal.remove();
+                    closeDayModal();
                     if (target) {
                         this.showReviewModal(container, target);
                     }
@@ -8311,7 +8343,7 @@
                 btn.addEventListener('click', () => {
                     const tradeId = btn.getAttribute('data-trade-id');
                     const target = trades.find(t => t.id === tradeId);
-                    modal.remove();
+                    closeDayModal();
                     if (target) this.renderJournalEditor(container, null, null, target);
                 });
             });
@@ -8324,14 +8356,14 @@
                     const dbNow = Storage.load();
                     dbNow.journal = (dbNow.journal || []).filter(j => j.id !== tradeId);
                     Storage.save(dbNow);
-                    modal.remove();
+                    closeDayModal();
                     this.renderJournal(container, { activeTab: 'tab-calendar' });
                 });
             });
             const addBtn = modal.querySelector('#btn-add-trade-this-day');
             if (addBtn) {
                 addBtn.addEventListener('click', () => {
-                    modal.remove();
+                    closeDayModal();
                     this.renderJournalEditor(container, null, dateKey);
                 });
             }

@@ -9399,8 +9399,8 @@
                     const f = state.autoFib;
                     const tr = f && f.activeTrade;
                     const w = f && f.wave;
-                    const roundPx = (v) => state.isOverseas ? Number(Number(v).toFixed(2)) : Math.round(Number(v));
-                    const minFloor = state.isOverseas ? 0.01 : 1;
+                    const roundPx = ((v) => { const _c = (state.stock && state.stock.code) || ''; return typeof window.dajavataRoundAssetPrice === 'function' ? window.dajavataRoundAssetPrice(v, _c, state.stock && state.stock.market) : (state.isOverseas ? Number(Number(v).toFixed(2)) : Math.round(Number(v))); });
+                    const minFloor = ((String((state.stock && state.stock.code) || '').toUpperCase().startsWith('KRW-') && ((state.candles && state.candles.length && Number(state.candles[state.candles.length - 1].close) < 1000) || false)) ? 0.00001 : (state.isOverseas ? 0.01 : 1));
                     let entry = 0, stop = 0, target = 0;
                     if (tr && tr.dir === 'long') {
                         entry = roundPx(tr.entry);
@@ -9472,8 +9472,8 @@
                 vsrCalcBtn.addEventListener('click', () => {
                     const v = state.volSr;
                     if (!v || !v.activeSup) return;
-                    const floorPx = state.isOverseas ? 0.01 : 1;
-                    const roundPx = (val) => state.isOverseas ? Number(Number(val).toFixed(2)) : Math.round(Number(val));
+                    const floorPx = ((String((state.stock && state.stock.code) || '').toUpperCase().startsWith('KRW-') && ((state.candles && state.candles.length && Number(state.candles[state.candles.length - 1].close) < 1000) || false)) ? 0.00001 : (state.isOverseas ? 0.01 : 1));
+                    const roundPx = ((v) => { const _c = (state.stock && state.stock.code) || ''; return typeof window.dajavataRoundAssetPrice === 'function' ? window.dajavataRoundAssetPrice(v, _c, state.stock && state.stock.market) : (state.isOverseas ? Number(Number(v).toFixed(2)) : Math.round(Number(v))); });
                     const entry = roundPx(v.lastClose);
                     const stop = roundPx(Math.max(floorPx, v.activeSup.lo));
                     const target = roundPx((v.activeRes && v.activeRes.mid > v.lastClose) ? v.activeRes.mid : (v.lastClose + (v.lastClose - v.activeSup.lo) * 2));
@@ -9528,7 +9528,7 @@
                 swCalcBtn.addEventListener('click', () => {
                     const tr = state.smcSweep && state.smcSweep.selected && state.smcSweep.selected.activeTrade;
                     if (!tr || tr.dir !== 'long') return;
-                    const roundPx = (val) => state.isOverseas ? Number(Number(val).toFixed(2)) : Math.round(Number(val));
+                    const roundPx = ((v) => { const _c = (state.stock && state.stock.code) || ''; return typeof window.dajavataRoundAssetPrice === 'function' ? window.dajavataRoundAssetPrice(v, _c, state.stock && state.stock.market) : (state.isOverseas ? Number(Number(v).toFixed(2)) : Math.round(Number(v))); });
                     const entry = roundPx(tr.entry);
                     // TP1 도달 후 본절 이동(curSL === entry) 상태에서는 initSL을 사용해 데드클릭(0-리스크) 방지
                     const rawStop = (tr.curSL < tr.entry) ? tr.curSL : (tr.initSL < tr.entry ? tr.initSL : tr.entry * 0.96);
@@ -9571,8 +9571,8 @@
                     const k = state.klc;
                     if (!k) return;
                     const tr = k.selected && k.selected.activeTrade;
-                    const floorPx = state.isOverseas ? 0.01 : 1;
-                    const roundPx = (val) => state.isOverseas ? Number(Number(val).toFixed(2)) : Math.round(Number(val));
+                    const floorPx = ((String((state.stock && state.stock.code) || '').toUpperCase().startsWith('KRW-') && ((state.candles && state.candles.length && Number(state.candles[state.candles.length - 1].close) < 1000) || false)) ? 0.00001 : (state.isOverseas ? 0.01 : 1));
+                    const roundPx = ((v) => { const _c = (state.stock && state.stock.code) || ''; return typeof window.dajavataRoundAssetPrice === 'function' ? window.dajavataRoundAssetPrice(v, _c, state.stock && state.stock.market) : (state.isOverseas ? Number(Number(v).toFixed(2)) : Math.round(Number(v))); });
                     let entry = 0, stop = 0, target = 0;
                     if (tr && tr.dir === 'long') {
                         entry = roundPx(tr.entry);
@@ -9645,8 +9645,8 @@
                     const a = state.acp;
                     const lat = a && a.latest;
                     if (!lat) return;
-                    const floorPx = state.isOverseas ? 0.01 : 1;
-                    const roundPx = (val) => state.isOverseas ? Number(Number(val).toFixed(2)) : Math.round(Number(val));
+                    const floorPx = ((String((state.stock && state.stock.code) || '').toUpperCase().startsWith('KRW-') && ((state.candles && state.candles.length && Number(state.candles[state.candles.length - 1].close) < 1000) || false)) ? 0.00001 : (state.isOverseas ? 0.01 : 1));
+                    const roundPx = ((v) => { const _c = (state.stock && state.stock.code) || ''; return typeof window.dajavataRoundAssetPrice === 'function' ? window.dajavataRoundAssetPrice(v, _c, state.stock && state.stock.market) : (state.isOverseas ? Number(Number(v).toFixed(2)) : Math.round(Number(v))); });
                     const entry = roundPx(a.lastClose);
                     const stop = roundPx(Math.max(floorPx, lat.curL * 0.992));
                     const estTarget = Math.max(lat.curU + lat.patH * 0.85, a.lastClose + (a.lastClose - stop) * 2);
@@ -9685,8 +9685,8 @@
                 t5CalcBtn.addEventListener('click', () => {
                     const t5 = state.top5;
                     if (!t5 || !t5.st || t5.st.lastVal == null) return;
-                    const floorPx = state.isOverseas ? 0.01 : 1;
-                    const roundPx = (val) => state.isOverseas ? Number(Number(val).toFixed(2)) : Math.round(Number(val));
+                    const floorPx = ((String((state.stock && state.stock.code) || '').toUpperCase().startsWith('KRW-') && ((state.candles && state.candles.length && Number(state.candles[state.candles.length - 1].close) < 1000) || false)) ? 0.00001 : (state.isOverseas ? 0.01 : 1));
+                    const roundPx = ((v) => { const _c = (state.stock && state.stock.code) || ''; return typeof window.dajavataRoundAssetPrice === 'function' ? window.dajavataRoundAssetPrice(v, _c, state.stock && state.stock.market) : (state.isOverseas ? Number(Number(v).toFixed(2)) : Math.round(Number(v))); });
                     const entry = roundPx(t5.lastClose);
                     const stop = roundPx(Math.max(floorPx, t5.st.lastVal));
                     const target = roundPx(entry + (entry - stop) * 2.5);
@@ -9724,8 +9724,8 @@
                 clsCalcBtn.addEventListener('click', () => {
                     const c = state.classic;
                     if (!c || !c.lastClose) return;
-                    const floorPx = state.isOverseas ? 0.01 : 1;
-                    const roundPx = (val) => state.isOverseas ? Number(Number(val).toFixed(2)) : Math.round(Number(val));
+                    const floorPx = ((String((state.stock && state.stock.code) || '').toUpperCase().startsWith('KRW-') && ((state.candles && state.candles.length && Number(state.candles[state.candles.length - 1].close) < 1000) || false)) ? 0.00001 : (state.isOverseas ? 0.01 : 1));
+                    const roundPx = ((v) => { const _c = (state.stock && state.stock.code) || ''; return typeof window.dajavataRoundAssetPrice === 'function' ? window.dajavataRoundAssetPrice(v, _c, state.stock && state.stock.market) : (state.isOverseas ? Number(Number(v).toFixed(2)) : Math.round(Number(v))); });
                     const entry = roundPx(c.lastClose);
                     const n = c.bars - 1;
                     const cands = [];
@@ -9901,17 +9901,13 @@
                 const cIdx = idxByTime.get(String(c.endTime));
                 addSig('vcp', '📐', 'VCP 패턴', cIdx, c.endTime, c.high, 1, `VCP ${c.label} 수축 (-${c.depthPct}%)`, `고점 ${fmtPx(c.high, isOv)}~저점 ${fmtPx(c.low, isOv)} 변동성 수축 완료`);
             });
-            if (v.pivotPrice > 0 && candles.length >= 20) {
-                const startScan = Math.max(1, candles.length - 120);
-                const pivHits = [];
-                for (let i = startScan; i < candles.length; i++) {
-                    const prevC = Number(candles[i - 1].close) || 0;
-                    const curC = Number(candles[i].close) || 0;
-                    if (prevC <= v.pivotPrice && curC > v.pivotPrice) {
-                        pivHits.push({ idx: i, px: curC });
-                    }
-                }
-                pivHits.slice(-3).forEach((h) => addSig('vcp', '📐', 'VCP 피벗돌파', h.idx, candles[h.idx].time, h.px, 1, '🚀 VCP 피벗 돌파', `수축 피벗 ${fmtPx(v.pivotPrice, isOv)} 종가 상향 돌파`));
+            if (candles.length >= 20) {
+                // [v180 D-27] Strict causal VCP pivot breakouts (zero lookahead from future final pivotPrice)
+                const causalVcpHits = collectCausalVcpBreakouts(candles).filter(h => h.idx >= Math.max(1, candles.length - 120));
+                causalVcpHits.slice(-3).forEach((h) => {
+                    const cBar = candles[h.idx];
+                    if (cBar) addSig('vcp', '📐', 'VCP 피벗돌파', h.idx, cBar.time, cBar.close, 1, '🚀 VCP 피벗 돌파', `당시 인과 피벗 종가 상향 돌파`);
+                });
             }
             if (!((v.contractions || []).length) && candles.length >= 52 && v.ma50 > 0) {
                 const lastI = candles.length - 1;
@@ -10933,7 +10929,7 @@
 
         const lastClose = Number(state.candles[state.candles.length - 1].close) || 0;
         const atr = computeAtr(state.candles, 14) || (lastClose * 0.025);
-        const roundPx = (v) => state.isOverseas ? Number(v.toFixed(2)) : Math.round(v);
+        const roundPx = ((v) => { const _c = (state.stock && state.stock.code) || ''; return typeof window.dajavataRoundAssetPrice === 'function' ? window.dajavataRoundAssetPrice(v, _c, state.stock && state.stock.market) : (state.isOverseas ? Number(Number(v).toFixed(2)) : Math.round(Number(v))); });
 
         const defEntry = roundPx(lastClose);
         const defStop = roundPx(Math.max(lastClose * 0.5, lastClose - atr * 1.5));
@@ -12813,6 +12809,7 @@
         // [v136 P1-05 / v149 P1-09] Recompute SMC/KLC strictly on IS boundary AND rebuild confirm map for A+B OOS consistency
         const smcOosCache = { on: null, off: null };
         const klcOosCache = { on: null, off: null };
+        let lastResolvedEngines = engines;
         const computeAllResults = () => {
             const key = showOos ? 'on' : 'off';
             const trainEnd = showOos ? oosSplitIdx : 0;
@@ -12827,6 +12824,7 @@
                     ? { ...eng, signals: smcOosCache[key] }
                     : (eng.id === 'klc' ? { ...eng, signals: klcOosCache[key] } : eng)
             ));
+            lastResolvedEngines = resolvedEngines;
             rebuildConfirmIdxMap(resolvedEngines);
             return resolvedEngines
                 .map(useEng => evalEngine(useEng, nonOverlap, btDir, includeCost))
@@ -12996,7 +12994,7 @@
                                     <option value="cipher_buy" ${confirmFilter === 'cipher_buy' ? 'selected' : ''}>➕ ±2봉 웨이브-사이퍼 확인</option>
                                     <option value="ml_buy" ${confirmFilter === 'ml_buy' ? 'selected' : ''}>➕ ±2봉 로렌츠 ML 확인</option>
                                     <option value="active_lib_sig" ${confirmFilter === 'active_lib_sig' ? 'selected' : ''}>➕ ±2봉 활성 도서관 신호 확인</option>
-                                    ${results.filter(e => e && e.count >= 2).map(e => `<option value="eng:${esc(e.id)}" ${confirmFilter === `eng:${e.id}` ? 'selected' : ''}>➕ ±2봉 ${esc(e.name)}</option>`).join('')}
+                                    ${(lastResolvedEngines || engines).filter(e => e && ((Array.isArray(e.signals) && e.signals.length >= 2) || confirmFilter === `eng:${e.id}`)).map(e => `<option value="eng:${esc(e.id)}" ${confirmFilter === `eng:${e.id}` ? 'selected' : ''}>➕ ±2봉 ${esc(e.name)}</option>`).join('')}
                                 </select>
                                 <button type="button" id="cql-bt-sens-btn" style="padding:2px 8px; border-radius:6px; font-size:11px; font-weight:800; cursor:pointer; border:1px solid ${isLight ? '#a78bfa' : 'rgba(167,139,250,0.45)'}; background:${isLight ? '#f5f3ff' : 'rgba(139,92,246,0.16)'}; color:${isLight ? '#5b21b6' : '#ddd6fe'};" title="선택한 엔진의 손절(SL 1.0~2.0×ATR) × 익절(TP 2.0~4.0×ATR) 5×5 민감도 히트맵으로 과최적화 여부를 즉시 진단">🔬 5×5 민감도 히트맵</button>
                                 <button type="button" id="cql-bt-apply-combo-btn" style="padding:2px 8px; border-radius:6px; font-size:11px; font-weight:800; cursor:pointer; border:1px solid ${isLight ? '#059669' : 'rgba(16,185,129,0.45)'}; background:${isLight ? '#ecfdf5' : 'rgba(16,185,129,0.16)'}; color:${isLight ? '#065f46' : '#6ee7b7'};" title="선택한 우승 엔진(및 결합 B엔진)을 현재 라이브 차트에 즉시 활성화하고 사용자 프리셋으로 저장합니다">📌 이 조합 차트 적용·프리셋 저장</button>
@@ -13605,8 +13603,8 @@
         const lastClose = Number(candles[candles.length - 1].close) || 0;
         if (!(lastClose > 0)) return;
         const isOv = !!state.isOverseas;
-        const roundPx = (v) => isOv ? Number(Number(v).toFixed(2)) : Math.round(Number(v));
-        const floorPx = isOv ? 0.01 : 1;
+        const roundPx = ((v) => { const _c = (state.stock && state.stock.code) || ''; return typeof window.dajavataRoundAssetPrice === 'function' ? window.dajavataRoundAssetPrice(v, _c, state.stock && state.stock.market) : (state.isOverseas ? Number(Number(v).toFixed(2)) : Math.round(Number(v))); });
+        const floorPx = ((String((state.stock && state.stock.code) || '').toUpperCase().startsWith('KRW-') && ((state.candles && state.candles.length && Number(state.candles[state.candles.length - 1].close) < 1000) || false)) ? 0.00001 : (state.isOverseas ? 0.01 : 1));
 
         const safeGet = (cached, fn) => {
             if (cached) return cached;

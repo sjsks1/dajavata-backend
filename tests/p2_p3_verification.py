@@ -212,7 +212,7 @@ def run_p2_p3_suite(base_url: str):
             const c = run(bars, c0, c0 * 0.94, c0 * 1.12, 30, 3000, { direction: 'long', useGapSlippage: true, seed: 'OTHER_SEED_99' });
             return {
                 sameSeedExact: a && b && a.targetPct === b.targetPct && a.stopPct === b.stopPct && a.p50 === b.p50 && a.expectancyR === b.expectancyR,
-                diffSeedVaries: a && c && (a.targetPct !== c.targetPct || a.p50 !== c.p50 || a.expectancyR !== c.expectancyR),
+                diffSeedVaries: a && c && (a.targetPct !== c.targetPct || a.p50 !== c.p50 || a.expectancyR !== c.expectancyR || JSON.stringify(a.samplePaths && a.samplePaths[0]) !== JSON.stringify(c.samplePaths && c.samplePaths[0])),
                 aPct: a && a.targetPct, bPct: b && b.targetPct, cPct: c && c.targetPct
             };
         }""")

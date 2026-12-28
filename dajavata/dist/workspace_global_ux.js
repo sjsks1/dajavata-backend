@@ -653,14 +653,7 @@
                 mountHomeCrossAssetChips(true);
             }
         });
-        // [v179 U-10] Re-apply restored OLED & Global Color Flip prefs immediately after Vault v3 restore
-        window.addEventListener('dajavata:vault-restored', () => {
-            const restored = getPrefs();
-            applyThemeAndColorPrefs(restored);
-            try {
-                window.dispatchEvent(new CustomEvent('dajavata:candle-colors-changed', { detail: { mode: restored.globalColors ? 'global' : 'kr' } }));
-            } catch (e) {}
-        });
+        // [v179 U-10 / v180 D-29] Single clean listener — applyThemeAndColorPrefs already dispatches full candle-colors-changed palette
         window.addEventListener('dajavata:theme-changed', () => applyThemeAndColorPrefs(getPrefs()));
         window.addEventListener('dajavata:vault-restored', () => applyThemeAndColorPrefs(getPrefs()));
     }

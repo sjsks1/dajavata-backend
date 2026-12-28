@@ -279,9 +279,9 @@ def match_tickers(title: str, body: str = "", market_hint: str = "KR", explicit_
     text = f"{title} {body[:220]}"
     text_low = text.lower()
 
-    # 1. Explicit 6-digit KR codes inside parens like (005930)
+    # 1. Explicit 6-char KR codes inside parens like (005930) or alphanumeric (0091L0)
     name_map, code_map, names_sorted = _load_kr_universe()
-    for m in re.findall(r"\((\d{6})\)", text):
+    for m in re.findall(r"\(([0-9][0-9A-Z]{5})\)", text.upper()):
         if m in code_map:
             st = code_map[m]
             _add(st["code"], st["name"], "KR")

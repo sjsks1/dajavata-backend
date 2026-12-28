@@ -1697,6 +1697,11 @@ body.light-theme .cs-mob-fs-title {
         color: #475569;
     }
 
+    /* [v180 D-22] Reserve bottom padding when sticky calculator bar is mounted so result card is never covered */
+    .trader-workspace-container:has(#tw-mob-calc-sticky) {
+        padding-bottom: 86px !important;
+    }
+
     /* [v179 U-12] Mobile-only sticky Risk Calculator live summary strip (0% desktop footprint) */
     .tw-mob-calc-sticky {
         position: fixed;

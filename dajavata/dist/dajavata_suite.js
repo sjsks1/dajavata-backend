@@ -1615,6 +1615,7 @@
         const portDailyRets = [];
         let lastMonth = dates[0].slice(0, 7);
         let monthStep = 0;
+        let pendingRebal = false;
 
         for (let i = 0; i < dates.length; i++) {
             const dt = dates[i];
@@ -1652,27 +1653,17 @@
             if (isNewMonth) {
                 const doRebal = (opts.rebalance === 'quarterly' && monthStep % 3 === 0)
                     || (opts.rebalance === 'semiannual' && monthStep % 6 === 0);
-                if (doRebal) {
-                    // [v153 P2-10] Avoid rebalancing holiday-closed markets on forward-filled prices: hold target delta in pending cash until real trading day
-                    const curValReb = normH.reduce((s, h) => s + shares[h.code] * pxByCode[h.code][i] + pendingDcaCash[h.code], 0);
-                    normH.forEach(h => {
-                        const targetVal = curValReb * h.w;
-                        const realPx = realDatePriceByCode[h.code][dt];
-                        if (realPx != null && realPx > 0) {
-                            shares[h.code] = targetVal / realPx;
-                            pendingDcaCash[h.code] = 0;
-                        } else {
-                            const curHoldVal = shares[h.code] * pxByCode[h.code][i];
-                            const diffCash = targetVal - curHoldVal;
-                            if (diffCash >= 0) {
-                                pendingDcaCash[h.code] = diffCash;
-                            } else {
-                                // Only trim excess shares when market is open on a real trading day; keep pending cash >= 0
-                                pendingDcaCash[h.code] = 0;
-                            }
-                        }
-                    });
-                }
+                if (doRebal) pendingRebal = true;
+            }
+            // [v180 D-16] Execute rebalance atomically ONLY when every holding has a real open-market price (0 phantom profit, 0 DCA cash loss)
+            if (pendingRebal && normH.every(h => realDatePriceByCode[h.code][dt] != null && realDatePriceByCode[h.code][dt] > 0)) {
+                const curValReb = normH.reduce((s, h) => s + shares[h.code] * realDatePriceByCode[h.code][dt] + pendingDcaCash[h.code], 0);
+                normH.forEach(h => {
+                    const realPx = realDatePriceByCode[h.code][dt];
+                    shares[h.code] = (curValReb * h.w) / realPx;
+                    pendingDcaCash[h.code] = 0;
+                });
+                pendingRebal = false;
             }
             const curVal = normH.reduce((s, h) => s + shares[h.code] * pxByCode[h.code][i] + pendingDcaCash[h.code], 0);
             if (i > 0) {
@@ -2876,17 +2867,32 @@
                                                 </tr>
                                             </thead>
                                             <tbody>
-                                                ${rebalRows.map(r => `
+                                                ${rebalRows.map(r => {
+                                                    const isCrRow = String(r.code || '').toUpperCase().startsWith('KRW-');
+                                                    const uUnit = isCrRow ? '개' : '주';
+                                                    const fmtSh = (v) => {
+                                                        const nv = Number(v || 0);
+                                                        if (!Number.isFinite(nv)) return '0';
+                                                        return (Number.isInteger(nv) && !isCrRow) ? fmtNum(nv) : Number(nv.toFixed(4)).toLocaleString('ko-KR', { maximumFractionDigits: 4 });
+                                                    };
+                                                    const fmtPxCell = () => {
+                                                        if (typeof window.dajavataFormatAssetPrice === 'function') {
+                                                            return window.dajavataFormatAssetPrice(r.nativePx, { code: r.code, isUs: r.isUs, isCryptoKrw: isCrRow });
+                                                        }
+                                                        return r.isUs ? `$${r.nativePx.toFixed(2)}` : `${fmtNum(Math.round(r.nativePx))}원`;
+                                                    };
+                                                    return `
                                                     <tr>
                                                         <td style="font-weight:700;">${esc(r.name)} <span style="font-size:11px; opacity:0.7;">${esc(r.code)}</span></td>
-                                                        <td class="right">${r.isUs ? `$${r.nativePx.toFixed(2)}` : `${fmtNum(Math.round(r.nativePx))}원`}</td>
+                                                        <td class="right">${fmtPxCell()}</td>
                                                         <td class="right">${r.targetPct.toFixed(0)}%</td>
-                                                        <td class="right" style="font-weight:800; color:${isLightMode ? '#047857' : '#34d399'};">${fmtNum(r.shares)}주</td>
-                                                        <td class="right" style="font-weight:800; color:${r.diffSh > 0 ? (isLightMode ? '#047857' : '#34d399') : (r.diffSh < 0 ? (isLightMode ? '#be123c' : '#f87171') : (isLightMode ? '#475569' : '#94a3b8'))};">${r.diffSh > 0 ? `+${fmtNum(r.diffSh)}주 매수` : (r.diffSh < 0 ? `${fmtNum(r.diffSh)}주 매도` : '유지')}<div style="font-size:10px; font-weight:600; color:${isLightMode ? '#475569' : '#94a3b8'};">${r.isRealQty ? `실보유 ${fmtNum(r.curSh)}주` : `모의 ${fmtNum(r.curSh)}주`}</div></td>
+                                                        <td class="right" style="font-weight:800; color:${isLightMode ? '#047857' : '#34d399'};">${fmtSh(r.shares)}${uUnit}</td>
+                                                        <td class="right" style="font-weight:800; color:${r.diffSh > 0 ? (isLightMode ? '#047857' : '#34d399') : (r.diffSh < 0 ? (isLightMode ? '#be123c' : '#f87171') : (isLightMode ? '#475569' : '#94a3b8'))};">${r.diffSh > 0 ? `+${fmtSh(r.diffSh)}${uUnit} 매수` : (r.diffSh < 0 ? `${fmtSh(r.diffSh)}${uUnit} 매도` : '유지')}<div style="font-size:10px; font-weight:600; color:${isLightMode ? '#475569' : '#94a3b8'};">${r.isRealQty ? `실보유 ${fmtSh(r.curSh)}${uUnit}` : `모의 ${fmtSh(r.curSh)}${uUnit}`}</div></td>
                                                         <td class="right">${fmtNum(Math.round(r.spentKrw))}원</td>
                                                         <td class="right">${r.actualPct.toFixed(1)}%</td>
                                                     </tr>
-                                                `).join('')}
+                                                    `;
+                                                }).join('')}
                                             </tbody>
                                         </table>
                                     </div>
@@ -2920,10 +2926,16 @@
                                                         const remLabel = fracRem < 0
                                                             ? `<span style="color:${isLightMode ? '#b45309' : '#fbbf24'};">${fmtNum(fracRem)}원 <small>(단주보정)</small></span>`
                                                             : `+${fmtNum(fracRem)}원`;
+                                                        const isCrRowB = String(r.code || '').toUpperCase().startsWith('KRW-');
+                                                        const uUnitB = isCrRowB ? '개' : '주';
+                                                        const fmtShB = (v) => {
+                                                            const nv = Number(v || 0);
+                                                            return (Number.isInteger(nv) && !isCrRowB) ? fmtNum(nv) : Number(nv.toFixed(4)).toLocaleString('ko-KR', { maximumFractionDigits: 4 });
+                                                        };
                                                         return `
                                                             <tr>
                                                                 <td style="font-weight:700;">${esc(r.name)} <span style="opacity:0.7;">${esc(r.code)}</span></td>
-                                                                <td>${r.isRealQty ? `<span style="font-weight:700; color:${isLightMode ? '#047857' : '#34d399'};">실보유 ${fmtNum(r.curSh)}주</span>` : `<span style="color:${isLightMode ? '#475569' : '#94a3b8'};">예산 모의 ${fmtNum(r.curSh)}주</span>`}</td>
+                                                                <td>${r.isRealQty ? `<span style="font-weight:700; color:${isLightMode ? '#047857' : '#34d399'};">실보유 ${fmtShB(r.curSh)}${uUnitB}</span>` : `<span style="color:${isLightMode ? '#475569' : '#94a3b8'};">예산 모의 ${fmtShB(r.curSh)}${uUnitB}</span>`}</td>
                                                                 <td class="right" style="font-family:monospace;">${r.isUs ? `USD · ${fmtNum(Math.round(alloc.fx))}원` : 'KRW · 1원'}</td>
                                                                 <td class="right" style="font-family:monospace;">${fmtNum(roundTarget)}원</td>
                                                                 <td class="right" style="font-family:monospace;">${fmtNum(roundSpent)}원</td>
@@ -3848,8 +3860,12 @@
 
     function drawCardBaseFrame(ctx, W, H, badgeText, titleText, subText) {
         const isLight = !!(document.body && document.body.classList.contains('light-theme'));
+        const isOled = !isLight && !!(document.body && document.body.classList.contains('oled-black-theme'));
         if (isLight) {
             ctx.fillStyle = '#f8fafc';
+            ctx.fillRect(0, 0, W, H);
+        } else if (isOled) {
+            ctx.fillStyle = '#000000';
             ctx.fillRect(0, 0, W, H);
         } else {
             const bg = ctx.createLinearGradient(0, 0, W, H);
@@ -4172,15 +4188,18 @@
 
         if (mode === 'xray' && payload.result) {
             const isLight = !!(document.body && document.body.classList.contains('light-theme'));
+            const isGlSnap = !!(document.body && document.body.classList.contains('global-colors-theme'));
+            const upColSnap = isGlSnap ? (isLight ? '#047857' : '#10b981') : (isLight ? '#dc2626' : '#f87171');
+            const dnColSnap = isGlSnap ? (isLight ? '#b91c1c' : '#ef4444') : (isLight ? '#0284c7' : '#38bdf8');
             const r = payload.result;
             const holdStr = r.normH.map(h => `${h.name}(${Math.round(h.w * 100)}%)`).join(' · ');
             drawCardBaseFrame(ctx, W, H, 'PORTFOLIO X-RAY', '포트폴리오 백테스트 · 상관계수 리포트', `${holdStr}  (${r.dates.length}거래일)`);
 
             const corrSnapTxt = (r.avgCorr !== null && Number.isFinite(r.avgCorr)) ? `r=${r.avgCorr.toFixed(2)}` : '계산 불가';
             const cards = [
-                { lbl: '누적 수익률', val: fmtPct(r.cumRetPct), col: r.cumRetPct >= 0 ? (isLight ? '#dc2626' : '#f87171') : (isLight ? '#0284c7' : '#38bdf8') },
-                { lbl: '연환산 수익률 (CAGR)', val: fmtPct(r.cagr), col: r.cagr >= 0 ? (isLight ? '#047857' : '#34d399') : (isLight ? '#0284c7' : '#38bdf8') },
-                { lbl: '최대낙폭 (MDD)', val: `${r.maxDD.toFixed(2)}%`, col: isLight ? '#0284c7' : '#38bdf8' },
+                { lbl: '누적 수익률', val: fmtPct(r.cumRetPct), col: r.cumRetPct >= 0 ? upColSnap : dnColSnap },
+                { lbl: '연환산 수익률 (CAGR)', val: fmtPct(r.cagr), col: r.cagr >= 0 ? (isLight ? '#047857' : '#34d399') : dnColSnap },
+                { lbl: '최대낙폭 (MDD)', val: `${r.maxDD.toFixed(2)}%`, col: dnColSnap },
                 { lbl: '샤프 비율 / 평균 상관', val: `${r.sharpe.toFixed(2)} / ${corrSnapTxt}`, col: isLight ? '#b45309' : '#fbbf24' },
             ];
             cards.forEach((c, idx) => {

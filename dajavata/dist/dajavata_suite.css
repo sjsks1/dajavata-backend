@@ -1230,6 +1230,20 @@ body.light-theme .dj-ev-risk-chip.lockup:hover {
 .dj-mret-neg-2 { background: rgba(14, 165, 233, 0.28);  color: #bae6fd; }
 .dj-mret-neg-3 { background: rgba(2, 132, 199, 0.46);   color: #ffffff; }
 
+/* [v180 D-20] Global Color Flip (Green↑ / Red↓) for X-Ray Monthly Return Heatmap */
+body.global-colors-theme .dj-mret-pos-1 { background: rgba(16, 185, 129, 0.15); color: #6ee7b7; }
+body.global-colors-theme .dj-mret-pos-2 { background: rgba(16, 185, 129, 0.30); color: #a7f3d0; }
+body.global-colors-theme .dj-mret-pos-3 { background: rgba(5, 150, 105, 0.48);  color: #ffffff; }
+body.global-colors-theme .dj-mret-neg-1 { background: rgba(244, 63, 94, 0.15);  color: #fda4af; }
+body.global-colors-theme .dj-mret-neg-2 { background: rgba(244, 63, 94, 0.28);  color: #fecdd3; }
+body.global-colors-theme .dj-mret-neg-3 { background: rgba(220, 38, 38, 0.46);  color: #ffffff; }
+body.light-theme.global-colors-theme .dj-mret-pos-1 { background: #d1fae5; color: #065f46; }
+body.light-theme.global-colors-theme .dj-mret-pos-2 { background: #a7f3d0; color: #064e3b; }
+body.light-theme.global-colors-theme .dj-mret-pos-3 { background: #047857; color: #ffffff; }
+body.light-theme.global-colors-theme .dj-mret-neg-1 { background: #fee2e2; color: #991b1b; }
+body.light-theme.global-colors-theme .dj-mret-neg-2 { background: #fecaca; color: #7f1d1d; }
+body.light-theme.global-colors-theme .dj-mret-neg-3 { background: #b91c1c; color: #ffffff; }
+
 body.light-theme .dj-mret-yr-col {
     background: #f1f5f9;
     color: #0f172a;

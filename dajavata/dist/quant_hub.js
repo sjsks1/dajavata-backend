@@ -2231,7 +2231,10 @@
             state.calRefreshNotice = `✅ ${year}년 ${month}월 최신 발표치 동기화 완료`;
         }
         state.calLoadingMonth = false;
-        render();
+        const qhEl = document.getElementById('quant-hub-container');
+        if (state.currentTab === 'quant-calendar' && qhEl && qhEl.style.display !== 'none') {
+            render();
+        }
         return state.calDynamicMonths[ym] || calCache[ym] || null;
     }
 
@@ -3811,10 +3814,14 @@
         const container = document.getElementById('quant-hub-container');
         if (!container) return;
 
-        const isCryptoDeskTab = state.currentTab === 'quant-crypto-desk';
+        // [v180 D-25] Monotonic render sequence & active-tab guard to prevent stale async fetches clobbering switched views
+        state._renderSeq = (state._renderSeq || 0) + 1;
+        const myRenderSeq = state._renderSeq;
+        const reqTab = state.currentTab;
+        const isCryptoDeskTab = reqTab === 'quant-crypto-desk';
         const _lsRender = state._loadedSlices || (state._loadedSlices = new Set());
         const _activeMktKeyR = state.market === 'US' ? 'us' : 'kr';
-        const _needSliceR = !isCryptoDeskTab && (!state.cache || !_lsRender.has(_activeMktKeyR) || (state.currentTab === 'quant-calendar' && state.market === 'US' && !_lsRender.has('calendar')));
+        const _needSliceR = !isCryptoDeskTab && (!state.cache || !_lsRender.has(_activeMktKeyR) || (reqTab === 'quant-calendar' && state.market === 'US' && !_lsRender.has('calendar')));
         if (_needSliceR) {
             if (!state.cache) {
                 container.innerHTML = `
@@ -3825,6 +3832,9 @@
                 `;
             }
             await ensureDataLoaded();
+            if (myRenderSeq !== state._renderSeq || reqTab !== state.currentTab || container.style.display === 'none') {
+                return;
+            }
         }
 
         // [v178 B-21] Do not block quant-crypto-desk on 1.15 MB equity quant_hub_kr.json
@@ -3936,11 +3946,22 @@
                         return;
                     }
                     const anchor = liveKids[inputBranchIdx];
+                    const preservedNodes = [];
                     for (let i = 0; i < inputBranchIdx; i++) {
-                        if (!liveKids[i].hasAttribute || !liveKids[i].hasAttribute('data-qhp-preserve')) liveKids[i].remove();
+                        if (liveKids[i].hasAttribute && liveKids[i].hasAttribute('data-qhp-preserve')) {
+                            preservedNodes.push(liveKids[i]);
+                            liveKids[i].remove();
+                        } else {
+                            liveKids[i].remove();
+                        }
                     }
                     for (let i = inputBranchIdx + 1; i < liveKids.length; i++) {
-                        if (!liveKids[i].hasAttribute || !liveKids[i].hasAttribute('data-qhp-preserve')) liveKids[i].remove();
+                        if (liveKids[i].hasAttribute && liveKids[i].hasAttribute('data-qhp-preserve')) {
+                            preservedNodes.push(liveKids[i]);
+                            liveKids[i].remove();
+                        } else {
+                            liveKids[i].remove();
+                        }
                     }
 
                     const nextAnchorIdx = nextKids.findIndex(k => k.querySelector && (k.matches(selector) || k.querySelector(selector)));
@@ -3951,6 +3972,17 @@
                     for (let i = splitIdx + 1; i < nextKids.length; i++) {
                         liveParent.appendChild(nextKids[i].cloneNode(true));
                     }
+                    // [v180 D-24] Re-seat preserved Pro cards (e.g. #qhp-macro-reactions-card) in their proper slot below #qh-cal-beat-summary
+                    preservedNodes.forEach(pNode => {
+                        if (pNode.id === 'qhp-macro-reactions-card') {
+                            const beatEl = liveParent.querySelector('#qh-cal-beat-summary');
+                            if (beatEl && beatEl.parentNode === liveParent) {
+                                beatEl.insertAdjacentElement('afterend', pNode);
+                                return;
+                            }
+                        }
+                        liveParent.appendChild(pNode);
+                    });
                     if (nextAnchorIdx >= 0 && anchor !== liveInp) {
                         syncBranch(anchor, nextKids[nextAnchorIdx]);
                     }

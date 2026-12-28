@@ -292,8 +292,9 @@
             return '$' + num.toLocaleString(undefined, { minimumFractionDigits: dec, maximumFractionDigits: dec });
         }
         const nKr = Number(val);
-        if (Math.abs(nKr) > 0 && Math.abs(nKr) < 1000 && !Number.isInteger(nKr)) {
-            const dec = Math.abs(nKr) < 1 ? 4 : 2;
+        const absKr = Math.abs(nKr);
+        if (absKr > 0 && absKr < 1000 && !Number.isInteger(nKr)) {
+            const dec = absKr < 0.1 ? 5 : (absKr < 10 ? 4 : 2);
             return nKr.toLocaleString(undefined, { minimumFractionDigits: dec, maximumFractionDigits: dec }) + '원';
         }
         return Math.round(nKr).toLocaleString() + '원';
@@ -3733,7 +3734,9 @@
                 const st = state.currentStock;
                 if (!cleanCode || !(nextPrice > 0)) return;
                 const isOv = st ? isUsStockSafe(st) : isUsStockSafe(cleanCode);
-                const rounded = isOv ? Number(Number(nextPrice).toFixed(2)) : Math.round(Number(nextPrice));
+                const rounded = typeof window.dajavataRoundAssetPrice === 'function'
+                    ? window.dajavataRoundAssetPrice(nextPrice, cleanCode, st && st.market)
+                    : (isOv ? Number(Number(nextPrice).toFixed(2)) : Math.round(Number(nextPrice)));
                 if (!(rounded > 0)) return;
                 try {
                     const savedPos = getSavedPositionLevels(cleanCode);
@@ -3904,10 +3907,14 @@
                             }
                         }
                     }
-                    if (isOv) {
+                    const curCodeDrag = String((state.currentStock && state.currentStock.code) || '').trim().toUpperCase();
+                    const isCrSub = curCodeDrag.startsWith('KRW-') && Math.abs(clamped) < 1000;
+                    if (isOv || isCrSub) {
+                        const dec = isCrSub ? (Math.abs(clamped) < 0.1 ? 5 : (Math.abs(clamped) < 10 ? 4 : 2)) : (Math.abs(clamped) < 1 ? 4 : 2);
+                        const mult = Math.pow(10, dec);
                         return boundDir > 0
-                            ? Number((Math.ceil(clamped * 100) / 100).toFixed(2))
-                            : (boundDir < 0 ? Number((Math.floor(clamped * 100) / 100).toFixed(2)) : Number(clamped.toFixed(2)));
+                            ? Number((Math.ceil(clamped * mult) / mult).toFixed(dec))
+                            : (boundDir < 0 ? Number((Math.floor(clamped * mult) / mult).toFixed(dec)) : Number(clamped.toFixed(dec)));
                     }
                     return boundDir > 0 ? Math.ceil(clamped) : (boundDir < 0 ? Math.floor(clamped) : Math.round(clamped));
                 };
@@ -4570,7 +4577,9 @@
                     addLocalPriceAlert({
                         code: st.code,
                         name: st.name,
-                        price: isOverseasStock(st.code, st.market) ? Number(targetPx.toFixed(2)) : Math.round(targetPx),
+                        price: typeof window.dajavataRoundAssetPrice === 'function'
+                            ? window.dajavataRoundAssetPrice(targetPx, st.code, st.market)
+                            : (isOverseasStock(st.code, st.market) ? Number(targetPx.toFixed(2)) : Math.round(targetPx)),
                         dir,
                         note: raw.type === 'horizontal' ? '수평선 도달' : (raw.type === 'avwap_anchor' ? '수동 AVWAP 도달' : `${raw.type === 'short_pos' ? '숏' : '롱'} 진입가 도달`)
                     });
@@ -4608,8 +4617,11 @@
                     const isOv = isOverseasStock(st.code, st.market);
                     const g = getPosBoxGeometry(s);
                     if (!(g.entryP > 0) || !(g.targetP > 0) || !(g.stopP > 0)) return;
-                    const rPx = (v) => isOv ? Number(v.toFixed(2)) : Math.round(v);
-                    const targetAsset = isOv ? 'us' : (g.isShort ? 'custom' : 'krx');
+                    const isCrBtn = String(st.code || '').toUpperCase().startsWith('KRW-');
+                    const rPx = (v) => (typeof window.dajavataRoundAssetPrice === 'function'
+                        ? window.dajavataRoundAssetPrice(v, st.code, st.market)
+                        : (isOv ? Number(v.toFixed(2)) : Math.round(v)));
+                    const targetAsset = isCrBtn ? 'crypto_krw' : (isOv ? 'us' : (g.isShort ? 'custom' : 'krx'));
                     window.TraderRoom.navigate('trader-calc', {
                         code: st.code,
                         name: st.name,
@@ -4632,7 +4644,9 @@
                     const s = projectShapeToPixels(raw);
                     const isOv = isOverseasStock(st.code, st.market);
                     const g = getPosBoxGeometry(s);
-                    const rPx = (v) => isOv ? Number(Number(v).toFixed(2)) : Math.round(Number(v));
+                    const rPx = (v) => (typeof window.dajavataRoundAssetPrice === 'function'
+                        ? window.dajavataRoundAssetPrice(v, st.code, st.market)
+                        : (isOv ? Number(Number(v).toFixed(2)) : Math.round(Number(v))));
                     saveCurrentTradeToJournal({
                         entryPrice: g.entryP > 0 ? rPx(g.entryP) : undefined,
                         stopLoss: g.stopP > 0 ? rPx(g.stopP) : undefined,
@@ -5060,8 +5074,8 @@
             window.ChartFormulaStudio.drawBackground(ctx, state.chartInstance, state.candlestickSeries);
         }
 
-        // 0. 외국인·기관 매집 가격대 & 추정 평단가 오버레이 (ON 상태일 때만 캔들/구름대 뒤 레이어에 렌더링)
-        if (state.showInvestorAccum && state.chartInstance && state.candlestickSeries && state.currentInvestorAccum) {
+        // 0. 외국인·기관 매집 가격대 & 추정 평단가 오버레이 (ON 상태일 때만 캔들/구름대 뒤 레이어에 렌더링 · 바 리플레이 중 미래 누적 평단 차단)
+        if (state.showInvestorAccum && !state.replayMode && state.chartInstance && state.candlestickSeries && state.currentInvestorAccum) {
             renderInvestorAccumOnCanvas(ctx, state.chartInstance, state.candlestickSeries, state.currentInvestorAccum);
         }
 
@@ -13016,8 +13030,11 @@
                 }
                 if (window.CommunityHub && typeof window.CommunityHub.openShareVaultModal === 'function') {
                     const basePx = Number(stock.price);
-                    const defTarget = isOverseas ? Number((basePx * 1.09).toFixed(2)) : Math.round(basePx * 1.09);
-                    const defStop = isOverseas ? Number((basePx * 0.96).toFixed(2)) : Math.round(basePx * 0.96);
+                    const _rvPx = (v) => typeof window.dajavataRoundAssetPrice === 'function'
+                        ? window.dajavataRoundAssetPrice(v, stock.code, stock.market)
+                        : (isOverseas ? Number(v.toFixed(2)) : Math.round(v));
+                    const defTarget = _rvPx(basePx * 1.09);
+                    const defStop = _rvPx(basePx * 0.96);
                     window.CommunityHub.openShareVaultModal({
                         ticker: stock.code,
                         stockName: stock.name,
@@ -15459,14 +15476,15 @@
 
     function getLightweightChartThemeOpts() {
         const isLight = document.body.classList.contains('light-theme');
+        const isOled = !isLight && document.body.classList.contains('oled-black-theme');
         return isLight ? {
             layout: { background: { color: '#ffffff' }, textColor: '#334155', fontFamily: 'Pretendard Variable, sans-serif' },
             grid: { vertLines: { color: 'rgba(15, 23, 42, 0.06)' }, horzLines: { color: 'rgba(15, 23, 42, 0.06)' } },
             rightPriceScale: { borderColor: 'rgba(15, 23, 42, 0.14)', invertScale: !!state.invertPriceScale },
             timeScale: { borderColor: 'rgba(15, 23, 42, 0.14)' }
         } : {
-            layout: { background: { color: '#0b0f19' }, textColor: '#94a3b8', fontFamily: 'Pretendard Variable, sans-serif' },
-            grid: { vertLines: { color: 'rgba(255, 255, 255, 0.04)' }, horzLines: { color: 'rgba(255, 255, 255, 0.04)' } },
+            layout: { background: { color: isOled ? '#000000' : '#0b0f19' }, textColor: '#94a3b8', fontFamily: 'Pretendard Variable, sans-serif' },
+            grid: { vertLines: { color: isOled ? 'rgba(255, 255, 255, 0.05)' : 'rgba(255, 255, 255, 0.04)' }, horzLines: { color: isOled ? 'rgba(255, 255, 255, 0.05)' : 'rgba(255, 255, 255, 0.04)' } },
             rightPriceScale: { borderColor: 'rgba(255, 255, 255, 0.1)', invertScale: !!state.invertPriceScale },
             timeScale: { borderColor: 'rgba(255, 255, 255, 0.1)' }
         };
@@ -15997,7 +16015,17 @@
             return ta - tb;
         });
 
-        state.candlestickSeries.setMarkers(markers);
+        const wsChartType = (window.ChartWorkspacePro && typeof window.ChartWorkspacePro.getChartType === 'function')
+            ? window.ChartWorkspacePro.getChartType()
+            : 'candle';
+        const useAltHost = !!(state._cwpAltSeries && (wsChartType === 'line' || wsChartType === 'area' || wsChartType === 'baseline'));
+        if (useAltHost) {
+            try { state.candlestickSeries.setMarkers([]); } catch (e) {}
+            try { state._cwpAltSeries.setMarkers(markers); } catch (e) {}
+        } else {
+            if (state._cwpAltSeries) { try { state._cwpAltSeries.setMarkers([]); } catch (e) {} }
+            state.candlestickSeries.setMarkers(markers);
+        }
 
         // 지지선 표시 여부
         if (state.supportLineSeries) {
@@ -16005,6 +16033,12 @@
                 visible: state.showSupportLine
             });
         }
+    }
+    if (!window._csChartTypeMarkerBound) {
+        window._csChartTypeMarkerBound = true;
+        window.addEventListener('dajavata:chart-type-changed', () => {
+            try { refreshMarkersAndSeries(); } catch (e) {}
+        });
     }
 
     // -------------------------------------------------------------
@@ -16097,17 +16131,25 @@
         const ctx = canvas.getContext('2d');
         if (!ctx) return null;
 
-        // Palette matching active Dark/Light theme
+        // Palette matching active Dark/Light/OLED/Global-Color-Flip theme
+        const isGlobalColors = document.body.classList.contains('global-colors-theme');
+        const isOledBg = !isLight && document.body.classList.contains('oled-black-theme');
         const pal = isLight ? {
             bg: '#f8fafc', card: '#ffffff', border: '#cbd5e1',
             text: '#0f172a', muted: '#475569', accent: '#0284c7',
-            up: '#dc2626', down: '#2563eb', pos: '#047857', neg: '#b91c1c',
+            up: isGlobalColors ? '#047857' : '#dc2626',
+            down: isGlobalColors ? '#b91c1c' : '#2563eb',
+            pos: isGlobalColors ? '#047857' : '#dc2626',
+            neg: isGlobalColors ? '#b91c1c' : '#2563eb',
             chartBg: '#ffffff'
         } : {
-            bg: '#0b1120', card: '#111827', border: 'rgba(148,163,184,0.24)',
+            bg: isOledBg ? '#000000' : '#0b1120', card: isOledBg ? '#070a12' : '#111827', border: 'rgba(148,163,184,0.24)',
             text: '#f8fafc', muted: '#94a3b8', accent: '#38bdf8',
-            up: '#f87171', down: '#60a5fa', pos: '#34d399', neg: '#f87171',
-            chartBg: '#0f172a'
+            up: isGlobalColors ? '#22c55e' : '#f87171',
+            down: isGlobalColors ? '#ef4444' : '#60a5fa',
+            pos: isGlobalColors ? '#34d399' : '#f87171',
+            neg: isGlobalColors ? '#f87171' : '#60a5fa',
+            chartBg: isOledBg ? '#000000' : '#0f172a'
         };
 
         const rr = (x, y, w, h, r) => {
@@ -17654,6 +17696,11 @@
         if (btn) btn.classList.remove('active');
         const deck = document.getElementById('cs-replay-deck');
         if (deck) { deck.style.display = 'none'; deck.innerHTML = ''; }
+        const duelBarEnd = document.getElementById('cs-compare-duel-bar');
+        if (duelBarEnd && duelBarEnd.dataset.replayHidden === '1') {
+            delete duelBarEnd.dataset.replayHidden;
+            duelBarEnd.style.display = state.compareSeries ? 'flex' : 'none';
+        }
         if (Array.isArray(full) && full.length && state.candlestickSeries) {
             state.currentCandles = full;
             state.candlestickSeries.setData(full);
@@ -17769,8 +17816,13 @@
         state.currentHTSSignals = calculateHTSSignals(slice);
         state.currentRSIInfo = computeHTSRSI(slice, 14);
         if (state.supportLineSeries) {
-            const slicedSup = (state.currentSupportLineData || []).filter(pt => toTs(pt.time) <= lastTs);
-            try { state.supportLineSeries.setData(slicedSup.length >= 2 ? slicedSup : []); } catch (e) {}
+            // [v180 D-08] Hide future-derived full-window AI support trendline during Bar Replay (0% lookahead)
+            try { state.supportLineSeries.setData([]); } catch (e) {}
+        }
+        const duelBarRep = document.getElementById('cs-compare-duel-bar');
+        if (duelBarRep && duelBarRep.style.display !== 'none') {
+            duelBarRep.dataset.replayHidden = '1';
+            duelBarRep.style.display = 'none';
         }
         if (state.compareSeries && Array.isArray(state.compareSeriesData)) {
             let slicedCmp;
@@ -18759,16 +18811,18 @@
             const fromCf = lrCf ? Math.max(0, Math.floor(lrCf.from) - 2) : 0;
             const toCf = lrCf ? Math.min(candles.length - 1, Math.ceil(lrCf.to) + 2) : candles.length - 1;
             const hasSplitBC = actives.some(f => f.kind === 'barcolor');
+            const isHollowSp = Boolean(window.ChartFormulaVault && window.ChartFormulaVault.ui && window.ChartFormulaVault.ui.hollowCandles);
+            const useHollowSp = hasSplitBC || isHollowSp;
             const _spUxC = (window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.getCandleColors === 'function')
                 ? window.DajavataWorkspaceUX.getCandleColors()
                 : { up: '#ef4444', down: '#3b82f6', upBorder: '#ef4444', downBorder: '#3b82f6' };
-            const _spKey = `${hasSplitBC}|${_spUxC.up}|${_spUxC.down}`;
+            const _spKey = `${useHollowSp}|${hasSplitBC}|${_spUxC.up}|${_spUxC.down}`;
             if (state._splitMtfHollowSeries !== cs || state._splitMtfHollowApplied !== _spKey) {
                 try {
                     cs.applyOptions({
-                        upColor: hasSplitBC ? 'rgba(0,0,0,0)' : _spUxC.up,
+                        upColor: useHollowSp ? 'rgba(0,0,0,0)' : _spUxC.up,
                         downColor: hasSplitBC ? 'rgba(0,0,0,0)' : _spUxC.down,
-                        borderVisible: hasSplitBC,
+                        borderVisible: useHollowSp,
                         borderUpColor: _spUxC.upBorder || _spUxC.up,
                         borderDownColor: _spUxC.downBorder || _spUxC.down,
                         wickUpColor: _spUxC.up,
@@ -18932,10 +18986,11 @@
     function syncSplitMtfHorizontalLines() {
         if (!state.splitMtfSeries) return;
         const prefs = getSplitMtfPrefs();
-        const horiz = (state.userDrawings || []).filter(d => d && d.type === 'horizontal' && Number(d.price) > 0);
+        const horiz = (state.userDrawings || []).filter(d => d && !d.hidden && d.type === 'horizontal' && Number(d.price) > 0);
         const refItems = [];
         if (prefs.refLines) {
-            const acc = state.currentInvestorAccum || null;
+            const isRep = !!state.replayMode;
+            const acc = isRep ? null : (state.currentInvestorAccum || null);
             if (acc && acc.foreign && Number(acc.foreign.avgPrice) > 0) {
                 refItems.push({ price: Number(acc.foreign.avgPrice), color: '#22d3ee', title: '외인평단' });
             }
@@ -18953,10 +19008,10 @@
                     refItems.push({ price: Number(pos.entry), color: '#10b981', title: '내 평단' });
                 }
             }
-            if (st && Number(st.stopPrice) > 0) {
+            if (!isRep && st && Number(st.stopPrice) > 0) {
                 refItems.push({ price: Number(st.stopPrice), color: '#ef4444', title: '손절기준' });
             }
-            if (st && Number(st.targetPrice) > 0) {
+            if (!isRep && st && Number(st.targetPrice) > 0) {
                 refItems.push({ price: Number(st.targetPrice), color: '#34d399', title: '1차목표' });
             }
         }
@@ -20166,7 +20221,9 @@
             return false;
         }
         const isOv = isOverseasStock(st.code, st.market);
-        const rPx = (v) => isOv ? Number(Number(v).toFixed(2)) : Math.round(Number(v));
+        const rPx = (v) => (typeof window.dajavataRoundAssetPrice === 'function'
+            ? window.dajavataRoundAssetPrice(v, st.code, st.market)
+            : (isOv ? Number(Number(v).toFixed(2)) : Math.round(Number(v))));
         const lastC = (state.currentCandles && state.currentCandles.length) ? state.currentCandles[state.currentCandles.length - 1] : null;
         const curPx = (lastC && lastC.close > 0) ? lastC.close : (Number(st.price) || 0);
         const entryPrice = Number(opts.entryPrice) > 0 ? rPx(opts.entryPrice) : rPx(curPx);
@@ -20234,7 +20291,9 @@
         const hoveredPx = Number(state._lastCrosshairPrice);
         const targetRaw = (hoveredPx > 0) ? hoveredPx : curPx;
         if (!(targetRaw > 0)) return;
-        const targetPx = isOv ? Number(targetRaw.toFixed(2)) : Math.round(targetRaw);
+        const targetPx = typeof window.dajavataRoundAssetPrice === 'function'
+            ? window.dajavataRoundAssetPrice(targetRaw, st.code, st.market)
+            : (isOv ? Number(targetRaw.toFixed(2)) : Math.round(targetRaw));
         const dir = targetPx >= curPx ? 'above' : 'below';
         addLocalPriceAlert({
             code: st.code,

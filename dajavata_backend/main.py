@@ -260,13 +260,16 @@ def _sanitize_ohlc_bar(o: float, h: float, l: float, c: float) -> tuple:
 def now_kst() -> datetime.datetime:
     return datetime.datetime.now(_KST_TZ)
 
-def _write_json_atomic(path: str, payload, indent: int = 2):
+def _write_json_atomic(path: str, payload, indent: Optional[int] = 2):
     d = os.path.dirname(path)
     if d:
         os.makedirs(d, exist_ok=True)
     tmp_path = f"{path}.tmp.{threading.get_ident()}"
     with open(tmp_path, "w", encoding="utf-8") as f:
-        json.dump(payload, f, ensure_ascii=False, indent=indent)
+        if indent is None:
+            json.dump(payload, f, ensure_ascii=False, separators=(",", ":"))
+        else:
+            json.dump(payload, f, ensure_ascii=False, indent=indent)
     os.replace(tmp_path, path)
 
 def _prune_ttl_cache(cache_dict: dict, max_size: int, ttl_sec: float = 0.0):
@@ -3032,6 +3035,7 @@ def _get_yahoo_crumb_auth(force_refresh: bool = False, failed_crumb: str = ""):
 
 
 def _fetch_stock_briefing_uncached(clean_code: str, now_ts: float):
+    global _UPBIT_COOLDOWN_UNTIL
     import urllib.parse
     headers = {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
@@ -3057,7 +3061,7 @@ def _fetch_stock_briefing_uncached(clean_code: str, now_ts: float):
                 if isinstance(row, dict) and str(row.get("symbol") or "").upper() == sym:
                     matched = row
                     break
-        # [v179 U-12] Long-tail Upbit KRW-* single-ticker fallback when coin (e.g. KRW-USDT or rank #91+) is outside kimp_rows
+        # [v179 U-12 / v180 D-05] Long-tail Upbit KRW-* single-ticker fallback with 429 cooldown + caching + {label,value} schema
         live_single_px = None
         live_single_chg = None
         live_single_vol_eok = None
@@ -3068,7 +3072,9 @@ def _fetch_stock_briefing_uncached(clean_code: str, now_ts: float):
                     headers={"User-Agent": "Mozilla/5.0"},
                     timeout=5,
                 )
-                if r_u.status_code == 200:
+                if r_u.status_code == 429:
+                    _UPBIT_COOLDOWN_UNTIL = time.time() + 10.0
+                elif r_u.status_code == 200:
                     arr_u = r_u.json()
                     if isinstance(arr_u, list) and arr_u and isinstance(arr_u[0], dict):
                         tk0 = arr_u[0]
@@ -3079,20 +3085,20 @@ def _fetch_stock_briefing_uncached(clean_code: str, now_ts: float):
                             live_single_vol_eok = round(float(tk0.get("acc_trade_price_24h") or 0) / 1e8, 1)
             except Exception:
                 pass
-        tot_infos = {}
+        tot_infos: Dict[str, Any] = {}
         if matched:
             if matched.get("kimp_pct") is not None:
-                tot_infos["김치프리미엄"] = f"{matched['kimp_pct']:+.2f}%"
+                tot_infos["kimp"] = {"label": "김치프리미엄", "value": f"{matched['kimp_pct']:+.2f}%"}
             if matched.get("vol_24h_eok") is not None:
-                tot_infos["24h 거래대금"] = f"{matched['vol_24h_eok']:,.1f}억원"
+                tot_infos["accumulatedTradingValue"] = {"label": "24h 거래대금", "value": f"{matched['vol_24h_eok']:,.1f}억원"}
             if matched.get("global_usdt") is not None:
-                tot_infos["해외 USDT"] = f"${matched['global_usdt']}"
+                tot_infos["globalUsdt"] = {"label": "해외 USDT", "value": f"${matched['global_usdt']}"}
             if matched.get("cautions"):
-                tot_infos["주의경보"] = ", ".join(matched["cautions"])
+                tot_infos["cautions"] = {"label": "주의경보", "value": ", ".join(matched["cautions"])}
         elif live_single_vol_eok is not None:
-            tot_infos["24h 거래대금"] = f"{live_single_vol_eok:,.1f}억원"
-            tot_infos["데이터 출처"] = "Upbit 실시간 단건 조회"
-        return {
+            tot_infos["accumulatedTradingValue"] = {"label": "24h 거래대금", "value": f"{live_single_vol_eok:,.1f}억원"}
+            tot_infos["source"] = {"label": "데이터 출처", "value": "Upbit 실시간 단건 조회"}
+        crypto_res = {
             "code": clean_up,
             "name": (matched.get("name_ko") if matched else sym) or clean_up,
             "market": "UPBIT",
@@ -3106,6 +3112,15 @@ def _fetch_stock_briefing_uncached(clean_code: str, now_ts: float):
             "researches": [],
             "news": []
         }
+        if crypto_res["closePrice"] is not None:
+            _cache_set(
+                _stock_briefing_cache,
+                clean_up,
+                {"ts": now_ts, "data": crypto_res},
+                max_size=120 if os.getenv("RENDER") else 300,
+                ttl_sec=60,
+            )
+        return crypto_res
 
     is_korean = (len(clean_code) == 6 and any(ch.isdigit() for ch in clean_code[:3])) or clean_code.isdigit()
 
@@ -4151,9 +4166,10 @@ def _fetch_upbit_candles_sync(code: str, periodType: str = "dayCandle") -> dict:
             target_bucket_min = 120
             pages = 2
         elif mins == 480:
-            upbit_ep = "minutes/240"
+            # [v180 D-03] Use 1h candles (pages=4 -> 800h = 100 exact KST 00/08/16h bars) to eliminate UTC minutes/240 1h bleed
+            upbit_ep = "minutes/60"
             target_bucket_min = 480
-            pages = 2
+            pages = 4
         else:
             upbit_ep = "minutes/60"
             pages = 2
@@ -5542,12 +5558,12 @@ def _load_json_first(paths, default_factory):
     return default_factory()
 
 
-def _save_json_all(paths, payload) -> bool:
+def _save_json_all(paths, payload, indent: Optional[int] = 2) -> bool:
     saved_any = False
     with _JSON_IO_LOCK:
         for p in paths:
             try:
-                _write_json_atomic(p, payload, indent=2)
+                _write_json_atomic(p, payload, indent=indent)
                 saved_any = True
             except Exception as exc:
                 print(f"[JSON SAVE WARN] {p}: {exc}")
@@ -6252,7 +6268,7 @@ async def post_community_action(req: Request):
 
 
 # --- 트레이더 룸 & 차트 작도 클라우드 백업/복원 API (기기 소유권 시크릿 검증 필수) ---
-def _handle_trader_cloud_sync(body: dict, header_owner_secret: str) -> dict:
+def _handle_trader_cloud_sync(body: dict, header_owner_secret: str, client_ip: str = "unknown") -> dict:
     if not isinstance(body, dict):
         raise HTTPException(status_code=400, detail="Invalid body")
     uid = str(body.get("userId") or "").strip()[:64]
@@ -6275,6 +6291,9 @@ def _handle_trader_cloud_sync(body: dict, header_owner_secret: str) -> dict:
                 stored_hash = str(existing.get("ownerSecretHash") or "")
                 if not stored_hash or not _verify_owner_secret(owner_secret, stored_hash):
                     raise HTTPException(status_code=403, detail="해당 백업의 소유권 검증에 실패했습니다.")
+            else:
+                # [v180 D-06] Limit new UID creation per IP/day to prevent Render 512MB OOM & backup eviction
+                _check_rate_limit("trader_cloud_new_uid", client_ip, max_req=5, window_sec=86400.0)
             t_db = body.get("traderDb") or {}
             s_dr = body.get("scannerDrawings") or {}
             try:
@@ -6295,7 +6314,15 @@ def _handle_trader_cloud_sync(body: dict, header_owner_secret: str) -> dict:
                 "traderDb": t_db,
                 "scannerDrawings": s_dr,
             }
-            if not _save_json_all(TRADER_CLOUD_DB_PATHS, cloud_db):
+            # [v180 D-06] Enforce total DB ceiling on Render & persist compactly (indent=None)
+            max_total_bytes = 24 * 1024 * 1024 if os.getenv("RENDER") else 80 * 1024 * 1024
+            while len(users_map) > 1 and len(json.dumps(cloud_db, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) > max_total_bytes:
+                evict_candidates = [k for k in users_map.keys() if k != uid]
+                if not evict_candidates:
+                    break
+                oldest_k = min(evict_candidates, key=lambda k: str((users_map.get(k) or {}).get("updated_at") or ""))
+                users_map.pop(oldest_k, None)
+            if not _save_json_all(TRADER_CLOUD_DB_PATHS, cloud_db, indent=None):
                 raise HTTPException(status_code=500, detail="서버 저장에 실패했습니다. 잠시 후 다시 시도해 주세요.")
             return {"ok": True, "updated_at": now_str}
         else:
@@ -6310,13 +6337,14 @@ def _handle_trader_cloud_sync(body: dict, header_owner_secret: str) -> dict:
 
 @app.post("/api/trader/cloud-sync")
 async def post_trader_cloud_sync(req: Request):
-    _check_rate_limit("trader_cloud_sync", get_client_ip(req), max_req=20, window_sec=60.0)
+    client_ip = get_client_ip(req)
+    _check_rate_limit("trader_cloud_sync", client_ip, max_req=20, window_sec=60.0)
     try:
         body = await req.json()
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid JSON")
     hdr_secret = req.headers.get("x-owner-secret") or ""
-    return await asyncio.to_thread(_handle_trader_cloud_sync, body, hdr_secret)
+    return await asyncio.to_thread(_handle_trader_cloud_sync, body, hdr_secret, client_ip)
 
 
 # --- 관리자 전용 방문자 수 & 유입 경로(Referrer/UTM) 트래킹 엔진 (일반 방문자에게는 100% 비공개) ---
@@ -6575,6 +6603,7 @@ _KRX_HOLIDAYS_2026_2027 = frozenset({
     "2027-10-03", "2027-10-04", "2027-10-09", "2027-10-11", "2027-12-25", "2027-12-27", "2027-12-31",
 })
 _LS_SETTLE_LAST_FETCH_TS = 0.0
+_LS_SETTLE_LOCK = threading.Lock()
 
 
 def _get_next_krx_target_date(kst_now: datetime.datetime) -> tuple[str, bool]:
@@ -6590,25 +6619,36 @@ def _get_next_krx_target_date(kst_now: datetime.datetime) -> tuple[str, bool]:
 
 
 def _fetch_kospi_settlement_price_map() -> dict:
-    """외부 HTTP(네이버 KOSPI 일별 등락률) 조회 — 15분 쿨다운 적용, 반드시 전역 파일 락 바깥에서 호출."""
+    """외부 HTTP(네이버 KOSPI 일별 등락률) 조회 — 성공 시 15분 / 실패 시 60초 쿨다운, 하락 부호 보정 적용."""
     global _LS_SETTLE_LAST_FETCH_TS
     now_ts = time.time()
-    if now_ts - _LS_SETTLE_LAST_FETCH_TS < 900.0:
-        return {}
-    _LS_SETTLE_LAST_FETCH_TS = now_ts
-    price_map = {}
+    with _LS_SETTLE_LOCK:
+        if now_ts - _LS_SETTLE_LAST_FETCH_TS < 900.0:
+            return {}
+        _LS_SETTLE_LAST_FETCH_TS = now_ts - 840.0  # short 60s retry window unless fetch succeeds
+    price_map: Dict[str, float] = {}
     try:
         r = _FAST_HTTP_SESSION.get("https://m.stock.naver.com/api/index/KOSPI/price?pageSize=30&page=1", headers={"User-Agent": "Mozilla/5.0"}, timeout=6)
         if r.status_code == 200:
             for row in r.json() or []:
-                dt = str(row.get("localTradedAt") or "").strip()
+                if not isinstance(row, dict):
+                    continue
+                dt = str(row.get("localTradedAt") or "").strip()[:10]
                 ratio = str(row.get("fluctuationsRatio") or "0").replace(",", "")
+                cdir = str((row.get("compareToPreviousPrice") or {}).get("code") or "")
                 try:
-                    price_map[dt] = float(ratio)
+                    val = float(ratio)
+                    if cdir in ("4", "5") and val > 0:
+                        val = -val
+                    if len(dt) == 10:
+                        price_map[dt] = val
                 except Exception:
                     pass
     except Exception:
         pass
+    if price_map:
+        with _LS_SETTLE_LOCK:
+            _LS_SETTLE_LAST_FETCH_TS = time.time()
     return price_map
 
 
@@ -7157,14 +7197,35 @@ def _fetch_crypto_desk_live_core(prev_warm=None) -> dict:
             pass
         return None
 
-    with ThreadPoolExecutor(max_workers=7) as pool:
+    def _get_bybit_or_bytick():
+        d = _get_json("https://api.bybit.com/v5/market/tickers?category=linear")
+        if isinstance(d, dict) and ((d.get("result") or {}).get("list")):
+            return d
+        return _get_json("https://api.bytick.com/v5/market/tickers?category=linear") or {}
+
+    def _get_hyperliquid_meta():
+        try:
+            r = _FAST_HTTP_SESSION.post(
+                "https://api.hyperliquid.xyz/info",
+                json={"type": "metaAndAssetCtxs"},
+                headers={"User-Agent": "Mozilla/5.0", "Content-Type": "application/json"},
+                timeout=8,
+            )
+            if r.status_code == 200:
+                return r.json()
+        except Exception:
+            pass
+        return None
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
         f_up_mkt = pool.submit(_get_json, "https://api.upbit.com/v1/market/all?isDetails=true")
         f_bithumb = pool.submit(_get_json, "https://api.bithumb.com/public/ticker/ALL_KRW")
         f_okx_spot = pool.submit(_get_json, "https://www.okx.com/api/v5/market/tickers?instType=SPOT")
         f_gate_fut = pool.submit(_get_json, "https://api.gateio.ws/api/v4/futures/usdt/contracts")
-        f_bybit_fut = pool.submit(_get_json, "https://api.bybit.com/v5/market/tickers?category=linear")
+        f_bybit_fut = pool.submit(_get_bybit_or_bytick)
         f_bitget_fut = pool.submit(_get_json, "https://api.bitget.com/api/v2/mix/market/tickers?productType=USDT-FUTURES")
         f_bitget_iv = pool.submit(_get_bitget_fund_intervals, _get_json)
+        f_hl_fut = pool.submit(_get_hyperliquid_meta)
 
         up_mkts_raw = f_up_mkt.result() or []
         bithumb_raw = f_bithumb.result() or {}
@@ -7173,6 +7234,7 @@ def _fetch_crypto_desk_live_core(prev_warm=None) -> dict:
         bybit_fut_raw = f_bybit_fut.result() or {}
         bitget_fut_raw = f_bitget_fut.result() or {}
         bitget_iv_map = f_bitget_iv.result() or {}
+        hl_fut_raw = f_hl_fut.result()
 
     # 1. Upbit KRW market metadata + caution flags
     CAUTION_LABELS = {
@@ -7252,6 +7314,7 @@ def _fetch_crypto_desk_live_core(prev_warm=None) -> dict:
 
     # Global USDT Spot prices (OKX primary, fallback Bybit/Gate mark)
     global_usdt = {}
+    okx_spot_syms = set()
     for row in (okx_spot_raw.get("data") if isinstance(okx_spot_raw, dict) else []) or []:
         if not isinstance(row, dict):
             continue
@@ -7262,6 +7325,7 @@ def _fetch_crypto_desk_live_core(prev_warm=None) -> dict:
                 p = float(row.get("last") or 0)
                 if p > 0:
                     global_usdt[sym] = p
+                    okx_spot_syms.add(sym)
             except Exception:
                 pass
 
@@ -7341,6 +7405,30 @@ def _fetch_crypto_desk_live_core(prev_warm=None) -> dict:
         except Exception:
             pass
 
+    # Hyperliquid USDT-equiv perps (US-IP safe, 1h funding normalized x8 -> 8h)
+    hl_syms = set()
+    if isinstance(hl_fut_raw, list) and len(hl_fut_raw) >= 2 and isinstance(hl_fut_raw[0], dict) and isinstance(hl_fut_raw[1], list):
+        hl_uni = hl_fut_raw[0].get("universe") or []
+        hl_ctxs = hl_fut_raw[1]
+        for u_item, ctx in zip(hl_uni, hl_ctxs):
+            if not isinstance(u_item, dict) or not isinstance(ctx, dict):
+                continue
+            sym = str(u_item.get("name") or "").upper()
+            if not sym or sym.startswith("K"):
+                # keep normal symbols; Hyperliquid uses kPEPE/kSHIB/kBONK etc. -> map k* to 1000* only if needed
+                if sym.startswith("K") and len(sym) > 2 and sym[1:].isalpha():
+                    pass
+            try:
+                _hl_fr = ctx.get("funding")
+                if _hl_fr is None:
+                    continue
+                fr_1h = float(_hl_fr)
+                mp = float(ctx.get("markPx") or ctx.get("midPx") or 0)
+                _put_funding(sym, "Hyperliquid", fr_1h * 100.0 * 8.0, mp)
+                hl_syms.add(sym)
+            except Exception:
+                pass
+
     # 3. Build Kimp Rows & KRW Alerts
     kimp_rows: List[Dict[str, Any]] = []
     caution_rows: List[Dict[str, Any]] = []
@@ -7393,11 +7481,35 @@ def _fetch_crypto_desk_live_core(prev_warm=None) -> dict:
     top_gainers = sorted(krw_all_rows, key=lambda x: x["chg_24h"], reverse=True)[:12]
     top_volume = sorted(krw_all_rows, key=lambda x: x["vol_24h_eok"], reverse=True)[:12]
 
-    # 4. Build Funding Arbitrage Rows
+    # 4. Build Funding Arbitrage Rows ([v180 D-02] preserve in_krw on Upbit fallback + filter tokenized equity perps)
+    krw_sym_set = set(up_tickers.keys())
+    if not krw_sym_set and isinstance(base_fb, dict):
+        for r_fb in (base_fb.get("kimp_rows") or []):
+            if isinstance(r_fb, dict) and r_fb.get("symbol"):
+                krw_sym_set.add(str(r_fb["symbol"]).upper())
+        for r_fb in (base_fb.get("funding_rows") or []):
+            if isinstance(r_fb, dict) and r_fb.get("in_krw") and r_fb.get("symbol"):
+                krw_sym_set.add(str(r_fb["symbol"]).upper())
+
+    equity_perp_deny = {
+        "NVD", "NVDA", "KORU", "MSTU", "MSTR", "LGELECTRONICS", "SHEIN", "POPMART",
+        "XIAOMI", "HANMI", "DJT", "CONL", "COIN", "TSLA", "AAPL", "AMZN", "MSFT",
+        "META", "GOOG", "GOOGL", "QQQ", "SPY", "AMD", "PLTR", "NFLX", "CRCL", "HOOD",
+        "ARM", "INTC", "AVGO", "SMCI", "MU", "SOXL", "TQQQ", "TSM", "BABA", "SAMSUNG",
+        "HYNIX", "SKHYNIX", "KODEX", "TIGER", "GOLD", "SILVER", "XAU", "XAG", "WTI",
+        "BRENT", "SPX500", "NAS100", "US30", "DXY", "CIRCLE", "OPENAI", "SPACEX",
+        "ANTHROPIC", "BYTEDANCE", "STRIPE", "DATABRICKS",
+    }
     funding_rows = []
     for sym, info in funding_by_sym.items():
+        if sym in equity_perp_deny:
+            continue
         ex_map = info["ex"]
         if len(ex_map) < 2:
+            continue
+        # Exclude unverified non-crypto/stale contracts that have a 0.0% placeholder on one venue
+        is_known_crypto = (sym in krw_sym_set) or (sym in okx_spot_syms) or (sym in bithumb_map) or (sym in hl_syms)
+        if not is_known_crypto and any(abs(v) == 0.0 for v in ex_map.values()):
             continue
         sorted_ex = sorted(ex_map.items(), key=lambda kv: kv[1])
         long_ex, low_r = sorted_ex[0]
@@ -7407,13 +7519,14 @@ def _fetch_crypto_desk_live_core(prev_warm=None) -> dict:
         funding_rows.append({
             "symbol": sym,
             "bybit_8h": ex_map.get("Bybit"),
+            "hl_8h": ex_map.get("Hyperliquid"),
             "gate_8h": ex_map.get("Gate"),
             "bitget_8h": ex_map.get("Bitget"),
             "spread_8h_pct": spread_8h,
             "spread_apr_pct": spread_apr,
             "short_ex": short_ex,
             "long_ex": long_ex,
-            "in_krw": sym in up_tickers,
+            "in_krw": sym in krw_sym_set,
         })
     funding_rows.sort(key=lambda x: x["spread_8h_pct"], reverse=True)
     funding_top = funding_rows[:60]
@@ -7508,8 +7621,11 @@ async def get_crypto_desk(request: Request):
     raw = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     etag = f'W/"cd-{hashlib.md5(raw).hexdigest()[:16]}"'
     inm = (request.headers.get("if-none-match") or "").strip()
-    hdrs = {"ETag": etag, "Cache-Control": "public, max-age=10, stale-while-revalidate=20"}
-    if inm == etag:
+    st_flags = data.get("section_stale") if isinstance(data, dict) else {}
+    any_stale = bool(isinstance(st_flags, dict) and (st_flags.get("kimp") or st_flags.get("funding")))
+    cc_val = "no-store" if any_stale else "public, max-age=10, stale-while-revalidate=20"
+    hdrs = {"ETag": etag, "Cache-Control": cc_val}
+    if not any_stale and inm == etag:
         return Response(status_code=304, headers=hdrs)
     return Response(content=raw, media_type="application/json; charset=utf-8", headers=hdrs)
 

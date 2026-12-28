@@ -1684,24 +1684,71 @@ def main() -> None:
         lockup["upcomingCount"] = len(prev_lock["upcomingEstimated"])
     if not ipo_sub.get("items") and existing.get("ipo_subscription"):
         ipo_sub = existing["ipo_subscription"]
+    def _merge_list_by_key(fresh_list, prev_list, key_name: str):
+        fresh = [x for x in (fresh_list or []) if isinstance(x, dict)]
+        prev = [x for x in (prev_list or []) if isinstance(x, dict)]
+        if not prev:
+            return fresh
+        if not fresh:
+            return prev
+        fresh_map = {str(x.get(key_name) or ""): x for x in fresh if x.get(key_name) is not None}
+        merged = []
+        seen_k = set()
+        for p_item in prev:
+            k = str(p_item.get(key_name) or "")
+            if k in fresh_map:
+                merged.append(fresh_map[k])
+                seen_k.add(k)
+            elif k:
+                merged.append(p_item)
+                seen_k.add(k)
+        for f_item in fresh:
+            k = str(f_item.get(key_name) or "")
+            if k not in seen_k:
+                merged.append(f_item)
+                seen_k.add(k)
+        return merged
+
     if not customs.get("annual") and existing.get("customs_trade"):
         fresh_hs = customs.get("hsItems") or []
+        prev_hs_base = (existing.get("customs_trade") or {}).get("hsItems") or []
         customs = dict(existing["customs_trade"])
-        if fresh_hs:
-            customs["hsItems"] = fresh_hs
+        merged_hs = _merge_list_by_key(fresh_hs, prev_hs_base, "hs")
+        if merged_hs:
+            customs["hsItems"] = merged_hs
             customs["hsApiConfigured"] = True
     else:
         prev_hs = (existing.get("customs_trade") or {}).get("hsItems") or []
-        if not customs.get("hsItems") and prev_hs:
-            customs["hsItems"] = prev_hs
+        merged_hs = _merge_list_by_key(customs.get("hsItems") or [], prev_hs, "hs")
+        if merged_hs:
+            customs["hsItems"] = merged_hs
             customs["hsApiConfigured"] = True
+
+    # [v180 D-31] Per-key partial-timeout preservation across VIX(4), FRED(5), Kalshi(4)
     prev_mq = existing.get("macro_quant_pulse") or {}
-    if not (macro_quant.get("vixTerm") or {}).get("points") and prev_mq.get("vixTerm"):
-        macro_quant["vixTerm"] = prev_mq["vixTerm"]
-    if not (macro_quant.get("fredRegime") or {}).get("items") and prev_mq.get("fredRegime"):
-        macro_quant["fredRegime"] = prev_mq["fredRegime"]
-    if not (macro_quant.get("predictionOdds") or {}).get("cards") and prev_mq.get("predictionOdds"):
-        macro_quant["predictionOdds"] = prev_mq["predictionOdds"]
+    cur_vix = macro_quant.get("vixTerm") if isinstance(macro_quant.get("vixTerm"), dict) else {}
+    prev_vix = prev_mq.get("vixTerm") if isinstance(prev_mq.get("vixTerm"), dict) else {}
+    if not cur_vix.get("points") and prev_vix.get("points"):
+        macro_quant["vixTerm"] = prev_vix
+    elif prev_vix.get("points") and len(cur_vix.get("points") or []) < len(prev_vix.get("points") or []):
+        cur_vix["points"] = _merge_list_by_key(cur_vix.get("points"), prev_vix.get("points"), "symbol")
+        macro_quant["vixTerm"] = cur_vix
+
+    cur_fred = macro_quant.get("fredRegime") if isinstance(macro_quant.get("fredRegime"), dict) else {}
+    prev_fred = prev_mq.get("fredRegime") if isinstance(prev_mq.get("fredRegime"), dict) else {}
+    if not cur_fred.get("items") and prev_fred.get("items"):
+        macro_quant["fredRegime"] = prev_fred
+    elif prev_fred.get("items") and len(cur_fred.get("items") or []) < len(prev_fred.get("items") or []):
+        cur_fred["items"] = _merge_list_by_key(cur_fred.get("items"), prev_fred.get("items"), "id")
+        macro_quant["fredRegime"] = cur_fred
+
+    cur_pred = macro_quant.get("predictionOdds") if isinstance(macro_quant.get("predictionOdds"), dict) else {}
+    prev_pred = prev_mq.get("predictionOdds") if isinstance(prev_mq.get("predictionOdds"), dict) else {}
+    if not cur_pred.get("cards") and prev_pred.get("cards"):
+        macro_quant["predictionOdds"] = prev_pred
+    elif prev_pred.get("cards") and len(cur_pred.get("cards") or []) < len(prev_pred.get("cards") or []):
+        cur_pred["cards"] = _merge_list_by_key(cur_pred.get("cards"), prev_pred.get("cards"), "series")
+        macro_quant["predictionOdds"] = cur_pred
     prev_val = existing.get("market_valuation") or {}
     if not valuation.get("fundFlows60d") and prev_val.get("fundFlows60d"):
         valuation["fundFlows60d"] = prev_val["fundFlows60d"]

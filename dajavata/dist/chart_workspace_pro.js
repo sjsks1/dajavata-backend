@@ -337,19 +337,19 @@
         const day1 = stObj && Number.isFinite(Number(stObj.day1)) ? Number(stObj.day1) : domChg;
 
         if (ws.activeQuickFilter === 'near_high52') {
-            if (stObj && Number.isFinite(Number(stObj.high52))) return Number(stObj.high52) <= 5.5;
-            if (stObj && Number.isFinite(Number(stObj.neglect52))) return Number(stObj.neglect52) <= 5.5;
+            if (stObj && stObj.high52 !== null && stObj.high52 !== undefined && stObj.high52 !== '' && Number.isFinite(Number(stObj.high52))) return Number(stObj.high52) <= 5.5;
+            if (stObj && stObj.neglect52 !== null && stObj.neglect52 !== undefined && stObj.neglect52 !== '' && Number.isFinite(Number(stObj.neglect52))) return Number(stObj.neglect52) <= 5.5;
             return /52주\s*신고가|전고점\s*돌파/.test(txt);
         }
         if (ws.activeQuickFilter === 'near_low52') {
-            if (stObj && Number.isFinite(Number(stObj.low52))) return Math.abs(Number(stObj.low52)) <= 10.5;
+            if (stObj && stObj.low52 !== null && stObj.low52 !== undefined && stObj.low52 !== '' && Number.isFinite(Number(stObj.low52))) return Math.abs(Number(stObj.low52)) <= 10.5;
             return /바닥|저점|과매도/.test(txt);
         }
         if (ws.activeQuickFilter === 'big_move5') {
             return Number.isFinite(day1) && Math.abs(day1) >= 5.0;
         }
         if (ws.activeQuickFilter === 'large_cap') {
-            if (stObj && Number.isFinite(Number(stObj.marcap))) return Number(stObj.marcap) >= 3e12;
+            if (stObj && stObj.marcap !== null && stObj.marcap !== undefined && stObj.marcap !== '' && Number.isFinite(Number(stObj.marcap))) return Number(stObj.marcap) >= 3e12;
             const capMatch = txt.match(/시총\s*([\d.]+)\s*조/);
             return !!(capMatch && parseFloat(capMatch[1]) >= 3.0);
         }
@@ -846,13 +846,15 @@
         const toIdx = Math.min(candles.length - 1, Math.ceil(lr.to));
         if (toIdx - fromIdx < 3) return;
 
+        const isLineLike = (ws.chartType === 'line' || ws.chartType === 'area' || ws.chartType === 'baseline');
+        const plotCandles = (ws.chartType === 'heikin') ? toHeikinAshi(candles) : candles;
         let maxBar = null;
         let minBar = null;
         for (let i = fromIdx; i <= toIdx; i++) {
-            const c = candles[i];
+            const c = plotCandles[i];
             if (!c) continue;
-            const hi = Number(c.high);
-            const lo = Number(c.low);
+            const hi = isLineLike ? Number(c.close) : Number(c.high);
+            const lo = isLineLike ? Number(c.close) : Number(c.low);
             if (Number.isFinite(hi) && (!maxBar || hi > maxBar.val)) maxBar = { val: hi, time: c.time };
             if (Number.isFinite(lo) && (!minBar || lo < minBar.val)) minBar = { val: lo, time: c.time };
         }
@@ -1095,7 +1097,9 @@
                 const fid = btn.getAttribute('data-cwp-f-eye');
                 if (fid && window.ChartFormulaVault && typeof window.ChartFormulaVault.toggleHidden === 'function') {
                     window.ChartFormulaVault.toggleHidden(fid);
-                    if (window.ChartFormulaStudio && typeof window.ChartFormulaStudio.recompute === 'function') {
+                    if (window.ChartFormulaStudio && typeof window.ChartFormulaStudio.recomputeAllActive === 'function') {
+                        window.ChartFormulaStudio.recomputeAllActive();
+                    } else if (window.ChartFormulaStudio && typeof window.ChartFormulaStudio.recompute === 'function') {
                         window.ChartFormulaStudio.recompute();
                     }
                     renderDrawerBody();
@@ -1483,6 +1487,8 @@
                 }
                 last = newBar;
                 rolledOver = true;
+            } else if (typeof bucketSec === 'number' && typeof last.time === 'number' && bucketSec < last.time) {
+                return; // [v180 D-19] Guard stale out-of-order SNAPSHOT bucket from throwing in LightweightCharts
             }
         } else if (isCryptoTick && tf === '1D') {
             const lastDayKey = normalizeDayKey(last.time);
@@ -1669,6 +1675,7 @@
         if (!ws.upbitListWs && ws.upbitListNextRetryTs && Date.now() < ws.upbitListNextRetryTs) return;
         if (ws.upbitListWs) closeUpbitListWs();
         try {
+            window._dajavataUpbitWsLastConnectTs = Date.now();
             const sock = new WebSocket('wss://api.upbit.com/websocket/v1');
             sock.binaryType = 'arraybuffer';
             ws.upbitListWs = sock;
@@ -1711,7 +1718,8 @@
                         const curCd = String((curSt && curSt.currentStock && curSt.currentStock.code) || '').trim().toUpperCase();
                         if (cd === curCd && !ws.livePaused && !(curSt && (curSt.replayMode || curSt.isBarReplayActive)) && !ws.ratioActive) {
                             const tsMs = Number(msg.trade_timestamp || msg.timestamp || Date.now());
-                            const tradeVol = Number(msg.trade_volume) || 0;
+                            // [v180 D-19] Never double-count Upbit initial SNAPSHOT volume into existing REST candle
+                            const tradeVol = String(msg.stream_type || '').toUpperCase() === 'SNAPSHOT' ? 0 : (Number(msg.trade_volume) || 0);
                             const seqId = msg.sequential_id || null;
                             ws.upbitWsConnected = true;
                             ws._cryptoWsMeta = {
@@ -1757,8 +1765,11 @@
     function syncUpbitCandleWs() {
         const st = getScannerState();
         const code = String((st && st.currentStock && st.currentStock.code) || '').trim().toUpperCase();
+        const mcOvEl = document.getElementById('cs-multichart-overlay');
+        const isMcOpen = !!(mcOvEl && mcOvEl.style.display !== 'none' && getComputedStyle(mcOvEl).display !== 'none');
         const shouldRun = !!(
             isScannerVisible() &&
+            !isMcOpen &&
             !document.hidden &&
             isCryptoCode(code) &&
             !ws.livePaused &&
@@ -1795,6 +1806,7 @@
 
         closeUpbitCandleWs();
         try {
+            window._dajavataUpbitWsLastConnectTs = Date.now();
             const sock = new WebSocket('wss://api.upbit.com/websocket/v1');
             sock.binaryType = 'arraybuffer';
             ws.upbitWs = sock;
@@ -1898,6 +1910,7 @@
         if (isUsCode(code)) {
             if (typeof window.dajavataGetMarketSessionStatus === 'function') {
                 const st = window.dajavataGetMarketSessionStatus('US');
+                if (st && typeof st.isOpen === 'boolean') return st.isOpen;
                 if (st && st.isHoliday) return false;
             }
             const { dow, hm } = getKstParts();
@@ -2146,6 +2159,13 @@
             sel.value = ws.chartType;
             sel.addEventListener('change', () => {
                 ws.chartType = sel.value || 'candle';
+                // [v180 D-10] Cleanly deactivate Hollow Candle button when switching to Line/Area/Baseline
+                if (ws.chartType !== 'candle' && ws.chartType !== 'heikin' && hollowBtn && hollowBtn.classList.contains('active')) {
+                    hollowBtn.classList.remove('active');
+                    if (window.ChartFormulaVault && window.ChartFormulaVault.ui) {
+                        window.ChartFormulaVault.ui.hollowCandles = false;
+                    }
+                }
                 if (ux) ux.setPrefs({ chartType: ws.chartType });
                 applyChartTypeAndColors();
                 try { window.dispatchEvent(new CustomEvent('dajavata:chart-type-changed', { detail: { chartType: ws.chartType } })); } catch (e) {}
@@ -2347,6 +2367,18 @@
             } else {
                 applyChartTypeAndColors();
                 syncUpbitCandleWs();
+            }
+            // [v180 D-08] Keep #cwp-ratio-banner strictly causal on the sliced replay range (0 future ratio leak)
+            if (ws.ratioActive) {
+                const bEl = document.getElementById('cwp-ratio-banner');
+                const slicedR = getActiveSourceCandles();
+                if (bEl && slicedR && slicedR.length >= 2) {
+                    const firstC = Number(slicedR[0].close || 0);
+                    const lastC = Number(slicedR[slicedR.length - 1].close || 0);
+                    const pct = firstC > 0 ? ((lastC - firstC) / firstC) * 100 : 0;
+                    const sp = bEl.querySelector('span');
+                    if (sp) sp.innerHTML = `📐 상대강도 비율 캔들: <strong>${esc(ws.ratioLabel)}</strong> (${slicedR.length}봉 · 현재 비율 ${lastC.toFixed(4)} / 구간 ${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%)`;
+                }
             }
         });
 

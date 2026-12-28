@@ -308,7 +308,13 @@ def generate_theme_pages(today_ymd: str, themes_raw: list, details_map: dict) ->
                 f"</tr>"
             )
 
-        related = [
+        # [v180 D-32] Prioritize indexable flagship themes in related pills so internal PageRank aligns with sitemap.xml
+        flagship_related = [
+            f"<a class='pill-link' href='/themes/theme-{esc(ot.get('theme_id'))}'>{esc(ot.get('name'))} ({esc(fmt_pct(od1))})</a>"
+            for _, od1, _, ot, _ in selected
+            if str(ot.get("theme_id")) != tid and str(ot.get("theme_id")) in flagship_ids
+        ][:8]
+        related = flagship_related if len(flagship_related) >= 4 else [
             f"<a class='pill-link' href='/themes/theme-{esc(ot.get('theme_id'))}'>{esc(ot.get('name'))} ({esc(fmt_pct(od1))})</a>"
             for _, od1, _, ot, _ in selected[:12]
             if str(ot.get("theme_id")) != tid
@@ -864,20 +870,23 @@ def update_llms_txt() -> None:
         print("[SEO] Updated llms.txt with /themes/ and /briefing/ hubs.")
 
 
-def update_llms_full_and_rss(today_ymd: str, themes_raw: list, brief_urls: list) -> None:
-    """[v150 U-10 / v152 P1-13] Auto-refresh llms-full.txt (existing HTML only) & rss.xml (exact brief date + lastBuildDate + 14-item cap)."""
+def update_llms_full_and_rss(today_ymd: str, themes_raw: list, brief_urls: list, flagship_ids: set | None = None) -> None:
+    """[v150 U-10 / v152 P1-13 / v180 D-32] Auto-refresh llms-full.txt (indexable flagship themes prioritized) & rss.xml (existing HTML + <=14 cap)."""
     llms_full = DIST / "llms-full.txt"
     if llms_full.is_file():
         try:
             txt = llms_full.read_text(encoding="utf-8")
+            valid_themes = [
+                t for t in (themes_raw or [])
+                if isinstance(t, dict)
+                and t.get("name")
+                and t.get("theme_id")
+                and (THEMES_OUT / f"theme-{str(t.get('theme_id')).strip()}.html").is_file()
+            ]
+            flag_only = [t for t in valid_themes if flagship_ids and str(t.get("theme_id")).strip() in flagship_ids]
+            pool_th = flag_only if len(flag_only) >= 5 else valid_themes
             top_th = sorted(
-                [
-                    t for t in (themes_raw or [])
-                    if isinstance(t, dict)
-                    and t.get("name")
-                    and t.get("theme_id")
-                    and (THEMES_OUT / f"theme-{str(t.get('theme_id')).strip()}.html").is_file()
-                ],
+                pool_th,
                 key=lambda t: -safe_float(t.get("day1Pos", t.get("day1", 0.0))),
             )[:10]
             latest_brief_url = next((u[0] for u in (brief_urls or []) if re.search(r"/briefing/20\d{2}-\d{2}-\d{2}$", u[0])), f"{SITE_ORIGIN}/briefing/")
@@ -929,12 +938,15 @@ def update_llms_full_and_rss(today_ymd: str, themes_raw: list, brief_urls: list)
                         idx = m_anchor.start()
                         rss_txt = rss_txt[:idx] + item_xml + rss_txt[idx:]
                         changed = True
-                # Prune /briefing/ items beyond latest 14 to prevent unbounded rss.xml growth
+                # Prune /briefing/ items whose HTML file was removed OR beyond latest 14
                 brief_seen = 0
                 def _cap_brief_items(m):
                     nonlocal brief_seen
                     blk = m.group(0)
-                    if "/briefing/20" in blk:
+                    m_b = re.search(r"/briefing/(20\d{2}-\d{2}-\d{2})", blk)
+                    if m_b:
+                        if not (BRIEFING_OUT / f"{m_b.group(1)}.html").is_file():
+                            return ""
                         brief_seen += 1
                         if brief_seen > 14:
                             return ""
@@ -962,11 +974,17 @@ def main():
     indices_raw = load_json(DATA_DIR / "market_indices_cache.json", {})
     daily_brief = load_json(DATA_DIR / "daily_briefing.json", {})
 
-    theme_urls = generate_theme_pages(today_ymd, themes_raw, details_map)
-    brief_urls = generate_briefing_pages(today_ymd, themes_raw, details_map, indices_raw, daily_brief)
-    total = update_sitemap(theme_urls, brief_urls, today_ymd)
+    # [v180 D-32] Anchor lastmod/dateModified to official krx_bizdate so weekend/holiday runs don't churn timestamps
+    krx_biz = str((indices_raw or {}).get("krx_bizdate") or "").strip()
+    effective_ymd = krx_biz if re.fullmatch(r"20\d{2}-\d{2}-\d{2}", krx_biz) else today_ymd
+
+    theme_urls = generate_theme_pages(effective_ymd, themes_raw, details_map)
+    selected_all = select_top_themes(themes_raw, details_map, TOP_THEME_LIMIT)
+    flagship_ids = select_flagship_theme_ids(selected_all, SITEMAP_THEME_LIMIT)
+    brief_urls = generate_briefing_pages(effective_ymd, themes_raw, details_map, indices_raw, daily_brief)
+    total = update_sitemap(theme_urls, brief_urls, effective_ymd)
     update_llms_txt()
-    update_llms_full_and_rss(today_ymd, themes_raw, brief_urls)
+    update_llms_full_and_rss(effective_ymd, themes_raw, brief_urls, flagship_ids=flagship_ids)
     print(f"[SEO] Complete. Total indexed URLs in sitemap.xml: {total}")
 
 

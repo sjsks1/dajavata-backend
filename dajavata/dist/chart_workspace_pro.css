@@ -301,8 +301,22 @@ body.oled-black-theme:not(.light-theme) .qh-table-card,
 body.oled-black-theme:not(.light-theme) .qhp-card,
 body.oled-black-theme:not(.light-theme) .qhp-ws-strip,
 body.oled-black-theme:not(.light-theme) .pro-card,
-body.oled-black-theme:not(.light-theme) .pro-kpi-card,
-body.oled-black-theme:not(.light-theme) .tw-section-card {
+body.oled-black-theme:not(.light-theme) .pro-kpi-box,
+body.oled-black-theme:not(.light-theme) .pro-table-wrap,
+body.oled-black-theme:not(.light-theme) .pro-cmdk-dialog,
+body.oled-black-theme:not(.light-theme) .tw-section-card,
+body.oled-black-theme:not(.light-theme) .tw-calc-result-card,
+body.oled-black-theme:not(.light-theme) .tw-kpi-card,
+body.oled-black-theme:not(.light-theme) .tw-quick-card,
+body.oled-black-theme:not(.light-theme) .tw-modal,
+body.oled-black-theme:not(.light-theme) .tw-mob-calc-sticky,
+body.oled-black-theme:not(.light-theme) .dj-panel,
+body.oled-black-theme:not(.light-theme) .dj-kpi-card,
+body.oled-black-theme:not(.light-theme) .dj-routine-card,
+body.oled-black-theme:not(.light-theme) .dj-rbox,
+body.oled-black-theme:not(.light-theme) .dj-sc-card,
+body.oled-black-theme:not(.light-theme) .dj-sc-popover-box,
+body.oled-black-theme:not(.light-theme) .mobile-bottom-nav {
     background: #07080d !important;
     border-color: rgba(148, 163, 184, 0.22) !important;
 }
@@ -337,10 +351,17 @@ body.global-colors-theme .mh-rrg-ret-dn {
     color: #ef4444 !important;
 }
 
+/* [v180 D-20] Darken --pos/--neg in Light + Global Color Flip for full WCAG AA (>=4.5:1) compliance */
 body.light-theme.global-colors-theme {
+    --pos: #047857;
+    --neg: #b91c1c;
     --cs-up: #047857;
     --cs-down: #dc2626;
 }
+body.global-colors-theme .pro-cmdk-wl-pill.pos { color: #10b981 !important; border-color: rgba(16, 185, 129, 0.42) !important; }
+body.global-colors-theme .pro-cmdk-wl-pill.neg { color: #ef4444 !important; border-color: rgba(239, 68, 68, 0.42) !important; }
+body.light-theme.global-colors-theme .pro-cmdk-wl-pill.pos { color: #047857 !important; }
+body.light-theme.global-colors-theme .pro-cmdk-wl-pill.neg { color: #b91c1c !important; }
 
 body.light-theme.global-colors-theme .text-up,
 body.light-theme.global-colors-theme .qhp-up,

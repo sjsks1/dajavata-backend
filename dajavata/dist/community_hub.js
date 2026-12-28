@@ -3268,7 +3268,8 @@
             const py = Math.round(H - 6 - ((v - minV) / span) * (H - 14));
             return `${px},${py}`;
         });
-        const strokeColor = isUp ? '#f43f5e' : '#3b82f6';
+        const isGlSpark = document.body.classList.contains('global-colors-theme');
+        const strokeColor = isUp ? (isGlSpark ? '#10b981' : '#f43f5e') : (isGlSpark ? '#ef4444' : '#3b82f6');
         const gradId = 'idxGrad_' + Math.random().toString(36).slice(2, 8);
         const areaPath = `M 2,${H} L ${coords.join(' L ')} L ${W - 2},${H} Z`;
         const linePath = `M ${coords.join(' L ')}`;
@@ -3928,7 +3929,8 @@
             const basePos = 100 - neg52;
             const rawX = rsiD > 10 ? (basePos * 0.65 + rsiD * 0.35) : basePos;
             const rawY = d1 * 0.6 + d3 * 0.4;
-            return { name: t.name, d1, d3, neg52, rawX, rawY };
+            const cnt = Number(t.count || t.stock_count || (window.globalThemeDetailsStore && Array.isArray(window.globalThemeDetailsStore[t.name]) ? window.globalThemeDetailsStore[t.name].length : 0) || 0);
+            return { name: t.name, d1, d3, neg52, rawX, rawY, cnt };
         });
 
         if (rawPts.length === 0) {
@@ -4774,7 +4776,7 @@
                                             ${renderStatusBadgeHtml(p.mktType, p.apiStatus, true)}
                                         </div>
                                         <div style="font-size:15.5px; font-weight:900; color:#f8fafc;">${esc(p.price)}</div>
-                                        <div style="font-size:11px; font-weight:800; color:${p.up ? '#f43f5e' : '#38bdf8'};">${esc(p.chgText)}</div>
+                                        <div style="font-size:11px; font-weight:800; color:${p.up ? (document.body.classList.contains('global-colors-theme') ? '#10b981' : '#f43f5e') : (document.body.classList.contains('global-colors-theme') ? '#ef4444' : '#38bdf8')};">${esc(p.chgText)}</div>
                                         <div style="font-size:10px; color:#64748b;">${esc(p.sub)}</div>
                                     </div>
                                 `).join('')}
@@ -4805,11 +4807,11 @@
                     <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
                         ${homeState.heatmapTab !== 'RRG' ? `
                             <div class="mh-legend-bar">
-                                <span class="mh-legend-chip" style="background:#1565c0;">-3%↓</span>
-                                <span class="mh-legend-chip" style="background:#1d4c91;">-1%</span>
+                                <span class="mh-legend-chip" style="background:${document.body.classList.contains('global-colors-theme') ? '#dc2626' : '#1565c0'};">-3%↓</span>
+                                <span class="mh-legend-chip" style="background:${document.body.classList.contains('global-colors-theme') ? '#991b1b' : '#1d4c91'};">-1%</span>
                                 <span class="mh-legend-chip" style="background:#2c3242;">0%</span>
-                                <span class="mh-legend-chip" style="background:#bd292a;">+1%</span>
-                                <span class="mh-legend-chip" style="background:#e92928;">+3%↑</span>
+                                <span class="mh-legend-chip" style="background:${document.body.classList.contains('global-colors-theme') ? '#0f766e' : '#bd292a'};">+1%</span>
+                                <span class="mh-legend-chip" style="background:${document.body.classList.contains('global-colors-theme') ? '#059669' : '#e92928'};">+3%↑</span>
                             </div>
 
                             <div class="al-pill-group" title="히트맵 세로 높이 조절">
@@ -5730,7 +5732,9 @@
                 } catch (te) {}
                 activeHoldings.forEach((w) => {
                     const code = String(w.code || '').trim().toUpperCase();
-                    const isUs = /^[A-Z][A-Z0-9.\-]{0,9}$/.test(code) && !/^[0-9][0-9A-Z]{5}$/.test(code);
+                    const isUs = (typeof window.dajavataIsUsStock === 'function')
+                        ? window.dajavataIsUsStock(code, w.market)
+                        : (!code.startsWith('KRW-') && /^[A-Z][A-Z0-9.\-]{0,9}$/.test(code) && !/^[0-9][0-9A-Z]{5}$/.test(code));
                     const qty = Number(w.qty || 0);
                     const avg = Number(w.avgPrice || 0);
                     const sl = Number(w.stopPrice || 0);

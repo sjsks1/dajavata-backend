@@ -391,10 +391,20 @@ async def main():
                                 stock_name = item.get('stockName') or c
                                 integ_fb = integration_dict.get(c, {})
                                 mkt_fb = ''
+                                mc_fb = None
                                 try:
-                                    _m_rows = df_krx.loc[df_krx['Code'] == c, 'Market']
-                                    if len(_m_rows) > 0:
-                                        mkt_fb = str(_m_rows.iloc[0] or '')
+                                    krx_map_fb = getattr(df_krx, '_dajavata_code_map', None)
+                                    if isinstance(krx_map_fb, dict) and c in krx_map_fb:
+                                        rec_fb = krx_map_fb[c]
+                                        mkt_fb = str(rec_fb.get('Market') or '')
+                                        mc_num = float(rec_fb.get('Marcap') or 0)
+                                        mc_fb = mc_num if mc_num > 0 else None
+                                    else:
+                                        _m_rows = df_krx.loc[df_krx['Code'] == c]
+                                        if len(_m_rows) > 0:
+                                            mkt_fb = str(_m_rows.iloc[0].get('Market') or '')
+                                            mc_num = float(_m_rows.iloc[0].get('Marcap') or 0)
+                                            mc_fb = mc_num if mc_num > 0 else None
                                 except Exception:
                                     mkt_fb = ''
                                 stock_metrics_dict[c] = {
@@ -411,7 +421,7 @@ async def main():
                                     'low3y': None,
                                     'neglect3y': None,
                                     'expReturn': None,
-                                    'marcap': None,
+                                    'marcap': mc_fb,
                                     'PER': integ_fb.get('PER'),
                                     'PBR': integ_fb.get('PBR'),
                                     'EPS': integ_fb.get('EPS'),

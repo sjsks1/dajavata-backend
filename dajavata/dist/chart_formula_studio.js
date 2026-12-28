@@ -1974,6 +1974,12 @@
             barcolorActives.forEach(f => {
                 const res = state.results.get(f.id);
                 if (!res || !res.ok || res.kind !== 'barcolor' || !Array.isArray(res.rules) || !res.rules.length) return;
+                // [v180 D-10] Skip painting barcolor candle bodies when chart is in line/area/baseline mode
+                const cwpSt = window.ChartWorkspacePro && typeof window.ChartWorkspacePro.getState === 'function' ? window.ChartWorkspacePro.getState() : null;
+                if (cwpSt && (cwpSt.chartType === 'line' || cwpSt.chartType === 'area' || cwpSt.chartType === 'baseline')) return;
+                const uxCols = (window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.getCandleColors === 'function')
+                    ? window.DajavataWorkspaceUX.getCandleColors()
+                    : { up: '#ef4444', down: '#3b82f6' };
                 const isDim = !!(hlId && hlId !== f.id);
                 const hasRuleHl = !!(hlRule && hlRule.formulaId === f.id);
                 const baseAlpha = isDim ? Math.min(0.25, res.alpha || 0.9) : (res.alpha || 0.9);
@@ -2006,10 +2012,10 @@
                     ctx.fillStyle = matchedColor;
                     ctx.fillRect(bx, yTop, bodyW, bh);
 
-                    // Keep crisp up/down border outline (high-contrast highlight when rule-highlighted)
+                    // Keep crisp up/down border outline (high-contrast highlight when rule-highlighted, respects Global Color Flip)
                     if (bodyW >= 4) {
                         ctx.globalAlpha = isRuleMatch ? 1.0 : (isRuleDim ? 0.22 : (isDim ? 0.35 : 0.95));
-                        ctx.strokeStyle = isRuleMatch ? (isLight() ? '#0f172a' : '#ffffff') : (bar.close >= bar.open ? '#ef4444' : '#3b82f6');
+                        ctx.strokeStyle = isRuleMatch ? (isLight() ? '#0f172a' : '#ffffff') : (bar.close >= bar.open ? uxCols.up : uxCols.down);
                         ctx.lineWidth = isRuleMatch ? 1.6 : 1;
                         ctx.strokeRect(Math.round(bx) + 0.5, Math.round(yTop) + 0.5, Math.max(1, Math.round(bodyW) - 1), Math.max(1, Math.round(bh) - 1));
                     }

@@ -2168,15 +2168,11 @@ def main():
     prev_cal = prev_cache.get("calendar") or {}
     cur_ym_cal = str(payload["calendar"].get("month") or "")
     prev_ym_cal = str(prev_cal.get("month") or "")
-    prev_cal_earn = prev_cal.get("us_earnings") or []
-    cur_cal_earn = payload["calendar"].get("us_earnings") or []
-    if prev_cal_earn and (not cur_cal_earn or (cur_ym_cal == prev_ym_cal and _dropped_too_much(len(cur_cal_earn), len(prev_cal_earn), 10))):
-        payload["calendar"]["us_earnings"] = prev_cal_earn
 
+    # [v180 D-07] Restore per-month calendar dict FIRST, then resync all 4 top-level keys from cur_months[cur_ym]
     cur_months = payload["calendar"].get("months") or {}
     prev_months = prev_cal.get("months") or {}
     if prev_months:
-        # [v153 P1-19] Guard months per ym key so month rollover never overwrites new months with prior month
         for ym_k, m_val in list(cur_months.items()):
             if ym_k in prev_months and isinstance(m_val, dict) and isinstance(prev_months[ym_k], dict):
                 cur_n_m = sum(len(v) for v in m_val.values() if isinstance(v, list))
@@ -2185,6 +2181,20 @@ def main():
                     cur_months[ym_k] = prev_months[ym_k]
         if not cur_months:
             payload["calendar"]["months"] = prev_months
+            cur_months = prev_months
+
+    cur_m_synced = cur_months.get(cur_ym_cal) if isinstance(cur_months.get(cur_ym_cal), dict) else {}
+    if cur_m_synced:
+        payload["calendar"]["us_earnings"] = cur_m_synced.get("earnings", [])
+        payload["calendar"]["us_splits"] = cur_m_synced.get("splits", [])
+        payload["calendar"]["us_economic"] = cur_m_synced.get("economic", [])
+        payload["calendar"]["us_ipos"] = cur_m_synced.get("ipos", [])
+    elif cur_ym_cal == prev_ym_cal:
+        for top_k in ("us_earnings", "us_splits", "us_economic", "us_ipos"):
+            prev_v = prev_cal.get(top_k) or []
+            cur_v = payload["calendar"].get(top_k) or []
+            if prev_v and (not cur_v or _dropped_too_much(len(cur_v), len(prev_v), 10)):
+                payload["calendar"][top_k] = prev_v
 
     prev_mf = prev_cache.get("money_flow") or {}
     for mf_key in ("mmf", "m2Monthly", "netLiquidity", "krDepositSeries", "krM2Series", "krLatestIpos", "ipoLatest", "ipoLatestAll", "fedRate", "treasuryYields", "treasuryYieldCurve", "vixSeries", "rrpSeries", "spxSeries"):
