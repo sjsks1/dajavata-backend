@@ -1071,10 +1071,19 @@
     function renderRelatedChips(relatedStr) {
         if (!relatedStr) return '';
         const names = String(relatedStr).split('·').map(s => s.trim()).filter(Boolean);
+        // [v204 Track B-3] 0-API live intraday % join from DajavataLiveQuotes
+        const quotes = (window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.getAllQuotes === 'function')
+            ? window.DajavataLiveQuotes.getAllQuotes()
+            : {};
         return names.map(nm => {
             const code = RELATED_STOCK_CODES[nm];
             if (code) {
-                return `<button type="button" class="mn-stock-chip" data-mn-scan="${esc(code)}" data-mn-name="${esc(nm)}" title="${esc(nm)} AI 차트 스캐너 열기">${esc(nm)} ↗</button>`;
+                const q = quotes[String(code).toUpperCase()] || quotes[code] || null;
+                const chg = q && q.chg != null && Number.isFinite(Number(q.chg)) ? Number(q.chg) : null;
+                const chgBadge = chg != null
+                    ? ` <b class="${chgClass(chg)}" style="font-variant-numeric:tabular-nums;">${chg >= 0 ? '+' : ''}${chg.toFixed(1)}%</b>`
+                    : '';
+                return `<button type="button" class="mn-stock-chip" data-mn-scan="${esc(code)}" data-mn-name="${esc(nm)}" title="${esc(nm)} AI 차트 스캐너 열기">${esc(nm)}${chgBadge} ↗</button>`;
             }
             return `<span class="mn-stock-chip" style="cursor:default;">${esc(nm)}</span>`;
         }).join('');

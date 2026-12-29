@@ -109,6 +109,7 @@
         netFeePct: 0.15, // Upbit 0.05% + Global 0.04% + transfer/slippage 0.06%
         fundingQuery: '',
         onlyInKrw: false,
+        fundFeeRtPct: 0.20,
         fundSortKey: 'spread_8h_pct',
         fundSortDir: 'desc',
         wsConn: null,
@@ -644,7 +645,17 @@
         return filtered.map(r => {
             const sym = String(r.symbol || '').toUpperCase();
             const chartAttr = r.in_krw ? ` data-qh-chart-code="KRW-${esc(sym)}" style="cursor:pointer;" title="${esc(sym)} 실시간 원화 차트 열기"` : '';
-            // [v202 P1-5] Expose all 4 venues (Bybit, Hyperliquid, Gate, Bitget) transparently so active HL legs are never hidden
+            // [v202 P1-5 / v204 Track B-1] Expose all 4 venues + Net-of-Fee Breakeven Intervals/Days badge
+            const sp8 = Number(r.spread_8h_pct || 0);
+            const rtFee = Math.max(0, Number(state.fundFeeRtPct) || 0);
+            let beHtml = '<span class="qhp-muted">-</span>';
+            if (sp8 > 0 && rtFee > 0) {
+                const intervals = Math.ceil(rtFee / sp8);
+                const days = (intervals * 8) / 24;
+                const beCls = days <= 1.0 ? 'qhp-up' : (days <= 3.0 ? '' : 'qhp-muted');
+                const dayTxt = days < 1 ? `${intervals * 8}h` : `${days.toFixed(1)}일`;
+                beHtml = `<span class="${beCls}" title="왕복 수수료 ${rtFee.toFixed(2)}% ÷ 8h 스프레드 ${sp8.toFixed(4)}% = ${intervals}회 정산">${intervals}회 (${dayTxt})</span>`;
+            }
             return `
                 <tr${chartAttr}>
                     <td><strong>${esc(sym)}</strong>${r.in_krw ? ' <span class="qhp-fx-tag">KRW</span>' : ''}</td>
@@ -652,12 +663,13 @@
                     <td>${fmtFundingRate(r.hl_8h)}</td>
                     <td>${fmtFundingRate(r.gate_8h)}</td>
                     <td>${fmtFundingRate(r.bitget_8h)}</td>
-                    <td><strong class="qhp-up">+${Number(r.spread_8h_pct || 0).toFixed(4)}%</strong></td>
+                    <td><strong class="qhp-up">+${sp8.toFixed(4)}%</strong></td>
                     <td><strong>${Number(r.spread_apr_pct || 0).toFixed(1)}%</strong></td>
+                    <td>${beHtml}</td>
                     <td><span class="qhp-arb-leg">숏 ${esc(r.short_ex)} / 롱 ${esc(r.long_ex)}</span></td>
                 </tr>
             `;
-        }).join('') || '<tr><td colspan="8" style="text-align:center; padding:18px;" class="qhp-muted">조건에 맞는 펀딩비 차익 종목이 없습니다.</td></tr>';
+        }).join('') || '<tr><td colspan="9" style="text-align:center; padding:18px;" class="qhp-muted">조건에 맞는 펀딩비 차익 종목이 없습니다.</td></tr>';
     }
 
     function sortArrow(curKey, curDir, colKey) {
@@ -748,6 +760,7 @@
             <div class="qhp-crypto-toolbar">
                 <input type="text" class="qhp-inp" id="qhp-fund-search" value="${esc(state.fundingQuery)}" placeholder="선물 심볼 검색 (예: BTC, SOL, SUI)..." aria-label="펀딩비 심볼 검색">
                 <label class="qhp-chk"><input type="checkbox" id="qhp-fund-krw"${state.onlyInKrw ? ' checked' : ''}>🇰🇷 업비트 원화 상장 코인만</label>
+                <label class="qhp-chk" title="양쪽 거래소 진입+청산 왕복 수수료 합계(%) — 손익분기 정산 횟수 계산 기준">왕복 수수료 <input type="number" id="qhp-fund-fee-inp" class="qhp-inp" step="0.05" min="0" max="2" value="${Number(state.fundFeeRtPct || 0.2).toFixed(2)}" style="width:66px;padding:3px 6px;font-size:12px;">%</label>
                 <span class="qhp-muted" id="qhp-fund-count-lbl" style="margin-left:auto; font-size:12px;">표시 ${filtered.length} / 전체 ${rows.length}종목 · 전 거래소 8시간 정규화(Bitget 1h/4h 보정)</span>
             </div>
             <div class="qhp-table-wrap">
@@ -761,6 +774,7 @@
                             <th data-fund-sort="bitget_8h" style="cursor:pointer;">Bitget (8h)${sortArrow(state.fundSortKey, state.fundSortDir, 'bitget_8h')}</th>
                             <th data-fund-sort="spread_8h_pct" style="cursor:pointer;">8h 차익 스프레드${sortArrow(state.fundSortKey, state.fundSortDir, 'spread_8h_pct')}</th>
                             <th data-fund-sort="spread_apr_pct" style="cursor:pointer;">연환산 APR${sortArrow(state.fundSortKey, state.fundSortDir, 'spread_apr_pct')}</th>
+                            <th title="왕복 수수료 회수에 필요한 8시간 정산 횟수(일수)">손익분기</th>
                             <th>차익 매매 방향</th>
                         </tr>
                     </thead>
@@ -1062,6 +1076,14 @@
         }
         const fKrw = root.querySelector('#qhp-fund-krw');
         if (fKrw) fKrw.addEventListener('change', () => { state.onlyInKrw = !!fKrw.checked; patchSubTabBodyOnly(); });
+        const fFee = root.querySelector('#qhp-fund-fee-inp');
+        if (fFee) {
+            fFee.addEventListener('change', () => {
+                const v = Number(fFee.value);
+                state.fundFeeRtPct = (Number.isFinite(v) && v >= 0 && v <= 5) ? v : 0.20;
+                patchSubTabBodyOnly();
+            });
+        }
 
         root.querySelectorAll('[data-kimp-sort]').forEach(th => {
             th.addEventListener('click', () => {

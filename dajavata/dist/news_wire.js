@@ -258,13 +258,23 @@
         return Array.from(set).sort((a, b) => b.length - a.length).slice(0, 20);
     }
 
+    function buildSmartTermRegexPart(term) {
+        const t = String(term || '').trim();
+        const escaped = escapeRegExp(t);
+        // [v204 Track B-4] Word-boundary guard for short ASCII tickers (e.g. AI, MU, ON, T, F, O) to block false matches in ordinary words
+        if (/^[A-Za-z0-9]{1,3}$/.test(t)) {
+            return `(?<![A-Za-z0-9])${escaped}(?![A-Za-z0-9])`;
+        }
+        return escaped;
+    }
+
     function highlightTextSafe(rawText) {
         const text = String(rawText == null ? '' : rawText);
         if (!text) return '';
         const terms = getActiveHighlightTerms();
         if (!terms.length) return esc(text);
         try {
-            const re = new RegExp(`(${terms.map(escapeRegExp).join('|')})`, 'gi');
+            const re = new RegExp(`(${terms.map(buildSmartTermRegexPart).join('|')})`, 'gi');
             const parts = text.split(re);
             if (parts.length <= 1) return esc(text);
             return parts.map((part, idx) => (idx % 2 === 1 ? `<mark class="nw-hl">${esc(part)}</mark>` : esc(part))).join('');
@@ -455,13 +465,27 @@
 
     function matchesManualWatchlist(item) {
         if (!state.watchTerms.length) return false;
+        const tickerCodes = new Set((item.tickers || []).map((t) => String((t && t.code) || '').trim().toUpperCase()).filter(Boolean));
         const hay = (
             (item.title || '') + ' ' +
             (item.titleOrig || '') + ' ' +
             (item.summary || '') + ' ' +
             (item.tickers || []).map((t) => `${t.code} ${t.name}`).join(' ')
-        ).toLowerCase();
-        return state.watchTerms.some((term) => hay.includes(term.toLowerCase()));
+        );
+        const hayLow = hay.toLowerCase();
+        return state.watchTerms.some((term) => {
+            const clean = String(term || '').trim();
+            if (!clean) return false;
+            if (/^[A-Za-z0-9]{1,3}$/.test(clean)) {
+                if (tickerCodes.has(clean.toUpperCase())) return true;
+                try {
+                    return new RegExp(`(?<![A-Za-z0-9])${escapeRegExp(clean)}(?![A-Za-z0-9])`, 'i').test(hay);
+                } catch (e) {
+                    return false;
+                }
+            }
+            return hayLow.includes(clean.toLowerCase());
+        });
     }
 
     function matchesSyncedPortfolio(item, syncedTerms) {

@@ -1051,7 +1051,7 @@
                             'chart_scanner.js?v=152',
                             'chart_workspace_pro.js?v=186',
                             'chart_tv_power_v187.js?v=5',
-                            'chart_tv_wave2_v193.js?v=6'
+                            'chart_tv_wave2_v193.js?v=7'
                         ]);
                     })
                     .then(function () {
@@ -1208,15 +1208,15 @@
             };
             window.ensureQuantHubLoaded = function () {
                 if (window.QuantHub && !window.QuantHub.__isStub && window.QuantHubProV169 && window.CryptoDeskV170) return Promise.resolve(window.QuantHub);
-                return loadModuleOnce('quant', ['quant_hub.js?v=66', 'quant_hub_pro_v169.js?v=185', 'crypto_desk_v170.js?v=184'], function () { return window.QuantHub; });
+                return loadModuleOnce('quant', ['quant_hub.js?v=66', 'quant_hub_pro_v169.js?v=186', 'crypto_desk_v170.js?v=185'], function () { return window.QuantHub; });
             };
             window.ensureMarketNoteLoaded = function () {
                 if (window.MarketNote && !window.MarketNote.__isStub) return Promise.resolve(window.MarketNote);
-                return loadModuleOnce('marketNote', ['market_note.js?v=41'], function () { return window.MarketNote; });
+                return loadModuleOnce('marketNote', ['market_note.js?v=42'], function () { return window.MarketNote; });
             };
             window.ensureNewsWireLoaded = function () {
                 if (window.NewsWire && !window.NewsWire.__isStub) return Promise.resolve(window.NewsWire);
-                return loadModuleOnce('newsWire', ['news_wire.js?v=38'], function () { return window.NewsWire; });
+                return loadModuleOnce('newsWire', ['news_wire.js?v=39'], function () { return window.NewsWire; });
             };
             if (!window.TraderRoom) {
                 window.TraderRoom = {

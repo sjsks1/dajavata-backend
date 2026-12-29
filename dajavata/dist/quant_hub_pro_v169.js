@@ -729,6 +729,7 @@
 
         let firstPx = 0;
         let lastPx = 0;
+        const navPrices = [];
         for (let i = 0; i < slice.length; i++) {
             const bar = slice[i];
             let px = bar.close;
@@ -739,6 +740,7 @@
                 px = bar.close * fxVal;
             }
             if (!(px > 0)) continue;
+            navPrices.push(px);
             if (!(firstPx > 0)) firstPx = px;
             lastPx = px;
             const barTs = Date.parse(bar.date + 'T00:00:00Z');
@@ -783,6 +785,22 @@
             ? xirr
             : ((Math.pow(Math.max(0.01, finalEq / invested), 1 / actualYears) - 1) * 100);
 
+        // [v204 Track B-2] Causal unit-NAV risk-adjusted metrics (Ann.Vol, Sharpe, Sortino, Calmar)
+        const navRets = [];
+        for (let i = 1; i < navPrices.length; i++) {
+            if (navPrices[i - 1] > 0 && navPrices[i] > 0) navRets.push((navPrices[i] / navPrices[i - 1]) - 1);
+        }
+        const barsPerYr = navRets.length > 0 ? Math.max(12, Math.min(260, navRets.length / actualYears)) : 252;
+        const meanNavR = navRets.length ? navRets.reduce((a, b) => a + b, 0) / navRets.length : 0;
+        const varNav = navRets.length > 1 ? navRets.reduce((a, b) => a + (b - meanNavR) * (b - meanNavR), 0) / (navRets.length - 1) : 0;
+        const annVol = Math.sqrt(Math.max(0, varNav) * barsPerYr) * 100;
+        const downSq = navRets.filter(r => r < 0).reduce((a, b) => a + b * b, 0) / Math.max(1, navRets.length);
+        const downAnnVol = Math.sqrt(Math.max(0, downSq) * barsPerYr) * 100;
+        const baseAnnRet = unitCagr != null ? unitCagr : cagr;
+        const sharpe = annVol > 0.1 ? (baseAnnRet / annVol) : null;
+        const sortino = downAnnVol > 0.1 ? (baseAnnRet / downAnnVol) : null;
+        const calmar = Math.abs(maxDd) > 0.1 ? (baseAnnRet / Math.abs(maxDd)) : null;
+
         return {
             startDate: curve[0].date,
             endDate: curve[curve.length - 1].date,
@@ -793,6 +811,10 @@
             cagr,
             xirr,
             unitCagr,
+            annVol,
+            sharpe,
+            sortino,
+            calmar,
             metricType: isDcaMode ? 'XIRR' : 'CAGR',
             xirrConverged: xirr != null && Number.isFinite(xirr),
             maxDd,
@@ -1062,16 +1084,19 @@
                                         <th>누적 수익률</th>
                                         <th title="${state.etfMonthlyMan > 0 ? '월 적립식 현금흐름 반영 연환산 수익률(XIRR). 각 셀에 마우스를 올리면 단위가격 CAGR도 확인 가능' : '거치식 연환산 복리 수익률(CAGR)'}">${state.etfMonthlyMan > 0 ? '연환산 XIRR' : '연환산 CAGR'}</th>
                                         <th>최대낙폭 MDD</th>
+                                        <th title="단위가격 기준 연환산 샤프(Sharpe) · 칼마(Calmar=CAGR/|MDD|) · 연변동성">위험조정 (Sharpe/Calmar)</th>
                                     </tr>
                                 </thead>
                                 <tbody>
                                     ${state.etfResult.map(r => {
                                         if (!r.sim) {
-                                            return `<tr><td><strong>${esc(r.code)}</strong></td><td colspan="6" class="qhp-muted">데이터 조회 불가</td></tr>`;
+                                            return `<tr><td><strong>${esc(r.code)}</strong></td><td colspan="7" class="qhp-muted">데이터 조회 불가</td></tr>`;
                                         }
                                         const annTip = r.sim.unitCagr != null
                                             ? `${r.sim.metricType || 'XIRR'}: ${r.sim.cagr >= 0 ? '+' : ''}${r.sim.cagr.toFixed(2)}% · 단위가격 CAGR: ${r.sim.unitCagr >= 0 ? '+' : ''}${r.sim.unitCagr.toFixed(2)}%`
                                             : '';
+                                        const riskTip = `연변동성 ${r.sim.annVol != null ? r.sim.annVol.toFixed(1) + '%' : '-'} · Sortino ${r.sim.sortino != null ? r.sim.sortino.toFixed(2) : '-'}`;
+                                        const riskTxt = `${r.sim.sharpe != null ? r.sim.sharpe.toFixed(2) : '-'} / ${r.sim.calmar != null ? r.sim.calmar.toFixed(2) : '-'}`;
                                         return `
                                             <tr>
                                                 <td><span class="qhp-swatch" style="background:${r.color};"></span><strong>${esc(r.code)}</strong>${r.sim.fxAdjusted ? ' <span class="qhp-fx-tag">환율반영</span>' : (r.sim.fxFailed ? ' <span class="qhp-muted" style="font-size:10.5px;">(환율 미수신)</span>' : '')}</td>
@@ -1081,6 +1106,7 @@
                                                 <td>${fmtPctCell(r.sim.totalRet)}</td>
                                                 <td title="${esc(annTip)}">${fmtPctCell(r.sim.cagr)}</td>
                                                 <td><span class="qhp-down">${r.sim.maxDd.toFixed(1)}%</span></td>
+                                                <td title="${esc(riskTip)}" style="font-variant-numeric:tabular-nums;"><strong>${riskTxt}</strong> <span class="qhp-muted" style="font-size:10.5px;">(σ ${r.sim.annVol != null ? r.sim.annVol.toFixed(0) : '-'}%)</span></td>
                                             </tr>
                                         `;
                                     }).join('')}
