@@ -2302,34 +2302,40 @@ document.addEventListener('DOMContentLoaded', () => {
             closeList();
             
             if (block.type === 'heading') {
-                const sizes = { 1: '24px', 2: '20px', 3: '17px' };
+                const sizes = { 1: '24px', 2: '20px', 3: '17px', 4: '15.5px' };
+                const level = Math.min(4, Math.max(1, Number(block.level) || 2));
                 const content = safeH || escapeHtml(safeText);
-                html += `<h${block.level} style="font-size:${sizes[block.level] || '17px'}; margin:24px 0 12px; color:var(--text-main);">${content}</h${block.level}>`;
+                const extraBorder = level === 2 ? ' padding-bottom:6px; border-bottom:1px solid var(--border);' : '';
+                html += `<h${level} style="font-size:${sizes[level] || '17px'}; margin:${level === 2 ? '28px 0 12px' : '20px 0 10px'}; color:var(--text-main); line-height:1.42; word-break:keep-all;${extraBorder}">${content}</h${level}>`;
             } else if (block.type === 'paragraph') {
                 const content = safeH || escapeHtml(safeText).replace(/\n/g, '<br>');
-                html += `<p style="margin-bottom:14px; line-height:1.7; color: var(--text-main);">${content}</p>`;
+                html += `<p style="margin-bottom:14px; line-height:1.78; word-break:keep-all; color: var(--text-main);">${content}</p>`;
             } else if (block.type === 'image') {
                 const safeImgUrl = sanitizeSafeUrl(block.url, true);
-                html += `<figure style="margin:16px 0;">
-                            <img src="${escapeHtml(safeImgUrl)}" class="dj-zoomable-img" title="클릭하여 크게 보기" style="max-width:100%; border-radius:8px;">
-                            ${block.caption ? `<figcaption style="font-size:12px; color:var(--text-muted); margin-top:8px; text-align:center;">${escapeHtml(block.caption)}</figcaption>` : ''}
+                html += `<figure style="margin:20px 0; text-align:center;">
+                            <img src="${escapeHtml(safeImgUrl)}" loading="lazy" decoding="async" class="dj-zoomable-img" title="클릭하여 크게 보기" style="max-width:100%; height:auto; border-radius:10px; border:1px solid var(--border);">
+                            ${block.caption ? `<figcaption style="font-size:12.5px; color:var(--text-muted); margin-top:8px; line-height:1.5; text-align:center; word-break:keep-all;">${escapeHtml(block.caption)}</figcaption>` : ''}
                          </figure>`;
             } else if (block.type === 'table') {
-                html += '<div style="overflow-x:auto; margin:18px 0; width:100%; border-radius:6px; border:1px solid var(--border);"><table style="width:100%; min-width:0 !important; border-collapse:collapse; font-size:13.5px; text-align:left;">';
+                html += '<div style="overflow-x:auto; margin:18px 0; width:100%; border-radius:8px; border:1px solid var(--border);"><table style="width:100%; min-width:0 !important; border-collapse:collapse; font-size:13.5px; text-align:left;">';
                 block.rows.forEach((row, i) => {
                     const isHeader = block.has_header && i === 0;
                     const tag = isHeader ? 'th' : 'td';
                     const bgStyle = isHeader ? 'background:var(--bg-card-hover, rgba(255,255,255,0.06)); font-weight:700; color:var(--text-main);' : '';
                     html += `<tr style="${bgStyle}">`;
                     row.forEach(cell => {
-                        html += `<${tag} style="border:1px solid var(--border); padding:10px 14px; color:var(--text-main); white-space:nowrap;">${escapeHtml(cell)}</${tag}>`;
+                        const cellStr = String(cell == null ? '' : cell);
+                        const wrapStyle = (!isHeader && cellStr.length > 22)
+                            ? 'white-space:normal; min-width:150px; line-height:1.58; word-break:keep-all;'
+                            : (isHeader && cellStr.length > 16 ? 'white-space:normal; min-width:110px; line-height:1.45; word-break:keep-all;' : 'white-space:nowrap;');
+                        html += `<${tag} style="border:1px solid var(--border); padding:10px 14px; color:var(--text-main); vertical-align:top; ${wrapStyle}">${escapeHtml(cellStr)}</${tag}>`;
                     });
                     html += '</tr>';
                 });
                 html += '</table></div>';
             } else if (block.type === 'callout') {
                 const content = safeH || escapeHtml(safeText).replace(/\n/g, '<br>');
-                html += `<div class="editor-callout-box" style="background: rgba(59,130,246,0.08); border-left: 4px solid var(--primary); padding: 14px 16px; border-radius: 6px; margin: 18px 0; font-size: 14px; line-height: 1.6; color: var(--text-main);">${content}</div>`;
+                html += `<div class="editor-callout-box" style="background: rgba(59,130,246,0.08); border-left: 4px solid var(--primary); padding: 14px 16px; border-radius: 8px; margin: 18px 0; font-size: 14px; line-height: 1.72; word-break: keep-all; color: var(--text-main);">${content}</div>`;
             } else if (block.type === 'quote') {
                 const content = safeH || escapeHtml(safeText).replace(/\n/g, '<br>');
                 html += `<blockquote style="border-left: 3px solid var(--accent); padding: 8px 16px; margin: 16px 0; color: var(--text-muted); background: rgba(255,255,255,0.02); border-radius: 0 4px 4px 0;">${content}</blockquote>`;

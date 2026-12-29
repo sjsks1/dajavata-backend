@@ -3,24 +3,23 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>외국인·기관 매집 가격대(추정 평단가) & 미국 VPVR 원리 | DAJAVATA</title>
-  <meta name="description" content="KRX 240거래일 일별 투자자 순매수와 OHLC를 결합한 잔고 추적형 추정 평단가 계산 공식, 30구간 매물대(POC·70% 핵심 매집 밴드), 미국주식 대량거래 VPVR·Anchor VWAP 원리를 인터랙티브 도해로 설명합니다.">
+  <title>외국인·기관 추정 평단가 &amp; 미국 VPVR · AVWAP 완전 분석 | DAJAVATA</title>
+  <meta name="description" content="KRX·NXT 외국인·기관 추정 평단가 4대 산출 모델과 분모 붕괴 시뮬레이션, 금융투자(ETF LP) 착시 필터링, 미국 VPVR·FRVP·Anchored VWAP 실전 검증 프로토콜을 정리합니다.">
   <link rel="canonical" href="https://dajavata.com/learning/learn_20261213_investor_accum">
   <meta property="og:type" content="article">
   <meta property="og:site_name" content="DAJAVATA">
-  <meta property="og:title" content="외국인·기관 매집 가격대(추정 평단가) & 미국 VPVR 원리 | DAJAVATA">
-  <meta property="og:description" content="KRX 240거래일 일별 투자자 순매수와 OHLC를 결합한 잔고 추적형 추정 평단가 계산 공식, 30구간 매물대(POC·70% 핵심 매집 밴드), 미국주식 대량거래 VPVR·Anchor VWAP 원리를 인터랙티브 도해로 설명합니다.">
+  <meta property="og:title" content="외국인·기관 추정 평단가 &amp; 미국 VPVR · AVWAP 완전 분석 | DAJAVATA">
+  <meta property="og:description" content="KRX·NXT 외국인·기관 추정 평단가 4대 산출 모델과 분모 붕괴 시뮬레이션, 금융투자(ETF LP) 착시 필터링, 미국 VPVR·FRVP·Anchored VWAP 실전 검증 프로토콜을 정리합니다.">
   <meta property="og:url" content="https://dajavata.com/learning/learn_20261213_investor_accum">
-  <meta property="og:image" content="https://dajavata.com/og-image.png">
+  <meta property="og:image" content="https://dajavata.com/images/learning/investor_accum_image7.webp">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="theme-color" content="#0a0b10">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin="anonymous">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
-  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "Article", "headline": "외국인·기관 매집 가격대(추정 평단가) & 미국 VPVR 원리", "description": "KRX 240거래일 일별 투자자 순매수와 OHLC를 결합한 잔고 추적형 추정 평단가 계산 공식, 30구간 매물대(POC·70% 핵심 매집 밴드), 미국주식 대량거래 VPVR·Anchor VWAP 원리를 인터랙티브 도해로 설명합니다.", "datePublished": "2026-12-13", "dateModified": "2026-12-13", "mainEntityOfPage": {"@type": "WebPage", "@id": "https://dajavata.com/learning/learn_20261213_investor_accum"}, "image": ["https://dajavata.com/og-image.png"], "author": {"@type": "Organization", "name": "DAJAVATA"}, "publisher": {"@type": "Organization", "name": "DAJAVATA", "url": "https://dajavata.com/"}}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "Article", "headline": "외국인·기관 매집 가격대(추정 평단가) & 미국 VPVR 원리", "description": "KRX·NXT 외국인·기관 추정 평단가 4대 산출 모델과 분모 붕괴 시뮬레이션, 금융투자(ETF LP) 착시 필터링, 미국 VPVR·FRVP·Anchored VWAP 실전 검증 프로토콜을 정리합니다.", "datePublished": "2026-12-13", "dateModified": "2026-12-29", "mainEntityOfPage": {"@type": "WebPage", "@id": "https://dajavata.com/learning/learn_20261213_investor_accum"}, "image": ["https://dajavata.com/images/learning/investor_accum_image7.webp", "https://dajavata.com/og-image.png"], "author": {"@type": "Organization", "name": "DAJAVATA"}, "publisher": {"@type": "Organization", "name": "DAJAVATA", "url": "https://dajavata.com/", "logo": {"@type": "ImageObject", "url": "https://dajavata.com/og-image.png"}}}</script>
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "DAJAVATA 홈", "item": "https://dajavata.com/"}, {"@type": "ListItem", "position": 2, "name": "학습 자료", "item": "https://dajavata.com/learning/"}, {"@type": "ListItem", "position": 3, "name": "외국인·기관 매집 가격대(추정 평단가) & 미국 VPVR 원리", "item": "https://dajavata.com/learning/learn_20261213_investor_accum"}]}</script>
-  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "외국인·기관 추정 평균단가는 실제 증권사 계좌 평단가와 똑같나요?", "acceptedAnswer": {"@type": "Answer", "text": "아닙니다. 한국거래소(KRX)는 개별 투자 주체의 실제 계좌 체결 단가를 공개하지 않습니다. 다자바타의 추정 평단가는 공식 일별 순매수 수량과 당일 일봉 OHLC 대표가((고가+저가+2×종가)/4)를 결합해 산출한 객관적 추정치이며, 차트와 브리핑 카드에 추정 기준을 명시하고 있습니다."}}, {"@type": "Question", "name": "외국인이나 기관이 고점에서 일부 순매도하면 왜 추정 평단가가 변하지 않나요?", "acceptedAnswer": {"@type": "Answer", "text": "실제 계좌에서도 보유 주식 일부를 매도해 차익을 실현하면 남은 주식의 평균 매입 단가는 그대로 유지됩니다. 잔고 추적형(Running Inventory) 알고리즘은 순매수(+)일에는 가중평균으로 평단을 갱신하고, 순매도(-)일에는 보유 수량만 차감하고 평단가를 고정해 가격 왜곡을 막습니다."}}, {"@type": "Question", "name": "미국주식(NVDA·AAPL 등)에서는 외국인·기관 매집대가 어떻게 표시되나요?", "acceptedAnswer": {"@type": "Answer", "text": "미국 증시는 일별 투자 주체별(외국인·기관·개인) 순매수를 공시하지 않습니다. 따라서 다자바타는 가짜 수급을 만들지 않고, 평균 거래량의 1.35배 이상이 터진 대량거래 캔들에 1.8배 가중치를 부여한 VPVR(가격대별 매물대)과 Anchor VWAP으로 자동 전환해 제공합니다."}}]}</script>
   <style>:root {
   --bg: #0a0b10;
   --surface: #111622;
@@ -173,16 +172,18 @@ a:hover { text-decoration: underline; }
 .article-body h2 {
   font-size: 20px;
   line-height: 1.4;
-  margin: 30px 0 12px;
+  margin: 32px 0 14px;
   color: var(--text-strong);
   padding-bottom: 8px;
-  border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+  word-break: keep-all;
 }
 .article-body h3 {
   font-size: 17px;
   line-height: 1.45;
-  margin: 22px 0 10px;
+  margin: 24px 0 10px;
   color: #f1f5f9;
+  word-break: keep-all;
 }
 .article-body p {
   margin: 0 0 15px;
@@ -196,13 +197,14 @@ a:hover { text-decoration: underline; }
   padding: 0;
 }
 .article-body li {
-  margin-bottom: 8px;
+  margin-bottom: 9px;
   color: #e2e8f0;
   font-size: 15px;
-  line-height: 1.72;
+  line-height: 1.74;
+  word-break: keep-all;
 }
 .article-body figure {
-  margin: 20px 0;
+  margin: 22px 0;
   text-align: center;
 }
 .article-body img {
@@ -210,16 +212,18 @@ a:hover { text-decoration: underline; }
   height: auto;
   border-radius: 10px;
   border: 1px solid var(--border);
-  background: #0f141e;
+  background: #ffffff;
 }
 .article-body figcaption {
   font-size: 12.5px;
   color: var(--muted);
   margin-top: 8px;
+  line-height: 1.55;
+  word-break: keep-all;
 }
 .table-wrap {
   overflow-x: auto;
-  margin: 18px 0;
+  margin: 20px 0;
   border-radius: 8px;
   border: 1px solid var(--border);
 }
@@ -233,7 +237,16 @@ a:hover { text-decoration: underline; }
   border: 1px solid var(--border);
   padding: 10px 14px;
   color: #e2e8f0;
+  vertical-align: top;
+  line-height: 1.58;
+  word-break: keep-all;
+}
+.article-body td.nowrap, .article-body th.nowrap {
   white-space: nowrap;
+}
+.article-body td.wrap, .article-body th.wrap {
+  white-space: normal;
+  min-width: 150px;
 }
 .article-body th {
   background: rgba(255, 255, 255, 0.06);
@@ -243,23 +256,26 @@ a:hover { text-decoration: underline; }
 .callout {
   background: rgba(59, 130, 246, 0.1);
   border-left: 4px solid var(--accent);
-  padding: 14px 18px;
+  padding: 15px 18px;
   border-radius: 8px;
-  margin: 18px 0;
+  margin: 20px 0;
   color: #e2e8f0;
   font-size: 14.5px;
+  line-height: 1.74;
+  word-break: keep-all;
 }
 .article-body blockquote {
   border-left: 3px solid #64748b;
-  padding: 4px 0 4px 14px;
+  padding: 6px 0 6px 14px;
   margin: 18px 0;
   color: var(--muted);
   font-size: 13.5px;
+  line-height: 1.65;
 }
 .article-body hr {
   border: none;
   border-top: 1px solid var(--border);
-  margin: 24px 0;
+  margin: 26px 0;
 }
 .disclaimer {
   margin-top: 32px;
@@ -415,9 +431,7 @@ a:hover { text-decoration: underline; }
   .index-item { padding: 18px 16px; }
   .topbar-inner { padding: 10px 14px; }
   .container { padding: 18px 14px 48px; }
-}
-
-</style>
+}</style>
 </head>
 <body>
   <header class="topbar">
@@ -437,22 +451,22 @@ a:hover { text-decoration: underline; }
     <nav class="breadcrumb" aria-label="경로">
       <a href="/">홈</a><span>›</span>
       <a href="/learning/">학습 자료</a><span>›</span>
-      <span>외국인·기관 매집 가격대(추정 평단가) & 미국 VPVR 원리</span>
+      <span>외국인·기관 매집 가격대(추정 평단가) &amp; 미국 VPVR 원리</span>
     </nav>
     <article class="article-card">
       <header class="article-header">
-        <span class="badge">수급 · 퀀트 아카데미</span>
-        <h1>외국인·기관 매집 가격대(추정 평단가) & 미국 VPVR 원리</h1>
+        <span class="badge">학습 가이드 · 인터랙티브 도해</span>
+        <h1>외국인·기관 매집 가격대(추정 평단가) &amp; 미국 VPVR 원리</h1>
         <div class="meta-row">
-          <span>작성일: <time datetime="2026-12-13">2026-12-13</time> · 작성: DAJAVATA 리서치</span>
+          <span>업데이트: <time datetime="2026-12-29">2026-12-29</time> · 작성: DAJAVATA 리서치</span>
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
-            <a class="app-open-link" href="/?view=scanner&amp;code=005930">삼성전자 매집대 실습 →</a>
-            <a class="app-open-link" href="/?view=scanner&amp;code=NVDA">NVDA VPVR 실습 →</a>
+            <a class="app-open-link" href="/?view=learning-detail&amp;id=learn_20261213_investor_accum">다자바타 앱에서 보기 →</a>
+            <a class="app-open-link" href="/?view=scanner">AI 차트 스캐너 실습</a>
           </div>
         </div>
       </header>
       <div class="article-body">
-        <div class="dajavata-anatomy-embed-wrap" style="margin: 0 0 24px 0;">
+<div class="dajavata-anatomy-embed-wrap" style="margin: 0 0 24px 0;">
   <iframe
     class="dajavata-anatomy-frame"
     data-anatomy-id="learn_20261213_investor_accum"
@@ -462,51 +476,144 @@ a:hover { text-decoration: underline; }
     style="width:100%; height:720px; border:1px solid rgba(148,163,184,0.18); border-radius:12px; display:block; background:#101521; overflow:hidden;"
   ></iframe>
 </div>
-        <h2>1. 외국인·기관 매집 가격대 추정이 필요한 이유와 한계</h2>
-        <p>주가가 단기 조정을 받을 때 개인 투자자가 가장 궁금해하는 질문은 "외국인과 기관이 어느 가격대에 물량을 집중적으로 모아두었는가"입니다. 한국거래소(KRX)는 장 종료 후 외국인·기관·개인별 일별 순매수 수량을 공식 공시하지만, 개별 기관이나 외국계 펀드의 실제 계좌 체결 평단가는 공개하지 않습니다.</p>
-        <p>따라서 수급 차트에서 말하는 매집 평단가는 실제 계좌 장부가 아니라, 공식 일별 순매수 수량과 해당 거래일의 시가·고가·저가·종가(OHLC)를 결합해 산출하는 정량적 추정치입니다. 이 한계를 분명히 이해하고 보조 기준으로 활용할 때 가장 객관적인 분석이 가능합니다.</p>
-
-        <h2>2. 잔고 추적형(Running Inventory) 추정 평균단가 계산 원리</h2>
-        <p>단순히 최근 60일 순매수 금액을 순매수 수량으로 나누는 방식은 중간에 순매도(차익 실현)가 섞이면 분모가 0에 가까워지면서 평균단가가 엉뚱한 가격으로 튀는 오류가 발생합니다. 다자바타는 이를 해결하기 위해 실제 주식 계좌의 원가 계산과 같은 잔고 추적형(Running Inventory) 모델을 적용합니다.</p>
-        <ul>
-          <li><strong>매집 저점 자동 탐지(Auto Start):</strong> 최근 240거래일 누적 순매수 곡선에서 보유 물량이 가장 적었던 최저점(최소 15거래일 확보, 미달 시 60거래일 기준)을 매집 시작일로 자동 설정합니다.</li>
-          <li><strong>당일 대표 체결가(Typical Price):</strong> 종가 비중을 높인 <code>(고가 + 저가 + 2 × 종가) / 4</code> 공식을 사용해 장중 변동폭을 반영합니다.</li>
-          <li><strong>순매수(+) 거래일:</strong> 기존 보유 잔고와 신규 순매수 수량을 가중평균해 추정 평단가를 갱신합니다. (<code>신규 평단 = (기존 잔고 × 기존 평단 + 순매수 × 대표가) / (기존 잔고 + 순매수)</code>)</li>
-          <li><strong>순매도(-) 거래일:</strong> 보유 수량만 비례 차감하고 <strong>추정 평균단가는 그대로 고정 유지</strong>합니다. 위 인터랙티브 계측기의 ②→③ 시나리오에서 막대와 잔고는 줄어들지만 우측 평단 포인터가 움직이지 않는 이유가 바로 이 원리입니다.</li>
-        </ul>
-
-        <h2>3. 30구간 매물대 프로파일(POC · 상위 70% 핵심 매집 밴드)</h2>
-        <p>평균단가 선 하나만 보면 자금이 한 가격대에 집중되었는지, 넓은 구간에 분산되었는지 알기 어렵습니다. 다자바타는 기간 내 최저가부터 최고가까지를 30개의 가격 구간(Bin)으로 나누어 각 주체의 순매수 수량을 가격대별로 배분합니다.</p>
-        <div class="table-wrap"><table>
-          <tr><th>구성 요소</th><th>산출 규칙</th><th>차트 해석 포인트</th></tr>
-          <tr><td>캔들 몸통 2.2배 가중</td><td>일봉 고가~저가 구간 중 시가~종가 몸통 구간에 2.2배 비중 부여</td><td>꼬리(일시적 변동)보다 실제 대량 체결이 일어난 몸통 구간을 정밀 반영</td></tr>
-          <tr><td>최다 매집가 (POC)</td><td>30구간 중 누적 순매수 물량이 가장 두껍게 쌓인 단일 가격대</td><td>해당 주체의 핵심 방어선 또는 본전 매물 저항 후보로 관찰</td></tr>
-          <tr><td>핵심 70% 매집 밴드 (Value Area)</td><td>POC를 중심으로 위아래로 확장해 전체 누적 물량의 70%를 포괄하는 구간</td><td>현재 주가가 밴드 상단·내부·하단 어디에 위치했는지 괴리율로 점검</td></tr>
-        </table></div>
-
-        <h2>4. 미국주식 대안: 대량거래 VPVR &amp; Anchor VWAP</h2>
-        <p>미국 증시(NASDAQ·NYSE)는 한국과 달리 일별 외국인·기관 순매수 데이터를 공시하지 않습니다. 다자바타는 데이터가 없는 시장에서 가짜 수급을 만들어내지 않고, 미국 종목(<code>NVDA</code>, <code>AAPL</code>, <code>LLY</code> 등)을 열면 자동으로 <strong>대량거래 VPVR + Anchor VWAP 모드</strong>로 전환합니다.</p>
-        <ul>
-          <li><strong>대량거래 1.8배 가중:</strong> 기간 평균 거래량의 1.35배 이상이 발생한 캔들은 기관·대형 자금 개입 가능성이 높은 날로 분류해 1.8배 가중치를 부여하고, 일반 거래량 캔들은 0.7배로 축소해 매물대 노이즈를 걸러냅니다.</li>
-          <li><strong>거래량 부재 시 정직한 TPO 전환:</strong> 만약 오프라인 캐시 등 거래량 데이터가 누락된 예외 구간에서는 가짜 VPVR 대신 '가격 체류 분포(TPO)'로 표기를 전환해 투명성을 유지합니다.</li>
-        </ul>
-
-        <h2>5. 다자바타 AI 차트 스캐너 실전 활용 체크리스트</h2>
-        <ul>
-          <li>차트 스캐너 상단 지표 바에서 <strong>[✓] 🏦 외인·기관 매집대</strong> 체크박스를 켜면 전용 컨트롤 바가 열립니다(기본 OFF 상태에서는 추가 API 호출 0건).</li>
-          <li><strong>외국인(시안) · 기관(보라) · 외인+기관 합산(앰버)</strong> 3개 주체를 개별 체크해 두 주체의 추정 평단가가 겹치는지, 한쪽이 이탈 중인지 비교할 수 있습니다.</li>
-          <li>일봉에서 분봉·주봉으로 타임프레임을 바꿔도 일봉 OHLC 캐시를 유지해 추정 평단가가 흔들리지 않도록 설계되어 있습니다.</li>
-        </ul>
-
-        <div class="callout">핵심 체크포인트: 외국인·기관 추정 매집 가격대는 단독 매매 신호가 아닙니다. 이동평균선 추세, ICT·SMC 오더블록(OB)·FVG 구조, OpenDART 연결 실적 변화와 함께 교차 확인할 때 분석의 신뢰도가 높아집니다.</div>
-
-        <h2>6. 자주 묻는 질문 (FAQ)</h2>
-        <ul>
-          <li><strong>Q. 외국인·기관 추정 평단가는 실제 계좌 평단가와 똑같나요?</strong><br>아닙니다. KRX 일별 순매수 수량과 OHLC 대표가를 결합한 정량적 추정치이며, 장중 편중 체결이나 시간외 대량매매(블록딜)에 따라 실제 계좌 원가와 차이가 발생할 수 있습니다.</li>
-          <li><strong>Q. 고점에서 일부 순매도했는데 왜 평단가 선이 안 내려가나요?</strong><br>실제 계좌에서 보유 물량 일부를 익절해도 남은 주식의 매입 원가는 변하지 않습니다. 잔고 추적형 모델은 이를 그대로 반영해 수량만 줄이고 추정 평단을 유지합니다.</li>
-          <li><strong>Q. 영문과 숫자가 섞인 국내 우선주·ETF(예: 38380K)도 지원되나요?</strong><br>네. 다자바타는 숫자 6자리 일반 종목뿐 아니라 6자리 영숫자 KRX 코드까지 국내 시장으로 통합 판별해 KRX 수급 매집대를 정상 제공합니다.</li>
-        </ul>
-        <blockquote>본 학습 자료는 수급 데이터 및 기술적 지표 계산 원리를 이해하기 위한 교육 콘텐츠이며 특정 종목의 매수·매도 권유가 아닙니다.</blockquote>
+<p>한국 증시의 외국인·기관 추정 평단가와 미국 증시의 VPVR(Volume Profile Visible Range, 가시범위 매물대)은 서로 다른 시장의 데이터 공개 구조 속에서 &#x27;대형 자본이 어느 가격대에 포지션을 구축했는가&#x27;를 역추적하기 위해 발전한 대표적 시장 미시구조 분석 기법이다.</p>
+<p>한국은 한국거래소(KRX)가 투자자별(개인·외국인·기관 세부 분류) 일별 매수·매도 수량과 거래대금을 공개하기 때문에 특정 주체의 매집 단가를 직접 역산하는 접근이 주류를 이룬다.</p>
+<p>반면 미국은 일별 주체별 매매동향 데이터가 존재하지 않아, 전체 체결 거래량을 가격 축(Y축)에 재배열해 시장 참여자들의 가격 수용 구간(Value Area)과 최대 합의점(POC)을 시각화하는 경매시장 이론(Auction Market Theory, AMT) 기반의 볼륨 프로파일(Volume Profile)과 앵커드 VWAP(Anchored VWAP)을 핵심 대안으로 활용한다.</p>
+<p>그러나 두 기법 모두 실전 투자자들이 흔히 기대하는 &#x27;기관의 확정 손익분기점&#x27;이나 &#x27;절대적 지지·저항선&#x27;을 제공하지 못한다.</p>
+<p>한국형 추정 평단가는 HTS 화면별 계산 공식 차이(순매수 기준 vs 총매수 기준), 기준일(앵커) 이전 기존 보유 잔고의 미반영, 초단타 회전매매에 의한 &#x27;분모 붕괴(Denominator Collapse)&#x27;, 금융투자의 ETF 유동성공급(LP) 헤지 거래 착시, 시간외 대량매매(블록딜)·장외거래 및 넥스트레이드(NXT) 복수시장 분산 등으로 인해 동일 종목에서도 수천 원에서 10% 안팎의 산출 편차가 발생한다.</p>
+<p>미국형 VPVR 역시 차트 확대·축소와 스크롤에 따라 매물대가 실시간 변형되는 뷰포트 편향(Viewport Bias), 소스 바(Source Bar) 해상도와 행 높이(Row Height) 설정에 따른 POC 급변, 체결 주도권(Bid/Ask)을 반영하지 않는 Up/Down Volume 색상 착시, 그리고 무료 차트의 단일 거래소(Cboe) 데이터 누락이라는 구조적 제약을 안고 있다.</p>
+<p>따라서 두 지표의 정확한 활용법은 단일 가격을 맹신하는 것이 아니라, 각 지표의 수학적 산출 원리와 왜곡 요인을 통제한 상태에서 교차 검증 체계를 구축하는 데 있다. 한국 시장에서는 확정치 수급 데이터에 이동평균법(MAC) 기반 원가 추적, 금융투자(LP·차익) 필터링, 자본시장법 5% 대량보유공시 및 공매도 중앙점검시스템(NSDS) 잔고 검증을 결합해야 한다.</p>
+<p>미국 시장에서는 VPVR을 거시 탐색용으로 제한하고, 고정 범위 볼륨 프로파일(FRVP)과 앵커드 VWAP으로 이벤트 기준 매집 대역을 고정한 뒤, 통합 테이프(SIP) 피드, 분기별 SEC Form 13F, FINRA 장외·다크풀 통계를 보완적으로 결합해야 실질적인 분석 우위를 확보할 수 있다.</p>
+<div class="callout">💡 핵심 요약 — 한국형 추정 평단가 &amp; 미국 VPVR을 제대로 읽는 법<br>• 한국(KRX·NXT) 추정 평단가는 단일 절대값이 아닙니다. 순매수 추정가([0795]/[0796])의 ‘분모 붕괴’ 함정과 금융투자(ETF LP·차익) 노이즈를 분리하고, 이동평균법(MAC)·DART 5% 공시·공매도 잔고로 교차 검증해야 합니다.<br>• 미국(US) VPVR은 줌·스크롤에 따라 변하는 뷰포트 편향과 무료 피드(Cboe)의 장외 거래량 누락을 경계하고, 고정범위(FRVP) + 이벤트 기준 Anchored VWAP(AVWAP)의 삼중 컨플루언스로 운용하는 것이 정석입니다.</div>
+<h2>1. 한국 증시 외국인·기관 매집 가격대(추정 평단가)의 원리와 구조적 왜곡</h2>
+<h3>KRX 투자자 분류 체계와 복수시장(NXT) 시대의 집계 타임라인</h3>
+<p>한국 주식시장에서 수급 분석의 출발점은 거래소가 부여하는 투자자 계좌 분류 코드와 데이터 확정 시점을 정확히 구분하는 것이다.</p>
+<p>한국거래소 현물시장(코스피·코스닥) 기준으로 &#x27;기관계&#x27;는 금융투자(증권·선물·투자자문사 고유자산), 보험, 투신(투자신탁), 사모펀드, 은행, 기타금융(종금·저축은행·금융지주·여신전문회사 등), 연기금 등(국민연금·공무원연금·공제회 등), 국가·지자체(한국은행·예금보험공사·한국투자공사 등 공공기관 포함)의 합계로 구성된다.</p>
+<p>일반 상장·비상장 기업 및 창투사 등이 포함된 &#x27;기타법인&#x27;은 통상 기관 합계에서 제외되어 별도 집계되지만, 일부 증권사 화면이나 파생상품 시장 분류(&#x27;국가·지자체&#x27;가 &#x27;연기금 등&#x27;에 합산)에서는 범위가 달라질 수 있으므로 조회 화면의 합산 기준을 반드시 확인해야 한다. 외국인 역시 국내 6개월 미만 비거주 등록 ID 보유자인 &#x27;외국인&#x27;과 미등록 &#x27;기타외국인&#x27;으로 나뉘며, 둘의 합산이 &#x27;외국인계&#x27;로 집계된다.</p>
+<p>수급 데이터의 신뢰도를 좌우하는 첫 번째 변수는 장중 가집계(잠정치)와 장 마감 확정치의 시차 및 오차, 그리고 2025년 3월 대한민국 최초 대체거래소(ATS)인 넥스트레이드(NXT) 출범 이후 본격화된 복수거래시장(KRX + NXT) 집계 범위다.</p>
+<div class="table-wrap"><table><thead><tr><th class="nowrap">구분</th><th class="nowrap">집계·갱신 시각 (KST)</th><th class="nowrap">데이터 성격 및 포함 범위</th><th class="nowrap">실전 분석 시 주의사항</th></tr></thead><tbody><tr><td class="nowrap">장중 가집계 (잠정치)</td><td class="wrap">09:30(외국인 단독), 10:00, 11:20~11:30, 13:20, 14:30</td><td class="wrap">거래소 상주 회원사 입력 데이터 기반 추정치 (장중 최대 5차 갱신)</td><td class="wrap">14:30 이후 장 막판·동시호가 거래 누락; 확정치 대비 방향성 역전 빈번</td></tr><tr><td class="nowrap">KRX 정규장 마감 집계</td><td class="wrap">15:35~15:45 (증권사 정식 반영은 18:00경 1차 전환)</td><td class="wrap">KRX 정규장(09:00~15:30) 체결 기준 확정 데이터</td><td class="wrap">장 종료 후 시간외 단일가·종가·대량매매(블록딜) 미포함</td></tr><tr><td class="nowrap">KRX 최종 확정치</td><td class="nowrap">20:00 예정</td><td class="wrap">시간외 거래 및 시간외 대량·바스켓매매(15:40~20:00) 포함 최종치</td><td class="wrap">블록딜·시간외 물량이 큰 종목은 20시 이후 평단가 변동 확인 필수</td></tr><tr><td class="nowrap">넥스트레이드(NXT) 확정치</td><td class="nowrap">20:05</td><td class="wrap">NXT 프리·메인·애프터마켓(08:00~20:00) 체결 데이터</td><td class="wrap">매체·HTS별 NXT 합산 여부에 따라 동일 종목 수급 수치 불일치 발생</td></tr></tbody></table></div>
+<p>장중 가집계를 근거로 매매 판단을 내릴 경우 방향성 자체가 정반대로 뒤집히는 착시에 노출된다.</p>
+<p>국내 데이터 인사이트 매체 제미데이터(Gemidata, 2026년 12월 게시)가 정리한 실제 사례(12월 4일 장세)에 따르면, 개인 투자자 순매수는 장중 가집계 기준 -5,069억 원(순매도)으로 집계되었으나 장 마감 확정치에서는 +2,176억 원(순매수)으로 매매 방향이 완전히 역전되었고, 외국인 순매도 역시 장중 -1조 103억 원에서 확정치 -1조 3,378억 원으로 3,000억 원 이상의 괴리가 발생했다.</p>
+<p>마지막 가집계(14:30) 이후 1시간 동안 집중되는 장 막판 알고리즘 수급과 동시호가 체결이 전혀 반영되지 않기 때문이다. 더불어 자본시장연구원(KCMI) 보고서에 따르면 넥스트레이드 출범 이후 기관 및 외국인의 NXT 참여율은 집계 시점 기준 전체의 2.7% 수준으로 아직 KRX 비중이 압도적이나, 증권사 최선집행기준(SOR)에 따라 주문이 KRX와 NXT로 분산 체결되는 구조이므로 조회 플랫폼이 양 시장을 통합 집계하는지 확인해야 한다.</p>
+<h3>추정 평단가 4대 산출 모델과 &#x27;분모 붕괴&#x27; 정량 시뮬레이션</h3>
+<p>실무와 증권사 HTS에서 외국인·기관의 매집 가격대를 역산하는 수식은 크게 네 가지 계열로 나뉜다. 문제는 투자자 대부분이 자신이 보는 HTS 화면의 수식이 어떤 가정을 깔고 있는지 모른 채 단일 수치를 &#x27;기관의 평단가&#x27;로 받아들인다는 점이다.</p>
+<p>순매수 추정평균가 모델(키움 영웅문 [0796] 종목별투자자, [0795] 투자자별일별매매종목 방식)은 일정 기간의 순매수금액(매수금액 − 매도금액)을 순매수수량(매수수량 − 매도수량)으로 나누는 방식이다.</p>
+<div class="callout">📐 순매수 추정평균가 공식 (영웅문 [0795]/[0796] 방식)<br>순매수추정평균가 = (∑매수금액 − ∑매도금액) ÷ (∑매수수량 − ∑매도수량) = 누적 순매수금액 ÷ 누적 순매수수량</div>
+<p>참고로 키움증권 공식 매뉴얼은 [0795] 화면의 순매수·순매도 추정평균가와 [0796] 화면의 추정평균가가 세부 계산 방법 차이로 인해 서로 상이할 수 있음을 명시하고 있다.</p>
+<p>총매수 평균단가 모델(키움 영웅문 [0258] 종목별 기관매매추이 방식)은 매도분을 차감하지 않고 순수 매수금액 총합을 매수수량 총합으로 나누어 평균 매수단가를, 매도금액 총합을 매도수량 총합으로 나누어 평균 매도단가를 별도 산출한다.</p>
+<div class="callout">📐 총매수·총매도 평균단가 공식 (영웅문 [0258] 방식)<br>평균매수단가 = ∑매수금액 ÷ ∑매수수량   |   평균매도단가 = ∑매도금액 ÷ ∑매도수량</div>
+<p>단, [0258] 화면은 장중에는 종가 미확정으로 당일 데이터를 제외하고 전 영업일까지 계산하며, 15시 30분 이후 거래소 종가 데이터를 수신한 뒤에야 당일 데이터를 포함한 조회가 가능하다.</p>
+<p>종가 가중 순매수 모델은 증권사 API나 공개 데이터에서 주체별 일별 거래대금 없이 순매수 수량만 확보한 경우 일별 종가와 순매수 수량을 곱해 가중평균하는 간편 추정식이다. 장중 변동폭이 큰 날 실제 체결가와 큰 오차가 생긴다.</p>
+<p>재고회계 기반 원가 모델(이동평균법 MAC 및 선입선출법 FIFO)은 실제 자산운용사의 포트폴리오 회계와 가장 유사한 접근이다. 순매수일에는 신규 취득 수량과 금액을 누적 재고에 가산하고, 순매도일에는 현재 보유 평균단가(이동평균법, MAC) 또는 가장 먼저 매수한 물량(선입선출법, FIFO)의 원가만큼만 차감하여 실현손익과 잔여 보유 원가를 분리한다.</p>
+<p>이러한 수식 차이가 실제 매매 구간에서 얼마나 극단적인 평단가 괴리를 유발하는지 확인하기 위해, 주가가 5거래일간 50,000원에서 56,000원으로 상승하는 가상 종목에서 외국인이 매집(D+1, D+2), 대규모 초단타 회전매매(D+3: 30만 주 매수 53,800원 / 29.5만 주 매도 54,100원), 부분 차익실현(D+4: -8만 주), 재매집(D+5: +4.5만 주)을 수행한 정량 시뮬레이션을 모델별로 계산해 비교했다.</p>
+<figure><img src="/images/learning/investor_accum_image7.webp" alt="동일 수급에서도 산출 공식(순매수 추정가·총매수·MAC·FIFO)과 기준 잔고에 따라 추정 평단가가 5,500원 이상 벌어지는 분모 붕괴 시뮬레이션" loading="lazy" decoding="async"><figcaption>동일 수급에서도 산출 공식(순매수 추정가·총매수·MAC·FIFO)과 기준 잔고에 따라 추정 평단가가 5,500원 이상 벌어지는 분모 붕괴 시뮬레이션</figcaption></figure>
+<p>위 시뮬레이션이 드러내는 수학적 메커니즘은 세 가지 핵심 통찰로 압축된다.</p>
+<p>첫째, 순매수 추정평균가(HTS [0796] 방식)의 &#x27;분모 붕괴&#x27;와 &#x27;실현손익 혼입&#x27; 왜곡이다. D+3에 외국인이 53,800원에 30만 주를 사고 54,100원에 29.5만 주를 팔아 주당 300원의 단타 차익(총 8,850만 원)을 거두고 5,000주만 순매수했을 때, 공식의 분자는 53,800원 × 5,000주 − 300원 × 295,000주 = 1억 8,050만 원으로 줄어든다.</p>
+<p>이를 분모인 5,000주로 나누면 당일 순매수 추정평균가가 36,100원으로 폭락한다. 실제 거래가 53,800~54,100원에서 일어났음에도 30% 이상 낮은 유령 가격이 산출되는 것이다.</p>
+<p>누적 기준에서도 D+3의 단타 차익과 D+4의 부분 차익실현(-8만 주, 55,500원)이 모두 분자에서 차감되면서, 5일 누적 순매수 추정평균가(48,826.7원)는 실제 잔여 주식의 순수 매입 원가인 이동평균법(52,318.9원)이나 선입선출법(52,866.7원)보다 약 3,492원~4,040원 인위적으로 낮아진다. 반대로 주가가 하락하며 손절 매도가 섞이면 순매수 추정평균가가 실제 주가보다 비정상적으로 높게 치솟는다.</p>
+<p>둘째, 총매수 평균단가(HTS [0258] 방식)의 회전매매 과대반영이다. 총매수 평균단가(53,058.9원)는 분모 붕괴는 피하지만, 이미 당일 청산해 버린 D+3의 초단타 매수 물량(30만 주, 53,800원)까지 전체 가중치에 포함시켜 버려 단타 거래량이 폭증한 가격대로 평단가가 과도하게 쏠린다.</p>
+<p>셋째, 기준일(Anchor Point) 이전 &#x27;기존 보유 잔고(Legacy Inventory)&#x27;의 미지 변수다. 시뮬레이션에서 외국인이 분석 시작일(D+1) 이전에 이미 42,000원 평단가로 20만 주를 보유하고 있었다면, 5일 매집 이후 실제 이동평균 원가는 47,470.5원으로 기초 잔고 0 가정(52,318.9원)과 4,848원이나 차이가 난다.</p>
+<p>외국인과 기관의 개별 펀드 계좌 잔고는 공개되지 않으므로, 추정 평단가는 항상 &#x27;특정 기준일(추세 변곡점·대량거래 캔들) 이후 신규 유입된 한계 자금(Marginal Capital)의 원가&#x27;로 해석 범위를 한정해야 한다.</p>
+<h3>수급과 평단가를 왜곡하는 4대 시장 미시구조 함정</h3>
+<p>수식 자체의 오차보다 실전에서 더 빈번하게 투자자를 오도하는 것은 한국 증시 특유의 수급 집계 구조에서 발생하는 미시구조적 착시다.</p>
+<h3>▸ 1. 금융투자의 ETF LP·AP 헤지와 연말 배당차익거래 착시</h3>
+<p>국내 투자자들이 &#x27;기관 대량 매집&#x27;으로 가장 빈번하게 오해하는 항목이 금융투자(증권사 고유계정)의 현물 순매수다. 금융투자는 방향성 주식 투자가 아니라 ETF 시장의 유동성공급자(LP) 및 지정참가회사(AP)로서 호가를 공급하고 설정·환매를 수행한다.</p>
+<p>개인이나 은행 신탁 자금이 국내 주식형 ETF를 대거 매수하면, LP인 금융투자는 보유 중인 ETF를 개인에게 매도하고(장중 개인 순매수 ↔ 금투 ETF 순매도), 소진된 ETF 물량을 재확보하기 위해 주식 현물 시장에서 구성 종목 바스켓을 매입해 운용사에 납입(ETF 신규 설정)한다.</p>
+<p>삼성증권 리서치(2025년 11월 21일 기준)의 수급 분석은 이 메커니즘을 극명하게 보여준다. 2025년 연중 금융투자는 KOSPI200과 KOSDAQ 현물에서 20.4조 원을 순매수하며 외국인(-13.8조 원)과 개인(-0.8조 원)의 매도를 받아냈으나, 실질적으로는 개인과 은행(신탁)의 국내 ETF 순매수(18.7조 원) 및 국내 주식형 ETF 순설정(14조 원 상회)에 대응해 주식을 기계적으로 사들여 ETF로 넘긴 물량이었다. 즉, 증권사 창구에 주식이 쌓여 방어선을 형성한 것이 아니라 최종 소유권은 이미 ETF 매수자에게 이전된 상태다.</p>
+<figure><img src="/images/learning/investor_accum_image4.webp" alt="2025년 금융투자 20.4조 원 순매수의 실체 — 개인 ETF 매수에 따른 LP 현물 설정 구조 (삼성증권 리서치 기준)" loading="lazy" decoding="async"><figcaption>2025년 금융투자 20.4조 원 순매수의 실체 — 개인 ETF 매수에 따른 LP 현물 설정 구조 (삼성증권 리서치 기준)</figcaption></figure>
+<p>여기에 더해 연말마다 반복되는 금융투자의 배당 연계 매수차익거래(현물 매수 + 선물 매도, 예: 2022년 11~12월 KOSPI200 현물 +3.6조 원 순매수)는 배당락 이후 1월에 기계적 청산 매물(예: 2024년 1월 KOSPI200 현물 -1.5조 원, 2025년 1월 현물 -1.6조 원 순매도)로 출회되는 구조이므로, 기관 매집 평단가 분석 시 금융투자 계정은 반드시 분리 필터링해야 한다.</p>
+<h3>▸ 2. 외국인의 &#x27;단일 주체 착시&#x27;와 공매도·숏커버링 혼재</h3>
+<p>HTS에 &#x27;외국인&#x27; 하나로 합산 표시되는 계좌 내부에는 장기 국부펀드·연기금, 패시브 인덱스 펀드, 액티브 롱온리 펀드, 헤지펀드, 그리고 초단타 알고리즘(HFT) 마켓메이커가 모두 섞여 있다. 특히 2025년 3월 31일 공매도 전면 재개와 무차입공매도 중앙점검시스템(NSDS) 가동 이후에는 외국인 순매수의 성격 판별이 더욱 중요해졌다.</p>
+<p>주가 반등 구간에서 대차잔고와 공매도 잔고가 급감하며 유입되는 외국인 순매수는 신규 상승 베팅(매집)이 아니라 손실 제한을 위한 숏커버링(Short Covering, 공매도 상환 목적 재매수)일 가능성이 높다. 숏커버링으로 체결된 물량은 포지션 청산이므로 해당 평단가가 향후 지지선으로 작동할 유인이 없다.</p>
+<h3>▸ 3. 장내거래 집계 vs 시간외 대량매매(블록딜)·장외거래의 불일치</h3>
+<p>KRX의 대량·바스켓매매 시장은 정규장(09:00~15:30, 당일 저~고가 범위)과 시간외시장(08:00~09:00 및 15:40~20:00, 가격제한폭 ±30% 범위)으로 운영되며 코스피 5,000주 또는 1억 원 이상(코스닥·넥스트레이드 5,000만 원 이상)의 대규모 상대매매가 체결된다. 시간외 블록딜은 통상 정규장 종가 대비 할인된 가격에 체결되며 15시 45분 정규장 마감 집계에는 빠졌다가 20시 최종 확정치에 합산된다.</p>
+<p>나아가 키움 영웅문 [0795] 등 KRX 거래소 기준 화면은 장내거래만 집계하는 반면, 금융감독원 외국인 매매한도 시스템 기반 화면([0240], [0785] 등)은 장내·장외거래를 모두 포함하여 외국인 보유주식수와 변동량에 차이가 생긴다. 장외 블록딜이나 전환사채(CB) 전환, 대차 거래 이동이 발생한 종목은 단순 장내 수급 평단가와 실제 보유 원가 간 괴리가 확대된다.</p>
+<h3>▸ 4. 한국 수급 평단가의 공시 기반 교차검증 도구</h3>
+<p>단일 HTS 추정치의 한계를 보완하는 핵심 1차 출처는 두 가지 공시 데이터다. 첫째, 자본시장법 제147조의 5% 대량보유상황보고(5% 룰)다. 본인과 특별관계자 합산 지분이 발행주식총수의 5% 이상에 도달(신규보고)하거나 이후 1%포인트 이상 변동(변동보고)할 경우 보고 의무가 발생한다.</p>
+<p>보고 기한은 원칙적으로 5영업일 이내이나, 보유목적이 &#x27;일반투자&#x27;인 변동보고는 10영업일 이내, &#x27;단순투자&#x27;인 변동보고는 해당 월 익월 10일까지로 차등 적용된다. 세부변동내역에는 실제 취득·처분 매매단가가 기재되므로 핵심 기관·외국인(국민연금, 글로벌 자산운용사, 행동주의 펀드 등)의 실거래 단가를 검증할 수 있다.</p>
+<p>다만 신규보고 시에는 5% 도달일 당일의 거래내역과 직전 보유상황 중심으로 기재(이전 모든 거래내역 첨부 의무는 없음)되며 단순투자 약식서식에는 보고 시차가 크다는 점을 감안해야 한다. 둘째, 공매도 잔고 공시 및 NSDS 체계다.</p>
+<p>2024년 12월부터 공매도 잔고 공시기준이 발행량의 0.01% 이상(1억 원 미만 제외) 또는 10억 원 이상으로 강화되었고, 2025년 3월 말 가동된 NSDS에 따라 대상 법인은 매 영업일의 종목별 잔고와 대차거래정보를 2영업일 이내에 한국거래소에 제출한다. 외국인 매집 구간에서 공매도 잔고와 대차잔고가 동반 급감한다면 숏커버링 비중을 차감해 해석해야 한다.</p>
+<hr>
+<h2>2. 미국 VPVR(Volume Profile Visible Range)의 이론적 원리와 알고리즘 구조</h2>
+<h3>왜 미국 시장은 주체별 평단가 대신 VPVR을 사용하는가</h3>
+<p>미국 주식시장에는 한국 KRX의 &#x27;일별 투자자별 매매동향&#x27;에 대응하는 공식 데이터가 존재하지 않는다. 미국 규제 체계에서 기관의 보유 현황과 장외 거래를 추적할 수 있는 공개 데이터셋은 다음과 같은 구조적 시차와 공백을 가진다.</p>
+<div class="table-wrap"><table><thead><tr><th class="nowrap">미국 기관·장외 데이터셋</th><th class="nowrap">관할 기관 및 대상</th><th class="nowrap">공개 시차</th><th class="nowrap">매매 주체·방향성 및 한계</th></tr></thead><tbody><tr><td class="nowrap">SEC Form 13F</td><td class="wrap">Section 13(f) 상장주식(롱·매수옵션) 1억 달러 이상 운용 기관(해외 포함)</td><td class="nowrap">분기말 종료 후 최대 45일 이내</td><td class="wrap">분기말 스냅샷(매매 단가·시점 미공개); 공매도·매도옵션·채권·현금 누락</td></tr><tr><td class="wrap">SEC Rule 13f-2 (Form SHO)</td><td class="wrap">일정 기준 초과 기관의 월별 공매도 잔고·활동 보고</td><td class="wrap">2028년 1월 2일로 시행 연기 (2025년 12월 SEC 명령)</td><td class="wrap">2025년 8월 제5연방항소법원 환송 이후 유예; 2026~2027년 미제공</td></tr><tr><td class="nowrap">FINRA TRF 개별 프린트</td><td class="wrap">미국 상장주식(NMS) 장외 체결(다크풀·홀세일러 포함)</td><td class="wrap">정규장 10초 이내 통합 테이프(SIP) 보고 (초과 시 Late 태그)</td><td class="wrap">가격·수량·시각은 실시간이나 매수·매도 주체 및 체결 거래소(ATS명) 비공개</td></tr><tr><td class="nowrap">FINRA 주간 ATS 다크풀 통계</td><td class="wrap">다크풀(ATS)별·종목별 주간 거래량 및 체결 건수</td><td class="wrap">Tier 1(S&amp;P 500·Russell 1000 등) 약 2주, Tier 2 약 4주 지연</td><td class="wrap">방향성(매수/매도) 미공개; Cboe 집계 기준 2025년 장외 거래 중 ATS 비중은 18.7%</td></tr></tbody></table></div>
+<p>이처럼 미국 시장에서는 &quot;오늘 기관이 얼마에 몇 주를 샀는가&quot;를 실시간·일별로 확인할 수 없다. 나아가 데이터 분석업체 트루스세이어(TruthSayer)가 2026년 대형주 29개를 대상으로 테스트한 결과에서도 주간 다크풀 거래량 급증 이후 다음 주 수익률(+0.48%)은 전체 주간 평균(+0.45%)과 유의미한 차이를 보이지 않았다.</p>
+<p>다만 대형 기관은 유동성 충격(Market Impact)을 피하기 위해 대량 주문을 한 번에 체결하지 못하고 특정 가격대 구간에 걸쳐 수일~수주간 분할 집행하므로, 전체 거래량이 특정 가격대에 이례적으로 두껍게 응집되는 흔적을 남긴다.</p>
+<p>바로 이 지점에서 주체 식별의 공백을 가격대별 거래량 분포로 돌파하는 도구가 볼륨 프로파일(Volume Profile)이며, 그중 차트 화면에 보이는 구간을 즉각 프로파일링하는 지표가 VPVR(Volume Profile Visible Range)이다.</p>
+<h3>이론적 기반: 경매시장 이론(AMT)과 볼륨 프로파일의 핵심 해부 구조</h3>
+<p>볼륨 프로파일의 이론적 모태는 1980년대 시카고상품거래소(CBOT) 트레이더 J. Peter Steidlmayer가 고안하고 James F. Dalton 등이 체계화한 경매시장 이론(Auction Market Theory, AMT)과 마켓 프로파일(Market Profile)이다.</p>
+<p>AMT는 금융시장을 공정가치(Fair Value)를 탐색하기 위해 매수자와 매도자가 끊임없이 협상하는 연속적인 양방향 경매(Continuous Two-Way Auction)로 정의한다.</p>
+<p>경매시장 이론의 핵심 명제는 &quot;가격(Price)은 거래 기회를 광고하고, 시간(Time)은 그 기회를 규제하며, 거래량(Volume)은 경매의 성공과 실패를 확정한다&quot;는 원리로 요약된다. 가격은 매도자를 찾기 위해 상승하고 매수자를 찾기 위해 하락하며, 양측이 동의하는 가격대에 도달하면 거래가 집중되면서 가격 이동이 멈추고 횡보 회전(균형, Balance)한다.</p>
+<p>반대로 기존 가치 영역이 더 이상 공정하지 않다고 판단한 주도적 참여자(Initiative Buyers/Sellers)가 출현하면 가격은 균형을 이탈해 새로운 가치 영역을 찾아 방향성 이동(불균형, Imbalance)을 전개한다.</p>
+<p>Steidlmayer의 초기 마켓 프로파일은 30분 단위 시간 블록에 알파벳 문자를 부여하는 TPO(Time Price Opportunity) 방식으로 가격대별 &#x27;체류 시간(Time Acceptance)&#x27;을 종 모양 분포(Bell Curve)로 시각화했다. 이후 전자거래와 체결량 데이터의 보편화로 시간 변수 대신 실제 체결 주식·계약 수를 가격 축(Y축)에 직접 매핑하는 볼륨 프로파일(Volume Profile)로 진화했다.</p>
+<p>전통적 거래량 막대가 시간축(X축) 기준으로 &#x27;언제&#x27; 거래가 터졌는지를 보여준다면, 볼륨 프로파일은 이를 가격축(Y축)으로 90도 회전·재배열해 &#x27;어디에&#x27; 자본 투입 밀도(Capital Commitment)가 집중되었는지를 수평 히스토그램으로 드러낸다.</p>
+<div class="table-wrap"><table><thead><tr><th class="nowrap">볼륨 프로파일 핵심 구성 요소</th><th class="nowrap">정의 및 산출 기준</th><th class="wrap">경매시장 이론(AMT) 해석과 가격 반응 특성</th></tr></thead><tbody><tr><td class="nowrap">POC (Point of Control)</td><td class="wrap">선택 구간 내에서 누적 거래량이 가장 큰 단일 가격 행(최장 수평 막대)</td><td class="wrap">매수·매도 간 합의가 최대로 형성된 공정가치 중심점; 균형 장세에서 가격이 주위를 회전하는 기준 좌표</td></tr><tr><td class="wrap">Value Area (VA / VAH·VAL)</td><td class="wrap">POC를 중심으로 전체 거래량의 약 70%(정규분포 1표준편차 약 68% 유비)가 집중된 연속 가격대; 상단 경계가 VAH, 하단 경계가 VAL</td><td class="wrap">시장 참여자들이 수용한 공정가치 영역; VAH 상방 또는 VAL 하방에서 거래량이 쌓이면 가치 이동(수용), 거래량 없이 되돌아오면 이탈 실패(거부)로 판독</td></tr><tr><td class="nowrap">HVN (High Volume Node)</td><td class="wrap">수평 히스토그램이 두껍게 돌출된 고거래량 밀집 구간</td><td class="wrap">다수 포지션이 체결·수용된 가격대; 가격이 진입하면 이동 속도가 둔화되며 횡보·회전하는 경향(상방 접근 시 지지, 하방 접근 시 저항 후보)</td></tr><tr><td class="nowrap">LVN (Low Volume Node)</td><td class="wrap">두 HVN 사이 등 수평 히스토그램이 얇게 파인 저거래량 골짜기</td><td class="wrap">시장이 불공정하다고 판단해 오래 머물지 않은 가격 거부 구간; 유동성 공백으로 인해 가격이 빠르게 수직 통과하거나 급반발하는 특성</td></tr></tbody></table></div>
+<h3>VPVR 내부 계산 알고리즘: 하위 캔들 배분, 행 분할, 그리고 VA 확장 방식의 차이</h3>
+<p>VPVR을 단순 시각 도구가 아니라 정량 지표로 다루려면, 차트 플랫폼(TradingView 등)이 내부적으로 히스토그램과 가치영역(Value Area)을 어떻게 계산하는지 3단계 알고리즘을 이해해야 한다.</p>
+<p>1단계는 하위 타임프레임(Lower Timeframe) 분해 및 거래량 균등 배분이다. 웹 기반 범용 차트 플랫폼(TradingView 등)은 개별 틱(Tick-by-Tick) 체결 원장을 모두 실시간 렌더링하는 대신, 메인 차트보다 더 작은 하위 타임프레임(Source Bar) 캔들을 자동으로 불러와 볼륨 프로파일을 근사 계산한다.</p>
+<p>예를 들어 TradingView의 고정범위 프로파일(FRVP)은 지정 구간에 포함된 바 개수가 5,000개 한도 이내가 되는 가장 세밀한 하위 타임프레임(예: 7일 구간에서 3분봉은 7일 × [1,440분 / 3분] = 3,360개로 5,000개 미만 채택)을 자동 선택한다.</p>
+<p>그런 다음 각 하위 바의 총거래량을 그 바가 지나간 저가(Low)부터 고가(High) 사이의 모든 가격 틱에 균등하게 분산 배분(Uniform Distribution)하여 해당 가격 행(Row)에 합산한다. 즉, 실제 체결이 캔들 꼬리 끝이나 시가에 쏠렸더라도 캔들 기반 프로파일은 이를 캔들 전체 높이에 고르게 퍼뜨려 추정하는 근사치다.</p>
+<p>2단계는 가격 행 분할(Row Layout) 공식이다. 히스토그램의 가격 구간(Bin)을 나누는 방식은 Number of Rows(행 개수 고정)와 Ticks Per Row(행당 틱 수 고정) 두 가지다. Number of Rows 방식에서는 사용자가 지정한 행 개수에 맞춰 행 높이를 자동 산출한다.</p>
+<div class="callout">📐 볼륨 프로파일 행당 틱 수 산출 공식 (Row Layout)<br>Ticks Per Row = (Histogram Top − Histogram Bottom) ÷ (Number of Rows × Tick Size)</div>
+<p>계산 결과가 소수점일 경우(예: 틱 크기 0.01, 가격폭 1.00[100틱], 요청 행 수 30 → 3.333틱) 플랫폼은 정수 틱(3틱 vs 4틱) 중 최종 행 개수가 요청치(30)에 더 가까운 쪽을 선택한다. 위 사례에서는 3틱 적용 시 30행(90틱)에 잔여 10틱용 4개 추가 행(3+3+3+1)이 붙어 총 34행이 되며, 4틱 적용 시 25행보다 요청치 30에 가까우므로 3틱이 채택된다.</p>
+<p>반면 Ticks Per Row 방식은 행당 틱 높이를 고정(예: NASDAQ:AAPL 1틱 $0.01 기준 25틱 = $0.25 고정)하고 가격 폭에 따라 행 개수를 자동 산출한다.</p>
+<p>3단계는 Value Area(VA) 산출 알고리즘이며, 여기서 플랫폼 간 불일치가 발생한다. Value Area는 TradingView·Quantower·Sierra Chart가 기본값 70%, NinjaTrader가 68%를 채택하고 있으며, POC에서 상·하단으로 행을 확장하는 규칙과 중단 조건(Stop Rule) 역시 플랫폼마다 다르다.</p>
+<p>TradingView 공식 문서의 방식(1-Row 비교 + Literal Stop)은 목표 거래량(총거래량 × 70%)을 구한 뒤 POC에서 시작하여 바로 위 1개 행과 바로 아래 1개 행 중 큰 행을 선택하되, 선택한 행을 더했을 때 목표 거래량을 초과하면 그 행을 포함하지 않고 즉시 중단한다.</p>
+<p>반면 CBOT·Steidlmayer 표준 방식(2-Row 비교 + Crossing Stop)은 POC 바로 위 2개 행의 합과 바로 아래 2개 행의 합을 비교해 더 큰 쌍(Pair)을 추가하며, 누적 거래량이 목표(70%)에 도달하거나 통과(Crossing)할 때까지 반복한다.</p>
+<p>총거래량 1,200(70% 목표 = 840), 가격대 $100~$109(거래량 분포: 40, 70, 120, 190, 260[POC $104], 210, 140, 80, 50, 40)인 동일 분포에 세 방식을 적용한 시뮬레이션 결과는 다음과 같다.</p>
+<div class="table-wrap"><table><thead><tr><th class="wrap">Value Area 산출 알고리즘</th><th class="nowrap">확장 비교 단위</th><th class="nowrap">중단 조건</th><th class="nowrap">산출 VAL</th><th class="nowrap">산출 VAH</th><th class="nowrap">누적 거래량 (비중)</th></tr></thead><tbody><tr><td class="wrap">TradingView 공식 (Literal Stop)</td><td class="nowrap">상·하 1개 행 비교</td><td class="nowrap">목표 초과 직전 중단</td><td class="nowrap">$103</td><td class="nowrap">$106</td><td class="nowrap">800 (66.67%)</td></tr><tr><td class="wrap">TradingView 변형 (Crossing Stop)</td><td class="nowrap">상·하 1개 행 비교</td><td class="nowrap">목표 도달·초과 포함</td><td class="nowrap">$102</td><td class="nowrap">$106</td><td class="nowrap">920 (76.67%)</td></tr><tr><td class="nowrap">CBOT / Steidlmayer 표준</td><td class="nowrap">상·하 2개 행 합계 비교</td><td class="nowrap">목표 도달·초과 포함</td><td class="nowrap">$102</td><td class="nowrap">$106</td><td class="nowrap">920 (76.67%)</td></tr></tbody></table></div>
+<p>이 구조적 차이는 실제 선물 시장 표본에서도 확인된다. 프랍 트레이딩 교육 플랫폼 트레이드파이(Tradeify)가 2026년 11월 공개한 E-mini S&amp;P 500(ES) 세션 감사에 따르면, Literal Stop 규칙은 실제 Value Area 거래량 비중 중앙값이 69.35%(최저 66.01%)로 70%에 미달한 반면, Crossing 규칙은 중앙값 70.58%를 기록했다.</p>
+<p>즉, 서로 다른 차트 플랫폼에서 VAH·VAL이 1~2틱 또는 수 포인트 어긋나는 것은 데이터 오류가 아니라 알고리즘 규약의 차이다.</p>
+<h3>VPVR 실전 운용 시 반드시 경계해야 할 5대 기술적 한계</h3>
+<h3>▸ 1. 뷰포트 편향(Viewport Bias): 줌과 스크롤이 매물대를 바꾼다</h3>
+<p>VPVR(Visible Range)의 가장 치명적인 약점은 분석 범위가 차트 화면(Viewport)에 종속된다는 점이다. 마우스 휠로 줌인·줌아웃을 하거나 차트를 좌우로 2~3개 캔들만 이동해도 화면 내 최고가·최저가 폭과 포함된 캔들 집합이 달라지면서 Number of Rows 기반 가격 행이 전면 재계산된다.</p>
+<p>이로 인해 방금 전까지 지지선으로 보였던 VAH·VAL·POC가 순식간에 이동하는 &#x27;계산 드리프트(Calculation Drift)&#x27;가 발생한다. 따라서 VPVR에 의존해 지정가 주문이나 손절선을 설정하는 것은 위험하며, 실제 매매 기준선은 구간이 고정된 FRVP(Fixed Range Volume Profile)나 SVP(Session Volume Profile)에 Ticks Per Row 모드를 조합해 산출해야 한다.</p>
+<h3>▸ 2. 소스 바(Source Bar) 해상도와 행 높이(Row Height) 설정 민감도</h3>
+<p>볼륨 프로파일의 출력값은 객관적 불변량이 아니라 설정값의 함수다. 트레이드파이(Tradeify, 2026년 11월)의 교육용 감사 표본에 따르면, 47개 ES 선물 세션에서 프로파일 생성에 쓰는 소스 바를 5분봉에서 30분봉으로 변경하자 47개 중 38개 세션(80.9%)에서 POC 가격 자체가 이동했다.</p>
+<p>극단적 사례로 2026년 10월 27일 ES 세션(동일 거래량 1,508,505계약)에서는 5분봉 POC가 7,763.00이었던 반면 30분봉 POC는 7,757.00으로 6포인트 벌어졌고, 2026년 9월 21일 NQ 세션(525,149계약)에서는 5분봉(30,680)과 30분봉(30,780) 사이에 100포인트의 POC 괴리가 발생했다. 행 높이(Row Height) 설정 역시 정밀도와 가치영역 커버리지를 크게 왜곡한다.</p>
+<figure><img src="/images/learning/investor_accum_image5.webp" alt="볼륨 프로파일 행 높이(Row Height) 설정에 따른 POC 점프 및 Value Area(목표 70%) 이탈 민감도 분석" loading="lazy" decoding="async"><figcaption>볼륨 프로파일 행 높이(Row Height) 설정에 따른 POC 점프 및 Value Area(목표 70%) 이탈 민감도 분석</figcaption></figure>
+<p>이 결과가 시사하는 바는 분명하다. TradingView의 기본 행 수(24행)처럼 지나치게 거친 설정은 날카로운 단일 거래량 정점(True POC) 대신 인접한 보통 거래량 행들이 합쳐진 뭉뚱그려진 구간을 POC로 둔갑시키며, Literal Stop 알고리즘과 맞물려 Value Area 커버리지를 61%대까지 깎아내린다.</p>
+<p>반대로 외환·CFD처럼 거래소 체결량이 아닌 틱 빈도(Tick Volume)를 쓰는 자산에 1틱 단위의 과도하게 미세한 행을 적용하면 브로커 호가 변동 노이즈가 가짜 미시 POC를 양산하므로 자산 특성에 맞는 행 높이 보정이 필요하다.</p>
+<h3>▸ 3. Up/Down Volume 색상 착시: 시장가 매수·매도(Order Flow)가 아니다</h3>
+<p>TradingView 등 범용 차트의 볼륨 프로파일은 각 행을 두 가지 색(Up Volume vs Down Volume)으로 분할해 표시하며, 둘의 차이를 &#x27;Delta&#x27;로 제공하기도 한다. 그러나 TradingView 공식 문서가 명시하듯, 이는 실제 호가창에서 매도 호가(Ask)를 때린 공격적 매수량과 매수 호가(Bid)를 때린 공격적 매도량을 구분한 데이터가 아니다.</p>
+<p>단순히 하위 소스 바의 종가가 시가 이상(close &gt;= open)이면 그 바의 모든 거래량을 Up Volume으로, 미만(close &lt; open)이면 Down Volume으로 일괄 분류한다(단, 단일 바 기준 Anchored Volume Profile은 close &gt; open 적용). 예컨대 1분봉이 시가 대비 1틱 위에서 마감했더라도 그 1분 동안 고점에서 대규모 기관의 지정가 매도 흡수(Absorption)가 쏟아졌을 수 있다.</p>
+<p>따라서 범용 VPVR의 색깔 비율을 &#x27;기관 매수세 vs 매도세&#x27;로 해석하는 것은 중대한 오류이며, 실제 체결 주도권(Ask vs Bid Delta, Imbalance)을 분석하려면 Sierra Chart(Numbers Bars), ATAS, Optimus Flow 등 Raw Tick 오더플로우 전용 플랫폼과 거래소 직결 데이터 피드가 필요하다.</p>
+<h3>▸ 4. 미국 주식 무료 차트의 거래량 누락: Cboe 단일 피드 vs 통합 테이프(SIP)</h3>
+<p>미국 주식 VPVR 분석에서 한국 개인 투자자들이 가장 자주 놓치는 맹점은 데이터 피드 출처다. TradingView를 비롯한 다수 무료·기본 차트는 NYSE·NASDAQ 공식 실시간 시세 라이선스 비용 때문에 기본 미국 주식 시세 및 거래량으로 대체거래소인 Cboe(Cboe One / BZX) 데이터를 표시한다.</p>
+<p>Cboe의 미국 주식 시장점유율 통계에 따르면, Cboe 산하 4개 거래소(BZX·BYX·EDGX·EDGA)가 차지하는 점유율은 약 9.6~15.7% 수준인 반면, FINRA &amp; TRF(장외 다크풀·홀세일러) 비중이 41.6~50.0%, NASDAQ 계열이 약 17.0~20.6%를 차지한다.</p>
+<p>즉, NYSE·NASDAQ·Arca 통합 테이프(Consolidated Tape/SIP) 유료 시세 패키지나 통합 피드 제공 브로커를 연동하지 않고 무료 Cboe 피드로 미국 주식 VPVR을 보면 전체 체결량의 84~90% 안팎(특히 기관 거래 비중이 높은 장외 TRF 및 본장 집중 물량)이 빠진 왜곡된 표본을 분석하게 된다.</p>
+<h3>▸ 5. &#x27;POC 지지·저항 벽&#x27; 신화와 &#x27;80% 룰&#x27;의 실증적 취약성</h3>
+<p>볼륨 프로파일은 본질적으로 과거 체결 기록(Backward-Looking)이며, 새로운 거시·실적 정보가 유입되면 기존 HVN과 POC는 즉각 무력화된다. 또한 Steidlmayer 원론 자체가 경고하듯 정규분포 기반의 POC·VA 해석은 균형 장세에서만 유효하며, 이중 분포(Double Distribution)나 강한 추세장에서는 단일 POC의 통계적 의미가 약해진다.</p>
+<p>실제로 트레이드파이(2026년 8~11월 표본)의 ES·NQ 세션 감사에서 다음 거래일 주가가 전일 POC에서 반등하지 않고 그대로 관통(Trade through)한 비율은 ES 84.4%(45쌍 중 38회), NQ 82.2%(45쌍 중 37회)에 달했다.</p>
+<p>아울러 시장에 널리 퍼진 &#x27;80% 룰&#x27;(전일 VA 밖에서 시가가 형성된 뒤 VA 내부로 재진입하면 80% 확률로 반대편 VA 경계까지 도달한다는 속설)의 실제 적중률도 동일 표본에서 ES 12회 중 4회(33.3%), NQ 12회 중 3회(25.0%)에 그쳤다.</p>
+<p>비록 단일 교육 플랫폼의 단기 선물 표본이라는 한계는 있으나, POC와 VAH·VAL을 주가를 튕겨내는 기계적 벽으로 맹신해서는 안 되며 가격이 도달했을 때 수용(Acceptance, 거래량 동반 안착)인지 거부(Rejection, 빠른 이탈·복귀)인지를 판별하는 기준 좌표로 활용해야 함을 보여준다.</p>
+<hr>
+<h2>3. 한·미 매집 원가 분석 체계 통합 비교와 실전 운용 프로토콜</h2>
+<h3>KRX 추정 평단가 vs 미국 VPVR vs Anchored VWAP 정밀 비교</h3>
+<p>한국의 주체별 추정 평단가와 미국의 VPVR은 상호 배타적인 기법이 아니라 서로 다른 정보 축을 담당한다. 여기에 Brian Shannon(CMT)이 대중화한 앵커드 VWAP(Anchored VWAP, AVWAP)을 가교(Bridge)로 결합하면, &#x27;누가(Who) × 어디서(Where) × 언제부터(Since When)&#x27;라는 3차원 원가 분석 프레임워크가 완성된다.</p>
+<p>AVWAP은 일중 세션마다 초기화되는 전통적 VWAP과 달리, 실적 발표 갭, 주요 스윙 고점·저점, IPO, 핵심 저항선 돌파 캔들 등 시장 전체가 인지하는 명백한 이벤트 시점(t₀)을 시작점으로 고정해 이후 누적 거래대금을 누적 거래량으로 나누는 동적 평균 원가선이다.</p>
+<div class="callout">📐 이벤트 기준 Anchored VWAP (AVWAP) 공식<br>AVWAPₜ = ∑(i=t₀→t)(Pᵢ × Vᵢ) ÷ ∑(i=t₀→t)Vᵢ   |   대표가 Pᵢ = (Highᵢ + Lowᵢ + Closeᵢ) ÷ 3</div>
+<p>주가가 특정 이벤트 앵커의 AVWAP 위에 머물면 해당 이벤트 이후 진입한 평균 매수자가 수익 상태(매수자 통제권)에 있음을, 아래에 머물면 손실 상태(본전 매도 저항 및 매도자 통제권)에 있음을 나타낸다.</p>
+<div class="table-wrap"><table><thead><tr><th class="nowrap">비교 항목</th><th class="nowrap">한국 KRX 추정 평단가</th><th class="wrap">미국 VPVR / FRVP (Volume Profile)</th><th class="wrap">앵커드 VWAP (Anchored VWAP)</th></tr></thead><tbody><tr><td class="nowrap">핵심 분석 질문</td><td class="nowrap">누가(Who) 평균 얼마에 샀는가?</td><td class="wrap">어느 가격대(Where)에 거래량이 몰렸는가?</td><td class="wrap">특정 사건 이후(Since When) 시장 평균 원가는?</td></tr><tr><td class="nowrap">기초 데이터 원천</td><td class="wrap">KRX 투자자별 일별 매수·매도 수량/대금</td><td class="wrap">거래소 통합 테이프(SIP) 하위 바 가격·거래량</td><td class="wrap">앵커(t₀) 이후 시계열 바 대푯값(Pᵢ)·거래량</td></tr><tr><td class="nowrap">매매 주체 식별</td><td class="wrap">가능 (외국인·연기금·투신·사모 등 세분화)</td><td class="nowrap">불가 (전체 시장 참여자 합산)</td><td class="nowrap">불가 (전체 시장 참여자 합산)</td></tr><tr><td class="nowrap">분포 형태 출력</td><td class="nowrap">단일 평균 수치 (구간 분포 미표시)</td><td class="wrap">가격대별 수평 분포 (POC·VAH·VAL·HVN·LVN)</td><td class="nowrap">시간에 따라 동적으로 변하는 단일 곡선</td></tr><tr><td class="nowrap">최대 구조적 왜곡</td><td class="wrap">기존 잔고 누락, 분모 붕괴, 금투 ETF LP 착시, 숏커버링</td><td class="wrap">뷰포트 편향(VPVR), 행/바 설정 민감도, Cboe 피드 누락, Up/Down 착시</td><td class="wrap">앵커 시점(t₀) 선정의 주관성 (시장 합의점이 아니면 무력화)</td></tr><tr><td class="nowrap">필수 교차검증 데이터</td><td class="wrap">DART 5% 지분공시, KRX 공매도·대차잔고(NSDS)</td><td class="wrap">SEC Form 13F(45일 지연), FINRA 주간 ATS·공매도 잔고, 오더플로우</td><td class="wrap">FRVP의 HVN/POC 중첩(Confluence) 및 캔들 추세 방향</td></tr></tbody></table></div>
+<h3>실전 적용을 위한 시장별 2원화 검증 프로토콜</h3>
+<p>두 시장의 원가·매물대 분석을 실전 매매와 리서치에 적용할 때는 다음의 표준 검증 절차를 준수함으로써 지표 왜곡에 따른 오판을 체계적으로 줄일 수 있다.</p>
+<h3>▸ 한국 증시(KRX·NXT) 외국인·기관 매집 가격대 검증 절차</h3>
+<ul>
+<li>확정치 시간대 준수 및 시장 범위 통일: 장중 가집계(09:30~14:30)에 기반한 추정 평단가 판단을 배제한다. 정규장 마감 데이터는 최소 15시 45분 이후, 시간외 대량매매(블록딜)와 넥스트레이드(NXT) 거래분까지 포함한 완전한 수급 평가는 20시 5분 이후 최종 확정치를 기준으로 수행한다.</li>
+<li>기관 세부 주체 필터링: &#x27;기관계&#x27; 총합을 그대로 쓰지 않고, ETF LP·AP 헤지 및 배당차익 노이즈가 큰 금융투자와 일반 기업 계정인 기타법인을 우선 분리한다. 방향성 매집 분석은 연기금·투신·사모·보험의 연속 순매수 구간에 집중하며, 금융투자 대량 매수가 동반된 경우 해당 섹터 ETF의 설정·환매 자금 유입 여부를 먼저 확인한다.</li>
+<li>유의미한 앵커 설정 및 모델 이중 대조: 임의의 기간(예: 최근 20일) 대신 거래량 급증 추세 전환일, 실적 서프라이즈 갭, 신저가 반전일 등 명확한 변곡점을 기준일(t₀)로 잡는다. 이후 HTS 순매수추정평균가([0796])와 총매수평균단가([0258])를 나란히 비교해 두 수치의 괴리가 비정상적으로 벌어졌다면 단타 회전매매에 의한 분모 붕괴가 발생한 것으로 진단하고, 이동평균법(MAC) 원가 계산과 해당 앵커 기준 FRVP(POC/HVN) 및 AVWAP 중첩 구간으로 실제 매집 대역을 보정한다.</li>
+<li>공시 및 공매도 데이터 교차확인: 시가총액 대비 대규모 매집이 포착되면 DART 5% 대량보유상황보고서의 실제 매매단가·보유목적(경영참가 vs 일반투자 vs 단순투자)을 확인하고, KRX 공매도 잔고(0.01% 또는 10억 원 이상 공시)와 대차잔고 추이를 대조해 외국인 매수가 신규 롱 매집인지 숏커버링 청산인지를 최종 판별한다.</li>
+</ul>
+<h3>▸ 미국 증시(US Equities) 볼륨 프로파일 실전 운용 절차</h3>
+<ul>
+<li>데이터 피드 정합성 확보: 무료 차트의 단일 거래소(Cboe One/BZX) 피드는 미국 전체 주식 거래량의 84~90% 안팎(특히 41.6~50.0%를 차지하는 FINRA TRF 장외 물량)을 누락시키므로, 미국 개별주·ETF 볼륨 프로파일 분석 시 반드시 NYSE·NASDAQ 통합 테이프(SIP) 실시간·통합 거래량 피드 여부를 확인한다.</li>
+<li>VPVR 탐색과 FRVP/SVP 고정의 역할 분담: VPVR은 차트를 넓게 보며 거시적 매물 공백(LVN)과 과거 대형 매물대(HVN)를 빠르게 스캔하는 용도로만 사용한다. 실제 진입·손절·목표가 설계에는 뷰포트 편향이 없는 FRVP(실적 발표일, 주요 스윙 고·저점, 박스권 시작점 고정)와 SVP(일별·주별 세션)를 사용한다.</li>
+<li>해상도 표준화 및 재현성 기록: Row Layout은 Number of Rows 대신 Ticks Per Row로 고정해 줌·스크롤에 따른 행 높이 변화를 원천 차단한다. 정밀 POC 탐색은 미세 행(선물 1~4틱 등), 광역 매물대 구조 파악은 중간 행으로 목적별 설정을 분리하며, 분석 기록 시 반드시 소스 바 해상도·행 높이·VA 기준(68% vs 70%, Literal vs Crossing)을 병기한다.</li>
+<li>삼중 컨플루언스(FRVP + AVWAP + 거시 수급)와 반응 확인: FRVP의 POC·HVN 대역이 동일 이벤트 앵커의 Anchored VWAP과 수렴하는 구간을 핵심 원가 방어 대역으로 설정한다. 단, 트레이드파이의 선물 세션 감사 표본에서 전일 POC가 익일 관통된 비율이 80%를 넘었던 점에서 보듯 지정가 선제 진입보다 가격 도달 후 VAH·VAL·POC에서의 수용(거래량 동반 안착) 또는 거부(빠른 반전)를 확인한 뒤 대응한다. 중장기 포지션이라면 분기별 SEC Form 13F(최대 45일 시차)와 FINRA 주간 ATS 다크풀 거래량의 8주 평균 대비 비율(2~4주 시차), 반월간 공식 공매도 잔고(Short Interest)를 더해 기관 참여의 지속성을 입체적으로 검증한다.</li>
+</ul>
+<hr>
+<blockquote>본 학습 자료는 한국거래소(KRX)·넥스트레이드(NXT) 수급 데이터 구조와 미국 볼륨 프로파일(VPVR/FRVP/AVWAP)의 산출 원리를 이해하기 위한 교육 콘텐츠이며, 특정 종목에 대한 매수·매도 권유가 아닙니다.</blockquote>
       </div>
       <aside class="disclaimer" aria-label="투자 유의사항">
         <div class="disclaimer-title">투자 유의사항 및 법적 면책 고지 (Disclaimer)</div>
@@ -515,11 +622,7 @@ a:hover { text-decoration: underline; }
     </article>
     <section class="related-section" aria-label="다른 학습 가이드">
       <h2>함께 읽으면 좋은 실전 차트 가이드</h2>
-      <div class="post-grid">
-        <a class="post-card" href="/learning/learn_20261210_ict_smc"><span class="post-card-date">2026-12-10</span><span class="post-card-title">[실전 차트 가이드] ICT·SMC 스마트머니 8대 구조(OB·FVG·IFVG·BPR) 완전 이해하기</span><span class="post-card-excerpt">ICT와 SMC 8대 스마트머니 구조(오더블록·FVG·IFVG·BPR)와 무효화(Mitigation) 원칙을 인터랙티브 도해와 함께 익힙니다.</span></a>
-        <a class="post-card" href="/learning/learn_20261210_ma_volume"><span class="post-card-date">2026-12-10</span><span class="post-card-title">[실전 차트 가이드] 이동평균선(5·20·60·120·240일) 배열과 거래량으로 추세 읽기</span><span class="post-card-excerpt">5일~240일 이동평균선 정배열·역배열과 거래량 동반 돌파 원리를 실전 차트 기준으로 정리합니다.</span></a>
-        <a class="post-card" href="/learning/learn_20261210_bb_rsi"><span class="post-card-date">2026-12-10</span><span class="post-card-title">[실전 차트 가이드] 볼린저밴드(%B · 밴드폭)와 Wilder RSI(14) 모멘텀 해석법</span><span class="post-card-excerpt">볼린저밴드 변동성 수축·확장(%B·Bandwidth)과 Wilder RSI(14)·RSI MA(9) 모멘텀 전환 판독법을 다룹니다.</span></a>
-      </div>
+      <div class="post-grid"><a class="post-card" href="/learning/learn_20261210_ict_smc"><span class="post-card-date">2026-12-29</span><span class="post-card-title">[실전 차트 가이드] ICT·SMC 스마트머니 8대 구조(OB·FVG·IFVG·BPR) 완전 이해하기</span><span class="post-card-excerpt">PD Array 매트릭스 위계와 스마트머니 8대 구조(OB·FVG·IFVG·BPR·BB·MB·RB·LV), 킬존 시간표, 1분봉 선행편향 실증 검증과 상위 타임프레임 추세 정렬 프로토콜을 해부합니다.</span></a><a class="post-card" href="/learning/learn_20261210_ma_volume"><span class="post-card-date">2026-12-29</span><span class="post-card-title">[실전 차트 가이드] 이동평균선(5·20·60·120·240일) 배열과 거래량으로 추세 읽기</span><span class="post-card-excerpt">한국 5선 표준(5·20·60·120·240일)과 SMA·EMA 반응 속도 역설, 4단계 생애주기, 거래량·매물대 6대 국면, MDD 절반 축소 실증 및 NXT 거래량 파편화 점검 프로토콜.</span></a><a class="post-card" href="/learning/learn_20261210_bb_rsi"><span class="post-card-date">2026-12-29</span><span class="post-card-title">[실전 차트 가이드] 볼린저밴드(%B · 밴드폭)와 Wilder RSI(14) 모멘텀 해석법</span><span class="post-card-excerpt">볼린저밴드(%B=Z-점수, 밴드폭=변동계수)의 ddof=0 정밀도와 자산군별 분포, Wilder RMA(α=1/14) 워밍업·레인지 시프트·실패 스윙 및 4대 국면 통합 운용 매트릭스.</span></a></div>
     </section>
   </main>
   <footer class="site-footer">
