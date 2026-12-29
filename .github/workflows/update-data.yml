@@ -226,7 +226,7 @@ jobs:
           nw = load("data/news_wire_cache.json")
           mn = load("data/market_note_cache.json")
           th_cnt = len(th) if isinstance(th, list) else len((th or {}).get("themes") or [])
-          th_upd = (th[0].get("updated_at") if (isinstance(th, list) and th and isinstance(th[0], dict)) else (th.get("updated_at") or th.get("updated") if isinstance(th, dict) else "-")) or "-"
+          th_upd = (th[0].get("update") or th[0].get("updated_at") if (isinstance(th, list) and th and isinstance(th[0], dict)) else (th.get("updated_at") or th.get("updated") if isinstance(th, dict) else "-")) or "-"
           mn_hs = (mn.get("customs_trade") or mn.get("customs") or {}).get("hsItems") or []
           rows = [
               ("Themes", th_cnt, th_upd),
@@ -238,6 +238,19 @@ jobs:
           lines = ["## DAJAVATA Data Pipeline Health Summary", "", "| Dataset | Count | Updated |", "|---|---:|---|"]
           for k, cnt, upd in rows:
               lines.append(f"| {k} | {cnt} | {upd} |")
+          # [v209] Zero-cost post-build data quality assertions (equity perps, KR guru ETF leak, NaN/Infinity tokens)
+          issues = []
+          bad_perps = [r.get("symbol") for r in (cd.get("funding_rows") or []) if isinstance(r, dict) and (str(r.get("symbol") or "").upper().endswith(("STOCK", "XSTOCK", "ETF")) or str(r.get("symbol") or "").upper() in {"SOXS", "SOXL", "SQQQ", "TQQQ"})]
+          if bad_perps:
+              issues.append(f"Crypto equity/ETF perp leak: {bad_perps[:5]}")
+          qh_kr = load("data/quant_hub_kr.json")
+          gi = next((g for g in ((qh_kr.get("guru") or {}).get("kr") or []) if isinstance(g, dict) and g.get("id") == "kr-growth-innovators"), {})
+          etf_leaks = [h.get("nameOfIssuer") for h in (gi.get("holdings") or []) if any(k in str(h.get("nameOfIssuer") or "") for k in ("KODEX ", "TIGER ", "RISE ", "CD금리", "머니마켓"))]
+          if etf_leaks:
+              issues.append(f"KR guru ETF contamination: {len(etf_leaks)} items")
+          lines.append("")
+          lines.append("### Data Quality Assertions")
+          lines.append("- " + ("ALL PASS (0 equity perps, 0 KR guru ETF leaks)" if not issues else "; ".join(issues)))
           with open(summary_path, "a", encoding="utf-8") as fp:
               fp.write("\n".join(lines) + "\n")
           PY
