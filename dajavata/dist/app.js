@@ -446,27 +446,61 @@ document.addEventListener('DOMContentLoaded', () => {
     const headerTitle = document.querySelector('.header-title h1');
     const themeBadge = document.querySelector('.theme-badge');
     
-    // 모바일 햄버거 메뉴 토글
+    // 모바일 햄버거 메뉴 토글 ([v199 U01] Mobile closed drawer inert + Escape + ARIA state)
     const menuToggleBtn = document.getElementById('menu-toggle-btn');
     const sidebar = document.getElementById('sidebar');
     const sidebarOverlay = document.getElementById('sidebar-overlay');
 
+    function syncSidebarA11y() {
+        if (!sidebar) return;
+        const isMobile = window.innerWidth <= 768;
+        const isOpen = sidebar.classList.contains('open');
+        const shouldHide = isMobile && !isOpen;
+        try { sidebar.inert = shouldHide; } catch (e) {}
+        if (shouldHide) sidebar.setAttribute('aria-hidden', 'true');
+        else sidebar.removeAttribute('aria-hidden');
+        if (menuToggleBtn) {
+            menuToggleBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+            menuToggleBtn.setAttribute('aria-controls', 'sidebar');
+        }
+    }
+
     function openSidebar() {
+        if (!sidebar) return;
         sidebar.classList.add('open');
-        sidebarOverlay.classList.add('visible');
+        if (sidebarOverlay) sidebarOverlay.classList.add('visible');
+        syncSidebarA11y();
+        const firstFocus = sidebar.querySelector('input, button, a, li[tabindex], [tabindex="0"]');
+        if (firstFocus && typeof firstFocus.focus === 'function') {
+            try { firstFocus.focus({ preventScroll: true }); } catch (e) {}
+        }
     }
-    function closeSidebar() {
+    function closeSidebar(restoreFocus = false) {
+        if (!sidebar) return;
         sidebar.classList.remove('open');
-        sidebarOverlay.classList.remove('visible');
+        if (sidebarOverlay) sidebarOverlay.classList.remove('visible');
+        syncSidebarA11y();
+        if (restoreFocus && menuToggleBtn && typeof menuToggleBtn.focus === 'function') {
+            try { menuToggleBtn.focus({ preventScroll: true }); } catch (e) {}
+        }
     }
+
+    syncSidebarA11y();
+    window.addEventListener('resize', syncSidebarA11y);
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && sidebar && sidebar.classList.contains('open') && window.innerWidth <= 768) {
+            e.preventDefault();
+            closeSidebar(true);
+        }
+    });
 
     if (menuToggleBtn) {
         menuToggleBtn.addEventListener('click', () => {
-            sidebar.classList.contains('open') ? closeSidebar() : openSidebar();
+            sidebar.classList.contains('open') ? closeSidebar(true) : openSidebar();
         });
     }
     if (sidebarOverlay) {
-        sidebarOverlay.addEventListener('click', closeSidebar);
+        sidebarOverlay.addEventListener('click', () => closeSidebar(true));
     }
 
     // 모바일에서 메뉴 항목을 클릭하면 사이드바 자동으로 닫기
@@ -1729,8 +1763,17 @@ document.addEventListener('DOMContentLoaded', () => {
                     const activeCsSt = (window.ChartScanner && typeof window.ChartScanner.getState === 'function')
                         ? window.ChartScanner.getState().currentStock
                         : null;
+                    const fmtScannerTitleName = (nm, cd) => {
+                        const cleanNm = String(nm || '').trim();
+                        const cleanCd = String(cd || '').trim();
+                        if (!cleanNm) return cleanCd;
+                        if (!cleanCd || cleanNm.toUpperCase() === cleanCd.toUpperCase()) return cleanCd;
+                        const suffix = `(${cleanCd})`;
+                        if (cleanNm.toUpperCase().endsWith(suffix.toUpperCase())) return cleanNm;
+                        return `${cleanNm} (${cleanCd})`;
+                    };
                     const csTitle = (activeCsSt && activeCsSt.code)
-                        ? `${activeCsSt.name || activeCsSt.code} (${activeCsSt.code}) AI 차트 스캐너`
+                        ? `${fmtScannerTitleName(activeCsSt.name, activeCsSt.code)} AI 차트 스캐너`
                         : (codeParam ? `${codeParam} AI 차트 스캐너` : 'AI 차트 스캐너');
                     setPageSeo(csTitle, "다자바타 AI 실시간 차트 분석 및 시그널 랩");
                     return true;

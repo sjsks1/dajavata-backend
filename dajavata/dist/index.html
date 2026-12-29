@@ -162,14 +162,14 @@
     <link rel="stylesheet" href="community_hub.css?v=26">
     <link rel="stylesheet" href="dajavata_pro.css?v=12">
     <link rel="stylesheet" href="mobile.css?v=19">
-    <link rel="stylesheet" href="dajavata_suite.css?v=10">
+    <link rel="stylesheet" href="dajavata_suite.css?v=11">
     <link rel="stylesheet" href="dajavata_scorecard.css?v=6">
     <link rel="stylesheet" href="design_tokens_v154.css?v=11">
     <link rel="stylesheet" href="chart_workspace_pro.css?v=189">
     <link rel="stylesheet" href="vendor/uPlot.min.css?v=1">
     <link rel="stylesheet" href="trader_room.css?v=24" media="print" onload="this.media='all'" data-view-css="trader">
-    <link rel="stylesheet" href="chart_scanner.css?v=63" media="print" onload="this.media='all'" data-view-css="scanner">
-    <link rel="stylesheet" href="chart_formula_studio.css?v=16" media="print" onload="this.media='all'" data-view-css="scanner-cfs">
+    <link rel="stylesheet" href="chart_scanner.css?v=64" media="print" onload="this.media='all'" data-view-css="scanner">
+    <link rel="stylesheet" href="chart_formula_studio.css?v=17" media="print" onload="this.media='all'" data-view-css="scanner-cfs">
     <link rel="stylesheet" href="chart_multichart.css?v=8" media="print" onload="this.media='all'" data-view-css="scanner-mc">
     <link rel="stylesheet" href="quant_hub.css?v=14" media="print" onload="this.media='all'" data-view-css="quant">
     <link rel="stylesheet" href="market_note.css?v=12" media="print" onload="this.media='all'" data-view-css="market-note">
@@ -200,8 +200,8 @@
     </script>
     <noscript>
         <link rel="stylesheet" href="trader_room.css?v=24">
-        <link rel="stylesheet" href="chart_scanner.css?v=63">
-        <link rel="stylesheet" href="chart_formula_studio.css?v=16">
+        <link rel="stylesheet" href="chart_scanner.css?v=64">
+        <link rel="stylesheet" href="chart_formula_studio.css?v=17">
         <link rel="stylesheet" href="chart_multichart.css?v=8">
         <link rel="stylesheet" href="quant_hub.css?v=14">
         <link rel="stylesheet" href="market_note.css?v=12">
@@ -210,6 +210,7 @@
 </head>
 
 <body>
+    <script>try{if(window.innerWidth>=1280&&localStorage.getItem('dajavata_tv_dock_hidden_v1')!=='1'){document.body.classList.add('tvd-rail-visible');}}catch(e){}</script>
     <a href="#main-content" class="sr-skip-link" style="position:absolute;left:-9999px;top:8px;z-index:20000;background:#0f172a;color:#f8fafc;padding:8px 14px;border-radius:8px;border:1px solid #38bdf8;font-size:13px;font-weight:700;text-decoration:none;" onfocus="this.style.left='12px'" onblur="this.style.left='-9999px'">본문으로 바로가기</a>
     <!-- 모바일 전용 상단바 (PC에서는 CSS로 숨김) -->
     <div class="mobile-topbar">
@@ -1040,7 +1041,7 @@
                             'chart_formula_vault.js?v=21',
                             'chart_formula_studio.js?v=41',
                             'chart_multichart.js?v=26',
-                            'chart_scanner.js?v=149',
+                            'chart_scanner.js?v=150',
                             'chart_workspace_pro.js?v=184',
                             'chart_tv_power_v187.js?v=5',
                             'chart_tv_wave2_v193.js?v=4'
@@ -1204,7 +1205,7 @@
             };
             window.ensureMarketNoteLoaded = function () {
                 if (window.MarketNote && !window.MarketNote.__isStub) return Promise.resolve(window.MarketNote);
-                return loadModuleOnce('marketNote', ['market_note.js?v=39'], function () { return window.MarketNote; });
+                return loadModuleOnce('marketNote', ['market_note.js?v=40'], function () { return window.MarketNote; });
             };
             window.ensureNewsWireLoaded = function () {
                 if (window.NewsWire && !window.NewsWire.__isStub) return Promise.resolve(window.NewsWire);
@@ -1322,18 +1323,20 @@
                         window.ensureTraderRoomLoaded().catch(function () {});
                         return window.ensureChartScannerLoaded();
                     });
-                    // [v135 U-05 / v140 / v149 A2] Respect Save-Data / 2G & stagger idle preload sequentially (450ms apart) to protect mobile first-interaction INP
+                    // [v135 U-05 / v140 / v149 A2 / v199 P02] Respect Save-Data / 2G & keep 1.15MB chart_scanner.js out of cold home idle queue unless returning scanner user (hover/focus prefetch & deep-link stay instant!)
                     var conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
                     var isSaveData = !!(conn && (conn.saveData || conn.effectiveType === 'slow-2g' || conn.effectiveType === '2g'));
                     if (isSaveData) return;
                     var ric = window.requestIdleCallback || function (cb) { return setTimeout(cb, 1200); };
+                    var usedScannerRecently = false;
+                    try { usedScannerRecently = localStorage.getItem('dajavata_used_scanner_v1') === '1'; } catch (e) {}
                     var idleQueue = [
                         window.ensureMarketNoteLoaded,
                         window.ensureNewsWireLoaded,
                         window.ensureTraderRoomLoaded,
-                        window.ensureQuantHubLoaded,
-                        window.ensureChartScannerLoaded
+                        window.ensureQuantHubLoaded
                     ];
+                    if (usedScannerRecently) idleQueue.push(window.ensureChartScannerLoaded);
                     var runNextIdle = function (idx) {
                         if (idx >= idleQueue.length) return;
                         ric(function () {
@@ -1352,8 +1355,8 @@
     <script defer src="vendor/uPlot.iife.min.js?v=1"></script>
     <script defer src="dajavata_visual_v157.js?v=6"></script>
     <script defer src="dajavata_scorecard.js?v=12"></script>
-    <script defer src="community_hub.js?v=82"></script>
-    <script defer src="app.js?v=129"></script>
+    <script defer src="community_hub.js?v=83"></script>
+    <script defer src="app.js?v=130"></script>
     <script defer src="dajavata_pro.js?v=52"></script>
     <script defer src="workspace_global_ux.js?v=181"></script>
     <script defer src="tv_right_dock_v190.js?v=4"></script>

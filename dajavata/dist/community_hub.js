@@ -857,18 +857,38 @@
             adb.recentVisits = adb.recentVisits.slice(0, 60);
             localStorage.setItem(LOCAL_ANALYTICS_KEY, JSON.stringify(adb));
 
-            // 백엔드 서버에도 비동기 전송 (실제 방문 데이터만 기록)
-            fetch(`${API_BASE}/api/analytics/track`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
+            // [v199 P03] 백엔드 서버 비동기 전송 — 1.5초 디바운스·동일뷰 중복방지·429 백오프로 빠른 탭 전환 시 429 차단
+            const nowMs = Date.now();
+            const backoffUntil = Number(window._djAnalyticsBackoffUntil || 0);
+            if (nowMs >= backoffUntil) {
+                const payloadObj = {
                     visitorId: vid,
                     referrer: effectiveRef,
                     utmSource: isFirstEntry ? utm : '',
                     view: vName,
                     isEntry: isFirstEntry
-                })
-            }).catch(() => {});
+                };
+                if (window._djAnalyticsTimer) clearTimeout(window._djAnalyticsTimer);
+                const sendDelay = isFirstEntry ? 0 : 1200;
+                const doSend = () => {
+                    window._djAnalyticsTimer = null;
+                    if (Date.now() < Number(window._djAnalyticsBackoffUntil || 0)) return;
+                    if (!payloadObj.isEntry && window._djLastTrackedView === payloadObj.view && (Date.now() - Number(window._djLastTrackedAt || 0)) < 15000) return;
+                    window._djLastTrackedView = payloadObj.view;
+                    window._djLastTrackedAt = Date.now();
+                    fetch(`${API_BASE}/api/analytics/track`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payloadObj)
+                    }).then((res) => {
+                        if (res && res.status === 429) {
+                            window._djAnalyticsBackoffUntil = Date.now() + 60000;
+                        }
+                    }).catch(() => {});
+                };
+                if (sendDelay === 0) doSend();
+                else window._djAnalyticsTimer = setTimeout(doSend, sendDelay);
+            }
         } catch (e) {}
     }
 
@@ -4714,15 +4734,27 @@
             : '';
         const liveRefreshBtn = `<button type="button" id="mh-btn-live-refresh" class="al-pill-btn" style="padding:3px 10px; font-size:11px; border:1px solid rgba(56,189,248,0.35); border-radius:999px;" ${homeState.liveSyncInFlight ? 'disabled' : ''}>${homeState.liveSyncInFlight ? '⏳ 동기화 중...' : '↻ 실시간 갱신'}</button>`;
 
+        const getSavedSlotH = (k, defH) => {
+            try {
+                const v = Number(sessionStorage.getItem(k));
+                if (Number.isFinite(v) && v >= 24 && v <= 420) return Math.round(v);
+            } catch (e) {}
+            return defH;
+        };
+        const isMobView = window.innerWidth <= 768;
+        const tickerReserveH = getSavedSlotH('dj_mh_h_ticker', isMobView ? 58 : 54);
+        const dailyReserveH = getSavedSlotH('dj_mh_h_daily', isMobView ? 120 : 84);
+        const pulseReserveH = getSavedSlotH('dj_mh_h_pulse', isMobView ? 68 : 57);
+
         box.innerHTML = `
-            <!-- [0-A단] 초경량 실시간 속보 1줄 티커 바 (유휴 시간 지연 로드 · 클릭 시 실시간 속보 와이어 직행) -->
-            <div id="mh-news-ticker-slot" style="display:none;"></div>
+            <!-- [0-A단 / v199 P01] 초경량 실시간 속보 1줄 티커 바 (사전 높이 예약으로 초기 CLS 방지) -->
+            <div id="mh-news-ticker-slot" style="min-height:${tickerReserveH}px;"></div>
 
-            <!-- [0단] AI 데일리 마감/모닝 시황 브리핑 배너 (daily_briefing.json 존재 시 자동 노출) -->
-            <div id="mh-daily-ai-slot" style="display:none;"></div>
+            <!-- [0단 / v199 P01] AI 데일리 마감/모닝 시황 브리핑 배너 (사전 높이 예약으로 초기 CLS 방지) -->
+            <div id="mh-daily-ai-slot" style="min-height:${dailyReserveH}px;"></div>
 
-            <!-- [0-B단] 거시 국면 펄스 바 + 연속 마켓체크 스트릭 (유휴 시간 지연 로드 · 초기 로딩 0ms) -->
-            <div id="mh-macro-pulse-slot" style="display:none;"></div>
+            <!-- [0-B단 / v199 P01] 거시 국면 펄스 바 + 연속 마켓체크 스트릭 (사전 높이 예약) -->
+            <div id="mh-macro-pulse-slot" style="min-height:${pulseReserveH}px;"></div>
 
             <!-- [0-C단] 오늘의 우선 점검 큐 (U-6 · 관찰 항목 0건 시 완전 숨김) -->
             <div id="mh-morning-triage-slot" style="display:none;"></div>
@@ -4732,27 +4764,31 @@
 
             <!-- [1단] 당일 실시간 국내·글로벌 주요 증시 상황판 (참고 이미지 2 스타일) -->
             <div class="mh-section-block">
-                <div class="mh-sec-header">
-                    <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-                        <h2 class="mh-sec-title">
-                            <i class="ph-fill ph-chart-line-up" style="color:#38bdf8;"></i>
-                            <span>실시간 글로벌 · 국내 주요 증시 상황판</span>
-                        </h2>
-                        <span style="font-size:11.5px; color:#94a3b8;">한국(KST) · 미국(ET) · 유럽(CET) 현지 거래소 개장 시간 자동 연동</span>
+                <div class="mh-sec-header" style="flex-direction:column; align-items:stretch; gap:8px;">
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+                        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                            <h2 class="mh-sec-title">
+                                <i class="ph-fill ph-chart-line-up" style="color:#38bdf8;"></i>
+                                <span>실시간 글로벌 · 국내 주요 증시 상황판</span>
+                            </h2>
+                            <span style="font-size:11.5px; color:#94a3b8;">한국(KST) · 미국(ET) · 유럽(CET) 현지 거래소 개장 시간 자동 연동</span>
+                        </div>
+                        <div class="al-pill-group">
+                            <button type="button" class="al-pill-btn ${homeState.indexRegion === 'GLOBAL' ? 'active' : ''}" data-mh-idx-region="GLOBAL">
+                                🇰🇷·🇺🇸 한·미·글로벌 대표 지수
+                            </button>
+                            <button type="button" class="al-pill-btn ${homeState.indexRegion === 'EUROPE' ? 'active' : ''}" data-mh-idx-region="EUROPE">
+                                🇪🇺 유럽 주요 증시 상황판
+                            </button>
+                        </div>
+                    </div>
+                    <div class="mh-sec-status-row" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; min-height:28px;">
                         ${syncTimeBadge}
                         ${(() => {
                             const cdTxt = buildHolidayAwareCountdownText();
                             return cdTxt ? `<span id="mh-session-countdown-pill" class="mh-cmd-chip is-info" title="KRX·NYSE 2026~2027 공식 휴장일 및 특별개장(10:00) 자동 반영">${esc(cdTxt)}</span>` : '';
                         })()}
                         ${liveRefreshBtn}
-                    </div>
-                    <div class="al-pill-group">
-                        <button type="button" class="al-pill-btn ${homeState.indexRegion === 'GLOBAL' ? 'active' : ''}" data-mh-idx-region="GLOBAL">
-                            🇰🇷·🇺🇸 한·미·글로벌 대표 지수
-                        </button>
-                        <button type="button" class="al-pill-btn ${homeState.indexRegion === 'EUROPE' ? 'active' : ''}" data-mh-idx-region="EUROPE">
-                            🇪🇺 유럽 주요 증시 상황판
-                        </button>
                     </div>
                 </div>
 
@@ -5618,6 +5654,11 @@
                 }
             });
         });
+        try {
+            slot.style.minHeight = '';
+            const h = Math.round(slot.getBoundingClientRect().height);
+            if (h >= 24 && h <= 420) sessionStorage.setItem('dj_mh_h_daily', String(h));
+        } catch (e) {}
     }
 
     // 메인 홈 초경량 실시간 속보 1줄 티커 바 (유휴 시간 지연 로드 — 초기 렌더링 지연 0ms)
@@ -5777,6 +5818,11 @@
 
         slot.style.display = 'block';
         slot.innerHTML = `<div class="mh-macro-pulse-bar">${pills.join('')}</div>${myPosHtml}`;
+        try {
+            slot.style.minHeight = '';
+            const h = Math.round(slot.getBoundingClientRect().height);
+            if (h >= 24 && h <= 420) sessionStorage.setItem('dj_mh_h_pulse', String(h));
+        } catch (e) {}
         slot.querySelectorAll('[data-mh-thesis-code]').forEach(b => {
             b.addEventListener('click', () => {
                 const c = b.getAttribute('data-mh-thesis-code');
@@ -6181,6 +6227,11 @@
         if (allBtn) allBtn.addEventListener('click', openWire);
         if (prevBtn) prevBtn.addEventListener('click', () => { mhNewsTickerIdx -= 1; renderMainHomeNewsTicker(); });
         if (nextBtn) nextBtn.addEventListener('click', () => { mhNewsTickerIdx += 1; renderMainHomeNewsTicker(); });
+        try {
+            slot.style.minHeight = '';
+            const h = Math.round(slot.getBoundingClientRect().height);
+            if (h >= 24 && h <= 120) sessionStorage.setItem('dj_mh_h_ticker', String(h));
+        } catch (e) {}
     }
 
     function scheduleMainHomeNewsTicker() {

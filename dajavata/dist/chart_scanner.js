@@ -2554,7 +2554,7 @@
                                     <button type="button" class="cs-ind-btn cs-split-mtf-btn" id="cs-btn-split-mtf" title="데스크톱 전용: 추가 API 없이 상위 타임프레임(일봉→주봉 / 분봉→일봉) 2분할 동기화 차트">◫ 2분할 MTF</button>
                                     <button type="button" class="cs-ind-btn" id="cs-btn-multichart" title="관심종목·주도테마 4분할(2×2) / 6분할(3×2) 실시간 멀티차트 (Shift+클릭: 현재 종목 4분할 MTF 직행)">📺 4·6분할</button>
                                     <button type="button" class="cs-sc-pill-btn" id="cs-btn-scorecard-pill" title="DAJAVATA 0-LLM 5축 100점 정량 스코어카드 상세 보기">🏆 5축 진단</button>
-                                    <button type="button" class="dj-snap-trigger-btn" id="cs-btn-snapshot" title="현재 차트(지표·작도·매집대 포함)를 1200x630 브리핑 카드 PNG로 저장/복사">📸 차트 카드</button>
+                                    <button type="button" class="dj-snap-trigger-btn" id="cs-btn-snapshot" title="현재 차트(지표·작도·매집대 포함)를 2400×1260 고해상도 브리핑 카드 PNG로 저장/복사">📸 차트 카드</button>
                                     <button type="button" class="cs-share-link-btn" id="cs-btn-share-link" title="현재 종목·타임프레임·프리셋 상태로 바로 열리는 차트 딥링크 URL 복사">🔗 링크</button>
                                     <button type="button" class="cs-share-link-btn cs-ai-prompt-btn" id="cs-btn-copy-ai-prompt" title="현재 차트·수동 작도·19대 퀀트 엔진 수치·반박 질문을 AI 분석용 마크다운 프롬프트로 복사 (클릭: 심층 반박 · Shift+클릭: ⚡ 3줄 핵심 요약)">🤖 AI 프롬프트</button>
                                 </div>

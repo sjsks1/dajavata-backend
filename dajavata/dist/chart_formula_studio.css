@@ -1283,25 +1283,43 @@ body.light-theme .cfs-guide-section {
     background: #ffffff;
     border-color: #e2e8f0;
 }
+body.light-theme .cfs-vault-kpi {
+    background: #ffffff;
+    border-color: #cbd5e1;
+}
+body.light-theme .cfs-vault-kpi-label,
+body.light-theme .cfs-vault-sub,
+body.light-theme .cfs-vault-card-desc,
+body.light-theme .cfs-vault-tag,
+body.light-theme .cfs-sht-desc,
+body.light-theme .cfs-leg-switch-lbl,
+body.light-theme .cfs-leg-date,
+body.light-theme .cfs-guide-table th,
+body.light-theme .cfs-doc-desc {
+    color: #475569;
+}
+body.light-theme .cfs-vault-kpi-val {
+    color: #0369a1;
+}
 body.light-theme .cfs-btn {
     background: #f1f5f9;
     border-color: #cbd5e1;
     color: #0f172a;
 }
 body.light-theme .cfs-btn.primary {
-    background: #0284c7;
+    background: #0369a1;
     color: #ffffff;
-    border-color: #0369a1;
+    border-color: #075985;
 }
-/* [v136 P1-09] Light-theme specificity parity for active buttons, primary mini-buttons & modal close */
+/* [v136 P1-09 / v199 U02] Light-theme WCAG AA contrast parity (>=4.5:1) */
 body.light-theme .cfs-btn.active {
     background: #d1fae5;
     border-color: #059669;
     color: #065f46;
 }
 body.light-theme .cfs-mini-btn.primary {
-    background: #0284c7;
-    border-color: #0369a1;
+    background: #0369a1;
+    border-color: #075985;
     color: #ffffff;
 }
 body.light-theme .cfs-modal-close {

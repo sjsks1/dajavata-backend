@@ -321,6 +321,10 @@
     gap: 7px;
 }
 
+body.light-theme .dj-theme-chip-row > span {
+    color: #475569 !important;
+}
+
 .dj-theme-chip {
     padding: 5px 10px;
     border-radius: 7px;

@@ -1333,14 +1333,60 @@
         }
         const escIcs = (s) => String(s || '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n');
         const fmtYmd = (ds) => String(ds || '').replace(/[^0-9]/g, '').slice(0, 8);
+        // [v199 I02] Deterministic FNV-1a 32-bit hash for stable content-based UID (independent of sort/filter index)
+        const fnv1aHex = (str) => {
+            let h = 2166136261 >>> 0;
+            const s = String(str || '');
+            for (let i = 0; i < s.length; i++) {
+                h ^= s.charCodeAt(i);
+                h = Math.imul(h, 16777619) >>> 0;
+            }
+            return h.toString(16).padStart(8, '0');
+        };
+        // [v199 I02] RFC 5545 75-octet line folding preserving UTF-8 multibyte character boundaries
+        const foldIcsLine = (line) => {
+            const encoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
+            if (!encoder || encoder.encode(line).length <= 75) return line;
+            const out = [];
+            let cur = '';
+            let curBytes = 0;
+            const limitFirst = 75;
+            const limitCont = 74;
+            let limit = limitFirst;
+            for (const ch of line) {
+                const b = encoder.encode(ch).length;
+                if (curBytes + b > limit && cur.length > 0) {
+                    out.push(cur);
+                    cur = ' ' + ch;
+                    curBytes = 1 + b;
+                    limit = limitCont;
+                } else {
+                    cur += ch;
+                    curBytes += b;
+                }
+            }
+            if (cur) out.push(cur);
+            return out.join('\r\n');
+        };
         const nowStamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
         const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//DAJAVATA//Market Intelligence//KO', 'CALSCALE:GREGORIAN'];
-        rows.slice(0, 120).forEach((ev, idx) => {
+        const seenUid = new Set();
+        let exportedCount = 0;
+        // [v199 I01] Export ALL filtered rows (no silent 120-row truncation)
+        rows.forEach((ev) => {
             const dStart = fmtYmd(ev.startDate);
             if (dStart.length !== 8) return;
             const dEnd = fmtYmd(ev.endDate || ev.startDate);
+            const seed = ev.uidSeed || `${ev.kind || 'ev'}|${ev.code || ''}|${ev.title || ''}|${dStart}|${dEnd}`;
+            let uidCore = `dajavata-mn-${dStart}-${fnv1aHex(seed)}`;
+            if (seenUid.has(uidCore)) {
+                let dupN = 2;
+                while (seenUid.has(`${uidCore}-${dupN}`)) dupN++;
+                uidCore = `${uidCore}-${dupN}`;
+            }
+            seenUid.add(uidCore);
             lines.push('BEGIN:VEVENT');
-            lines.push(`UID:dajavata-mn-${dStart}-${idx}@dajavata.com`);
+            lines.push(foldIcsLine(`UID:${uidCore}@dajavata.com`));
             lines.push(`DTSTAMP:${nowStamp}`);
             lines.push(`DTSTART;VALUE=DATE:${dStart}`);
             if (dEnd.length === 8 && dEnd >= dStart) {
@@ -1348,12 +1394,13 @@
                 dt.setUTCDate(dt.getUTCDate() + 1);
                 lines.push(`DTEND;VALUE=DATE:${dt.toISOString().slice(0, 10).replace(/-/g, '')}`);
             }
-            lines.push(`SUMMARY:${escIcs(ev.title)}`);
-            if (ev.desc) lines.push(`DESCRIPTION:${escIcs(ev.desc)}`);
+            lines.push(foldIcsLine(`SUMMARY:${escIcs(ev.title)}`));
+            if (ev.desc) lines.push(foldIcsLine(`DESCRIPTION:${escIcs(ev.desc)}`));
             lines.push('END:VEVENT');
+            exportedCount++;
         });
         lines.push('END:VCALENDAR');
-        const blob = new Blob([lines.join('\r\n')], { type: 'text/calendar;charset=utf-8' });
+        const blob = new Blob([lines.join('\r\n') + '\r\n'], { type: 'text/calendar;charset=utf-8' });
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
         a.download = filename;
@@ -1361,6 +1408,12 @@
         a.click();
         a.remove();
         setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+        if (triggerBtn && exportedCount > 0) {
+            const orig = triggerBtn.getAttribute('data-orig-label') || triggerBtn.textContent;
+            triggerBtn.setAttribute('data-orig-label', orig);
+            triggerBtn.textContent = `✅ ${exportedCount}건 .ics 저장`;
+            setTimeout(() => { if (triggerBtn) triggerBtn.textContent = orig; }, 2200);
+        }
     }
 
     function getFilteredSortedLockups(userSetArg) {
