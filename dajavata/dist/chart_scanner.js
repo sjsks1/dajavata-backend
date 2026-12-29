@@ -18022,12 +18022,13 @@
                 : `<button type="button" class="cs-dsb-btn" id="cs-rp-close-pos" style="border-color:#f59e0b;color:#f59e0b;">${pp.pos.side === 'short' ? '숏' : '롱'} 청산 (${openPct >= 0 ? '+' : ''}${openPct.toFixed(2)}%)</button>`
             }
             ${(() => {
-                // [v181 U-05] Real-time Bar Replay paper-trading equity sparkline + Max Drawdown (MDD) badge
+                // [v181 U-05 / v206 P1-3] Real-time Bar Replay paper-trading equity sparkline + Max Drawdown (MDD) badge (chronological + h.pct)
                 const hist = Array.isArray(pp.history) ? pp.history : [];
                 const eqPts = [100];
                 let eq = 100;
-                hist.forEach(h => {
-                    const r = Number(h && h.pnlPct) || 0;
+                hist.slice().reverse().forEach(h => {
+                    const rawPct = h && (h.pct != null ? h.pct : h.pnlPct);
+                    const r = Number.isFinite(Number(rawPct)) ? Number(rawPct) : 0;
                     eq *= (1 + r / 100);
                     eqPts.push(eq);
                 });

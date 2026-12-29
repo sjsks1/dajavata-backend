@@ -2621,7 +2621,8 @@
         }
         if (cmd === '/oled') {
             if (window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.toggleOled === 'function') {
-                window.DajavataWorkspaceUX.toggleOled();
+                const activeNow = window.DajavataWorkspaceUX.toggleOled();
+                showProToast(activeNow ? '🖤 OLED 순수 블랙 모드 활성화' : '🌙 기본 다크 모드 복귀');
             } else {
                 const isOled = document.body.classList.toggle('oled-black-theme');
                 showProToast(isOled ? '🖤 OLED 순수 블랙 모드 활성화' : '🌙 기본 다크 모드 복귀');
@@ -2630,7 +2631,8 @@
         }
         if (cmd === '/flip') {
             if (window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.toggleGlobalColors === 'function') {
-                window.DajavataWorkspaceUX.toggleGlobalColors();
+                const isFlip = window.DajavataWorkspaceUX.toggleGlobalColors();
+                showProToast(isFlip ? '🌐 글로벌 색상 반전 활성화 (초록↑/빨강↓)' : '🇰🇷 한국 표준 색상 복귀 (빨강↑/파랑↓)');
             } else {
                 const isFlip = document.body.classList.toggle('global-colors-theme');
                 showProToast(isFlip ? '🌐 글로벌 색상 반전 활성화 (초록↑/빨강↓)' : '🇰🇷 한국 표준 색상 복귀 (빨강↑/파랑↓)');
@@ -2638,7 +2640,7 @@
             return;
         }
         if (cmd === '/dock') {
-            const hideBtn = document.getElementById('tvd-rail-hide-btn');
+            const hideBtn = document.getElementById('tvd-rail-hide');
             const restBtn = document.getElementById('tvd-restore-tab');
             if (document.body.classList.contains('tvd-rail-visible') && hideBtn) hideBtn.click();
             else if (restBtn) restBtn.click();
@@ -3836,7 +3838,7 @@
                         market: isUsMkt ? 'US' : 'KR',
                         weight: Math.pow(mc, 0.58),
                         pct: Number.isFinite(Number(s.day1)) ? Number(s.day1) : 0,
-                        sub: isUsMkt ? fmtUsdPrice(s.current_price) : `${fmtNum(s.current_price)}원`,
+                        sub: isUsMkt ? fmtScrPx(s.current_price, s) : `${fmtNum(s.current_price)}원`,
                         meta: `PER ${s.PER > 0 ? Number(s.PER).toFixed(1) : '-'} · PBR ${s.PBR > 0 ? Number(s.PBR).toFixed(2) : '-'}`
                     };
                 });
@@ -3877,7 +3879,7 @@
                         const y3 = Math.max(4, Math.min(34, 18 - d1 * 1.6));
                         const strokeCol = d1 >= 0 ? 'var(--tvp-buy, #ef4444)' : 'var(--tvp-sell, #3b82f6)';
                         const d1Cls = d1 > 0 ? 'pro-pos' : (d1 < 0 ? 'pro-neg' : 'pro-muted');
-                        const pxTxt = isUsMkt ? fmtUsdPrice(s.current_price) : `${fmtNum(s.current_price)}원`;
+                        const pxTxt = isUsMkt ? fmtScrPx(s.current_price, s) : `${fmtNum(s.current_price)}원`;
                         return `
                             <div class="pro-scr-card" data-scr-card-code="${esc(s.code)}" data-scr-card-name="${esc(s.name)}">
                                 <div class="pro-scr-card-top">
@@ -3977,8 +3979,8 @@
             const leftItems = prev.codes.filter(c => !curSet.has(c)).map(c => {
                 const raw = stockByCodeMap.get(c);
                 if (!raw) return null;
-                const live = (typeof resolveLivePriceChg === 'function') ? resolveLivePriceChg(raw) : null;
-                const merged = live ? { ...raw, current_price: live.price, day1: live.day1 } : { ...raw };
+                const live = (typeof resolveLivePriceChg === 'function') ? resolveLivePriceChg(raw.code, raw.current_price, raw.day1) : null;
+                const merged = live ? { ...raw, current_price: live.price, day1: live.chg } : { ...raw };
                 merged._offHigh52 = calcOffHigh52(merged);
                 return merged;
             }).filter(Boolean);
@@ -5630,14 +5632,13 @@
         }
         kpiEl.innerHTML = kpiHtml;
         tbodyEl.innerHTML = rowsHtml;
-        // [v203 P1-13] Re-apply active Watchlist section filter after partial live refresh
+        // [v206 P1-6] Re-apply active Watchlist section filter after partial live refresh via data-wl-sec
         const activeSecNow = proState.wlActiveSection || 'ALL';
         if (activeSecNow !== 'ALL') {
-            const secStateNow = loadWlSections();
-            tbodyEl.querySelectorAll('tr[data-wl-code]').forEach(tr => {
-                const cd = String(tr.getAttribute('data-wl-code') || '').toUpperCase();
-                const assigned = secStateNow.map[cd] || '';
-                tr.style.display = (assigned === (activeSecNow === '__UNASSIGNED__' ? '' : activeSecNow)) ? '' : 'none';
+            const targetSec = activeSecNow === '__UNASSIGNED__' ? '' : activeSecNow;
+            tbodyEl.querySelectorAll('tr[data-wl-sec]').forEach(tr => {
+                const rowSec = tr.getAttribute('data-wl-sec') || '';
+                tr.style.display = (rowSec === targetSec) ? '' : 'none';
             });
         }
         const insEl = container.querySelector('#pro-wl-insights-slot');

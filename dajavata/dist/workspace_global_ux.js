@@ -939,9 +939,46 @@
     })();
     window.DajavataUpbitWsHub = UpbitWsHub;
 
+    // [v206 P1-4] Canonical toggle helpers for Ctrl+K /oled and /flip commands
+    function toggleOled() {
+        const cur = getPrefs();
+        const isLight = document.body.classList.contains('light-theme');
+        const nextOled = isLight ? true : !cur.oledBlack;
+        if (nextOled && isLight) {
+            const themeBtn = document.getElementById('footer-theme-toggle');
+            if (themeBtn) themeBtn.click();
+            else {
+                document.body.classList.remove('light-theme');
+                document.documentElement.removeAttribute('data-theme');
+                try { localStorage.setItem('dajavata_theme', 'dark'); } catch (e) {}
+            }
+        }
+        const updated = setPrefs({ oledBlack: nextOled });
+        const activeNow = !!(updated.oledBlack && !document.body.classList.contains('light-theme'));
+        const oledBtn = document.getElementById('dj-ux-oled-btn');
+        if (oledBtn) {
+            oledBtn.classList.toggle('active', activeNow);
+            oledBtn.textContent = activeNow ? 'ON' : 'OFF';
+        }
+        return activeNow;
+    }
+
+    function toggleGlobalColors() {
+        const cur = getPrefs();
+        const updated = setPrefs({ globalColors: !cur.globalColors });
+        const colorBtn = document.getElementById('dj-ux-color-btn');
+        if (colorBtn) {
+            colorBtn.classList.toggle('active', !!updated.globalColors);
+            colorBtn.textContent = updated.globalColors ? '글로벌 초록↑' : '한국 빨강↑';
+        }
+        return !!updated.globalColors;
+    }
+
     window.DajavataWorkspaceUX = {
         getPrefs,
         setPrefs,
+        toggleOled,
+        toggleGlobalColors,
         getCandleColors,
         getBookmarks,
         setBookmarks,

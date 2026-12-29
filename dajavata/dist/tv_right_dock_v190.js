@@ -498,26 +498,62 @@
             const events = [];
             const highMacroRe = /(FOMC|Fed Interest Rate|Federal Funds|CPI\b|Core CPI|PCE Price|Nonfarm Payroll|Non-Farm|GDP\b|Unemployment Rate)/i;
             const noisyRe = /(\bn\.s\.a\b|\bs\.a\b|Cleveland\s+CPI|Index\b)/i;
+            const todayIso = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
             if (cal && cal.calendar) {
                 (cal.calendar.us_economic || []).forEach(it => {
                     if (!it || !it.t || !it.event) return;
                     if (!highMacroRe.test(it.event) || noisyRe.test(it.event)) return;
+                    // [v206 P1-8] Convert UTC ISO timestamp to KST (+9h) so late-US events like FOMC (19:00Z = next day 04:00 KST) match KST calendar
+                    const tsMs = Date.parse(String(it.t));
+                    const kstDate = Number.isFinite(tsMs)
+                        ? new Date(tsMs + 9 * 3600000).toISOString().slice(0, 10)
+                        : String(it.t).slice(0, 10);
                     events.push({
-                        date: String(it.t).slice(0, 10),
+                        date: kstDate,
                         badge: '🏛️',
                         title: it.event,
                         sub: [it.estimate != null ? `예상 ${it.estimate}` : '', it.actual != null ? `실제 ${it.actual}` : '발표 예정'].filter(Boolean).join(' · '),
                         code: ''
                     });
                 });
-                (cal.calendar.us_earnings || []).slice(0, 20).forEach(it => {
+                // [v206 P1-8] Gather upcoming key US earnings across all cached months (avoid slicing past Dec-01 items first)
+                const earnSeen = new Set();
+                const allEarn = [];
+                if (cal.calendar.months && typeof cal.calendar.months === 'object') {
+                    Object.keys(cal.calendar.months).sort().forEach(ym => {
+                        const mObj = cal.calendar.months[ym];
+                        const list = (mObj && Array.isArray(mObj.earnings)) ? mObj.earnings : [];
+                        list.forEach(it => {
+                            if (!it || !it.date || !it.symbol) return;
+                            const dt = String(it.date).slice(0, 10);
+                            if (dt < todayIso) return;
+                            const sym = String(it.symbol).toUpperCase();
+                            const k = `${dt}|${sym}`;
+                            if (earnSeen.has(k)) return;
+                            earnSeen.add(k);
+                            allEarn.push({ ...it, date: dt, symbol: sym });
+                        });
+                    });
+                }
+                (cal.calendar.us_earnings || []).forEach(it => {
                     if (!it || !it.date || !it.symbol) return;
+                    const dt = String(it.date).slice(0, 10);
+                    if (dt < todayIso) return;
+                    const sym = String(it.symbol).toUpperCase();
+                    const k = `${dt}|${sym}`;
+                    if (earnSeen.has(k)) return;
+                    earnSeen.add(k);
+                    allEarn.push({ ...it, date: dt, symbol: sym });
+                });
+                allEarn.sort((a, b) => a.date.localeCompare(b.date) || (Number(b.key ? 1 : 0) - Number(a.key ? 1 : 0)));
+                const keyEarn = allEarn.filter(x => x.key);
+                (keyEarn.length >= 5 ? keyEarn : allEarn).slice(0, 20).forEach(it => {
                     events.push({
-                        date: String(it.date).slice(0, 10),
+                        date: it.date,
                         badge: 'E',
                         title: `${it.symbol} 실적발표`,
                         sub: it.epsEst != null ? `예상 EPS ${Number(it.epsEst).toFixed(2)}` : '실적 예정',
-                        code: String(it.symbol).toUpperCase()
+                        code: it.symbol
                     });
                 });
             }
@@ -534,7 +570,6 @@
                 });
             }
             // [v203 P2] Upcoming-first ascending sort (filter out past stale events)
-            const todayIso = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
             const upcoming = events.filter(ev => ev.date && ev.date >= todayIso);
             const finalEvs = upcoming.length ? upcoming.sort((a, b) => a.date.localeCompare(b.date)) : events.sort((a, b) => b.date.localeCompare(a.date));
             dockState.calendarCache = finalEvs.slice(0, 45);
@@ -1146,11 +1181,16 @@
                 ? Number(liveChg)
                 : (meta && meta.day1 != null && Number.isFinite(Number(meta.day1)) ? Number(meta.day1) : null);
             const d3 = (meta && meta.day3 != null && Number.isFinite(Number(meta.day3))) ? Number(meta.day3) : (d1 != null ? d1 * 1.4 : 0);
-            // [v203 P1-13] Derive 52W drawdown from high52 when offHigh52 is absent in all_stocks.json
+            // [v206 P1-7] Derive 52W drawdown properly: all_stocks.json stores high52 as upside % to 52W high (not KRW price)
             const off52 = (() => {
                 if (meta && meta.offHigh52 != null && Number.isFinite(Number(meta.offHigh52))) return Number(meta.offHigh52);
-                const h52 = meta ? Number(meta.high52) : 0;
-                if (h52 > 0 && px > 0) return ((px - h52) / h52) * 100;
+                const h52Px = meta ? Number(meta.high52_price || meta.yearHigh || 0) : 0;
+                if (h52Px > 0 && px > 0) return ((px - h52Px) / h52Px) * 100;
+                if (meta && meta.high52 != null && Number.isFinite(Number(meta.high52))) {
+                    const h52 = Number(meta.high52);
+                    if (h52 >= 0) return -(100 * h52) / (100 + h52);
+                    if (h52 < 0 && h52 > -99.5) return h52;
+                }
                 return null;
             })();
             const isCrypto = code.startsWith('KRW-');

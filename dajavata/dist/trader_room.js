@@ -2173,6 +2173,21 @@
     }
     window.dajavataGetUpbitKrwTickUnit = getUpbitKrwTickUnit;
 
+    // [v206 P1-13] Hoisted KRX official tick unit helper (ETF <2000: 1원 / >=2000: 5원; Stocks 7-tier KRX table)
+    function getKrxTickUnit(px, isEtf = false) {
+        const p = Number(px);
+        if (!Number.isFinite(p) || p <= 0) return 1;
+        if (isEtf) return p < 2000 ? 1 : 5;
+        if (p < 2000) return 1;
+        if (p < 5000) return 5;
+        if (p < 20000) return 10;
+        if (p < 50000) return 50;
+        if (p < 200000) return 100;
+        if (p < 500000) return 500;
+        return 1000;
+    }
+    window.dajavataGetKrxTickUnit = getKrxTickUnit;
+
     function snapUpbitKrwPrice(rawPx, mode) {
         const p = Number(rawPx);
         if (!Number.isFinite(p) || p <= 0) return 0;
@@ -2261,8 +2276,8 @@
 
             if (assetType === 'krx') {
                 multiplier = 1;
-                tickSize = 1;
-                tickValue = 1;
+                tickSize = getKrxTickUnit(entryPrice, !!params.krxIsEtf);
+                tickValue = tickSize;
                 unitName = "주";
             } else if (assetType === 'us') {
                 multiplier = 1;
@@ -2554,17 +2569,7 @@
                 warnings.push("ℹ️ 1회 손절폭이 -10% 이상으로 큽니다. 진입 타점 및 변동성 대응을 점검해보세요.");
             }
 
-            // [P3-09 / v149 P1-14] 비용 포함 손익분기 가격 & 1호가(1틱) 민감도 (KRX ETF 2,000원 미만 1원 / 이상 5원 규정 반영)
-            const getKrxTickUnit = (px, isEtf = false) => {
-                if (isEtf) return px < 2000 ? 1 : 5;
-                if (px < 2000) return 1;
-                if (px < 5000) return 5;
-                if (px < 20000) return 10;
-                if (px < 50000) return 50;
-                if (px < 200000) return 100;
-                if (px < 500000) return 500;
-                return 1000;
-            };
+            // [P3-09 / v149 P1-14 / v206 P1-13] 비용 포함 손익분기 가격 & 1호가(1틱) 민감도 (모듈 상단 getKrxTickUnit 재사용)
             const effectiveTick = assetType === 'krx'
                 ? getKrxTickUnit(entryPrice, krxIsEtf)
                 : (tickSize > 0 ? tickSize : (assetType === 'us' ? 0.01 : (entryPrice >= 100 ? 1 : 0.01)));
@@ -4071,6 +4076,13 @@
                 if (currentAsset === 'futures') {
                     const fSym = container.querySelector('#calc-futures-symbol')?.value || 'NQ';
                     return FUTURES_SPECS[fSym]?.tickSize || 0.25;
+                }
+                if (currentAsset === 'krx') {
+                    const refPx = Number.isFinite(Number(priceOverride)) && Number(priceOverride) > 0
+                        ? Number(priceOverride)
+                        : parseFloat(container.querySelector('#calc-entry-price')?.value);
+                    const isEtfMode = (container.querySelector('#calc-krx-tax-mode')?.value === 'etf');
+                    return getKrxTickUnit(refPx, isEtfMode);
                 }
                 if (currentAsset === 'us') return 0.01;
                 if (currentAsset === 'crypto_krw') {

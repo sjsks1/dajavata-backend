@@ -2628,15 +2628,13 @@
                 seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
                 return seed / 4294967296;
             };
-            const arr = pnls.slice();
+            // [v206 P1-1] Bootstrap resampling WITH replacement so multiplicative return percentiles (P5/P50/P95) reflect real trade-return variance
+            const nTr = pnls.length;
             for (let tr = 0; tr < TRIALS; tr++) {
-                for (let k = arr.length - 1; k > 0; k--) {
-                    const j = Math.floor(rand() * (k + 1));
-                    const tmp = arr[k]; arr[k] = arr[j]; arr[j] = tmp;
-                }
                 let e = 100, pk = 100, md = 0;
-                for (let k = 0; k < arr.length; k++) {
-                    e *= (1 + arr[k] / 100);
+                for (let k = 0; k < nTr; k++) {
+                    const rSample = Math.max(-99, pnls[Math.floor(rand() * nTr)]);
+                    e *= (1 + rSample / 100);
                     if (e > pk) pk = e;
                     const dd = pk > 0 ? ((e / pk) - 1) * 100 : 0;
                     if (dd < md) md = dd;
@@ -2657,7 +2655,7 @@
         const proValStripHtml = (wfFolds.length || mcStats) ? `
             <div id="tv2-st-robust-strip" style="display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:8px; margin:8px 0; padding:10px 12px; border-radius:10px; border:1px solid rgba(56,189,248,0.28); background:rgba(15,23,42,0.45); font-size:12px;">
                 ${wfFolds.length ? `<div><strong style="color:#38bdf8;">🧪 3-Fold 워크포워드 안정성 (${wfPosCnt}/${wfFolds.length} 구간 플러스)</strong><div style="display:flex;gap:8px;margin-top:4px;flex-wrap:wrap;">${wfFolds.map(f => `<span style="padding:2px 7px;border-radius:6px;background:rgba(148,163,184,0.14);">F${f.idx}: <b class="${f.ret >= 0 ? 'tv2-pos' : 'tv2-neg'}">${f.ret >= 0 ? '+' : ''}${f.ret.toFixed(1)}%</b> (${f.trades}건)</span>`).join('')}</div></div>` : ''}
-                ${mcStats ? `<div><strong style="color:#a78bfa;">🎲 몬테카를로 1,000회 리셔플 (거래순서 민감도)</strong><div style="margin-top:4px;color:var(--text-muted,#cbd5e1);">P5 <b class="${mcStats.p5 >= 0 ? 'tv2-pos' : 'tv2-neg'}">${mcStats.p5 >= 0 ? '+' : ''}${mcStats.p5.toFixed(1)}%</b> · 중앙 <b>${mcStats.p50 >= 0 ? '+' : ''}${mcStats.p50.toFixed(1)}%</b> · P95 <b>${mcStats.p95 >= 0 ? '+' : ''}${mcStats.p95.toFixed(1)}%</b> · 95% 최악 MDD <b class="tv2-neg">${mcStats.worstMdd95.toFixed(1)}%</b></div></div>` : ''}
+                ${mcStats ? `<div><strong style="color:#a78bfa;">🎲 몬테카를로 1,000회 부트스트랩 (수익률·낙폭 분포)</strong><div style="margin-top:4px;color:var(--text-muted,#cbd5e1);">P5 <b class="${mcStats.p5 >= 0 ? 'tv2-pos' : 'tv2-neg'}">${mcStats.p5 >= 0 ? '+' : ''}${mcStats.p5.toFixed(1)}%</b> · 중앙 <b>${mcStats.p50 >= 0 ? '+' : ''}${mcStats.p50.toFixed(1)}%</b> · P95 <b>${mcStats.p95 >= 0 ? '+' : ''}${mcStats.p95.toFixed(1)}%</b> · 95% 최악 MDD <b class="tv2-neg">${mcStats.worstMdd95.toFixed(1)}%</b></div></div>` : ''}
             </div>
         ` : '';
 

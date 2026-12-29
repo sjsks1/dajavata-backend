@@ -1561,9 +1561,9 @@
                     if (o > 0) lastC.open = o;
                     if (h > Number(lastC.high)) lastC.high = h;
                     if (l > 0 && l < Number(lastC.low)) lastC.low = l;
-                    if (st.candlestickSeries && !ws.altSeries && ws.chartType !== 'heikin') {
+                    if (st.candlestickSeries && !ws.altSeries && ws.chartType !== 'heikin' && ws.chartType !== 'renko') {
                         try { st.candlestickSeries.update(lastC); } catch (e) {}
-                    } else if (ws.chartType === 'heikin') {
+                    } else if (ws.chartType === 'heikin' || ws.chartType === 'renko') {
                         try { applyChartTypeAndColors(); } catch (e) {}
                     }
                     if (st.volumeSeries && typeof st.volumeSeries.update === 'function') {
@@ -1598,6 +1598,7 @@
         if (!st || !st.currentStock || !st.currentStock.code) return;
         if (st.replayMode || st.isBarReplayActive || ws.ratioActive || st.isLoadingChart) return;
         if (!Array.isArray(st.currentCandles) || !st.currentCandles.length) return;
+        const candles = st.currentCandles;
 
         const code = String(st.currentStock.code).trim().toUpperCase();
         const expUp = String(expectedCode || code).trim().toUpperCase();

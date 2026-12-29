@@ -14,6 +14,7 @@ import json
 import os
 import re
 import tempfile
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -840,7 +841,7 @@ def _render_topbar(active: str = "company", scanner_href: str = "/?view=scanner"
 
 
 def _render_footer() -> str:
-    yr = datetime.now().year
+    yr = datetime.now(timezone(timedelta(hours=9))).year
     return f"""<footer class="site-footer">
   <div class="footer-inner">
     <div>© {yr} DAJAVATA(다자바타) · 금융 데이터 분석 및 기업 리서치 플랫폼</div>
@@ -974,7 +975,7 @@ def build_post_static_html(
     pid = safe_post_id(post["id"])
     base = site_base_url.rstrip("/")
     title = str(post.get("title") or "").strip()
-    date_str = str(post.get("date") or "").strip() or "2026-12-10"
+    date_str = str(post.get("date") or "").strip() or datetime.now(timezone(timedelta(hours=9))).strftime("%Y-%m-%d")
     blocks = post.get("blocks") or []
 
     canon_url = f"{base}/company/{pid}"

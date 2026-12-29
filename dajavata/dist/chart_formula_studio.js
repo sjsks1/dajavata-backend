@@ -4913,11 +4913,17 @@
             const isOverlay = f.kind === 'overlay' || f.kind === 'band' || (f.kind === 'indicator' && f.scale !== 'osc');
             let valTxt = 'ON';
             let col = '';
+            const isArrLike = (a) => Array.isArray(a) || ArrayBuffer.isView(a);
+            const isTruthyAt = (a, i) => {
+                if (!isArrLike(a) || i < 0 || i >= a.length) return false;
+                const v = Number(a[i]);
+                return Number.isFinite(v) && v !== 0;
+            };
             if (Array.isArray(res.plots) && res.plots.length) {
                 const parts = [];
                 res.plots.slice(0, 3).forEach(pl => {
                     const arr = pl && pl.values;
-                    const v = arr && idx < arr.length ? Number(arr[idx]) : NaN;
+                    const v = isArrLike(arr) && idx < arr.length ? Number(arr[idx]) : NaN;
                     if (Number.isFinite(v)) {
                         if (!col && pl.color) col = pl.color;
                         parts.push(fmtVal(v, isOverlay));
@@ -4925,10 +4931,10 @@
                 });
                 if (parts.length) valTxt = parts.join(' / ');
             } else if (f.kind === 'signal') {
-                let isBuy = Array.isArray(res.buy) && !!res.buy[idx];
-                let isSell = Array.isArray(res.sell) && !!res.sell[idx];
+                let isBuy = isTruthyAt(res.buy, idx);
+                let isSell = isTruthyAt(res.sell, idx);
                 if (!isBuy && !isSell) {
-                    const fired = (Array.isArray(res.series) && !!res.series[idx])
+                    const fired = isTruthyAt(res.series, idx)
                         || (Array.isArray(res.indices) && res.indices.includes(idx));
                     if (fired) {
                         const side = String(res.side || f.side || 'buy').toLowerCase();
@@ -4938,6 +4944,11 @@
                 }
                 valTxt = isBuy ? '▲ 매수신호' : (isSell ? '▼ 매도신호' : '대기');
                 col = isBuy ? '#10b981' : (isSell ? '#ef4444' : '');
+            } else if (f.kind === 'shading') {
+                const isBull = isTruthyAt(res.bull, idx);
+                const isBear = isTruthyAt(res.bear, idx);
+                valTxt = isBull ? '▲ 강세구간' : (isBear ? '▼ 약세구간' : '중립');
+                col = isBull ? '#10b981' : (isBear ? '#ef4444' : '');
             } else if (f.kind === 'barcolor') {
                 if (Array.isArray(res.ruleHits)) {
                     const hit = res.ruleHits[idx];
@@ -4951,8 +4962,9 @@
                     let matchedRule = null;
                     for (let ri = 0; ri < res.rules.length; ri++) {
                         const rule = res.rules[ri];
-                        if (rule && Array.isArray(rule.values) && idx < rule.values.length && rule.values[idx]) {
+                        if (rule && isTruthyAt(rule.values, idx)) {
                             matchedRule = rule;
+                            break;
                         }
                     }
                     if (matchedRule) {

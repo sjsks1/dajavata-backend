@@ -1702,8 +1702,8 @@
             const matchLockupMarket = (it) => {
                 if (state.lockupMarket === 'all') return true;
                 const m = String(it.market || '').toUpperCase();
-                if (state.lockupMarket === 'kospi') return m.includes('코스피') || m.includes('KOSPI') || m.includes('유가');
-                if (state.lockupMarket === 'kosdaq') return m.includes('코스닥') || m.includes('KOSDAQ');
+                if (state.lockupMarket === '코스피' || state.lockupMarket === 'kospi') return m.includes('코스피') || m.includes('KOSPI') || m.includes('유가');
+                if (state.lockupMarket === '코스닥' || state.lockupMarket === 'kosdaq') return m.includes('코스닥') || m.includes('KOSDAQ');
                 return !m.includes('코스피') && !m.includes('KOSPI') && !m.includes('유가') && !m.includes('코스닥') && !m.includes('KOSDAQ');
             };
             const list = upcomingEst.filter(it => {
@@ -2487,8 +2487,8 @@
                     const matchLockupMktIcs = (it) => {
                         if (state.lockupMarket === 'all') return true;
                         const m = String(it.market || '').toUpperCase();
-                        if (state.lockupMarket === 'kospi') return m.includes('코스피') || m.includes('KOSPI') || m.includes('유가');
-                        if (state.lockupMarket === 'kosdaq') return m.includes('코스닥') || m.includes('KOSDAQ');
+                        if (state.lockupMarket === '코스피' || state.lockupMarket === 'kospi') return m.includes('코스피') || m.includes('KOSPI') || m.includes('유가');
+                        if (state.lockupMarket === '코스닥' || state.lockupMarket === 'kosdaq') return m.includes('코스닥') || m.includes('KOSDAQ');
                         return !m.includes('코스피') && !m.includes('KOSPI') && !m.includes('유가') && !m.includes('코스닥') && !m.includes('KOSDAQ');
                     };
                     const estRows = (lockObj.upcomingEstimated || []).filter(it => {
