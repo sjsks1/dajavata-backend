@@ -586,8 +586,32 @@
             ensureCalendarCache();
             return '<div class="tvd-empty">일정 레이더 데이터를 불러오는 중...</div>';
         }
-        const list = dockState.calendarCache;
-        if (!list.length) return '<div class="tvd-empty">표시할 주요 일정이 없습니다.</div>';
+        const rawList = dockState.calendarCache;
+        if (!rawList.length) return '<div class="tvd-empty">표시할 주요 일정이 없습니다.</div>';
+        const calFilter = dockState.calFilter || 'all'; // [v209 Track C-2] 'all' | 'macro' | 'mine'
+        const mySet = new Set();
+        if (calFilter === 'mine') {
+            loadWatchlist().forEach(w => {
+                if (w && w.code) mySet.add(String(w.code).toUpperCase());
+                if (w && w.name) mySet.add(String(w.name).toUpperCase());
+            });
+            try {
+                const tdb = JSON.parse(localStorage.getItem(TRADER_DB_KEY) || '{}');
+                (Array.isArray(tdb && tdb.plans) ? tdb.plans : []).forEach(p => {
+                    if (p && p.stockCode) mySet.add(String(p.stockCode).toUpperCase());
+                    if (p && p.stockName) mySet.add(String(p.stockName).toUpperCase());
+                });
+            } catch (e) {}
+        }
+        const list = rawList.filter(ev => {
+            if (calFilter === 'macro') return ev.badge === '🏛️' || !ev.code;
+            if (calFilter === 'mine') {
+                const c = String(ev.code || '').toUpperCase();
+                const t = String(ev.title || '').toUpperCase();
+                return (c && mySet.has(c)) || Array.from(mySet).some(k => k.length >= 2 && t.includes(k));
+            }
+            return true;
+        });
         const todayUtcMs = Date.parse(new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10) + 'T00:00:00Z');
         const fmtDDayBadge = (dtStr) => {
             const tMs = Date.parse(String(dtStr || '').slice(0, 10) + 'T00:00:00Z');
@@ -598,8 +622,15 @@
             return '';
         };
         return `
+            <div style="display:flex;gap:5px;margin-bottom:8px;flex-wrap:wrap;" id="tvd-cal-filter-bar">
+                ${[
+                    { id: 'all', lbl: '전체' },
+                    { id: 'macro', lbl: '🏛️ 거시·FOMC' },
+                    { id: 'mine', lbl: '⭐ 내 종목' }
+                ].map(f => `<button type="button" class="tvd-btn-sec${calFilter === f.id ? ' active' : ''}" data-tvd-cal-filter="${f.id}" style="padding:4px 9px;font-size:11px;">${f.lbl}</button>`).join('')}
+            </div>
             <div class="tvd-list">
-                ${list.map(ev => `
+                ${list.length ? list.map(ev => `
                     <div class="tvd-cal-row"${ev.code ? ` data-tvd-open="${esc(ev.code)}" data-tvd-name="${esc(ev.title)}" style="cursor:pointer;"` : ''}>
                         <div class="tvd-cal-top">
                             <span class="tvd-cal-ico">${esc(ev.badge)}</span>
@@ -609,7 +640,7 @@
                         </div>
                         ${ev.sub ? `<div class="tvd-cal-sub">${esc(ev.sub)}</div>` : ''}
                     </div>
-                `).join('')}
+                `).join('') : '<div class="tvd-empty" style="padding:16px;">해당 조건에 맞는 임박 일정이 없습니다.</div>'}
             </div>
             <div class="tvd-foot-actions">
                 <button type="button" class="tvd-btn-full" id="tvd-open-full-cal">📅 증시 일정 캘린더 전체 열기</button>
@@ -822,6 +853,12 @@
                 }
             });
         }
+        body.querySelectorAll('[data-tvd-cal-filter]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                dockState.calFilter = btn.getAttribute('data-tvd-cal-filter') || 'all';
+                renderDrawerBody();
+            });
+        });
         const fullCal = body.querySelector('#tvd-open-full-cal');
         if (fullCal) {
             fullCal.addEventListener('click', () => {

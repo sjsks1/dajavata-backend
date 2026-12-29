@@ -727,13 +727,30 @@
                 mountHomeCrossAssetChips(true);
             }
         });
-        // [v179 U-10 / v180 D-29 / v207 P2-7] Theme/Vault sync + live Home Portfolio Pulse refresh
+        // [v179 U-10 / v180 D-29 / v207 P2-7 / v209 Track C-1] Cross-tab storage sync bus + live Home Portfolio Pulse refresh
         const refreshHomePortfolioPill = () => { try { mountHomeCrossAssetChips(false); } catch (e) {} };
         window.addEventListener('dajavata:watchlist-updated', refreshHomePortfolioPill);
         window.addEventListener('dajavata:watchlist-changed', refreshHomePortfolioPill);
         window.addEventListener('dajavata:alerts-changed', refreshHomePortfolioPill);
         window.addEventListener('dajavata:theme-changed', () => applyThemeAndColorPrefs(getPrefs()));
         window.addEventListener('dajavata:vault-restored', () => { applyThemeAndColorPrefs(getPrefs()); refreshHomePortfolioPill(); });
+        window.addEventListener('storage', (ev) => {
+            const k = ev && ev.key;
+            if (!k) return;
+            try {
+                if (k === 'dajavata_watchlist_v1' || k === 'dajavata_wl_sections_v1') {
+                    window.dispatchEvent(new CustomEvent('dajavata:watchlist-updated', { detail: { source: 'cross-tab' } }));
+                } else if (k === 'dajavata_price_alerts_v1' || k === 'dajavata_kimp_alerts_v1') {
+                    window.dispatchEvent(new CustomEvent('dajavata:alerts-changed', { detail: { source: 'cross-tab' } }));
+                } else if (k === 'dajavata_stock_notes_v1') {
+                    window.dispatchEvent(new CustomEvent('dajavata:stock-notes-updated', { detail: { source: 'cross-tab' } }));
+                } else if (k === 'dajavata_trader_db_v1') {
+                    window.dispatchEvent(new CustomEvent('dajavata:trader-db-updated', { detail: { source: 'cross-tab' } }));
+                } else if (k === 'dajavata_workspace_prefs_v1' || k === 'dajavata_theme') {
+                    applyThemeAndColorPrefs(getPrefs());
+                }
+            } catch (e) {}
+        });
     }
 
     // [v181 U-02] Singleton Upbit WebSocket Multiplexer Hub (1 socket across Scanner/MultiChart/Watchlist/CryptoDesk -> 0 HTTP 429)

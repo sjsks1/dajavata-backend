@@ -2237,6 +2237,8 @@
         { cmd: '/flip', needsTicker: false, label: '/flip', desc: '글로벌 상승·하락 색상 반전(초록↑/빨강↓) 즉시 토글' },
         { cmd: '/dock', needsTicker: false, label: '/dock', desc: '우측 퀵 유틸리티 독 표시/숨김 토글' },
         { cmd: '/mtf', needsTicker: false, label: '/mtf', desc: '차트 인과적 MTF 합류 매트릭스 토글 (0-API)' },
+        { cmd: '/cal', needsTicker: false, label: '/cal', desc: '우측 독 캘린더 레이더(또는 퀀트 캘린더) 즉시 열기' },
+        { cmd: '/alert', needsTicker: false, label: '/alert <가격>', desc: '현재 차트 종목에 로컬 가격 알림선 즉시 등록' },
         { cmd: '/news', needsTicker: false, label: '/news [검색어]', desc: '실시간 속보·공시 와이어 열기 (검색어 자동 필터 지원)' },
         { cmd: '/crypto', needsTicker: false, label: '/crypto', desc: '실시간 크립토 김프·펀딩비 차익 데스크 열기' },
         { cmd: '/book', needsTicker: false, label: '/book', desc: '투자 서재 · 북리뷰 아카이브로 즉시 이동' },
@@ -2652,6 +2654,44 @@
             } else {
                 showProToast('AI 차트 스캐너에서 /mtf 명령을 실행하면 MTF 합류 매트릭스가 열립니다.');
             }
+            return;
+        }
+        if (cmd === '/cal') {
+            const calTab = document.querySelector('#tvd-rail [data-tvd-tab="calendar"]');
+            if (calTab && window.innerWidth >= 1280) {
+                calTab.click();
+                showProToast('📅 우측 독 캘린더 레이더를 열었습니다.');
+            } else {
+                const li = document.querySelector('#sidebar li[data-action="quant-calendar"]');
+                if (li) li.click();
+            }
+            return;
+        }
+        if (cmd === '/alert') {
+            const pxNum = Number(String(extraText || '').replace(/[^\d.]/g, ''));
+            const stCur = (window.ChartScanner && typeof window.ChartScanner.getState === 'function') ? window.ChartScanner.getState() : null;
+            const curStock = stCur && stCur.currentStock;
+            if (!curStock || !curStock.code) {
+                showProToast('⚠️ AI 차트 스캐너에서 종목을 연 뒤 `/alert 75000` 형식으로 입력해 주세요.');
+                return;
+            }
+            if (!(pxNum > 0)) {
+                showProToast(`⚠️ 목표 가격을 함께 입력해 주세요 (예: /alert ${Math.round(Number(curStock.current_price || 75000))})`);
+                return;
+            }
+            const curPx = Number(curStock.current_price || (stCur.currentCandles && stCur.currentCandles.length ? stCur.currentCandles[stCur.currentCandles.length - 1].close : 0) || 0);
+            const dir = curPx > 0 && pxNum < curPx ? 'below' : 'above';
+            if (window.ChartScanner && window.ChartScanner._alertsApi && typeof window.ChartScanner._alertsApi.add === 'function') {
+                window.ChartScanner._alertsApi.add({ code: curStock.code, name: curStock.name || curStock.code, price: pxNum, dir, note: 'Ctrl+K 퀵 알림' });
+            } else {
+                try {
+                    const arr = JSON.parse(localStorage.getItem('dajavata_price_alerts_v1') || '[]');
+                    arr.unshift({ id: 'al-' + Date.now(), code: curStock.code, name: curStock.name || curStock.code, price: pxNum, dir, note: 'Ctrl+K 퀵 알림', triggered: false, createdAt: new Date().toISOString().slice(0, 16).replace('T', ' ') });
+                    localStorage.setItem('dajavata_price_alerts_v1', JSON.stringify(arr.slice(0, 40)));
+                    window.dispatchEvent(new CustomEvent('dajavata:alerts-changed'));
+                } catch (e) {}
+            }
+            showProToast(`🔔 [${curStock.name || curStock.code}] ${pxNum.toLocaleString()} ${dir === 'above' ? '돌파(↑)' : '이탈(↓)'} 알림 등록 완료`);
             return;
         }
         if (cmd === '/theme') {
@@ -4945,6 +4985,7 @@
                     </td>
                     <td class="right">
                         <strong>${px > 0 ? fmtWlPx(px) : '-'}</strong>
+                        ${(proState.wlShowKrwEquiv && isUs && px > 0 && Number(proState.wlUsdKrwRate) > 500) ? `<div style="font-size:10.5px;color:#38bdf8;">≈${Math.round(px * Number(proState.wlUsdKrwRate)).toLocaleString('ko-KR')}원</div>` : ''}
                         <div style="font-size:11px;" class="${d1 >= 0 ? 'pro-pos' : 'pro-neg'}">${d1 >= 0 ? '+' : ''}${d1.toFixed(2)}%</div>
                     </td>
                     <td class="center" style="white-space:nowrap;">${scCellHtml}</td>
@@ -5823,6 +5864,7 @@
                         <button type="button" class="pro-preset-chip ${activeTab === 'overview' ? 'active' : ''}" data-wl-viewtab="overview">📋 기본 시세·손익</button>
                         <button type="button" class="pro-preset-chip ${activeTab === 'perf' ? 'active' : ''}" data-wl-viewtab="perf">📈 성과·52주</button>
                         <button type="button" class="pro-preset-chip ${activeTab === 'val' ? 'active' : ''}" data-wl-viewtab="val">💎 밸류에이션</button>
+                        <button type="button" class="pro-preset-chip ${proState.wlShowKrwEquiv ? 'active' : ''}" id="pro-wl-krw-toggle" title="공식 하나은행 USD/KRW 환율 기준으로 미국 종목 현재가를 원화 환산 병기">💱 원화 환산${proState.wlShowKrwEquiv && proState.wlUsdKrwRate ? ` (${Math.round(proState.wlUsdKrwRate).toLocaleString()}원)` : ''}</button>
                     </div>
                 </div>
             `;
@@ -5931,6 +5973,29 @@
                 renderWatchlistView(container, false);
             });
         });
+        const krwTog = container.querySelector('#pro-wl-krw-toggle');
+        if (krwTog) {
+            krwTog.addEventListener('click', () => {
+                proState.wlShowKrwEquiv = !proState.wlShowKrwEquiv;
+                if (proState.wlShowKrwEquiv && !(Number(proState.wlUsdKrwRate) > 500)) {
+                    fetch('data/market_indices_cache.json', { cache: 'default' })
+                        .then(r => (r.ok ? r.json() : null))
+                        .then(d => {
+                            const arr = (d && Array.isArray(d.indices)) ? d.indices : [];
+                            const fx = arr.find(x => x && (x.id === 'FX_USDKRW' || String(x.name || '').includes('원/달러') || String(x.symbol || '') === 'KRW=X'));
+                            const rate = fx ? Number(String(fx.price ?? fx.value ?? fx.close ?? '').replace(/,/g, '')) : 0;
+                            proState.wlUsdKrwRate = (Number.isFinite(rate) && rate > 500) ? rate : 1430;
+                            renderWatchlistView(container, false);
+                        })
+                        .catch(() => {
+                            proState.wlUsdKrwRate = 1430;
+                            renderWatchlistView(container, false);
+                        });
+                } else {
+                    renderWatchlistView(container, false);
+                }
+            });
+        }
         container.querySelectorAll('#pro-wl-adv-wrap [data-wl-chart]').forEach(el => {
             el.addEventListener('click', () => {
                 const cd = el.getAttribute('data-wl-chart');

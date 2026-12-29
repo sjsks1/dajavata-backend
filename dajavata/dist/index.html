@@ -1364,14 +1364,32 @@
     <script defer src="dajavata_scorecard.js?v=12"></script>
     <script defer src="community_hub.js?v=89"></script>
     <script defer src="app.js?v=132"></script>
-    <script defer src="dajavata_pro.js?v=57"></script>
-    <script defer src="workspace_global_ux.js?v=185"></script>
-    <script defer src="tv_right_dock_v190.js?v=9"></script>
+    <script defer src="dajavata_pro.js?v=58"></script>
+    <script defer src="workspace_global_ux.js?v=186"></script>
+    <script defer src="tv_right_dock_v190.js?v=10"></script>
     <script defer src="mobile_ux.js?v=13"></script>
 
-    <!-- PWA Service Worker (정적 파일 경량 캐싱 · API/JSON은 항상 Network-First) -->
+    <!-- PWA Service Worker (정적 파일 경량 캐싱 · API/JSON은 항상 Network-First + 비침해형 새 버전 토스트) -->
     <script>
         if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+            var _hadSwController = !!navigator.serviceWorker.controller;
+            var _swToastShown = false;
+            navigator.serviceWorker.addEventListener('controllerchange', function () {
+                if (!_hadSwController || _swToastShown) return;
+                _swToastShown = true;
+                try {
+                    var toast = document.createElement('div');
+                    toast.id = 'dj-sw-update-toast';
+                    toast.setAttribute('role', 'status');
+                    toast.style.cssText = 'position:fixed;bottom:20px;left:50%;transform:translateX(-50%);z-index:15000;display:flex;align-items:center;gap:10px;padding:10px 16px;border-radius:999px;background:#0f172a;color:#f8fafc;border:1px solid #38bdf8;box-shadow:0 12px 32px rgba(0,0,0,0.45);font-size:12.5px;font-weight:700;';
+                    toast.innerHTML = '<span>✨ 새 업데이트가 적용되었습니다</span><button type="button" id="dj-sw-reload-btn" style="padding:4px 10px;border-radius:999px;border:none;background:#0284c7;color:#fff;font-weight:800;cursor:pointer;font-size:11.5px;">새로고침</button><button type="button" id="dj-sw-dismiss-btn" aria-label="닫기" style="background:none;border:none;color:#94a3b8;cursor:pointer;font-size:13px;">✕</button>';
+                    document.body.appendChild(toast);
+                    var rb = document.getElementById('dj-sw-reload-btn');
+                    var db = document.getElementById('dj-sw-dismiss-btn');
+                    if (rb) rb.addEventListener('click', function () { location.reload(); });
+                    if (db) db.addEventListener('click', function () { toast.remove(); });
+                } catch (e) {}
+            });
             window.addEventListener('load', function () {
                 navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).catch(function () { });
             });
