@@ -73,6 +73,27 @@ def fetch_kr_m2_from_fred(prev_series=None):
     return []
 
 
+_KR_ETF_ETN_PREFIXES = (
+    "KODEX ", "TIGER ", "RISE ", "ACE ", "SOL ", "HANARO ", "PLUS ", "KBSTAR ",
+    "ARIRANG ", "KIWOOM ", "TIMEFOLIO ", "WOORI ", "KOSEF ", "1Q ", "BNK ",
+    "HK ", "UNICORN ", "FOCUS ", "KTOP ", "VITA ", "TREX ", "SMART ", "MASTER ",
+    "KoAct ", "WON ", "TRUSTON ", "MIGHTY ", "POWER ", "KINDEX ",
+)
+
+
+def _is_etf_etn_spac(s):
+    """[v207 P1-15] Identify KRX ETFs, ETNs, and SPACs so equity guru/momentum/rising rankings stay pure common stocks."""
+    nm = str((s or {}).get("name") or "").strip()
+    if not nm:
+        return True
+    nm_up = nm.upper()
+    if any(nm_up.startswith(p.upper()) for p in _KR_ETF_ETN_PREFIXES):
+        return True
+    if "ETN" in nm_up or "ETF" in nm_up or "스팩" in nm or "기업인수목적" in nm or "(합성)" in nm or "머니마켓" in nm or "CD금리" in nm or "KOFR" in nm_up or "종합채권" in nm:
+        return True
+    return False
+
+
 def build_kr_rising_and_promising(all_stocks, theme_details):
     """
     국내 주식(all_stocks.json + theme_details.json)을 기반으로
@@ -96,7 +117,7 @@ def build_kr_rising_and_promising(all_stocks, theme_details):
     for s in all_stocks:
         code = str(s.get("code", "")).strip()
         name = str(s.get("name", "")).strip()
-        if not code or not name:
+        if not code or not name or _is_etf_etn_spac(s):
             continue
         price = float(s.get("current_price") or 0)
         marcap = float(s.get("marcap") or 0)
@@ -431,7 +452,7 @@ def fetch_kr_etfs():
 def build_kr_gurus(all_stocks):
     """국내 대표 기관·큰손 투자자 포트폴리오 구성 (국민연금, 외국인, 연기금, 주요 그룹 지주, 가치투자 운용사 등)"""
     by_mc = sorted(
-        [s for s in all_stocks if float(s.get("marcap") or 0) > 0],
+        [s for s in all_stocks if float(s.get("marcap") or 0) > 0 and not _is_etf_etn_spac(s)],
         key=lambda x: float(x.get("marcap") or 0),
         reverse=True
     )

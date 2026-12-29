@@ -706,6 +706,18 @@
                 if (!cur || !cur.code) return;
                 const curList = loadWatchlist();
                 const exists = curList.some(it => String(it.code || '').toUpperCase() === cur.code);
+                let initDay1 = 0;
+                try {
+                    const lq = window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.getStockQuote === 'function'
+                        ? window.DajavataLiveQuotes.getStockQuote(cur.code) : null;
+                    if (lq && Number.isFinite(Number(lq.chg ?? lq.changeRate))) {
+                        initDay1 = Number(lq.chg ?? lq.changeRate);
+                    } else if (Array.isArray(cur.candles) && cur.candles.length >= 2) {
+                        const prevC = Number(cur.candles[cur.candles.length - 2].close);
+                        const lastC = Number(cur.candles[cur.candles.length - 1].close);
+                        if (prevC > 0 && lastC > 0) initDay1 = Number((((lastC - prevC) / prevC) * 100).toFixed(2));
+                    }
+                } catch (e) {}
                 const next = exists
                     ? curList.filter(it => String(it.code || '').toUpperCase() !== cur.code)
                     : [{
@@ -713,9 +725,9 @@
                         code: cur.code,
                         name: cur.name || cur.code,
                         lastPrice: cur.price || 0,
-                        lastDay1: 0,
+                        lastDay1: initDay1,
                         price: cur.price || 0,
-                        day1: 0,
+                        day1: initDay1,
                         direction: 'long',
                         targetPrice: 0,
                         stopPrice: 0,
@@ -763,6 +775,7 @@
                         createdAt: new Date().toISOString().slice(0, 16).replace('T', ' ')
                     });
                     try { localStorage.setItem(PRICE_ALERTS_KEY, JSON.stringify(list.slice(0, 40))); } catch (e) {}
+                    try { window.dispatchEvent(new CustomEvent('dajavata:alerts-changed')); } catch (e) {}
                 }
                 updateRailAlertBadge();
                 renderDrawerBody();
@@ -777,6 +790,7 @@
                 } else {
                     const next = loadPriceAlerts().filter(x => x.id !== id);
                     try { localStorage.setItem(PRICE_ALERTS_KEY, JSON.stringify(next)); } catch (err) {}
+                    try { window.dispatchEvent(new CustomEvent('dajavata:alerts-changed')); } catch (err) {}
                 }
                 updateRailAlertBadge();
                 renderDrawerBody();
@@ -1054,10 +1068,24 @@
                 if (ta && document.activeElement === ta) return; // Never wipe unsaved typing
                 if (cur && cur.code) dockState.noteSelectedCode = cur.code;
             }
-            refreshIfOpen(['gauge', 'alerts', 'notes']);
+            if (dockState.activeTab === 'watch') {
+                const ws = document.getElementById('tvd-watch-search');
+                if (ws && document.activeElement === ws) return;
+            }
+            refreshIfOpen(['watch', 'gauge', 'alerts', 'notes']);
         };
         window.addEventListener('dajavata:alerts-changed', () => refreshIfOpen(['alerts']));
         window.addEventListener('dajavata:watchlist-updated', () => refreshIfOpen(['watch']));
+        window.addEventListener('dajavata:stock-notes-updated', () => {
+            const ta = document.getElementById('tvd-memo-ta');
+            if (ta && document.activeElement === ta) return;
+            refreshIfOpen(['notes']);
+        });
+        window.addEventListener('dajavata:trader-db-updated', () => {
+            const ta = document.getElementById('tvd-memo-ta');
+            if (ta && document.activeElement === ta) return;
+            refreshIfOpen(['notes']);
+        });
         window.addEventListener('dajavata:watchlist-changed', () => refreshIfOpen(['watch']));
         window.addEventListener('dajavata:chart-rendered', onScannerChartSync);
         window.addEventListener('dajavata:scanner-chart-rendered', onScannerChartSync);

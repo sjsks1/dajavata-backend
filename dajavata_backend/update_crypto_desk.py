@@ -268,14 +268,16 @@ def collect_crypto_desk_snapshot() -> dict:
         "NVD", "NVDA", "KORU", "MSTU", "MSTR", "LGELECTRONICS", "SHEIN", "POPMART",
         "XIAOMI", "HANMI", "DJT", "CONL", "COIN", "TSLA", "AAPL", "AMZN", "MSFT",
         "META", "GOOG", "GOOGL", "QQQ", "SPY", "AMD", "PLTR", "NFLX", "CRCL", "HOOD",
-        "ARM", "INTC", "AVGO", "SMCI", "MU", "SOXL", "TQQQ", "TSM", "BABA", "SAMSUNG",
-        "HYNIX", "SKHYNIX", "KODEX", "TIGER", "GOLD", "SILVER", "XAU", "XAG", "WTI",
-        "BRENT", "SPX500", "NAS100", "US30", "DXY", "CIRCLE", "OPENAI", "SPACEX",
-        "ANTHROPIC", "BYTEDANCE", "STRIPE", "DATABRICKS",
+        "ARM", "INTC", "AVGO", "SMCI", "MU", "SOXL", "SOXS", "TQQQ", "SQQQ", "NVDL",
+        "NVDX", "TSLL", "TSLS", "UVXY", "SPXL", "SPXS", "IWM", "DIA", "TLT", "GLD",
+        "SLV", "CVX", "XOM", "JPM", "LLY", "ORCL", "GME", "AMC", "TSM", "BABA",
+        "SAMSUNG", "HYNIX", "SKHYNIX", "KODEX", "TIGER", "GOLD", "SILVER", "XAU",
+        "XAG", "WTI", "BRENT", "SPX500", "NAS100", "US30", "DXY", "CIRCLE", "OPENAI",
+        "SPACEX", "ANTHROPIC", "BYTEDANCE", "STRIPE", "DATABRICKS",
     }
     funding_rows = []
     for sym, info in funding_by_sym.items():
-        if sym in equity_perp_deny:
+        if sym in equity_perp_deny or sym.endswith(("STOCK", "XSTOCK", "ETF")):
             continue
         ex_map = info["ex"]
         if len(ex_map) < 2:

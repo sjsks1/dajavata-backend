@@ -4307,9 +4307,9 @@
                 ctx.fillText(fitCanvasEllipsis(ctx, `${a.name} (${a.code})`, 270), 68, y, 270);
                 ctx.fillStyle = isLight ? '#475569' : '#94a3b8';
                 ctx.fillText(`비중 ${a.weightPct.toFixed(0)}%`, 380, y);
-                ctx.fillStyle = a.totRet >= 0 ? (isLight ? '#dc2626' : '#f87171') : (isLight ? '#0284c7' : '#38bdf8');
+                ctx.fillStyle = a.totRet >= 0 ? upColSnap : dnColSnap;
                 ctx.fillText(`수익률 ${fmtPct(a.totRet)}`, 540, y);
-                ctx.fillStyle = isLight ? '#0284c7' : '#38bdf8';
+                ctx.fillStyle = dnColSnap;
                 ctx.fillText(`MDD ${a.mdd.toFixed(1)}%`, 760, y);
                 ctx.fillStyle = isLight ? '#047857' : '#34d399';
                 ctx.fillText(`기여도 ${fmtPct(a.contrib)}`, 950, y);
@@ -4440,11 +4440,15 @@
             const principal = mkt === 'KR' ? 10000000 : 10000;
             const unitTxt = mkt === 'KR' ? '1,000만원' : '$10,000';
             const fmtM = (v) => mkt === 'KR' ? `${Math.round(v).toLocaleString()}원` : `$${Math.round(v).toLocaleString()}`;
-            const erA = Number.isFinite(Number(a.expenseRatio)) ? Number(a.expenseRatio) : 0.15;
-            const erB = Number.isFinite(Number(b.expenseRatio)) ? Number(b.expenseRatio) : 0.15;
+            const numOrNullSnap = (v) => (v != null && v !== '' && Number.isFinite(Number(v))) ? Number(v) : null;
+            const erARaw = numOrNullSnap(a.expenseRatio);
+            const erBRaw = numOrNullSnap(b.expenseRatio);
+            const erA = erARaw != null ? erARaw : 0.15;
+            const erB = erBRaw != null ? erBRaw : 0.15;
             const fvA = principal * Math.pow(1 + 0.08 - erA / 100, 10);
             const fvB = principal * Math.pow(1 + 0.08 - erB / 100, 10);
             const gap = Math.abs(fvA - fvB);
+            const erTie = erARaw != null && erBRaw != null && Math.abs(erARaw - erBRaw) < 1e-6;
             const cheaper = erA <= erB ? a : b;
 
             drawCardBaseFrame(ctx, W, H, 'ETF 10-YEAR SIMULATOR', `${a.ticker} vs ${b.ticker} 10년 복리 비교`, `${unitTxt} 투자 · 연 8% 복리 가정 · 보수율 및 성과 격차 리포트`);
@@ -4469,7 +4473,10 @@
                 ctx.fillText(fitCanvasEllipsis(ctx, String(etf.name || etf.ticker), cw - 44), cx + 22, cy + 68, cw - 44);
                 ctx.fillStyle = isLight ? '#475569' : '#94a3b8';
                 ctx.font = '700 15px Pretendard, "Malgun Gothic", sans-serif';
-                ctx.fillText(`총보수 연 ${er.toFixed(2)}%   ·   배당/3M: ${etf.dividendYield != null ? `${Number(etf.dividendYield).toFixed(2)}%` : (etf.return3M != null ? fmtPct(etf.return3M) : '-')}`, cx + 22, cy + 106, cw - 44);
+                const erRawCur = idx === 0 ? erARaw : erBRaw;
+                const erLbl = erRawCur != null ? `연 ${erRawCur.toFixed(2)}%` : '미제공 (0.15% 가정)';
+                const dyRawCur = numOrNullSnap(etf.dividendYield);
+                ctx.fillText(`총보수 ${erLbl}   ·   배당/3M: ${dyRawCur != null ? `${dyRawCur.toFixed(2)}%` : (etf.return3M != null ? fmtPct(etf.return3M) : '-')}`, cx + 22, cy + 106, cw - 44);
                 ctx.fillStyle = isLight ? '#047857' : '#34d399';
                 ctx.font = '900 26px Pretendard, "Malgun Gothic", sans-serif';
                 ctx.fillText(`10년 예상 ${fmtM(fv)}`, cx + 22, cy + 156, cw - 44);
@@ -4487,7 +4494,10 @@
             ctx.fillText('💸 10년 복리 총보수 절감 핵심 요약', 68, 434);
             ctx.fillStyle = isLight ? '#0f172a' : '#ffffff';
             ctx.font = '900 30px Pretendard, "Malgun Gothic", sans-serif';
-            ctx.fillText(fitCanvasEllipsis(ctx, `${cheaper.ticker} 선택 시 10년 누적 ${fmtM(gap)} 보수 절감`, W - 140), 68, 484, W - 140);
+            const summaryBannerTxt = (erARaw == null || erBRaw == null)
+                ? '보수율 일부 미제공 (누락 종목 0.15% 가정 비교)'
+                : (erTie ? `${a.ticker} · ${b.ticker} 총보수 동일 (10년 보수 격차 없음)` : `${cheaper.ticker} 선택 시 10년 누적 ${fmtM(gap)} 보수 절감`);
+            ctx.fillText(fitCanvasEllipsis(ctx, summaryBannerTxt, W - 140), 68, 484, W - 140);
             ctx.fillStyle = isLight ? '#475569' : '#cbd5e1';
             ctx.font = '600 14.5px Pretendard, "Malgun Gothic", sans-serif';
             ctx.fillText('※ 동일 수익률(연 8%) 가정 하의 순수 보수 복리 효과 시뮬레이션이며 미래 수익을 보장하지 않습니다.', 68, 520, W - 140);
@@ -4573,11 +4583,14 @@
             const improving = pts.filter(p => p.d3 < 0 && p.mom >= 0).sort((a, b) => b.mom - a.mom).slice(0, 3);
             ctx.fillStyle = '#10b981'; ctx.font = '800 16px Pretendard, "Malgun Gothic", sans-serif';
             ctx.fillText('🚀 선도 국면 (Leading TOP 4)', 728, 210);
+            const isGlRrg = !!(document.body && document.body.classList.contains('global-colors-theme'));
+            const rrgUpClr = isGlRrg ? (isLight ? '#047857' : '#34d399') : (isLight ? '#dc2626' : '#f87171');
+            const rrgDnClr = isGlRrg ? (isLight ? '#b91c1c' : '#f87171') : (isLight ? '#0284c7' : '#38bdf8');
             leading.forEach((p, i) => {
                 const y = 242 + i * 32;
                 ctx.fillStyle = isLight ? '#0f172a' : '#f8fafc'; ctx.font = '700 15px Pretendard, "Malgun Gothic", sans-serif';
                 ctx.fillText(fitCanvasEllipsis(ctx, `${i + 1}. ${p.name}`, 280), 728, y, 280);
-                ctx.textAlign = 'right'; ctx.fillStyle = '#f87171';
+                ctx.textAlign = 'right'; ctx.fillStyle = p.d1 >= 0 ? rrgUpClr : rrgDnClr;
                 ctx.fillText(`${fmtPct(p.d1)} (3일 ${fmtPct(p.d3)})`, 1134, y);
                 ctx.textAlign = 'left';
             });
@@ -4729,7 +4742,10 @@
             ctx.fillText(fitCanvasEllipsis(ctx, String(t.name || ''), cw - 40), cx + 20, cy + 82, cw - 40);
 
             const d1 = Number(t.day1 || 0);
-            ctx.fillStyle = d1 >= 0 ? (isLight ? '#dc2626' : '#f87171') : (isLight ? '#0284c7' : '#38bdf8');
+            const isGlDaily = !!(document.body && document.body.classList.contains('global-colors-theme'));
+            ctx.fillStyle = d1 >= 0
+                ? (isGlDaily ? (isLight ? '#047857' : '#34d399') : (isLight ? '#dc2626' : '#f87171'))
+                : (isGlDaily ? (isLight ? '#b91c1c' : '#f87171') : (isLight ? '#0284c7' : '#38bdf8'));
             ctx.font = '900 28px Pretendard, "Malgun Gothic", sans-serif';
             ctx.fillText(fmtPct(d1), cx + 20, cy + 128, cw - 40);
         });

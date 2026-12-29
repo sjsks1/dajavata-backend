@@ -2428,6 +2428,7 @@
                             if (!db.focusList.some(f => f && String(f.text || '') === txt)) {
                                 db.focusList.unshift({ id: `mn-pin-${Date.now()}`, text: txt, done: false, createdAt: Date.now() });
                                 localStorage.setItem(DB_KEY, JSON.stringify(db));
+                                try { window.dispatchEvent(new CustomEvent('dajavata:trader-db-updated')); } catch (ev2) {}
                             }
                             pinCheckEl.textContent = '✓';
                             setTimeout(() => { if (pinCheckEl) pinCheckEl.textContent = '📌'; }, 2000);
@@ -2639,6 +2640,13 @@
             }
             renderActiveDeskBody();
             overlayLiveMarketNoteQuotes();
+            // [v207 P2-8] Cold deep-link to exports desk: fetch live quotes so representative stock % chips populate immediately
+            if (state.activeDesk === 'exports' && window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.fetchOrReuse === 'function') {
+                Promise.resolve(window.DajavataLiveQuotes.fetchOrReuse()).then(() => {
+                    const rootEl = document.getElementById('market-note-container');
+                    if (rootEl && rootEl.style.display !== 'none' && state.activeDesk === 'exports') renderActiveDeskBody();
+                }).catch(() => {});
+            }
         },
 
         hide() {
@@ -2656,6 +2664,10 @@
     };
     window.addEventListener('dajavata:watchlist-updated', refreshEventsLockupAlerts);
     window.addEventListener('dajavata:vault-restored', refreshEventsLockupAlerts);
+    window.addEventListener('dajavata:live-quotes-updated', () => {
+        const root = document.getElementById('market-note-container');
+        if (root && root.style.display !== 'none' && state.activeDesk === 'exports') renderActiveDeskBody();
+    });
 
     const _bootMarketNoteDeepLink = () => {
         try {

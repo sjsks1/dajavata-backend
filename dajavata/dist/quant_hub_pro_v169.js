@@ -22,6 +22,7 @@
         etfCommonWindow: false,
         etfCommonMeta: null,
         etfChartMode: 'equity', // [v181 U-06] 'equity' | 'mdd' (Underwater Drawdown)
+        etfRfMode: 'auto',      // [v207 P1-10] 'auto' (KRW 3.25% / USD live 3M or 4.0%) | 'zero' (0%)
         etfUrlHydrated: false,
         etfBusy: false,
         etfResult: null,
@@ -785,21 +786,40 @@
             ? xirr
             : ((Math.pow(Math.max(0.01, finalEq / invested), 1 / actualYears) - 1) * 100);
 
-        // [v204 Track B-2] Causal unit-NAV risk-adjusted metrics (Ann.Vol, Sharpe, Sortino, Calmar)
+        // [v204 Track B-2 / v207 P1-10] Causal unit-NAV risk-adjusted metrics with explicit Rf (Auto vs 0%), short-history protection, and sample Sortino
+        const rawSpanYrs = (curve[curve.length - 1].ts - curve[0].ts) / (365.25 * 86400000);
         const navRets = [];
         for (let i = 1; i < navPrices.length; i++) {
             if (navPrices[i - 1] > 0 && navPrices[i] > 0) navRets.push((navPrices[i] / navPrices[i - 1]) - 1);
         }
-        const barsPerYr = navRets.length > 0 ? Math.max(12, Math.min(260, navRets.length / actualYears)) : 252;
+        const enoughSample = navRets.length >= 25 && rawSpanYrs >= 0.08;
+        const barsPerYr = (enoughSample && rawSpanYrs > 0)
+            ? Math.max(12, Math.min(260, navRets.length / rawSpanYrs))
+            : 252;
         const meanNavR = navRets.length ? navRets.reduce((a, b) => a + b, 0) / navRets.length : 0;
         const varNav = navRets.length > 1 ? navRets.reduce((a, b) => a + (b - meanNavR) * (b - meanNavR), 0) / (navRets.length - 1) : 0;
-        const annVol = Math.sqrt(Math.max(0, varNav) * barsPerYr) * 100;
-        const downSq = navRets.filter(r => r < 0).reduce((a, b) => a + b * b, 0) / Math.max(1, navRets.length);
-        const downAnnVol = Math.sqrt(Math.max(0, downSq) * barsPerYr) * 100;
+        const annVol = enoughSample ? Math.sqrt(Math.max(0, varNav) * barsPerYr) * 100 : null;
+        const downBars = navRets.filter(r => r < 0);
+        const downDenom = Math.max(1, navRets.length - 1);
+        const downSq = downBars.reduce((a, b) => a + b * b, 0) / downDenom;
+        const downAnnVol = enoughSample ? Math.sqrt(Math.max(0, downSq) * barsPerYr) * 100 : null;
         const baseAnnRet = unitCagr != null ? unitCagr : cagr;
-        const sharpe = annVol > 0.1 ? (baseAnnRet / annVol) : null;
-        const sortino = downAnnVol > 0.1 ? (baseAnnRet / downAnnVol) : null;
-        const calmar = Math.abs(maxDd) > 0.1 ? (baseAnnRet / Math.abs(maxDd)) : null;
+        const resolveAutoRf = () => {
+            if (currencyMode === 'KRW') return 3.25;
+            try {
+                const yc = state.lastCache && state.lastCache.money_flow && state.lastCache.money_flow.treasuryYieldCurve;
+                const latest = yc && yc.latest;
+                if (latest && Array.isArray(latest.rates) && latest.rates.length >= 3 && Number.isFinite(Number(latest.rates[2]))) {
+                    return Number(latest.rates[2]);
+                }
+            } catch (e) {}
+            return 4.0;
+        };
+        const rfPct = state.etfRfMode === 'zero' ? 0 : resolveAutoRf();
+        const excessAnnRet = baseAnnRet - rfPct;
+        const sharpe = (enoughSample && annVol != null && annVol > 0.1) ? (excessAnnRet / annVol) : null;
+        const sortino = !enoughSample ? null : (downBars.length === 0 && excessAnnRet > 0 ? Infinity : (downAnnVol != null && downAnnVol > 0.1 ? (excessAnnRet / downAnnVol) : null));
+        const calmar = (enoughSample && Math.abs(maxDd) > 0.1) ? (baseAnnRet / Math.abs(maxDd)) : null;
 
         return {
             startDate: curve[0].date,
@@ -812,9 +832,11 @@
             xirr,
             unitCagr,
             annVol,
+            rfPct,
             sharpe,
             sortino,
             calmar,
+            enoughSample,
             metricType: isDcaMode ? 'XIRR' : 'CAGR',
             xirrConverged: xirr != null && Number.isFinite(xirr),
             maxDd,
@@ -971,7 +993,8 @@
 
         try {
             const needFx = state.etfCurrency === 'KRW' && tickers.some(isUsCode);
-            const ptForYears = state.etfYears >= 5 ? 'weekCandle' : 'dayCandle';
+            // [v207 P1-10] Post-v196 dayCandle natively serves 5Y daily bars, so 1Y/3Y/5Y stay consistent on daily candles
+            const ptForYears = state.etfYears > 5 ? 'weekCandle' : 'dayCandle';
             const [fxCandles, ...seriesList] = await Promise.all([
                 needFx ? fetchDailyCandles('KRW=X', ptForYears) : Promise.resolve([]),
                 ...tickers.map(t => fetchDailyCandles(t, ptForYears))
@@ -1061,12 +1084,15 @@
                         const top2Btn = validSorted.length >= 2
                             ? `<button type="button" class="qhp-preset-btn" id="qhp-etf-open-compare-btn" data-top1="${esc(validSorted[0].code)}" data-top2="${esc(validSorted[1].code)}" title="1위(${esc(validSorted[0].code)}) 차트에 2위(${esc(validSorted[1].code)}) 비교 오버레이를 얹어 AI 차트 스캐너에서 엽니다">📈 1·2위 차트 비교 열기</button>`
                             : '';
+                        const rfUsed = validSorted.length && validSorted[0].sim && Number.isFinite(validSorted[0].sim.rfPct) ? validSorted[0].sim.rfPct : (state.etfRfMode === 'zero' ? 0 : (state.etfCurrency === 'KRW' ? 3.25 : 4.0));
                         return `
                         <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:6px;">
                             ${state.etfCommonWindow && state.etfCommonMeta ? `<div id="qhp-etf-common-info" class="qhp-common-info-bar" style="margin:0; flex:1;">📅 <strong>공통 관측 구간:</strong> ${esc(state.etfCommonMeta.startDate)} ~ ${esc(state.etfCommonMeta.endDate)} (가상 봉 보간 없음 · 종목 순서 무관 동일 기준)</div>` : '<span></span>'}
                             <div style="display:inline-flex; gap:6px; flex-wrap:wrap; align-items:center;">
                                 <button type="button" class="qhp-preset-btn${state.etfChartMode !== 'mdd' ? ' active' : ''}" id="qhp-etf-mode-eq" title="누적 평가금 및 투자원금 수익곡선 보기">📈 수익곡선</button>
                                 <button type="button" class="qhp-preset-btn${state.etfChartMode === 'mdd' ? ' active' : ''}" id="qhp-etf-mode-mdd" title="전고점 대비 낙폭(Underwater MDD %) 추이 비교">🌊 낙폭(MDD)</button>
+                                <button type="button" class="qhp-preset-btn${state.etfRfMode !== 'zero' ? ' active' : ''}" id="qhp-etf-rf-auto" title="무위험수익률(Rf) 자동 차감 (원화 3.25% / 달러 최신 3M 국채·4.0%, 포트폴리오 X-Ray 동일 기준)">⚖️ Rf 자동(${state.etfRfMode !== 'zero' ? rfUsed.toFixed(2) + '%' : (state.etfCurrency === 'KRW' ? '3.25%' : '4.0%')})</button>
+                                <button type="button" class="qhp-preset-btn${state.etfRfMode === 'zero' ? ' active' : ''}" id="qhp-etf-rf-zero" title="무위험수익률(Rf) 0% 기준 단순 샤프 계산">Rf 0%</button>
                                 <button type="button" class="qhp-preset-btn" id="qhp-etf-share-url-btn" title="현재 3종 ETF 비교 설정을 URL 링크로 복사">🔗 비교 링크 복사</button>
                                 ${top2Btn}
                             </div>
@@ -1084,7 +1110,7 @@
                                         <th>누적 수익률</th>
                                         <th title="${state.etfMonthlyMan > 0 ? '월 적립식 현금흐름 반영 연환산 수익률(XIRR). 각 셀에 마우스를 올리면 단위가격 CAGR도 확인 가능' : '거치식 연환산 복리 수익률(CAGR)'}">${state.etfMonthlyMan > 0 ? '연환산 XIRR' : '연환산 CAGR'}</th>
                                         <th>최대낙폭 MDD</th>
-                                        <th title="단위가격 기준 연환산 샤프(Sharpe) · 칼마(Calmar=CAGR/|MDD|) · 연변동성">위험조정 (Sharpe/Calmar)</th>
+                                        <th title="단위가격 기준 연환산 샤프(Sharpe, Rf=${rfUsed.toFixed(2)}%) · 칼마(Calmar=CAGR/|MDD|) · 연변동성">위험조정 (Sharpe/Calmar)</th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -1095,8 +1121,13 @@
                                         const annTip = r.sim.unitCagr != null
                                             ? `${r.sim.metricType || 'XIRR'}: ${r.sim.cagr >= 0 ? '+' : ''}${r.sim.cagr.toFixed(2)}% · 단위가격 CAGR: ${r.sim.unitCagr >= 0 ? '+' : ''}${r.sim.unitCagr.toFixed(2)}%`
                                             : '';
-                                        const riskTip = `연변동성 ${r.sim.annVol != null ? r.sim.annVol.toFixed(1) + '%' : '-'} · Sortino ${r.sim.sortino != null ? r.sim.sortino.toFixed(2) : '-'}`;
-                                        const riskTxt = `${r.sim.sharpe != null ? r.sim.sharpe.toFixed(2) : '-'} / ${r.sim.calmar != null ? r.sim.calmar.toFixed(2) : '-'}`;
+                                        const sortinoTxt = r.sim.sortino === Infinity ? '∞' : (r.sim.sortino != null ? r.sim.sortino.toFixed(2) : '-');
+                                        const riskTip = r.sim.enoughSample === false
+                                            ? '표본 25거래일 미만으로 연환산 위험지표 생략'
+                                            : `무위험수익률 Rf=${Number(r.sim.rfPct || 0).toFixed(2)}% · 연변동성 ${r.sim.annVol != null ? r.sim.annVol.toFixed(1) + '%' : '-'} · Sortino ${sortinoTxt}`;
+                                        const riskTxt = r.sim.enoughSample === false
+                                            ? '표본 부족'
+                                            : `${r.sim.sharpe != null ? r.sim.sharpe.toFixed(2) : '-'} / ${r.sim.calmar != null ? r.sim.calmar.toFixed(2) : '-'}`;
                                         return `
                                             <tr>
                                                 <td><span class="qhp-swatch" style="background:${r.color};"></span><strong>${esc(r.code)}</strong>${r.sim.fxAdjusted ? ' <span class="qhp-fx-tag">환율반영</span>' : (r.sim.fxFailed ? ' <span class="qhp-muted" style="font-size:10.5px;">(환율 미수신)</span>' : '')}</td>
@@ -1106,7 +1137,7 @@
                                                 <td>${fmtPctCell(r.sim.totalRet)}</td>
                                                 <td title="${esc(annTip)}">${fmtPctCell(r.sim.cagr)}</td>
                                                 <td><span class="qhp-down">${r.sim.maxDd.toFixed(1)}%</span></td>
-                                                <td title="${esc(riskTip)}" style="font-variant-numeric:tabular-nums;"><strong>${riskTxt}</strong> <span class="qhp-muted" style="font-size:10.5px;">(σ ${r.sim.annVol != null ? r.sim.annVol.toFixed(0) : '-'}%)</span></td>
+                                                <td title="${esc(riskTip)}" style="font-variant-numeric:tabular-nums;"><strong>${riskTxt}</strong> ${r.sim.enoughSample === false ? '' : `<span class="qhp-muted" style="font-size:10.5px;">(σ ${r.sim.annVol != null ? r.sim.annVol.toFixed(0) : '-'}%)</span>`}</td>
                                             </tr>
                                         `;
                                     }).join('')}
@@ -1209,6 +1240,14 @@
         const modeMddBtn = card.querySelector('#qhp-etf-mode-mdd');
         if (modeMddBtn) modeMddBtn.addEventListener('click', () => {
             if (state.etfChartMode !== 'mdd') { state.etfChartMode = 'mdd'; renderEtfCompareCard(); }
+        });
+        const rfAutoBtn = card.querySelector('#qhp-etf-rf-auto');
+        if (rfAutoBtn) rfAutoBtn.addEventListener('click', () => {
+            if (state.etfRfMode !== 'auto') { state.etfRfMode = 'auto'; if (state.etfResult) runEtfComparison(); else renderEtfCompareCard(); }
+        });
+        const rfZeroBtn = card.querySelector('#qhp-etf-rf-zero');
+        if (rfZeroBtn) rfZeroBtn.addEventListener('click', () => {
+            if (state.etfRfMode !== 'zero') { state.etfRfMode = 'zero'; if (state.etfResult) runEtfComparison(); else renderEtfCompareCard(); }
         });
         const shareUrlBtn = card.querySelector('#qhp-etf-share-url-btn');
         if (shareUrlBtn) shareUrlBtn.addEventListener('click', () => {

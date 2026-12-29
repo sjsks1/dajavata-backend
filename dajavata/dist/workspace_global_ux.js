@@ -727,9 +727,13 @@
                 mountHomeCrossAssetChips(true);
             }
         });
-        // [v179 U-10 / v180 D-29] Single clean listener — applyThemeAndColorPrefs already dispatches full candle-colors-changed palette
+        // [v179 U-10 / v180 D-29 / v207 P2-7] Theme/Vault sync + live Home Portfolio Pulse refresh
+        const refreshHomePortfolioPill = () => { try { mountHomeCrossAssetChips(false); } catch (e) {} };
+        window.addEventListener('dajavata:watchlist-updated', refreshHomePortfolioPill);
+        window.addEventListener('dajavata:watchlist-changed', refreshHomePortfolioPill);
+        window.addEventListener('dajavata:alerts-changed', refreshHomePortfolioPill);
         window.addEventListener('dajavata:theme-changed', () => applyThemeAndColorPrefs(getPrefs()));
-        window.addEventListener('dajavata:vault-restored', () => applyThemeAndColorPrefs(getPrefs()));
+        window.addEventListener('dajavata:vault-restored', () => { applyThemeAndColorPrefs(getPrefs()); refreshHomePortfolioPill(); });
     }
 
     // [v181 U-02] Singleton Upbit WebSocket Multiplexer Hub (1 socket across Scanner/MultiChart/Watchlist/CryptoDesk -> 0 HTTP 429)

@@ -1767,6 +1767,21 @@
         } else {
             restoreBlindDomMasks();
         }
+        // [v207 P2-1] Hide LightweightCharts X-axis dates & crosshair time label during Blind Mode (live + 2x PNG safe)
+        try {
+            if (st && st.chartInstance && typeof st.chartInstance.applyOptions === 'function') {
+                st.chartInstance.applyOptions({
+                    timeScale: { visible: !active },
+                    crosshair: { vertLine: { labelVisible: !active } }
+                });
+            }
+            if (st && st.splitMtfChart && typeof st.splitMtfChart.applyOptions === 'function') {
+                st.splitMtfChart.applyOptions({
+                    timeScale: { visible: !active },
+                    crosshair: { vertLine: { labelVisible: !active } }
+                });
+            }
+        } catch (e) {}
         try { window.dispatchEvent(new CustomEvent('dajavata:blind-changed', { detail: { active } })); } catch (e) {}
     }
 
@@ -2407,11 +2422,13 @@
         const eqCurve = [];
         const bhCurve = [];
         const ddCurve = [];
-        const startC = closes[0] || 1;
+        const evalStart = Number.isInteger(cfg && cfg.evalStartIdx) ? Math.max(0, Math.min(n - 1, cfg.evalStartIdx)) : 0;
+        const evalEnd = Number.isInteger(cfg && cfg.evalEndIdx) ? Math.max(evalStart, Math.min(n - 1, cfg.evalEndIdx)) : (n - 1);
+        const startC = closes[evalStart] || 1;
         const barRets = [];
         let prevEq = 100;
 
-        for (let i = 0; i < n; i++) {
+        for (let i = evalStart; i <= evalEnd; i++) {
             // (1) & (2) Open-of-bar handling for existing position (Gap SL/TP first, then scheduled sellSig[i-1] at open)
             if (pos && i > pos.entryIdx) {
                 const openPx = opens[i] > 0 ? opens[i] : closes[i];
@@ -2470,18 +2487,18 @@
                 }
             }
             // (5) Close any remaining open position at final bar close BEFORE updating final equity/MDD/returns ledger
-            if (i === n - 1 && pos) {
-                const exitPx = closes[n - 1];
+            if (i === evalEnd && pos) {
+                const exitPx = closes[evalEnd];
                 const net = ((exitPx - pos.entryPx) / pos.entryPx) - costRound;
                 eq *= (1 + net);
                 trades.push({
                     entryIdx: pos.entryIdx,
                     entryDate: candleTimeToYmd(candles[pos.entryIdx].time),
                     entryPx: pos.entryPx,
-                    exitIdx: n - 1,
-                    exitDate: candleTimeToYmd(candles[n - 1].time),
+                    exitIdx: evalEnd,
+                    exitDate: candleTimeToYmd(candles[evalEnd].time),
                     exitPx,
-                    bars: (n - 1) - pos.entryIdx,
+                    bars: evalEnd - pos.entryIdx,
                     pnlPct: net * 100,
                     reason: '보유 중(평가)'
                 });
@@ -2599,19 +2616,27 @@
         const xFor = (i) => padL + ((W - padL - padR) * i) / Math.max(1, res.eqCurve.length - 1);
         const yFor = (v) => padT + ((maxE - v) / span) * (H - padT - padB);
         const eqPts = res.eqCurve.map((v, i) => `${xFor(i).toFixed(1)},${yFor(v).toFixed(1)}`).join(' ');
-        // [v204 Track A-2] 3-Fold OOS Walk-Forward & 1,000-Trial Seeded Monte Carlo Reshuffle (0-API)
+        // [v204 Track A-2 / v207 P2-3] 3-Fold OOS Walk-Forward with causal full-series warmup (no cold-start truncation) + timeframe/isCrypto parity
         const wfFolds = [];
         if (candles.length >= 120) {
+            const stCur = getScannerState();
+            const tfCur = (stCur && stCur.activeTimeframe) || '1D';
+            const isCrCur = !!(meta && String(meta.code || '').toUpperCase().startsWith('KRW-'));
             const foldSize = Math.floor(candles.length / 3);
             for (let fi = 0; fi < 3; fi++) {
-                const sub = candles.slice(fi * foldSize, fi === 2 ? candles.length : (fi + 1) * foldSize);
-                if (sub.length >= 35) {
-                    const fRes = computeStrategyBacktest(sub, {
+                const fStart = fi * foldSize;
+                const fEnd = (fi === 2 ? candles.length : (fi + 1) * foldSize) - 1;
+                if (fEnd - fStart + 1 >= 35) {
+                    const fRes = computeStrategyBacktest(candles, {
                         strategyId: state.strategyId,
                         feePct: state.strategyFeePct,
                         slipPct: state.strategySlipPct,
                         slPct: state.strategySlPct,
                         tpPct: state.strategyTpPct,
+                        timeframe: tfCur,
+                        isCrypto: isCrCur,
+                        evalStartIdx: fStart,
+                        evalEndIdx: fEnd,
                     });
                     wfFolds.push({ idx: fi + 1, ret: fRes.totalReturnPct, trades: fRes.tradeCount, winRate: fRes.winRate });
                 }
@@ -2653,9 +2678,9 @@
         })();
         const wfPosCnt = wfFolds.filter(f => f.ret > 0).length;
         const proValStripHtml = (wfFolds.length || mcStats) ? `
-            <div id="tv2-st-robust-strip" style="display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:8px; margin:8px 0; padding:10px 12px; border-radius:10px; border:1px solid rgba(56,189,248,0.28); background:rgba(15,23,42,0.45); font-size:12px;">
-                ${wfFolds.length ? `<div><strong style="color:#38bdf8;">🧪 3-Fold 워크포워드 안정성 (${wfPosCnt}/${wfFolds.length} 구간 플러스)</strong><div style="display:flex;gap:8px;margin-top:4px;flex-wrap:wrap;">${wfFolds.map(f => `<span style="padding:2px 7px;border-radius:6px;background:rgba(148,163,184,0.14);">F${f.idx}: <b class="${f.ret >= 0 ? 'tv2-pos' : 'tv2-neg'}">${f.ret >= 0 ? '+' : ''}${f.ret.toFixed(1)}%</b> (${f.trades}건)</span>`).join('')}</div></div>` : ''}
-                ${mcStats ? `<div><strong style="color:#a78bfa;">🎲 몬테카를로 1,000회 부트스트랩 (수익률·낙폭 분포)</strong><div style="margin-top:4px;color:var(--text-muted,#cbd5e1);">P5 <b class="${mcStats.p5 >= 0 ? 'tv2-pos' : 'tv2-neg'}">${mcStats.p5 >= 0 ? '+' : ''}${mcStats.p5.toFixed(1)}%</b> · 중앙 <b>${mcStats.p50 >= 0 ? '+' : ''}${mcStats.p50.toFixed(1)}%</b> · P95 <b>${mcStats.p95 >= 0 ? '+' : ''}${mcStats.p95.toFixed(1)}%</b> · 95% 최악 MDD <b class="tv2-neg">${mcStats.worstMdd95.toFixed(1)}%</b></div></div>` : ''}
+            <div id="tv2-st-robust-strip" class="tv2-st-robust-strip">
+                ${wfFolds.length ? `<div><strong class="tv2-st-rob-title">🧪 3-Fold 워크포워드 안정성 (${wfPosCnt}/${wfFolds.length} 구간 플러스)</strong><div class="tv2-st-rob-folds">${wfFolds.map(f => `<span class="tv2-st-rob-chip">F${f.idx}: <b class="${f.ret >= 0 ? 'tv2-pos' : 'tv2-neg'}">${f.ret >= 0 ? '+' : ''}${f.ret.toFixed(1)}%</b> (${f.trades}건)</span>`).join('')}</div></div>` : ''}
+                ${mcStats ? `<div><strong class="tv2-st-rob-mc-title">🎲 몬테카를로 1,000회 부트스트랩 (수익률·낙폭 분포)</strong><div class="tv2-st-rob-mc-body">P5 <b class="${mcStats.p5 >= 0 ? 'tv2-pos' : 'tv2-neg'}">${mcStats.p5 >= 0 ? '+' : ''}${mcStats.p5.toFixed(1)}%</b> · 중앙 <b>${mcStats.p50 >= 0 ? '+' : ''}${mcStats.p50.toFixed(1)}%</b> · P95 <b>${mcStats.p95 >= 0 ? '+' : ''}${mcStats.p95.toFixed(1)}%</b> · 95% 최악 MDD <b class="tv2-neg">${mcStats.worstMdd95.toFixed(1)}%</b></div></div>` : ''}
             </div>
         ` : '';
 
@@ -2947,6 +2972,7 @@
             scheduleVpRender();
             if (state.cpatEnabled) renderCandlestickPatterns();
             if (state.strategyOpen) renderStrategyModalBody();
+            renderMtfConfluenceMatrix();
         });
         window.addEventListener('dajavata:replay-step', () => {
             enhanceBarReplayControls();
@@ -2955,12 +2981,11 @@
             if (state.cpatEnabled) renderCandlestickPatterns();
             if (state.strategyOpen) renderStrategyModalBody();
             if (state.multiCmpOpen) renderMultiCmpBody();
+            renderMtfConfluenceMatrix();
         });
         window.addEventListener('dajavata:theme-changed', () => { scheduleVpRender(); renderMtfConfluenceMatrix(); });
         window.addEventListener('dajavata:candle-colors-changed', () => { scheduleVpRender(); renderMtfConfluenceMatrix(); });
-        window.addEventListener('dajavata:chart-rendered', () => renderMtfConfluenceMatrix());
         window.addEventListener('dajavata:scanner-chart-rendered', () => renderMtfConfluenceMatrix());
-        window.addEventListener('dajavata:replay-step', () => renderMtfConfluenceMatrix());
         window.addEventListener('resize', () => {
             hideContextMenu();
             scheduleVpRender();
@@ -2976,6 +3001,8 @@
             setProDrawMode(null);
             state.blindReplay = false;
             applyBlindReplayClass();
+            const mtfBar = document.getElementById('tv2-mtf-matrix-bar');
+            if (mtfBar) mtfBar.remove();
         });
 
         let tries = 0;
@@ -2988,13 +3015,50 @@
         }, 300);
     }
 
-    // =========================================================================
-    // [v204 Track A-1] Causal Multi-Timeframe (MTF) Confluence Matrix (0-API)
-    // =========================================================================
+    // [v204 Track A-1 / v207 P3-3] Causal Multi-Timeframe (MTF) Confluence Matrix (Calendar ISO-Week/Month on Daily + Tail-Aligned Nx on Intraday)
+    function resampleCausalCalendar(candles, mode) {
+        if (!Array.isArray(candles) || candles.length < 20) return [];
+        const out = [];
+        let curKey = null;
+        let agg = null;
+        for (let i = 0; i < candles.length; i++) {
+            const c = candles[i];
+            const ymd = candleTimeToYmd(c.time);
+            if (!ymd || ymd.length < 10) return [];
+            let key = '';
+            if (mode === 'month') {
+                key = ymd.slice(0, 7);
+            } else {
+                const dt = new Date(Date.parse(`${ymd}T00:00:00Z`));
+                if (!Number.isFinite(dt.getTime())) return [];
+                const dayNum = dt.getUTCDay() || 7;
+                dt.setUTCDate(dt.getUTCDate() + 4 - dayNum);
+                const yearStart = new Date(Date.UTC(dt.getUTCFullYear(), 0, 1));
+                const wk = Math.ceil((((dt - yearStart) / 86400000) + 1) / 7);
+                key = `${dt.getUTCFullYear()}-W${String(wk).padStart(2, '0')}`;
+            }
+            if (key !== curKey) {
+                if (agg) out.push(agg);
+                curKey = key;
+                agg = { time: c.time, open: Number(c.open), high: Number(c.high), low: Number(c.low), close: Number(c.close), volume: Number(c.volume || 0) };
+            } else if (agg) {
+                agg.time = c.time;
+                if (Number(c.high) > agg.high) agg.high = Number(c.high);
+                if (Number(c.low) < agg.low) agg.low = Number(c.low);
+                agg.close = Number(c.close);
+                agg.volume += Number(c.volume || 0);
+            }
+        }
+        if (agg) out.push(agg);
+        return out;
+    }
+
     function resampleCausalBars(candles, step) {
         if (!Array.isArray(candles) || candles.length < step * 4) return [];
         const out = [];
-        for (let i = 0; i < candles.length; i += step) {
+        // Tail-aligned modulo offset so rolling window shifts do not re-chunk recent bars
+        const offset = candles.length % step;
+        for (let i = offset; i < candles.length; i += step) {
             const end = Math.min(candles.length - 1, i + step - 1);
             const first = candles[i];
             const last = candles[end];
@@ -3067,31 +3131,42 @@
             if (existing) existing.remove();
             return;
         }
-        const host = document.getElementById('cs-chart-wrapper') || document.getElementById('cs-chart-canvas-box');
-        if (!host || !host.parentElement) return;
+        // [v207 P2-2] Mount inside #cs-chart-wrapper (above #cs-chart-canvas-box) so MultiChart hides it automatically
+        const wrap = document.getElementById('cs-chart-wrapper');
+        const canvasBox = document.getElementById('cs-chart-canvas-box');
+        const parentEl = wrap || (canvasBox && canvasBox.parentElement);
+        if (!parentEl) return;
         const candles = getActiveCausalCandles();
-        if (!candles.length) return;
+        if (!candles.length) {
+            if (existing) existing.remove();
+            return;
+        }
         let bar = existing;
         if (!bar) {
             bar = document.createElement('div');
             bar.id = 'tv2-mtf-matrix-bar';
-            bar.style.cssText = 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:6px 12px;margin:4px 0;border-radius:8px;border:1px solid rgba(56,189,248,0.28);background:rgba(15,23,42,0.72);font-size:11.5px;line-height:1.3;';
-            host.parentElement.insertBefore(bar, host);
+            bar.className = 'tv2-mtf-matrix-bar';
+            if (canvasBox && canvasBox.parentElement === parentEl) parentEl.insertBefore(bar, canvasBox);
+            else parentEl.insertBefore(bar, parentEl.firstChild);
         }
+        const stCur = getScannerState();
+        const isDailyTf = !stCur || !stCur.activeTimeframe || stCur.activeTimeframe === '1D' || stCur.activeTimeframe === 'dayCandle';
         const r1 = computeTfSignalRow(candles, '현재 주기');
-        const r2 = computeTfSignalRow(resampleCausalBars(candles, 5), '상위 5x');
-        const r3 = computeTfSignalRow(resampleCausalBars(candles, 20), '상위 20x');
+        const r2Bars = isDailyTf ? resampleCausalCalendar(candles, 'week') : resampleCausalBars(candles, 5);
+        const r3Bars = isDailyTf ? resampleCausalCalendar(candles, 'month') : resampleCausalBars(candles, 20);
+        const r2 = computeTfSignalRow(r2Bars.length >= 22 ? r2Bars : resampleCausalBars(candles, 5), isDailyTf ? '주봉(1W)' : '상위 5x');
+        const r3 = computeTfSignalRow(r3Bars.length >= 22 ? r3Bars : resampleCausalBars(candles, 20), isDailyTf ? '월봉(1M)' : '상위 20x');
         const readyRows = [r1, r2, r3].filter(r => r.ready);
         const avgScore = readyRows.length ? Math.round(readyRows.reduce((s, r) => s + r.score, 0) / readyRows.length) : 50;
-        const alignCol = avgScore >= 65 ? '#10b981' : (avgScore <= 35 ? '#ef4444' : '#f59e0b');
+        const alignCls = avgScore >= 65 ? 'is-bull' : (avgScore <= 35 ? 'is-bear' : 'is-mid');
         bar.innerHTML = `
-            <strong style="color:#38bdf8;">🧭 인과적 MTF 합류</strong>
-            <span style="padding:2px 8px;border-radius:999px;font-weight:800;background:rgba(56,189,248,0.14);color:${alignCol};">정렬 ${avgScore}점</span>
+            <strong class="tv2-mtf-title">🧭 인과적 MTF 합류</strong>
+            <span class="tv2-mtf-score ${alignCls}">정렬 ${avgScore}점</span>
             ${[r1, r2, r3].map(r => {
-                const col = r.score >= 65 ? '#34d399' : (r.score <= 35 ? '#f87171' : '#cbd5e1');
-                return `<span style="padding:2px 8px;border-radius:6px;background:rgba(148,163,184,0.12);"><b>${r.label}</b>: <span style="color:${col};font-weight:800;">${r.trend}</span>${r.ready ? ` · RSI ${r.rsi.toFixed(0)} · MACD ${r.macdDir} · ER ${(r.er * 100).toFixed(0)}%` : ' (표본 부족)'}</span>`;
+                const cls = r.score >= 65 ? 'is-bull' : (r.score <= 35 ? 'is-bear' : 'is-mid');
+                return `<span class="tv2-mtf-pill"><b>${r.label}</b>: <span class="tv2-mtf-trend ${cls}">${r.trend}</span>${r.ready ? ` · RSI ${r.rsi.toFixed(0)} · MACD ${r.macdDir} · ER ${(r.er * 100).toFixed(0)}%` : ' (표본 부족)'}</span>`;
             }).join('')}
-            <button type="button" id="tv2-mtf-close" style="margin-left:auto;background:transparent;border:none;color:#94a3b8;cursor:pointer;font-size:13px;" aria-label="MTF 매트릭스 닫기">✕</button>
+            <button type="button" id="tv2-mtf-close" class="tv2-mtf-close" aria-label="MTF 매트릭스 닫기">✕</button>
         `;
         const closeBtn = bar.querySelector('#tv2-mtf-close');
         if (closeBtn) closeBtn.addEventListener('click', () => { state.mtfMatrixOpen = false; renderMtfConfluenceMatrix(); });
@@ -3103,13 +3178,15 @@
         showToast(state.mtfMatrixOpen ? '🧭 인과적 MTF 합류 매트릭스 활성화 (0-API · 리플레이 안전)' : '🧭 MTF 합류 매트릭스 숨김');
     }
 
-    // =========================================================================
-    // [v204 Track A-3] High-DPI Multi-Layer Chart Snapshot Studio (2x PNG)
-    // =========================================================================
+    // [v204 Track A-3 / v207 P2-4] High-DPI Multi-Layer Chart Snapshot Studio (2x PNG, hidden guard, mobile maxWidth, toBlob)
     function captureMultiLayerChartPng() {
         const host = document.getElementById('cs-chart-canvas-box');
         if (!host) { showToast('차트 캔버스를 찾을 수 없습니다.'); return false; }
         const rect = host.getBoundingClientRect();
+        if (rect.width < 40 || rect.height < 40) {
+            showToast('단일 차트 화면에서만 스냅샷을 저장할 수 있습니다. (멀티차트 종료 후 시도)');
+            return false;
+        }
         const w = Math.max(320, Math.round(rect.width));
         const h = Math.max(240, Math.round(rect.height));
         const scale = 2;
@@ -3138,7 +3215,7 @@
             } catch (err) {}
         });
 
-        // Bottom metadata & watermark bar (Blind Mode safe!)
+        // Bottom metadata & watermark bar (Blind Mode safe + mobile maxWidth fit)
         const st = getScannerState();
         const meta = getActiveStockMeta(st);
         const isBlind = document.body.classList.contains('tv2-replay-blind');
@@ -3149,18 +3226,28 @@
         ctx.fillRect(0, h * scale, out.width, footerH * scale);
         ctx.fillStyle = isLight ? '#0f172a' : '#e2e8f0';
         ctx.font = `700 ${13 * scale}px Pretendard, sans-serif`;
-        ctx.fillText(label, 14 * scale, (h + 22) * scale);
+        ctx.fillText(label, 14 * scale, (h + 22) * scale, out.width - 28 * scale);
 
-        try {
-            const dataUrl = out.toDataURL('image/png');
+        const fname = isBlind ? 'dajavata_blind_snapshot.png' : `dajavata_${(meta && meta.code) || 'chart'}_2x.png`;
+        const triggerDownload = (href, revokeLater) => {
             const a = document.createElement('a');
-            const fname = isBlind ? 'dajavata_blind_snapshot.png' : `dajavata_${(meta && meta.code) || 'chart'}_2x.png`;
-            a.href = dataUrl;
+            a.href = href;
             a.download = fname;
             document.body.appendChild(a);
             a.click();
             a.remove();
+            if (revokeLater) setTimeout(() => { try { URL.revokeObjectURL(href); } catch (e) {} }, 4000);
             showToast(`📸 고해상도 멀티레이어 PNG 저장 완료 (${fname})`);
+        };
+        try {
+            if (typeof out.toBlob === 'function') {
+                out.toBlob((blob) => {
+                    if (blob) triggerDownload(URL.createObjectURL(blob), true);
+                    else triggerDownload(out.toDataURL('image/png'), false);
+                }, 'image/png');
+            } else {
+                triggerDownload(out.toDataURL('image/png'), false);
+            }
             return true;
         } catch (err) {
             showToast('PNG 내보내기 중 오류가 발생했습니다.');

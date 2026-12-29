@@ -294,6 +294,7 @@ body.oled-black-theme:not(.light-theme) .mn-container,
 body.oled-black-theme:not(.light-theme) .market-note-container,
 body.oled-black-theme:not(.light-theme) .nw-container,
 body.oled-black-theme:not(.light-theme) .news-wire-container,
+body.oled-black-theme:not(.light-theme) .community-hub-container,
 body.oled-black-theme:not(.light-theme) .dajavata-global-footer {
     background: #000000 !important;
 }
@@ -330,6 +331,10 @@ body.oled-black-theme:not(.light-theme) .dj-routine-card,
 body.oled-black-theme:not(.light-theme) .dj-rbox,
 body.oled-black-theme:not(.light-theme) .dj-sc-card,
 body.oled-black-theme:not(.light-theme) .dj-sc-popover-box,
+body.oled-black-theme:not(.light-theme) .al-header,
+body.oled-black-theme:not(.light-theme) .al-card,
+body.oled-black-theme:not(.light-theme) .al-modal-box,
+body.oled-black-theme:not(.light-theme) .al-wallet-box,
 body.oled-black-theme:not(.light-theme) .mobile-bottom-nav {
     background: #07080d !important;
     border-color: rgba(148, 163, 184, 0.22) !important;
@@ -3420,6 +3425,9 @@ body.tv2-replay-blind .cs-sh-meta,
 body.tv2-replay-blind .cwp-tab-chip.active,
 body.tv2-replay-blind .cs-rp-date,
 body.tv2-replay-blind #cs-split-replay-clock-chip,
+body.tv2-replay-blind #cwp-crypto-micro-strip,
+body.tv2-replay-blind #cs-stock-list .cs-stock-item.active,
+body.tv2-replay-blind #cs-stock-list .cs-stock-item.is-active,
 body.tv2-replay-blind .cs-briefing-meta {
     filter: blur(8px) !important;
     opacity: 0.18 !important;
@@ -3427,6 +3435,62 @@ body.tv2-replay-blind .cs-briefing-meta {
     pointer-events: none !important;
     transition: filter 0.15s ease, opacity 0.15s ease;
 }
+
+/* [v207 P2-2] Dedicated Dark/Light/OLED styling for MTF Confluence Matrix & Strategy Robustness Strip */
+.tv2-mtf-matrix-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 6px 12px;
+    margin: 4px 0;
+    border-radius: 8px;
+    border: 1px solid rgba(56, 189, 248, 0.28);
+    background: rgba(15, 23, 42, 0.82);
+    color: #e2e8f0;
+    font-size: 11.5px;
+    line-height: 1.35;
+}
+.tv2-mtf-title { color: #38bdf8; font-weight: 800; }
+.tv2-mtf-score { padding: 2px 8px; border-radius: 999px; font-weight: 800; background: rgba(56, 189, 248, 0.14); }
+.tv2-mtf-score.is-bull, .tv2-mtf-trend.is-bull { color: #34d399; font-weight: 800; }
+.tv2-mtf-score.is-bear, .tv2-mtf-trend.is-bear { color: #f87171; font-weight: 800; }
+.tv2-mtf-score.is-mid, .tv2-mtf-trend.is-mid { color: #fbbf24; font-weight: 800; }
+.tv2-mtf-pill { padding: 2px 8px; border-radius: 6px; background: rgba(148, 163, 184, 0.14); color: #e2e8f0; }
+.tv2-mtf-close { margin-left: auto; background: transparent; border: none; color: #94a3b8; cursor: pointer; font-size: 13px; }
+body.light-theme .tv2-mtf-matrix-bar { background: #f8fafc; border-color: #cbd5e1; color: #0f172a; }
+body.light-theme .tv2-mtf-title { color: #0369a1; }
+body.light-theme .tv2-mtf-score { background: #e0f2fe; }
+body.light-theme .tv2-mtf-score.is-bull, body.light-theme .tv2-mtf-trend.is-bull { color: #047857; }
+body.light-theme .tv2-mtf-score.is-bear, body.light-theme .tv2-mtf-trend.is-bear { color: #b91c1c; }
+body.light-theme .tv2-mtf-score.is-mid, body.light-theme .tv2-mtf-trend.is-mid { color: #b45309; }
+body.light-theme .tv2-mtf-pill { background: #e2e8f0; color: #1e293b; }
+body.light-theme .tv2-mtf-close { color: #475569; }
+body.oled-black-theme:not(.light-theme) .tv2-mtf-matrix-bar { background: #07080d !important; border-color: rgba(56, 189, 248, 0.32) !important; }
+
+.tv2-st-robust-strip {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 8px;
+    margin: 8px 0;
+    padding: 10px 12px;
+    border-radius: 10px;
+    border: 1px solid rgba(56, 189, 248, 0.28);
+    background: rgba(15, 23, 42, 0.58);
+    color: #e2e8f0;
+    font-size: 12px;
+}
+.tv2-st-rob-title { color: #38bdf8; }
+.tv2-st-rob-mc-title { color: #a78bfa; }
+.tv2-st-rob-folds { display: flex; gap: 8px; margin-top: 4px; flex-wrap: wrap; }
+.tv2-st-rob-chip { padding: 2px 7px; border-radius: 6px; background: rgba(148, 163, 184, 0.14); color: #e2e8f0; }
+.tv2-st-rob-mc-body { margin-top: 4px; color: #cbd5e1; }
+body.light-theme .tv2-st-robust-strip { background: #f8fafc; border-color: #cbd5e1; color: #0f172a; }
+body.light-theme .tv2-st-rob-title { color: #0369a1; }
+body.light-theme .tv2-st-rob-mc-title { color: #6d28d9; }
+body.light-theme .tv2-st-rob-chip { background: #e2e8f0; color: #0f172a; }
+body.light-theme .tv2-st-rob-mc-body { color: #334155; }
+body.oled-black-theme:not(.light-theme) .tv2-st-robust-strip { background: #07080d !important; }
 
 /* Light & OLED Overrides for v193 Wave 2 Stage 1 */
 body.light-theme .tv2-ctx-menu {

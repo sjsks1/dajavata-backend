@@ -11,6 +11,20 @@
 
     const WS_MARKETS = ['KRW-BTC', 'KRW-ETH', 'KRW-XRP', 'KRW-SOL', 'KRW-DOGE', 'KRW-USDT'];
     const KIMP_ALERTS_KEY = 'dajavata_kimp_alerts_v1';
+    const FUND_FEE_LS_KEY = 'dajavata_crypto_fund_fee_v1';
+    const EQUITY_PERP_DENY_RE = /(STOCK|XSTOCK|ETF)$/;
+    const EQUITY_PERP_DENY_SET = new Set(['SOXS', 'SOXL', 'SQQQ', 'TQQQ', 'NVDA', 'TSLA', 'AAPL', 'MSFT', 'AMZN', 'META', 'GOOGL', 'GOOG', 'COIN', 'MSTR', 'PLTR', 'AMD', 'SPY', 'QQQ', 'UVXY', 'NVDL', 'TSLL']);
+
+    function loadSavedFundFee() {
+        try {
+            const raw = localStorage.getItem(FUND_FEE_LS_KEY);
+            if (raw != null && raw !== '') {
+                const v = Number(raw);
+                if (Number.isFinite(v) && v >= 0 && v <= 5) return v;
+            }
+        } catch (e) {}
+        return 0.20;
+    }
 
     function loadKimpAlerts() {
         try {
@@ -109,9 +123,10 @@
         netFeePct: 0.15, // Upbit 0.05% + Global 0.04% + transfer/slippage 0.06%
         fundingQuery: '',
         onlyInKrw: false,
-        fundFeeRtPct: 0.20,
+        fundFeeRtPct: loadSavedFundFee(),
         fundSortKey: 'spread_8h_pct',
         fundSortDir: 'desc',
+        _reqSeq: 0,
         wsConn: null,
         wsConnected: false,
         wsReconnectTimer: null,
@@ -446,13 +461,14 @@
     // ---------- Data Fetching (Static Snapshot Instant -> Live API Refresh) ----------
     async function loadCryptoDeskData(forceLive) {
         if (state.loading && !forceLive) return;
+        const reqSeq = ++state._reqSeq;
         state.loading = true;
         if (!state.data) {
             try {
                 const rSnap = await fetch('data/crypto_desk_cache.json', { cache: 'default' });
-                if (rSnap.ok) {
+                if (rSnap.ok && reqSeq === state._reqSeq) {
                     const snap = await rSnap.json();
-                    if (snap && Array.isArray(snap.kimp_rows) && snap.kimp_rows.length > 0) {
+                    if (snap && Array.isArray(snap.kimp_rows) && snap.kimp_rows.length > 0 && reqSeq === state._reqSeq) {
                         state.data = snap;
                         state.sourceLabel = `캐시 스냅샷 (${snap.updated_at || '-'})`;
                         if (state.active) renderCryptoDesk();
@@ -466,9 +482,9 @@
             const tid = setTimeout(() => ctrl.abort(), 16000);
             const res = await fetch(`${getApiHost()}/api/crypto/desk`, { signal: ctrl.signal });
             clearTimeout(tid);
-            if (res.ok) {
+            if (res.ok && reqSeq === state._reqSeq) {
                 const live = await res.json();
-                if (live && Array.isArray(live.kimp_rows) && (live.kimp_rows.length > 0 || !state.data)) {
+                if (live && Array.isArray(live.kimp_rows) && (live.kimp_rows.length > 0 || !state.data) && reqSeq === state._reqSeq) {
                     state.data = live;
                     const stFlags = live.section_stale || {};
                     const secUpd = live.section_updated || {};
@@ -483,13 +499,15 @@
                 }
             }
         } catch (e) {
-            if (!state.data) state.sourceLabel = '실시간 서버 대기 중 (새로고침 재시도)';
+            if (!state.data && reqSeq === state._reqSeq) state.sourceLabel = '실시간 서버 대기 중 (새로고침 재시도)';
         } finally {
-            state.loading = false;
-            if (state.active && isDeskVisible()) {
-                // Preserve focus if user is currently typing inside search input
+            if (reqSeq === state._reqSeq) state.loading = false;
+            if (reqSeq === state._reqSeq && state.active && isDeskVisible()) {
+                // [v207 P1-11] Preserve user focus & unsaved text across ALL inputs/selects inside Crypto Desk
                 const ae = document.activeElement;
-                if (ae && (ae.id === 'qhp-kimp-search' || ae.id === 'qhp-fund-search')) {
+                const root = document.getElementById('qhp-crypto-root');
+                const isEditingInside = !!(ae && root && root.contains(ae) && (ae.tagName === 'INPUT' || ae.tagName === 'SELECT'));
+                if (isEditingInside) {
                     patchSubTabBodyOnly();
                     updateWsStripDom();
                 } else {
@@ -642,20 +660,27 @@
 
     function buildFundingTbodyHtml(d) {
         const filtered = getFilteredFundingRows(d);
-        return filtered.map(r => {
+        return filtered.filter(r => {
+            const sym = String((r && r.symbol) || '').toUpperCase();
+            return sym && !EQUITY_PERP_DENY_SET.has(sym) && !EQUITY_PERP_DENY_RE.test(sym);
+        }).map(r => {
             const sym = String(r.symbol || '').toUpperCase();
             const chartAttr = r.in_krw ? ` data-qh-chart-code="KRW-${esc(sym)}" style="cursor:pointer;" title="${esc(sym)} 실시간 원화 차트 열기"` : '';
-            // [v202 P1-5 / v204 Track B-1] Expose all 4 venues + Net-of-Fee Breakeven Intervals/Days badge
+            // [v202 P1-5 / v204 Track B-1 / v207 P1-11] Expose all 4 venues + Net-of-Fee Breakeven (incl. 0% fee = 0회 즉시)
             const sp8 = Number(r.spread_8h_pct || 0);
-            const rtFee = Math.max(0, Number(state.fundFeeRtPct) || 0);
+            const rtFee = (state.fundFeeRtPct != null && Number.isFinite(Number(state.fundFeeRtPct))) ? Math.max(0, Number(state.fundFeeRtPct)) : 0.20;
             let beHtml = '<span class="qhp-muted">-</span>';
-            if (sp8 > 0 && rtFee > 0) {
+            if (sp8 > 0 && rtFee === 0) {
+                beHtml = `<span class="qhp-up" title="왕복 수수료 0.00% 기준 즉시 손익분기">0회 (즉시)</span>`;
+            } else if (sp8 > 0 && rtFee > 0) {
                 const intervals = Math.ceil(rtFee / sp8);
                 const days = (intervals * 8) / 24;
                 const beCls = days <= 1.0 ? 'qhp-up' : (days <= 3.0 ? '' : 'qhp-muted');
                 const dayTxt = days < 1 ? `${intervals * 8}h` : `${days.toFixed(1)}일`;
                 beHtml = `<span class="${beCls}" title="왕복 수수료 ${rtFee.toFixed(2)}% ÷ 8h 스프레드 ${sp8.toFixed(4)}% = ${intervals}회 정산">${intervals}회 (${dayTxt})</span>`;
             }
+            const spCls = sp8 > 0 ? 'qhp-up' : (sp8 < 0 ? 'qhp-down' : 'qhp-muted');
+            const spSign = sp8 > 0 ? '+' : '';
             return `
                 <tr${chartAttr}>
                     <td><strong>${esc(sym)}</strong>${r.in_krw ? ' <span class="qhp-fx-tag">KRW</span>' : ''}</td>
@@ -663,7 +688,7 @@
                     <td>${fmtFundingRate(r.hl_8h)}</td>
                     <td>${fmtFundingRate(r.gate_8h)}</td>
                     <td>${fmtFundingRate(r.bitget_8h)}</td>
-                    <td><strong class="qhp-up">+${sp8.toFixed(4)}%</strong></td>
+                    <td><strong class="${spCls}">${spSign}${sp8.toFixed(4)}%</strong></td>
                     <td><strong>${Number(r.spread_apr_pct || 0).toFixed(1)}%</strong></td>
                     <td>${beHtml}</td>
                     <td><span class="qhp-arb-leg">숏 ${esc(r.short_ex)} / 롱 ${esc(r.long_ex)}</span></td>
@@ -688,9 +713,12 @@
             const sym = String(r.symbol).toUpperCase();
             const wsHit = state.wsPrices && state.wsPrices[sym];
             const chgVal = (wsHit && Number.isFinite(Number(wsHit.chg))) ? Number(wsHit.chg) : Number(r.chg_24h);
-            const kimpVal = Number.isFinite(Number(r.kimp_pct))
-                ? (state.netKimpMode ? Number(r.kimp_pct) - state.netFeePct : Number(r.kimp_pct))
-                : 0;
+            const effKp = (typeof getEffectiveKimpVal === 'function')
+                ? getEffectiveKimpVal(r)
+                : ((r.kimp_pct != null && r.kimp_pct !== '' && Number.isFinite(Number(r.kimp_pct)))
+                    ? (state.netKimpMode ? Number(r.kimp_pct) - state.netFeePct : Number(r.kimp_pct))
+                    : null);
+            const kimpVal = (effKp != null && Number.isFinite(effKp)) ? effKp : null;
             const vol = Number(r.vol_24h_eok) || 0;
             return {
                 code: `KRW-${sym}`,
@@ -698,9 +726,9 @@
                 shortName: sym,
                 market: 'UPBIT',
                 weight: Math.max(0.8, vol > 0 ? Math.pow(vol, 0.72) : 1),
-                pct: metric === 'kimp' ? kimpVal : chgVal,
+                pct: metric === 'kimp' ? (kimpVal != null ? kimpVal : 0) : chgVal,
                 sub: vol >= 10 ? `${Math.round(vol).toLocaleString()}억` : (vol > 0 ? `${vol.toFixed(1)}억` : ''),
-                meta: `거래대금 ${vol.toFixed(1)}억 · 김프 ${Number.isFinite(kimpVal) ? (kimpVal >= 0 ? '+' : '') + kimpVal.toFixed(2) + '%' : '-'}`
+                meta: `거래대금 ${vol.toFixed(1)}억 · 김프 ${kimpVal != null ? (kimpVal >= 0 ? '+' : '') + kimpVal.toFixed(2) + '%' : '-'}`
             };
         });
         const boardHtml = (window.DajavataTreemap && typeof window.DajavataTreemap.renderHtml === 'function')
@@ -760,7 +788,7 @@
             <div class="qhp-crypto-toolbar">
                 <input type="text" class="qhp-inp" id="qhp-fund-search" value="${esc(state.fundingQuery)}" placeholder="선물 심볼 검색 (예: BTC, SOL, SUI)..." aria-label="펀딩비 심볼 검색">
                 <label class="qhp-chk"><input type="checkbox" id="qhp-fund-krw"${state.onlyInKrw ? ' checked' : ''}>🇰🇷 업비트 원화 상장 코인만</label>
-                <label class="qhp-chk" title="양쪽 거래소 진입+청산 왕복 수수료 합계(%) — 손익분기 정산 횟수 계산 기준">왕복 수수료 <input type="number" id="qhp-fund-fee-inp" class="qhp-inp" step="0.05" min="0" max="2" value="${Number(state.fundFeeRtPct || 0.2).toFixed(2)}" style="width:66px;padding:3px 6px;font-size:12px;">%</label>
+                <label class="qhp-chk" title="양쪽 거래소 진입+청산 왕복 수수료 합계(%) — 손익분기 정산 횟수 계산 기준">왕복 수수료 <input type="number" id="qhp-fund-fee-inp" class="qhp-inp" step="0.02" min="0" max="5" value="${((state.fundFeeRtPct != null && Number.isFinite(Number(state.fundFeeRtPct))) ? Number(state.fundFeeRtPct) : 0.2).toFixed(2)}" style="width:66px;padding:3px 6px;font-size:12px;">%</label>
                 <span class="qhp-muted" id="qhp-fund-count-lbl" style="margin-left:auto; font-size:12px;">표시 ${filtered.length} / 전체 ${rows.length}종목 · 전 거래소 8시간 정규화(Bitget 1h/4h 보정)</span>
             </div>
             <div class="qhp-table-wrap">
@@ -1078,11 +1106,18 @@
         if (fKrw) fKrw.addEventListener('change', () => { state.onlyInKrw = !!fKrw.checked; patchSubTabBodyOnly(); });
         const fFee = root.querySelector('#qhp-fund-fee-inp');
         if (fFee) {
-            fFee.addEventListener('change', () => {
-                const v = Number(fFee.value);
-                state.fundFeeRtPct = (Number.isFinite(v) && v >= 0 && v <= 5) ? v : 0.20;
-                patchSubTabBodyOnly();
-            });
+            const onFeeUpdate = () => {
+                const raw = String(fFee.value || '').trim();
+                if (raw === '') return;
+                const v = Number(raw);
+                if (Number.isFinite(v) && v >= 0 && v <= 5) {
+                    state.fundFeeRtPct = v;
+                    try { localStorage.setItem(FUND_FEE_LS_KEY, String(v)); } catch (e) {}
+                    patchSubTabBodyOnly();
+                }
+            };
+            fFee.addEventListener('change', onFeeUpdate);
+            fFee.addEventListener('input', onFeeUpdate);
         }
 
         root.querySelectorAll('[data-kimp-sort]').forEach(th => {

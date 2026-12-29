@@ -584,11 +584,17 @@ def generate_briefing_pages(today_ymd: str, themes_raw: list, details_map: dict,
     if not re.fullmatch(r"20\d{2}-\d{2}-\d{2}", snap_ymd):
         snap_ymd = today_ymd
 
+    # [v207 P2-16] Only copy daily_briefing headline/summary when its date matches snap_ymd (prevents holiday/next-day skew)
+    _db_date_raw = str((daily_brief or {}).get("date") or "")
+    _db_m = re.search(r"(20\d{2})\D+(\d{1,2})\D+(\d{1,2})", _db_date_raw)
+    _db_ymd = f"{_db_m.group(1)}-{int(_db_m.group(2)):02d}-{int(_db_m.group(3)):02d}" if _db_m else ""
+    _use_daily_brief = bool(_db_ymd == snap_ymd)
+
     entry = {
         "ymd": snap_ymd,
-        "updated_at": str((daily_brief or {}).get("updated_at") or (indices_raw or {}).get("updated_at") or kst_now().strftime("%H:%M KST")),
-        "headline": str((daily_brief or {}).get("headline") or f"{snap_ymd} 국내·글로벌 증시 데일리 브리핑"),
-        "summary": str((daily_brief or {}).get("summary") or ""),
+        "updated_at": str((daily_brief or {}).get("updated_at") if _use_daily_brief else ((indices_raw or {}).get("updated_at") or kst_now().strftime("%H:%M KST"))),
+        "headline": str((daily_brief or {}).get("headline") if (_use_daily_brief and (daily_brief or {}).get("headline")) else f"{snap_ymd} 국내·글로벌 증시 데일리 브리핑"),
+        "summary": str((daily_brief or {}).get("summary") if _use_daily_brief else ""),
         "indices": key_indices,
         "top_themes": top_themes_compact,
     }

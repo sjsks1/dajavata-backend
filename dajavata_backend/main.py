@@ -53,8 +53,11 @@ background_task_ref = None
 # Cache for stock list
 stock_list = []
 
+_STOCK_MARKET_MAP: Dict[str, str] = {}
+
+
 def load_stocks_sync():
-    global stock_list
+    global stock_list, _STOCK_MARKET_MAP
     print("Loading KRX stock list...", flush=True)
     # 1차: 로컬 all_stocks.json 캐시에서 0.01초 만에 초고속 로드 (Render 부팅 시 포트 바인딩 지연 원천 차단)
     for cand in [
@@ -76,6 +79,7 @@ def load_stocks_sync():
                         }
                         for s in cached_stocks if s.get("code")
                     ]
+                    _STOCK_MARKET_MAP = {s["code"].upper(): s["market"].upper() for s in stock_list if s.get("code")}
                     print(f"Loaded {len(stock_list)} stocks instantly from local cache ({cand}).", flush=True)
                     return
             except Exception as ce:
@@ -86,11 +90,14 @@ def load_stocks_sync():
         from fdr_fallback import StockListing
         df = StockListing('KRX')
         for _, row in df.iterrows():
+            c_str = str(row['Code'])
+            m_str = str(row['Market'])
             stock_list.append({
-                "code": str(row['Code']),
+                "code": c_str,
                 "name": str(row['Name']),
-                "market": str(row['Market'])
+                "market": m_str
             })
+            _STOCK_MARKET_MAP[c_str.upper()] = m_str.upper()
         print(f"Loaded {len(stock_list)} stocks from API.", flush=True)
     except Exception as e:
         print("Failed to load stocks:", e, flush=True)
@@ -233,6 +240,7 @@ app.add_middleware(
 
 _KST_TZ = datetime.timezone(datetime.timedelta(hours=9))
 _JSON_IO_LOCK = threading.RLock()
+_ANALYTICS_LOCK = threading.RLock()
 _MEM_CACHE_LOCK = threading.RLock()
 _TRADER_CLOUD_LOCK = threading.RLock()
 _VALID_TICKER_RE = re.compile(r"^[A-Za-z0-9._^=-]{1,16}$")
@@ -4606,15 +4614,17 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle", chart_
             kr_intra_spec = _parse_intraday_spec(periodType)
             if kr_intra_spec is not None:
                 bucket_min, y_int, y_rng, kr_needs_resample = kr_intra_spec
-                # [v203 P3] Market-aware .KQ/.KS ordering (eliminates KOSDAQ double-404 Yahoo latency)
-                _kr_mkt_hint = ""
-                try:
-                    for _st_item in (stock_list or []):
-                        if str(_st_item.get("code") or "") == code:
-                            _kr_mkt_hint = str(_st_item.get("market") or "").upper()
-                            break
-                except Exception:
-                    pass
+                # [v203 P3 / v207 P3-8] O(1) Market-aware .KQ/.KS ordering via _STOCK_MARKET_MAP
+                _kr_mkt_hint = _STOCK_MARKET_MAP.get(str(code).upper(), "")
+                if not _kr_mkt_hint and stock_list:
+                    try:
+                        for _st_item in stock_list:
+                            if str(_st_item.get("code") or "").upper() == str(code).upper():
+                                _kr_mkt_hint = str(_st_item.get("market") or "").upper()
+                                _STOCK_MARKET_MAP[str(code).upper()] = _kr_mkt_hint
+                                break
+                    except Exception:
+                        pass
                 _sfx_order = (".KQ", ".KS") if ("KOSDAQ" in _kr_mkt_hint or "코스닥" in _kr_mkt_hint) else (".KS", ".KQ")
                 # 1차: Yahoo Finance KRX 분/시봉 (.KS / .KQ) — 최근 5일~1년 분/시봉 OHLCV 확보 후 필요 시 KRX 09:00 기준 정밀 리샘플링
                 kst_tz = datetime.timezone(datetime.timedelta(hours=9))
@@ -6475,13 +6485,19 @@ def _handle_trader_cloud_sync(body: dict, header_owner_secret: str, client_ip: s
                 "ownerSecretHash": owner_hash,
                 "traderDb": t_db,
                 "scannerDrawings": s_dr,
+                "_bytes": t_db_bytes + s_dr_bytes + 256,
             }
-            # [v180 D-06 / v202 P1-3] Enforce total DB ceiling on Render without repeated full-DB re-serialization spikes
+            # [v180 D-06 / v202 P1-3 / v207 P2-16] Enforce total DB ceiling using cached integer _bytes (avoids O(N) full JSON re-serialization spikes)
             max_total_bytes = 24 * 1024 * 1024 if os.getenv("RENDER") else 80 * 1024 * 1024
-            per_user_sizes = {
-                k: len(json.dumps(v, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) + len(k.encode("utf-8")) + 12
-                for k, v in users_map.items()
-            }
+            per_user_sizes = {}
+            for k, v in users_map.items():
+                if isinstance(v, dict) and isinstance(v.get("_bytes"), int) and v["_bytes"] > 0:
+                    per_user_sizes[k] = v["_bytes"]
+                else:
+                    sz = len(json.dumps(v, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) + len(k.encode("utf-8")) + 12
+                    per_user_sizes[k] = sz
+                    if isinstance(v, dict):
+                        v["_bytes"] = sz
             est_total = sum(per_user_sizes.values()) + 64
             if est_total > max_total_bytes:
                 evict_order = sorted(
@@ -6564,16 +6580,22 @@ def _track_visitor_hit_sync(body: dict, client_ip: str, ua: str) -> dict:
     device_type = "Mobile / Tablet" if re.search(r"Mobile|Android|iPhone|iPad", ua, re.I) else "PC Desktop"
     source_cat = _classify_referrer(ref_raw, utm_raw)
 
-    with _JSON_IO_LOCK:
+    with _ANALYTICS_LOCK:
         if _ANALYTICS_MEM_CACHE is None:
             _ANALYTICS_MEM_CACHE = _load_json_first(ANALYTICS_DB_PATHS, _default_analytics_db)
         adb = _ANALYTICS_MEM_CACHE
 
-        # 1. 일별 PV & UV(고유 방문자) 집계 + 180일 초과 일별 기록 정리 + 일별 UV 상한(20,000)
+        # 1. 일별 PV & UV(고유 방문자) 집계 + 180일 초과 정리 + [v207 P2-16] 과거일 uv_list -> 정수 uv 자동 압축 (512MB RAM 보호)
         daily_map = adb.setdefault("daily", {})
         cutoff_date_str = (kst_now - datetime.timedelta(days=180)).strftime("%Y-%m-%d")
-        for old_k in [k for k in list(daily_map.keys()) if str(k) < cutoff_date_str]:
-            daily_map.pop(old_k, None)
+        for old_k in list(daily_map.keys()):
+            sk = str(old_k)
+            if sk < cutoff_date_str:
+                daily_map.pop(old_k, None)
+            elif sk < date_str and isinstance(daily_map.get(old_k), dict) and "uv_list" in daily_map[old_k]:
+                old_obj = daily_map[old_k]
+                old_obj["uv"] = max(int(old_obj.get("uv") or 0), len(old_obj.get("uv_list") or []))
+                old_obj.pop("uv_list", None)
         day_obj = daily_map.setdefault(date_str, {"pv": 0, "uv_list": []})
         day_obj["pv"] = int(day_obj.get("pv") or 0) + 1
         is_new_uv = False
@@ -6629,9 +6651,13 @@ async def track_visitor_hit(req: Request):
     client_ip = get_client_ip(req)
     _check_rate_limit("analytics_track", client_ip, max_req=40, window_sec=60.0)
     try:
-        body = await req.json()
+        body = await _read_json_body_limited(req, 16 * 1024, "Invalid JSON")
         if not isinstance(body, dict):
             body = {}
+    except HTTPException as he:
+        if he.status_code == 413:
+            raise
+        body = {}
     except Exception:
         body = {}
     ua = req.headers.get("user-agent", "")
@@ -6643,7 +6669,7 @@ def _admin_analytics_summary_sync(body: dict) -> dict:
     if not isinstance(body, dict) or not is_authorized_admin(token=body.get("token")):
         raise HTTPException(status_code=403, detail="관리자 전용 통계입니다. (권한 없음)")
 
-    with _JSON_IO_LOCK:
+    with _ANALYTICS_LOCK:
         if body.get("reset") is True:
             empty_adb = _default_analytics_db()
             _ANALYTICS_MEM_CACHE = empty_adb
@@ -6657,7 +6683,7 @@ def _admin_analytics_summary_sync(body: dict) -> dict:
         daily_snapshot = {
             str(k): {
                 "pv": int(v.get("pv") or 0),
-                "uv": len(v.get("uv_list") or []),
+                "uv": max(int(v.get("uv") or 0), len(v.get("uv_list") or [])),
             }
             for k, v in (adb.get("daily") or {}).items()
             if isinstance(v, dict)
@@ -6715,10 +6741,7 @@ def _admin_analytics_summary_sync(body: dict) -> dict:
 async def get_admin_analytics_summary(req: Request):
     """오직 관리자(세션 토큰 인증 완료자)만 조회할 수 있는 방문자 수 & 유입 경로 대시보드 API"""
     _check_rate_limit("admin_analytics", get_client_ip(req), max_req=20, window_sec=60.0)
-    try:
-        body = await req.json()
-    except Exception:
-        raise HTTPException(status_code=400, detail="Invalid JSON")
+    body = await _read_json_body_limited(req, 16 * 1024, "Invalid JSON")
     return await asyncio.to_thread(_admin_analytics_summary_sync, body)
 
 
@@ -7020,10 +7043,7 @@ async def cast_long_short_vote(req: Request):
     """익일 국내 증시(KOSPI) 롱/숏 1일 1표 익명 투표 (Zero-PII 기기 해시 중복 방지)"""
     client_ip = get_client_ip(req)
     _check_rate_limit("long_short_vote", client_ip, max_req=15, window_sec=60.0)
-    try:
-        body = await req.json()
-    except Exception:
-        raise HTTPException(status_code=400, detail="Invalid JSON")
+    body = await _read_json_body_limited(req, 16 * 1024, "Invalid JSON")
     hdr_secret = (req.headers.get("X-Owner-Secret") or "").strip()
     return await asyncio.to_thread(_cast_long_short_vote_sync, body, hdr_secret, client_ip)
 
@@ -7272,10 +7292,7 @@ def _summarize_news_item_sync(body: dict) -> dict:
 async def summarize_news_item(req: Request):
     """온디맨드 AI 3줄 요약 (URL/제목 해시 기반 서버 캐싱으로 중복 토큰 소모 0원, 스레드 오프로딩)"""
     _check_rate_limit("news_summarize", get_client_ip(req), max_req=12, window_sec=60.0)
-    try:
-        body = await req.json()
-    except Exception:
-        raise HTTPException(status_code=400, detail="Invalid JSON")
+    body = await _read_json_body_limited(req, 32 * 1024, "Invalid JSON")
     return await asyncio.to_thread(_summarize_news_item_sync, body)
 
 
@@ -7663,14 +7680,16 @@ def _fetch_crypto_desk_live_core(prev_warm=None) -> dict:
         "NVD", "NVDA", "KORU", "MSTU", "MSTR", "LGELECTRONICS", "SHEIN", "POPMART",
         "XIAOMI", "HANMI", "DJT", "CONL", "COIN", "TSLA", "AAPL", "AMZN", "MSFT",
         "META", "GOOG", "GOOGL", "QQQ", "SPY", "AMD", "PLTR", "NFLX", "CRCL", "HOOD",
-        "ARM", "INTC", "AVGO", "SMCI", "MU", "SOXL", "TQQQ", "TSM", "BABA", "SAMSUNG",
-        "HYNIX", "SKHYNIX", "KODEX", "TIGER", "GOLD", "SILVER", "XAU", "XAG", "WTI",
-        "BRENT", "SPX500", "NAS100", "US30", "DXY", "CIRCLE", "OPENAI", "SPACEX",
-        "ANTHROPIC", "BYTEDANCE", "STRIPE", "DATABRICKS",
+        "ARM", "INTC", "AVGO", "SMCI", "MU", "SOXL", "SOXS", "TQQQ", "SQQQ", "NVDL",
+        "NVDX", "TSLL", "TSLS", "UVXY", "SPXL", "SPXS", "IWM", "DIA", "TLT", "GLD",
+        "SLV", "CVX", "XOM", "JPM", "LLY", "ORCL", "GME", "AMC", "TSM", "BABA",
+        "SAMSUNG", "HYNIX", "SKHYNIX", "KODEX", "TIGER", "GOLD", "SILVER", "XAU",
+        "XAG", "WTI", "BRENT", "SPX500", "NAS100", "US30", "DXY", "CIRCLE", "OPENAI",
+        "SPACEX", "ANTHROPIC", "BYTEDANCE", "STRIPE", "DATABRICKS",
     }
     funding_rows = []
     for sym, info in funding_by_sym.items():
-        if sym in equity_perp_deny:
+        if sym in equity_perp_deny or sym.endswith(("STOCK", "XSTOCK", "ETF")):
             continue
         ex_map = info["ex"]
         if len(ex_map) < 2:

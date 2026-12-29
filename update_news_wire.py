@@ -314,14 +314,32 @@ def match_tickers(title: str, body: str = "", market_hint: str = "KR", explicit_
         if hit:
             _add(code, disp_name, "US")
 
-    # 4. KR stock name matching (only if Korean characters present)
+    # 4. [v207 P2-15] KR stock name matching with longest-match span-masking & Hangul left-boundary for <=3-char names
+    # Blocks false positives like "SK하이닉스" -> "이닉스", "전방산업" -> "전방", "릴레이" -> "레이", "알트코인" -> "알트"
     if len(found) < 4 and re.search(r"[가-힣]", text):
+        masked_text = text
+        _kr_ambig_stop = {"전방", "대상", "세방", "레이", "알트", "흥국", "대신", "국동", "성안", "신원", "동원"}
         for nm in names_sorted:
-            if nm in text:
-                st = name_map[nm]
-                _add(st["code"], st["name"], "KR")
-                if len(found) >= 4:
-                    break
+            if nm not in masked_text:
+                continue
+            if len(nm) <= 3 and re.fullmatch(r"[가-힣]+", nm):
+                if nm in _kr_ambig_stop:
+                    pat = r"(?<![가-힣A-Za-z])" + re.escape(nm) + r"(?=\s*\(|\s*주가|\s*실적|\s*공시|\s*상승|\s*급등|\s*하락)"
+                else:
+                    pat = r"(?<![가-힣])" + re.escape(nm) + r"(?![가-힣](?!(?:은|는|이|가|을|를|의|에|와|과|도|로|서|만|들)\b))"
+                m = re.search(pat, masked_text)
+                if not m:
+                    continue
+                masked_text = masked_text[:m.start()] + (" " * (m.end() - m.start())) + masked_text[m.end():]
+            else:
+                idx_hit = masked_text.find(nm)
+                if idx_hit < 0:
+                    continue
+                masked_text = masked_text[:idx_hit] + (" " * len(nm)) + masked_text[idx_hit + len(nm):]
+            st = name_map[nm]
+            _add(st["code"], st["name"], "KR")
+            if len(found) >= 4:
+                break
 
     return found[:4]
 

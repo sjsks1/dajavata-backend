@@ -1664,9 +1664,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 return true;
             }
 
-            // 3-2. PRO 나만의 조건검색식 / 실시간 워치리스트 (?view=screener | ?view=watchlist)
-            if ((view === 'screener' || view === 'watchlist') && window.DajavataPro) {
-                currentMode = view;
+            // 3-2. PRO 나만의 조건검색식 / 실시간 워치리스트 (?view=screener | ?view=watchlist | ?view=pro-watchlist)
+            if ((view === 'screener' || view === 'watchlist' || view === 'pro-watchlist') && window.DajavataPro) {
+                currentMode = view === 'screener' ? 'screener' : 'watchlist';
                 if (window.ChartScanner) window.ChartScanner.hide();
                 if (view === 'screener') {
                     setPageSeo("나만의 조건검색식", "다자바타 PRO 맞춤형 종목 조건검색식 스크리너");
@@ -1810,13 +1810,13 @@ document.addEventListener('DOMContentLoaded', () => {
                     return true;
                 }
             }
-            if ((view === 'quant' || (view && view.startsWith('quant-'))) && window.QuantHub) {
+            if ((view === 'quant' || view === 'crypto-desk' || (view && view.startsWith('quant-'))) && window.QuantHub) {
                 currentMode = 'quant';
                 if (window.ChartScanner) window.ChartScanner.hide();
                 const marketParam = params.get('market');
                 const resolvedMarket = (marketParam === 'KR' || marketParam === 'US') ? marketParam : undefined;
                 if (resolvedMarket) window.QuantHub.market = resolvedMarket;
-                const resolvedQTab = (view && view.startsWith('quant-')) ? view : (tab || 'quant-rising');
+                const resolvedQTab = view === 'crypto-desk' ? 'quant-crypto-desk' : ((view && view.startsWith('quant-')) ? view : (tab || 'quant-rising'));
                 setPageSeo("글로벌 퀀트 & 마켓 허브", "다자바타 국내주식(KRX) 및 미국주식(US) 8대 퀀트 스크리너");
                 window.QuantHub.navigate(resolvedQTab, { skipUrlPush: true, market: resolvedMarket });
                 return true;

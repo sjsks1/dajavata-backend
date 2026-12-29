@@ -1694,11 +1694,12 @@
                 const fvA = principal * Math.pow(1 + grossR - erA / 100, 10);
                 const fvB = principal * Math.pow(1 + grossR - erB / 100, 10);
                 const gap = Math.abs(fvA - fvB);
+                const erTie = Math.abs(erA - erB) < 1e-6;
                 const cheaper = erA <= erB ? a : b;
                 simCols.push(`
                     <div class="qh-etf-sim-box">
                         <span class="qh-etf-sim-lbl">💸 10년 복리 보수 격차 (${unitTxt} · 연 8% 가정)</span>
-                        <strong class="qh-etf-sim-val">${esc(cheaper.ticker)} 유리 · 10년 누적 ${fmtMoney(gap)} 절감</strong>
+                        <strong class="qh-etf-sim-val">${erTie ? '동일 (보수 차이 없음)' : `${esc(cheaper.ticker)} 유리 · 10년 누적 ${fmtMoney(gap)} 절감`}</strong>
                         <span class="qh-etf-sim-sub">${esc(a.ticker)}(${erA.toFixed(2)}% → ${fmtMoney(fvA)}) vs ${esc(b.ticker)}(${erB.toFixed(2)}% → ${fmtMoney(fvB)})</span>
                     </div>
                 `);
@@ -1715,11 +1716,12 @@
                 const annA = principal * (dyA / 100);
                 const annB = principal * (dyB / 100);
                 const dGap = Math.abs(annA - annB);
+                const dyTie = Math.abs(dyA - dyB) < 1e-6;
                 const higherD = dyA >= dyB ? a : b;
                 simCols.push(`
                     <div class="qh-etf-sim-box">
                         <span class="qh-etf-sim-lbl">💰 연간 예상 분배금 차이 (${unitTxt} 기준)</span>
-                        <strong class="qh-etf-sim-val">${esc(higherD.ticker)} 연 +${fmtMoney(dGap)} 우위</strong>
+                        <strong class="qh-etf-sim-val">${dyTie ? '동일 (분배금 차이 없음)' : `${esc(higherD.ticker)} 연 +${fmtMoney(dGap)} 우위`}</strong>
                         <span class="qh-etf-sim-sub">${esc(a.ticker)}(${dyA.toFixed(2)}% · ${fmtMoney(annA)}/년) vs ${esc(b.ticker)}(${dyB.toFixed(2)}% · ${fmtMoney(annB)}/년)</span>
                     </div>
                 `);
@@ -1770,9 +1772,9 @@
                             <div class="qh-etf-cmp-kv">
                                 <span>유형: <b>${esc(r.type || '-')}</b></span>
                                 <span>1일 등락: ${fmtPct(r.chg)}</span>
-                                <span>${mkt === 'KR' ? '3개월 수익률' : '배당수익률'}: <b>${mkt === 'KR' ? fmtPct(r.return3M) : (r.dividendYield != null ? `${Number(r.dividendYield).toFixed(2)}%` : '-')}</b></span>
+                                <span>${mkt === 'KR' ? '3개월 수익률' : '배당수익률'}: <b>${mkt === 'KR' ? fmtPct(r.return3M) : (r.dividendYield != null && r.dividendYield !== '' && Number.isFinite(Number(r.dividendYield)) ? `${Number(r.dividendYield).toFixed(2)}%` : '-')}</b></span>
                                 <span>AUM: <b>${mkt === 'KR' ? fmtKRW(r.marketCap) : fmtUSD(r.marketCap)}</b></span>
-                                <span>${mkt === 'KR' ? '거래대금' : '총보수'}: <b>${mkt === 'KR' ? fmtKRW(r.amount) : (r.expenseRatio != null ? `${r.expenseRatio}%` : '-')}</b></span>
+                                <span>${mkt === 'KR' ? '거래대금' : '총보수'}: <b>${mkt === 'KR' ? fmtKRW(r.amount) : (r.expenseRatio != null && r.expenseRatio !== '' && Number.isFinite(Number(r.expenseRatio)) ? `${Number(r.expenseRatio).toFixed(2)}%` : '-')}</b></span>
                                 <span>${mkt === 'KR' ? 'NAV' : '보유종목'}: <b>${mkt === 'KR' ? `${Math.round(r.nav || 0).toLocaleString()}원` : `${r.holdings || '-'}종목`}</b></span>
                             </div>
                         </div>
@@ -2385,20 +2387,7 @@
         }
 
         const krMonthObj = buildKrCalendarForMonth(year, month);
-        // [v192 TV-09 / v203 P2] Reuse canonical state.marketNoteCache & state.currentTab + exact ipo_subscription schema keys
-        const mnCache = state.marketNoteCache || state.marketNoteCalCache;
-        if (mkt === 'KR' && !mnCache && !state.marketNoteCalLoading) {
-            state.marketNoteCalLoading = true;
-            fetch('data/market_note_cache.json')
-                .then(r => (r.ok ? r.json() : null))
-                .then(d => {
-                    state.marketNoteCache = d || {};
-                    state.marketNoteCalCache = state.marketNoteCache;
-                    if (state.currentTab === 'quant-calendar') render();
-                })
-                .catch(() => { state.marketNoteCalCache = {}; })
-                .finally(() => { state.marketNoteCalLoading = false; });
-        }
+        // [v192 TV-09 / v203 P2 / v207 P2-12] Reuse single-flight state.marketNoteCache loaded by ensureMarketNoteCacheLoaded() above (no duplicate fetch)
         const mnIpoExtra = (() => {
             const cacheNow = state.marketNoteCache || state.marketNoteCalCache;
             if (mkt !== 'KR' || !cacheNow || !cacheNow.ipo_subscription) return [];
@@ -2621,7 +2610,8 @@
                 if (!impStr.includes('high') && !impStr.includes('높음') && !highMacroRe.test(String(e.title || ''))) return false;
             } else if (impMode === 'medhigh') {
                 const impStr = String(e.impact || e.badge || '').trim().toLowerCase();
-                if ((impStr === 'low' || impStr.startsWith('low ') || impStr.startsWith('low(')) && !highMacroRe.test(String(e.title || ''))) return false;
+                const isMedHigh = impStr.includes('high') || impStr.includes('med') || impStr.includes('높음') || impStr.includes('중간') || highMacroRe.test(String(e.title || ''));
+                if (!isMedHigh) return false;
             }
             if (!term) return true;
             return String(e.code || '').toLowerCase().includes(term) || String(e.title || '').toLowerCase().includes(term);
@@ -2700,13 +2690,13 @@
             : searchFiltered.filter(e => e.date && e.date.startsWith(ym));
 
         const dateEventsKey = dateEventsAll.filter(e => e.isKey);
-        const activeDayCounts = (activeDate && !term && !state.calMyOnly && surpMode === 'all' && exactDayCounts[activeDate])
+        const activeDayCounts = (activeDate && !term && !state.calMyOnly && surpMode === 'all' && impMode === 'all' && exactDayCounts[activeDate])
             ? exactDayCounts[activeDate]
             : { key: dateEventsKey.length, all: dateEventsAll.length };
 
         const displayEvents = isKeyOnly ? dateEventsKey : dateEventsAll;
-        // [P0-11 / v138 P2-04] 원본 필터 결과 전수 보관 (서프라이즈 필터 포함)
-        const calFilterSig = `${mkt}|${ym}|${state.calCategory}|${activeDate || 'ALL'}|${isKeyOnly ? 'key' : 'all'}|${state.calSearch || ''}|${state.calMyOnly ? '1' : '0'}|${surpMode}`;
+        // [P0-11 / v138 P2-04 / v207 P2-12] 원본 필터 결과 전수 보관 (서프라이즈 + 중요도 필터 포함)
+        const calFilterSig = `${mkt}|${ym}|${state.calCategory}|${activeDate || 'ALL'}|${isKeyOnly ? 'key' : 'all'}|${state.calSearch || ''}|${state.calMyOnly ? '1' : '0'}|${surpMode}|${impMode}`;
         if (state._lastCalFilterSig !== calFilterSig) {
             state._lastCalFilterSig = calFilterSig;
             state.calVisibleLimit = 200;

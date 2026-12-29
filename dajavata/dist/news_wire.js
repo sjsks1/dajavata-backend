@@ -90,15 +90,19 @@
             const cur = all[code] || { memo: '', tags: [] };
             const dtPart = String(item.publishedAt || '').slice(5, 10) || new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', month: '2-digit', day: '2-digit' }).format(new Date());
             const digest = `[${dtPart}] ${String(item.title || '').replace(/\s+/g, ' ').trim().slice(0, 62)}`;
-            const prevMemo = String(cur.memo || '').trim();
+            const prevMemo = String(cur.memo || cur.text || '').trim();
             let nextMemo = prevMemo ? (prevMemo.includes(digest.slice(0, 24)) ? prevMemo : `${prevMemo} | ${digest}`) : digest;
-            if (nextMemo.length > 140) nextMemo = nextMemo.slice(nextMemo.length - 140);
+            if (nextMemo.length > 2000) nextMemo = nextMemo.slice(nextMemo.length - 2000);
             all[code] = {
+                ...cur,
+                name: cur.name || primary.name || code,
                 memo: nextMemo,
+                text: nextMemo,
                 tags: Array.isArray(cur.tags) ? cur.tags.slice(0, 8) : [],
                 updatedAt: Date.now(),
             };
             localStorage.setItem(STOCK_NOTES_KEY, JSON.stringify(all));
+            try { window.dispatchEvent(new CustomEvent('dajavata:stock-notes-updated', { detail: { code } })); } catch (e) {}
             return primary.name || code;
         } catch (e) {
             return false;
@@ -559,7 +563,13 @@
                     (item.badge || '') + ' ' +
                     (item.tickers || []).map((t) => `${t.code} ${t.name}`).join(' ')
                 ).toLowerCase();
-                if (!hay.includes(q)) return false;
+                if (/^[a-z0-9]{1,3}$/i.test(q)) {
+                    const escQ = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                    const wbRe = new RegExp(`(?<![a-z0-9])${escQ}(?![a-z0-9])`, 'i');
+                    if (!wbRe.test(hay)) return false;
+                } else if (!hay.includes(q)) {
+                    return false;
+                }
             }
             return true;
         });
@@ -1688,6 +1698,7 @@
                         if (!db.focusList.some(f => f && String(f.text || '') === txt)) {
                             db.focusList.unshift({ id: `nw-pin-${Date.now()}`, text: txt, done: false, createdAt: Date.now() });
                             localStorage.setItem(DB_KEY, JSON.stringify(db));
+                            try { window.dispatchEvent(new CustomEvent('dajavata:trader-db-updated')); } catch (ev2) {}
                         }
                         pinCheckBtn.textContent = '✓ 체크고정';
                         setTimeout(() => { if (pinCheckBtn) pinCheckBtn.textContent = '📌 체크리스트'; }, 2000);

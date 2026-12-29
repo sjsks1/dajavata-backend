@@ -1127,18 +1127,20 @@ def collect_market_valuation_and_funds(kp_today: Dict[str, Any], kq_today: Dict[
     kp_band = _build_band_series(kp_m, agg["KOSPI"]["per"], agg["KOSPI"]["pbr"], agg["KOSPI"]["marcapJo"])
     kq_band = _build_band_series(kq_m, agg["KOSDAQ"]["per"], agg["KOSDAQ"]["pbr"], agg["KOSDAQ"]["marcapJo"])
 
-    # 3. [v205 Track D-1] Single Naver trendDeposit call (API ignores page=1..3) + safe context manager + 60d rolling cache merge
+    # 3. [v205 Track D-1 / v207 P2-14] Single Naver trendDeposit call + _load_existing_cache() + depositJo > 0 guard + 60d rolling cache merge
     deposit_series = []
     try:
         dep_by_date: Dict[str, Dict[str, Any]] = {}
         try:
-            prev_mn_p = os.path.join(os.path.dirname(__file__), "data", "market_note_cache.json")
-            if os.path.exists(prev_mn_p):
-                with open(prev_mn_p, encoding="utf-8") as _f:
-                    prev_mn_j = json.loads(_f.read())
-                for pr in ((prev_mn_j.get("market_valuation") or {}).get("fundFlows60d") or []):
-                    if isinstance(pr, dict) and pr.get("date"):
-                        dep_by_date[str(pr["date"])] = pr
+            prev_mn_j = _load_existing_cache() if "_load_existing_cache" in globals() else {}
+            if not prev_mn_j:
+                prev_mn_p = os.path.join(os.path.dirname(__file__), "data", "market_note_cache.json")
+                if os.path.exists(prev_mn_p):
+                    with open(prev_mn_p, encoding="utf-8") as _f:
+                        prev_mn_j = json.loads(_f.read())
+            for pr in ((prev_mn_j.get("market_valuation") or {}).get("fundFlows60d") or []):
+                if isinstance(pr, dict) and pr.get("date") and _to_float(pr.get("depositJo")) > 0:
+                    dep_by_date[str(pr["date"])] = pr
         except Exception:
             pass
         try:
@@ -1153,10 +1155,13 @@ def collect_market_valuation_and_funds(kp_today: Dict[str, Any], kq_today: Dict[
                 bd = str(row.get("bizdate") or "")
                 if len(bd) != 8:
                     continue
+                dep_jo = round(_to_float(row.get("customerDeposit")) / 10000.0, 2)
+                if dep_jo <= 0:
+                    continue
                 iso_d = f"{bd[:4]}-{bd[4:6]}-{bd[6:8]}"
                 dep_by_date[iso_d] = {
                     "date": iso_d,
-                    "depositJo": round(_to_float(row.get("customerDeposit")) / 10000.0, 2),
+                    "depositJo": dep_jo,
                     "creditJo": round(_to_float(row.get("creditLoan")) / 10000.0, 2),
                     "stockFundJo": round(_to_float(row.get("beneficiaryCertificateStock")) / 10000.0, 2),
                     "bondFundJo": round(_to_float(row.get("beneficiaryCertificateBond")) / 10000.0, 2),

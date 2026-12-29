@@ -3,7 +3,7 @@
  * DAJAVATA ALPHA LOUNGE & COLLECTIVE INTELLIGENCE NETWORK + ADMIN ANALYTICS v1.0
  * - 100% 다자바타 고유의 핀테크 터미널 아키텍처 (기존 기능과 완전 격리)
  * - 5대 핵심 시스템:
- *   1. 카카오 간편 로그인 & 5단계 알파 티어(루키~알파 마스터) + 인사이트 패스 지갑
+ *   1. Zero-PII 닉네임 간편 시작 & 5단계 알파 티어(루키~알파 마스터) + 인사이트 패스 지갑
  *   2. [알파 차트·시나리오 볼트] — AI 차트 스캐너 작도 & 트레이더 룸 플랜 공유 및 1클릭 가져오기
  *   3. [마켓 라운지] — 8대 주식·경제 채널, 추천 3+ 베스트 인사이트 상단 고정, 종목 태그 연동
  *   4. [종목·차트 리서치 의뢰소] — 인사이트 패스 리워드 현상금 & 베스트 리서치 채택 시스템
@@ -432,15 +432,17 @@
                     </div>
                     <div>
                         <label style="display:block; font-size:12px; font-weight:700; color:#94a3b8; margin-bottom:5px;">기기 간 동기화용 익명 식별코드 (선택 — 개인정보가 아닌 나만의 영문/숫자 코드)</label>
-                        <input type="text" id="al-login-email" class="al-search-input" style="width:100%;" maxlength="40" placeholder="예: alpha777 (집 PC·모바일에서 동일한 코드 입력 시 내 패스/백업 연동)" value="${esc(cur && cur.syncCode ? cur.syncCode : '')}">
+                        <input type="text" id="al-login-synccode" autocomplete="off" autocapitalize="off" spellcheck="false" class="al-search-input" style="width:100%;" maxlength="40" placeholder="예: alpha777 (집 PC·모바일에서 동일한 코드 입력 시 내 패스/백업 연동)" value="${esc(cur && cur.syncCode ? cur.syncCode : '')}">
                     </div>
                     <div>
                         <label style="display:block; font-size:12px; font-weight:700; color:#94a3b8; margin-bottom:5px;">주력 투자 분야 태그</label>
                         <select id="al-login-specialty" class="al-search-input" style="width:100%;">
-                            <option value="국내 테마·수급 트레이더">🇰🇷 국내 테마·수급 트레이더</option>
-                            <option value="미국 빅테크·퀀트 투자자">🇺🇸 미국 빅테크·퀀트 투자자</option>
-                            <option value="ICT·엘리엇 차트 작도 전문가">📐 ICT·엘리엇 차트 작도 전문가</option>
-                            <option value="배당·매크로 장기 투자자">🏦 배당·매크로 장기 투자자</option>
+                            ${[
+                                ['국내 테마·수급 트레이더', '🇰🇷 국내 테마·수급 트레이더'],
+                                ['미국 빅테크·퀀트 투자자', '🇺🇸 미국 빅테크·퀀트 투자자'],
+                                ['ICT·엘리엇 차트 작도 전문가', '📐 ICT·엘리엇 차트 작도 전문가'],
+                                ['배당·매크로 장기 투자자', '🏦 배당·매크로 장기 투자자']
+                            ].map(([v, l]) => `<option value="${esc(v)}"${cur && cur.specialty === v ? ' selected' : ''}>${l}</option>`).join('')}
                         </select>
                     </div>
                     <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-top:8px;">
@@ -466,7 +468,7 @@
         modal.querySelector('#al-kakao-login-form').addEventListener('submit', async (e) => {
             e.preventDefault();
             const nick = modal.querySelector('#al-login-nick').value.trim();
-            const syncCode = modal.querySelector('#al-login-email').value.trim();
+            const syncCode = (modal.querySelector('#al-login-synccode') || modal.querySelector('#al-login-email')).value.trim();
             const spec = modal.querySelector('#al-login-specialty').value;
             if (nick.length < 2) {
                 notify('닉네임을 2글자 이상 입력해 주세요.');
@@ -687,6 +689,16 @@
                     }
                 } else if (r.status === 403) {
                     statusEl.innerHTML = `<span style="color:#f87171; font-weight:700;">⚠ 소유권 인증 불일치: 다른 기기에서 생성된 백업입니다. 기존 기기의 [내 복원 키 복사] 값을 위 입력란에 붙여넣고 다시 시도해 주세요.</span>`;
+                    return;
+                } else if (r.status === 413) {
+                    const errBody = await r.json().catch(() => null);
+                    const det = (errBody && errBody.detail) ? ` (${esc(errBody.detail)})` : '';
+                    statusEl.innerHTML = `<span style="color:#f87171; font-weight:700;">⚠ 백업 용량 초과(250KB 한도)${det}: 트레이더 룸의 [통합 JSON 백업(Vault v3)]을 이용해 주세요.</span>`;
+                    return;
+                } else if (r.status === 429) {
+                    const errBody = await r.json().catch(() => null);
+                    const det = (errBody && errBody.detail) ? ` (${esc(errBody.detail)})` : '';
+                    statusEl.innerHTML = `<span style="color:#fbbf24; font-weight:700;">⚠ 요청 한도 일시 초과${det}: 잠시 후 다시 시도해 주세요.</span>`;
                     return;
                 }
             } catch (e) {} finally {

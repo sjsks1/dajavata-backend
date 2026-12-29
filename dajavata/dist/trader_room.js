@@ -1269,12 +1269,18 @@
                     applied.push(k);
                 } catch (err) { console.warn('[Vault Restore Skip]', k, err); }
             }
-            if (applied.includes('dajavata_theme')) {
+            if (applied.includes('dajavata_theme') || applied.includes('dajavata_workspace_prefs_v1')) {
                 try {
                     const restoredTheme = localStorage.getItem('dajavata_theme');
                     const isLight = restoredTheme === 'light';
                     if (document.body) document.body.classList.toggle('light-theme', isLight);
                     if (document.documentElement) document.documentElement.setAttribute('data-theme', isLight ? 'light' : 'dark');
+                    const rawPrefs = localStorage.getItem('dajavata_workspace_prefs_v1');
+                    if (rawPrefs && document.body) {
+                        const wp = JSON.parse(rawPrefs);
+                        document.body.classList.toggle('oled-black-theme', !!(wp && wp.oledBlack) && !isLight);
+                        document.body.classList.toggle('global-colors-theme', !!(wp && wp.globalColors));
+                    }
                     window.dispatchEvent(new CustomEvent('dajavata:theme-changed', { detail: { theme: isLight ? 'light' : 'dark', source: 'vault-restore' } }));
                 } catch (e) {}
             }
@@ -7883,7 +7889,11 @@
                 const riskPerShare = Math.abs(entryPrice - stopLoss);
                 const gainPerShare = isShort ? (entryPrice - exitPrice) : (exitPrice - entryPrice);
                 const pnlAmount = shares * gainPerShare * pointMultiplier;
-                const realizedR = riskPerShare > 0 ? Number((gainPerShare / riskPerShare).toFixed(2)) : 0;
+                // [v207 P3-6] When stop is trailed to break-even (riskPerShare === 0), preserve planned/initial risk denominator
+                const fallbackRiskAmt = Number(isEdit && editTrade ? (editTrade.plannedRiskAmount || editTrade.initialRiskAmount || 0) : 0);
+                const realizedR = riskPerShare > 0
+                    ? Number((gainPerShare / riskPerShare).toFixed(2))
+                    : (fallbackRiskAmt > 0 ? Number((pnlAmount / fallbackRiskAmt).toFixed(2)) : 0);
                 let exitDateInputVal = String(container.querySelector('#j-exit-date').value || '').trim();
                 if (!exitDateInputVal && shares > 0) {
                     exitDateInputVal = (typeof getKstIsoDate === 'function')

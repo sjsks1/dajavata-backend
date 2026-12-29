@@ -1722,13 +1722,13 @@ body.global-colors-theme .mh-bs-pill.strong {
     border-color: rgba(16, 185, 129, 0.38);
     color: #6ee7b7;
 }
+body.global-colors-theme .mh-bc-up { color: #34d399; }
+body.global-colors-theme .mh-bc-dn { color: #f87171; }
 body.global-colors-theme .mh-bs-pill.weak {
     background: rgba(239, 68, 68, 0.14);
     border-color: rgba(239, 68, 68, 0.38);
     color: #fca5a5;
 }
-body.light-theme.global-colors-theme .mh-bs-pill.strong { color: #047857; }
-body.light-theme.global-colors-theme .mh-bs-pill.weak { color: #b91c1c; }
 
 .mh-tm-search-wrap {
     position: relative;
@@ -1805,6 +1805,19 @@ body.light-theme .mh-bs-pill.weak {
     background: #e0f2fe;
     border-color: #7dd3fc;
     color: #0369a1;
+}
+/* [v207 P1-16] Light + Global Color Flip placed after light-theme overrides so bg/border/ink stay matched */
+body.light-theme.global-colors-theme .mh-bc-up { color: #047857; }
+body.light-theme.global-colors-theme .mh-bc-dn { color: #b91c1c; }
+body.light-theme.global-colors-theme .mh-bs-pill.strong {
+    background: #d1fae5;
+    border-color: #6ee7b7;
+    color: #047857;
+}
+body.light-theme.global-colors-theme .mh-bs-pill.weak {
+    background: #fee2e2;
+    border-color: #fca5a5;
+    color: #b91c1c;
 }
 body.light-theme .mh-tm-search-wrap {
     background: #ffffff;
