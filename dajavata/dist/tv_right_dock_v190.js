@@ -427,11 +427,16 @@
         const rad = ((deg - 90) * Math.PI) / 180;
         const nx = (100 + 60 * Math.cos(rad)).toFixed(1);
         const ny = (96 + 60 * Math.sin(rad)).toFixed(1);
+        const isBlind = !!(cur.replayMode && document.body && document.body.classList.contains('tv2-replay-blind'));
+        const lastC = cur.candles[cur.candles.length - 1];
+        const repDateTxt = (cur.replayMode && lastC)
+            ? (typeof lastC.time === 'string' ? lastC.time.slice(0, 10) : (typeof lastC.time === 'number' ? new Date((lastC.time > 1e12 ? lastC.time : lastC.time * 1000) + 9 * 3600000).toISOString().slice(0, 10) : ''))
+            : '';
         return `
             <div class="tvd-gauge-card">
                 <div class="tvd-gauge-hdr">
-                    <strong>${esc(cur.name)}</strong>
-                    <span class="tvd-badge is-wait">${esc(cur.tf)}${cur.replayMode ? ' · 리플레이' : ''}</span>
+                    <strong>${esc(isBlind ? '🙈 블라인드 종목' : cur.name)}</strong>
+                    <span class="tvd-badge is-wait">${esc(cur.tf)}${cur.replayMode ? (isBlind ? ' · 블라인드' : ` · 리플레이 ${esc(repDateTxt)}`) : ''}</span>
                 </div>
                 <svg class="tvd-gauge-svg" viewBox="0 0 200 116" aria-hidden="true">
                     <path d="M 22 96 A 78 78 0 0 1 56 32" fill="none" stroke="var(--tvp-sell-strong, #3b82f6)" stroke-width="10" stroke-linecap="round"/>
@@ -934,6 +939,8 @@
         window.addEventListener('dajavata:watchlist-changed', () => refreshIfOpen(['watch']));
         window.addEventListener('dajavata:chart-rendered', () => refreshIfOpen(['gauge', 'alerts', 'notes']));
         window.addEventListener('dajavata:scanner-chart-rendered', () => refreshIfOpen(['gauge', 'alerts', 'notes']));
+        window.addEventListener('dajavata:replay-step', () => refreshIfOpen(['gauge']));
+        window.addEventListener('dajavata:blind-changed', () => refreshIfOpen(['gauge']));
         window.addEventListener('dajavata:live-quotes-updated', () => {
             if (dockState.activeTab === 'watch') renderDrawerBody();
         });

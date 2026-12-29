@@ -1735,6 +1735,7 @@
         } else {
             restoreBlindDomMasks();
         }
+        try { window.dispatchEvent(new CustomEvent('dajavata:blind-changed', { detail: { active } })); } catch (e) {}
     }
 
     function enhanceBarReplayControls() {

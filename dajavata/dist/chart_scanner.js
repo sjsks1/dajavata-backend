@@ -1826,6 +1826,7 @@
                             }
                             return saveAndReturn(parseLivePriceInfos(data.priceInfos, tf, stock, isOverseas, {
                                 requestedTf: tf,
+                                actualGranularity: (data && data.actualGranularity) ? String(data.actualGranularity) : '',
                                 provider: (data && data.provider) ? data.provider : (isOverseas ? 'Yahoo/Naver US API' : 'Naver/KRX 실시간 API')
                             }));
                         }
@@ -12846,7 +12847,9 @@
         const sourceQualityLabel = isOfflineCache
             ? '캐시'
             : (state.lastCandleIsForming ? '진행봉' : '실측');
+        const loadedBarsCnt = Array.isArray(state.currentCandles) ? state.currentCandles.length : 0;
         const trustParts = [];
+        if (loadedBarsCnt > 0) trustParts.push(`${loadedBarsCnt.toLocaleString()}봉`);
         if (dsMeta.lastBarKst) trustParts.push(`마지막 봉 ${dsMeta.lastBarKst}`);
         if (dsMeta.provider) trustParts.push(dsMeta.provider);
         trustParts.push(sourceQualityLabel);

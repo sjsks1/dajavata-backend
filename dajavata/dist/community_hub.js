@@ -4998,37 +4998,77 @@
                 }
             }
         }
-        // [v140 Upgrade 2] 첫 방문자 10초 무료 진단 & 3대 투자 스타일 원클릭 온보딩 바 (기존 2단 메인 홈 100% 무손실 보존)
+        // [v140 Upgrade 2 / v200 Q1] 첫 방문자 30초 목적별 빠른 시작 가이드 (오늘 급등 배경 · 내 종목 진단 · 블라인드 리플레이 · 접기/복원 기억)
         const obSlot = box.querySelector('#mh-onboarding-slot');
         if (obSlot) {
-            let dismissed = false;
-            try { dismissed = localStorage.getItem('dajavata_onboarded_v1') === '1'; } catch (e) {}
-            if (!dismissed) {
+            const renderOnboardingSlot = () => {
+                let dismissed = false;
+                try { dismissed = localStorage.getItem('dajavata_onboarded_v1') === '1'; } catch (e) {}
+                if (dismissed) {
+                    obSlot.innerHTML = `
+                        <div style="display:flex; justify-content:flex-end; margin-bottom:6px;">
+                            <button type="button" class="mh-onboard-chip" id="mh-ob-restore" style="font-size:11px; padding:3px 9px;" title="첫 30초 빠른 시작 가이드 다시 열기">⚡ 30초 빠른 시작 다시 열기</button>
+                        </div>
+                    `;
+                    const resBtn = obSlot.querySelector('#mh-ob-restore');
+                    if (resBtn) resBtn.addEventListener('click', () => {
+                        try { localStorage.removeItem('dajavata_onboarded_v1'); } catch (e) {}
+                        renderOnboardingSlot();
+                    });
+                    return;
+                }
                 obSlot.innerHTML = `
-                    <div class="mh-onboard-bar" id="mh-onboard-bar" role="region" aria-label="10초 빠른 시작 가이드">
+                    <div class="mh-onboard-bar" id="mh-onboard-bar" role="region" aria-label="30초 빠른 시작 가이드">
                         <div class="mh-onboard-left">
-                            <span class="mh-onboard-badge">⚡ 10초 빠른 시작</span>
-                            <span class="mh-onboard-title">무회원·무료로 내 종목 타점·수급·거시 흐름을 바로 진단하세요</span>
+                            <span class="mh-onboard-badge">⚡ 30초 빠른 시작</span>
+                            <span class="mh-onboard-title">무회원·무료로 오늘 급등 배경·내 종목 진단·블라인드 차트 연습을 바로 시작하세요</span>
                         </div>
                         <div class="mh-onboard-actions">
                             <button type="button" class="mh-onboard-chip primary" id="mh-ob-quick-diag">🔎 내 종목 10초 진단 (Ctrl+K)</button>
+                            <button type="button" class="mh-onboard-chip" data-ob-preset="theme">🔥 오늘 급등 배경·주도테마</button>
+                            <button type="button" class="mh-onboard-chip" data-ob-preset="replay">🙈 블라인드 리플레이 체험</button>
                             <button type="button" class="mh-onboard-chip" data-ob-preset="swing">⚡ 단타·스윙 차트</button>
-                            <button type="button" class="mh-onboard-chip" data-ob-preset="theme">🧭 주도테마·수급</button>
                             <button type="button" class="mh-onboard-chip" data-ob-preset="us">💎 미국주식·ETF</button>
-                            <button type="button" class="mh-onboard-close" id="mh-ob-dismiss" title="닫기 (다시 보지 않기)" aria-label="온보딩 가이드 닫기">✕</button>
+                            <button type="button" class="mh-onboard-close" id="mh-ob-dismiss" title="닫기 (나중에 다시 열기 가능)" aria-label="온보딩 가이드 닫기">✕</button>
                         </div>
                     </div>
                 `;
+                const saveHomeScroll = () => {
+                    try { sessionStorage.setItem('dj_mh_return_scroll', String(Math.round(window.scrollY || 0))); } catch (e) {}
+                };
                 const diagBtn = obSlot.querySelector('#mh-ob-quick-diag');
                 if (diagBtn) diagBtn.addEventListener('click', () => {
+                    saveHomeScroll();
                     if (window.DajavataPro && typeof window.DajavataPro.openCommandPalette === 'function') {
                         window.DajavataPro.openCommandPalette();
                     }
                 });
                 obSlot.querySelectorAll('[data-ob-preset]').forEach(btn => {
                     btn.addEventListener('click', () => {
+                        saveHomeScroll();
                         const mode = btn.getAttribute('data-ob-preset');
-                        if (mode === 'swing') {
+                        if (mode === 'replay') {
+                            const li = document.querySelector('#scanner-menu-list li[data-action="chart-scanner"]');
+                            if (li) li.click();
+                            let tries = 0;
+                            const waitRp = setInterval(() => {
+                                tries++;
+                                const st = window.ChartScanner && typeof window.ChartScanner.getState === 'function' ? window.ChartScanner.getState() : null;
+                                if (st && Array.isArray(st.currentCandles) && st.currentCandles.length >= 60 && typeof window.ChartScanner.startBarReplay === 'function') {
+                                    clearInterval(waitRp);
+                                    const lo = Math.floor(st.currentCandles.length * 0.35);
+                                    const hi = Math.floor(st.currentCandles.length * 0.72);
+                                    const idx = lo + Math.floor(Math.random() * Math.max(1, hi - lo));
+                                    window.ChartScanner.startBarReplay(idx);
+                                    setTimeout(() => {
+                                        const bBtn = document.getElementById('tv2-rp-blind-btn');
+                                        if (bBtn && !document.body.classList.contains('tv2-replay-blind')) bBtn.click();
+                                    }, 220);
+                                } else if (tries >= 30) {
+                                    clearInterval(waitRp);
+                                }
+                            }, 350);
+                        } else if (mode === 'swing') {
                             const li = document.querySelector('#scanner-menu-list li[data-action="chart-scanner"]');
                             if (li) li.click();
                         } else if (mode === 'theme') {
@@ -5049,9 +5089,10 @@
                 const disBtn = obSlot.querySelector('#mh-ob-dismiss');
                 if (disBtn) disBtn.addEventListener('click', () => {
                     try { localStorage.setItem('dajavata_onboarded_v1', '1'); } catch (e) {}
-                    obSlot.innerHTML = '';
+                    renderOnboardingSlot();
                 });
-            }
+            };
+            renderOnboardingSlot();
         }
 
         // [U3 #10] 히트맵 즉시 검색 하이라이터 + 업종 펄스 클릭 연동

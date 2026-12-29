@@ -4077,8 +4077,17 @@
             const name = payload.name || active.name || (document.querySelector('#cs-stock-header .cs-sh-name, #cs-chart-title')?.textContent || 'DAJAVATA 차트').trim();
             const code = payload.code || active.code || st.selectedStockCode || '';
             const isUs = isUsStockSafe({ code, market: active.market, currency: active.currency });
-            const rawPx = Number(active.price || 0);
-            const rawChg = active.dailyChangeRate !== undefined ? Number(active.dailyChangeRate) : Number(active.changeRate || 0);
+        const isReplayC = !!(st.replayMode && Array.isArray(st.currentCandles) && st.currentCandles.length > 0);
+        const isBlindC = isReplayC && document.body && document.body.classList.contains('tv2-replay-blind');
+        const repLastBar = isReplayC ? st.currentCandles[st.currentCandles.length - 1] : null;
+        const repPrevBar = (isReplayC && st.currentCandles.length >= 2) ? st.currentCandles[st.currentCandles.length - 2] : null;
+        const rawPx = isReplayC && repLastBar ? Number(repLastBar.close || 0) : Number(active.price || 0);
+        const rawChg = isReplayC
+            ? ((repLastBar && repPrevBar && Number(repPrevBar.close) > 0)
+                ? (((Number(repLastBar.close) - Number(repPrevBar.close)) / Number(repPrevBar.close)) * 100)
+                : NaN)
+            : (active.dailyChangeRate !== undefined ? Number(active.dailyChangeRate) : Number(active.changeRate || 0));
+        const cardTitleName = isBlindC ? '🙈 블라인드 차트 훈련' : `${name} ${code ? `(${code})` : ''}`;
             const isKrCrypto = String(code || '').trim().toUpperCase().startsWith('KRW-');
             // [v178 B-23] Preserve sub-1000 KRW crypto decimals & sub-$1 US decimals on 2400x1260 Snapshot PNG card
             const fmtCardPx = (v) => {
@@ -4106,8 +4115,15 @@
                 ? `${baseTfTxt}(${dsMeta.requestedTf}→일봉 대체)`
                 : baseTfTxt;
             const metaFeedBits = [];
-            if (dsMeta.provider) metaFeedBits.push(dsMeta.provider);
-            if (dsMeta.lastBarKst) metaFeedBits.push(`마지막 봉 ${dsMeta.lastBarKst}`);
+            if (isReplayC) {
+                const repDt = repLastBar
+                    ? (typeof repLastBar.time === 'string' ? repLastBar.time.slice(0, 10) : (typeof repLastBar.time === 'number' ? new Date((repLastBar.time > 1e12 ? repLastBar.time : repLastBar.time * 1000) + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' ') + ' KST' : ''))
+                    : '';
+                metaFeedBits.push(isBlindC ? '🙈 블라인드 리플레이 기준' : `⏯ 리플레이 커서 ${repDt || '-'}`);
+            } else {
+                if (dsMeta.provider) metaFeedBits.push(dsMeta.provider);
+                if (dsMeta.lastBarKst) metaFeedBits.push(`마지막 봉 ${dsMeta.lastBarKst}`);
+            }
             const feedSuffix = metaFeedBits.length ? `  ·  ${metaFeedBits.join(' · ')}` : '';
             const qlSt = (window.ChartQuantLab && typeof window.ChartQuantLab.getState === 'function') ? window.ChartQuantLab.getState() : {};
             const qlTags = [
@@ -4121,7 +4137,7 @@
             ].filter(Boolean);
             const qlStr = qlTags.length ? `  ·  활성: ${qlTags.slice(0, 4).join('·')}${qlTags.length > 4 ? ` 외 ${qlTags.length - 4}` : ''}` : '';
 
-            drawCardBaseFrame(ctx, W, H, 'AI CHART SCANNER', `${name} ${code ? `(${code})` : ''}`, `${priceTxt} ${chgTxt}  ·  ${tfTxt}${qlStr}${feedSuffix}`.trim());
+            drawCardBaseFrame(ctx, W, H, 'AI CHART SCANNER', cardTitleName, `${priceTxt} ${chgTxt}  ·  ${tfTxt}${qlStr}${feedSuffix}`.trim());
 
             // 차트 영역 배경
             const isLight = !!(document.body && document.body.classList.contains('light-theme'));

@@ -3643,8 +3643,17 @@
                     <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;" id="pro-scr-batch-bar">
                         <span id="pro-scr-sel-cnt" class="pro-muted" style="font-size:11.5px;">체크박스로 종목 선택(최대 8종) →</span>
                         <button type="button" class="pro-btn sm" id="pro-scr-batch-watch" disabled>⭐ 워치리스트 일괄 추가</button>
+                        <button type="button" class="pro-btn sm" id="pro-scr-batch-multichart" title="선택 종목(또는 상위 6종)을 6분할 멀티차트에서 바로 열기">📺 멀티차트</button>
                         <button type="button" class="pro-btn sm primary" id="pro-scr-batch-xray" disabled>🧬 선택 종목 X-Ray 즉시 백테스트</button>
                     </div>
+                </div>
+            </div>
+            <!-- [v200 M1] 조건검색 직전 대비 변화함 (로컬 스냅샷 비교: 신규 진입 · 유지 · 이탈) -->
+            <div id="pro-scr-delta-bar" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-top:8px; padding:7px 10px; border-radius:8px; background:rgba(15,23,42,0.45); border:1px solid rgba(148,163,184,0.18);">
+                <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;" id="pro-scr-delta-pills"></div>
+                <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                    <span id="pro-scr-delta-meta" class="pro-muted" style="font-size:11px;"></span>
+                    <button type="button" class="pro-btn sm" id="pro-scr-save-baseline" title="현재 조건식 검색 결과를 기기 내 비교 기준점으로 저장">📌 기준점 저장</button>
                 </div>
             </div>
 
@@ -3883,6 +3892,122 @@
             }
         };
 
+        // [v200 M1] 조건검색 직전 대비 변화함 (신규 진입 · 유지 · 이탈, 100% Local-First)
+        const DELTA_LS_KEY = 'dajavata_scr_delta_v1';
+        let deltaMode = 'all'; // 'all' | 'new' | 'kept' | 'left'
+        const getScrFilterSig = () => {
+            const sf = proState.screenerFilters || {};
+            const norm = Object.keys(sf).sort().map(k => `${k}=${String(sf[k] || '').trim()}`).join('&');
+            return `${proState.screenerMarket}|${proState.screenerOnlyDrawn ? '1' : '0'}|${proState.screenerOnlyWatch ? '1' : '0'}|${norm}`;
+        };
+        const loadDeltaStore = () => {
+            try {
+                const parsed = JSON.parse(localStorage.getItem(DELTA_LS_KEY) || '{}');
+                return (parsed && typeof parsed === 'object') ? parsed : {};
+            } catch (e) { return {}; }
+        };
+        const saveDeltaBaseline = (list) => {
+            const store = loadDeltaStore();
+            const sig = getScrFilterSig();
+            const codes = list.slice(0, 500).map(s => String(s.code || '').trim().toUpperCase()).filter(Boolean);
+            store[sig] = { codes, savedAt: new Date().toISOString() };
+            // Cap stored signatures at 25 most recent
+            const keys = Object.keys(store);
+            if (keys.length > 25) {
+                keys.sort((a, b) => String((store[a] && store[a].savedAt) || '').localeCompare(String((store[b] && store[b].savedAt) || '')));
+                keys.slice(0, keys.length - 25).forEach(k => { delete store[k]; });
+            }
+            try { localStorage.setItem(DELTA_LS_KEY, JSON.stringify(store)); } catch (e) {}
+            return store[sig];
+        };
+        const stockByCodeMap = new Map(stocks.map(s => [String(s.code || '').trim().toUpperCase(), s]));
+
+        const computeDeltaLists = (list) => {
+            const store = loadDeltaStore();
+            const sig = getScrFilterSig();
+            const prev = store[sig];
+            if (!prev || !Array.isArray(prev.codes)) {
+                return { hasPrev: false, savedAt: '', newItems: [], keptItems: list, leftItems: [] };
+            }
+            const prevSet = new Set(prev.codes);
+            const curSet = new Set(list.map(s => String(s.code || '').trim().toUpperCase()));
+            const newItems = list.filter(s => !prevSet.has(String(s.code || '').trim().toUpperCase()));
+            const keptItems = list.filter(s => prevSet.has(String(s.code || '').trim().toUpperCase()));
+            const leftItems = prev.codes.filter(c => !curSet.has(c)).map(c => stockByCodeMap.get(c)).filter(Boolean);
+            return { hasPrev: true, savedAt: prev.savedAt || '', newItems, keptItems, leftItems };
+        };
+
+        const renderDeltaBarAndList = (baseList) => {
+            const dInfo = computeDeltaLists(baseList);
+            if (!dInfo.hasPrev && deltaMode !== 'all') deltaMode = 'all';
+            const pillsEl = container.querySelector('#pro-scr-delta-pills');
+            const metaEl = container.querySelector('#pro-scr-delta-meta');
+            if (pillsEl) {
+                if (!dInfo.hasPrev) {
+                    pillsEl.innerHTML = `<span style="font-size:11.5px; color:#94a3b8;">📊 변화함: 우측 <b>[📌 기준점 저장]</b>을 누르면 다음 방문 시 <b>신규 진입·이탈 종목</b>을 자동 비교합니다.</span>`;
+                } else {
+                    pillsEl.innerHTML = `
+                        <button type="button" class="pro-preset-chip ${deltaMode === 'all' ? 'active' : ''}" data-scr-delta="all">전체 (${baseList.length})</button>
+                        <button type="button" class="pro-preset-chip ${deltaMode === 'new' ? 'active' : ''}" data-scr-delta="new" style="border-color:rgba(16,185,129,0.45);">🆕 신규 진입 (+${dInfo.newItems.length})</button>
+                        <button type="button" class="pro-preset-chip ${deltaMode === 'kept' ? 'active' : ''}" data-scr-delta="kept">✓ 유지 (${dInfo.keptItems.length})</button>
+                        <button type="button" class="pro-preset-chip ${deltaMode === 'left' ? 'active' : ''}" data-scr-delta="left" style="border-color:rgba(244,63,94,0.45);">↩ 이탈 (-${dInfo.leftItems.length})</button>
+                    `;
+                    pillsEl.querySelectorAll('[data-scr-delta]').forEach(btn => {
+                        btn.addEventListener('click', () => {
+                            deltaMode = btn.getAttribute('data-scr-delta') || 'all';
+                            renderDeltaBarAndList(currentFilteredRef);
+                        });
+                    });
+                }
+            }
+            if (metaEl) {
+                metaEl.textContent = dInfo.hasPrev && dInfo.savedAt ? `기준점: ${dInfo.savedAt.slice(0, 16).replace('T', ' ')}` : '';
+            }
+            const viewList = deltaMode === 'new' ? dInfo.newItems : (deltaMode === 'kept' ? dInfo.keptItems : (deltaMode === 'left' ? dInfo.leftItems : baseList));
+            const tbodyEl = container.querySelector('#pro-scr-tbody');
+            if (tbodyEl) {
+                tbodyEl.innerHTML = buildRowsHtml(viewList);
+                bindScreenerRows(viewList);
+            }
+            renderScreenerAltViews(viewList);
+            return viewList;
+        };
+
+        const saveBaseBtn = container.querySelector('#pro-scr-save-baseline');
+        if (saveBaseBtn) {
+            saveBaseBtn.addEventListener('click', () => {
+                saveDeltaBaseline(currentFilteredRef);
+                deltaMode = 'all';
+                renderDeltaBarAndList(currentFilteredRef);
+                showProToast(`📌 현재 조건식 결과 ${currentFilteredRef.length}종목을 변화함 기준점으로 저장했습니다.`);
+            });
+        }
+
+        const bMcBtn = container.querySelector('#pro-scr-batch-multichart');
+        if (bMcBtn) {
+            bMcBtn.addEventListener('click', () => {
+                const picked = selectedScrCodes.size > 0
+                    ? Array.from(selectedScrCodes.values()).slice(0, 6)
+                    : currentFilteredRef.slice(0, 6);
+                if (!picked.length) return;
+                const li = document.querySelector('#scanner-menu-list li[data-action="chart-scanner"]');
+                if (li) li.click();
+                let tries = 0;
+                const waitMc = setInterval(() => {
+                    tries++;
+                    if (window.ChartMultiChart && typeof window.ChartMultiChart.open === 'function') {
+                        clearInterval(waitMc);
+                        window.ChartMultiChart.open({
+                            customStocks: picked.map(s => ({ code: String(s.code).toUpperCase(), name: s.name || s.code })),
+                            layout: picked.length <= 4 ? '2x2' : '3x2'
+                        });
+                    } else if (tries >= 30) {
+                        clearInterval(waitMc);
+                    }
+                }, 300);
+            });
+        }
+
         const patchScreenerResultsInPlace = () => {
             const nextFiltered = filterScreenerStocks(stocks, proState.screenerMarket);
             currentFilteredRef = nextFiltered;
@@ -3890,15 +4015,10 @@
             if (cntEl) {
                 cntEl.innerHTML = `검색 결과: <strong style="color:#38bdf8;">${fmtNum(nextFiltered.length)}종목</strong> ${nextFiltered.length > 150 ? '<span style="color:#64748b; font-weight:500;">(상위 150종목 표시 · CSV는 최대 500종목)</span>' : ''}`;
             }
-            const tbodyEl = container.querySelector('#pro-scr-tbody');
-            if (tbodyEl) {
-                tbodyEl.innerHTML = buildRowsHtml(nextFiltered);
-                bindScreenerRows(nextFiltered);
-            }
-            renderScreenerAltViews(nextFiltered);
+            renderDeltaBarAndList(nextFiltered);
         };
 
-        renderScreenerAltViews(filtered);
+        renderDeltaBarAndList(filtered);
 
         // 3-뷰 스위처 (표 <-> 히트맵 <-> 미니차트 카드)
         container.querySelectorAll('[data-scr-view]').forEach(btn => {
