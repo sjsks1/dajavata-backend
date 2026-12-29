@@ -3290,14 +3290,23 @@ body.light-theme .book-meta-oneliner {
         align-items: center;
     }
 
-    /* Invisible hover bridge so moving mouse diagonally down to mega-menu never drops hover */
+    /* Invisible hover bridge so moving mouse down into mega-menu never drops hover */
     .dj-tn-item.is-open::after {
         content: "";
         position: absolute;
-        left: -12px;
-        right: -12px;
+        left: -24px;
+        right: -24px;
         top: 100%;
-        height: 14px;
+        height: 18px;
+    }
+
+    .dj-tn-mega::before {
+        content: "";
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: -12px;
+        height: 12px;
     }
 
     .dj-tn-trigger {
@@ -3344,7 +3353,7 @@ body.light-theme .book-meta-oneliner {
     .dj-tn-mega {
         display: none;
         position: absolute;
-        top: calc(100% + 8px);
+        top: calc(100% + 5px);
         left: 0;
         min-width: 280px;
         background: #111622;

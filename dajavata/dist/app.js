@@ -8550,7 +8550,21 @@ document.addEventListener('DOMContentLoaded', () => {
             return '';
         }
 
+        // [v185] Safe-Triangle diagonal hover-intent + 320ms close grace so moving mouse diagonally
+        // from a top trigger toward the 2nd column of its mega-menu never accidentally closes or switches!
+        let activeOpenItem = null;
+        let globalCloseTimer = null;
+        let switchIntentTimer = null;
+        const mouseTrail = [];
+
+        function clearNavTimers() {
+            if (globalCloseTimer) { clearTimeout(globalCloseTimer); globalCloseTimer = null; }
+            if (switchIntentTimer) { clearTimeout(switchIntentTimer); switchIntentTimer = null; }
+        }
+
         function closeAllDropdowns() {
+            clearNavTimers();
+            activeOpenItem = null;
             items.forEach(it => {
                 it.classList.remove('is-open');
                 const trig = it.querySelector('.dj-tn-trigger');
@@ -8559,6 +8573,8 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         function openDropdown(item) {
+            clearNavTimers();
+            activeOpenItem = item;
             items.forEach(it => {
                 const open = it === item;
                 it.classList.toggle('is-open', open);
@@ -8566,6 +8582,44 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (trig) trig.setAttribute('aria-expanded', open ? 'true' : 'false');
             });
         }
+
+        function scheduleCloseDropdowns(delayMs = 320) {
+            if (globalCloseTimer) clearTimeout(globalCloseTimer);
+            globalCloseTimer = setTimeout(() => {
+                closeAllDropdowns();
+            }, delayMs);
+        }
+
+        // Geometric point-in-triangle check for diagonal cursor motion toward currently open mega-menu
+        function isMovingTowardOpenMega(curX, curY) {
+            if (!activeOpenItem || mouseTrail.length < 2) return false;
+            const mega = activeOpenItem.querySelector('.dj-tn-mega');
+            if (!mega) return false;
+            const r = mega.getBoundingClientRect();
+            if (r.width === 0 || r.height === 0) return false;
+            const prev = mouseTrail[0];
+            // Only protect if pointer is above the mega-menu and moving downward/diagonally into its top span
+            if (curY > r.top + 8) return false;
+            const dy = curY - prev.y;
+            if (dy < 1) return false;
+            // Triangle: prev -> (r.left - 14, r.top) -> (r.right + 14, r.top)
+            const ax = prev.x, ay = prev.y;
+            const bx = r.left - 14, by = r.top + 6;
+            const cx = r.right + 14, cy = r.top + 6;
+            const sign = (px, py, x1, y1, x2, y2) => (px - x2) * (y1 - y2) - (x1 - x2) * (py - y2);
+            const d1 = sign(curX, curY, ax, ay, bx, by);
+            const d2 = sign(curX, curY, bx, by, cx, cy);
+            const d3 = sign(curX, curY, cx, cy, ax, ay);
+            const hasNeg = (d1 < 0) || (d2 < 0) || (d3 < 0);
+            const hasPos = (d1 > 0) || (d2 > 0) || (d3 > 0);
+            return !(hasNeg && hasPos);
+        }
+
+        topnav.addEventListener('mousemove', (e) => {
+            if (!activeOpenItem) return;
+            mouseTrail.push({ x: e.clientX, y: e.clientY, t: Date.now() });
+            if (mouseTrail.length > 4) mouseTrail.shift();
+        }, { passive: true });
 
         function triggerSidebarMenu(action) {
             if (!action) return;
@@ -8575,24 +8629,58 @@ document.addEventListener('DOMContentLoaded', () => {
             if (li) li.click();
         }
 
-        // Hover-intent + click handlers for each mega-menu item
+        // Hover-intent + Safe-Triangle + click handlers for each mega-menu item
         items.forEach(item => {
-            let closeTimer = null;
-            item.addEventListener('mouseenter', () => {
-                if (closeTimer) { clearTimeout(closeTimer); closeTimer = null; }
-                openDropdown(item);
+            const megaEl = item.querySelector('.dj-tn-mega');
+            if (megaEl) {
+                megaEl.addEventListener('mouseenter', () => {
+                    clearNavTimers();
+                });
+                megaEl.addEventListener('mouseleave', () => {
+                    scheduleCloseDropdowns(320);
+                });
+            }
+
+            item.addEventListener('mouseenter', (e) => {
+                if (globalCloseTimer) { clearTimeout(globalCloseTimer); globalCloseTimer = null; }
+                if (activeOpenItem === item) {
+                    if (switchIntentTimer) { clearTimeout(switchIntentTimer); switchIntentTimer = null; }
+                    return;
+                }
+                // If another mega-menu is open and cursor is moving diagonally toward its 2nd column, delay switching
+                if (activeOpenItem && isMovingTowardOpenMega(e.clientX, e.clientY)) {
+                    if (switchIntentTimer) clearTimeout(switchIntentTimer);
+                    switchIntentTimer = setTimeout(() => {
+                        if (item.matches(':hover')) openDropdown(item);
+                    }, 280);
+                    return;
+                }
+                // Smooth short switch delay (90ms) when gliding across topbar, instant (0ms) on first open
+                if (activeOpenItem) {
+                    if (switchIntentTimer) clearTimeout(switchIntentTimer);
+                    switchIntentTimer = setTimeout(() => {
+                        if (item.matches(':hover')) openDropdown(item);
+                    }, 90);
+                } else {
+                    openDropdown(item);
+                }
             });
+
             item.addEventListener('mouseleave', () => {
-                closeTimer = setTimeout(() => {
-                    item.classList.remove('is-open');
-                    const trig = item.querySelector('.dj-tn-trigger');
-                    if (trig) trig.setAttribute('aria-expanded', 'false');
-                }, 140);
+                if (switchIntentTimer) { clearTimeout(switchIntentTimer); switchIntentTimer = null; }
+                scheduleCloseDropdowns(320);
             });
+
             const trig = item.querySelector('.dj-tn-trigger');
             if (trig) {
                 trig.addEventListener('click', (e) => {
                     e.preventDefault();
+                    // Clicking the caret toggles dropdown without navigating; clicking label navigates immediately
+                    if (e.target.closest('.dj-tn-caret')) {
+                        if (activeOpenItem === item) closeAllDropdowns();
+                        else openDropdown(item);
+                        return;
+                    }
                     const act = trig.getAttribute('data-tn-action');
                     if (act) triggerSidebarMenu(act);
                 });
