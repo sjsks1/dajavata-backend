@@ -88,7 +88,8 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    background: linear-gradient(135deg, #0369a1, #0284c7);
+    background-color: #0369a1;
+    background-image: linear-gradient(135deg, #0369a1, #0284c7);
     color: #ffffff;
     border: 1px solid rgba(56, 189, 248, 0.48);
     border-radius: 8px;
@@ -97,20 +98,22 @@
     font-weight: 800;
     cursor: pointer;
     font-family: inherit;
-    transition: transform 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+    transition: transform 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
     box-shadow: 0 3px 10px rgba(2, 132, 199, 0.28);
 }
 
 .al-kakao-btn:hover,
 .al-quick-profile-btn:hover {
     transform: translateY(-1px);
-    background: linear-gradient(135deg, #075985, #0369a1);
+    background-color: #075985;
+    background-image: linear-gradient(135deg, #075985, #0369a1);
     box-shadow: 0 5px 14px rgba(3, 105, 161, 0.42);
 }
 
 body.light-theme .al-kakao-btn,
 body.light-theme .al-quick-profile-btn {
-    background: #0369a1;
+    background-color: #0369a1;
+    background-image: linear-gradient(135deg, #0369a1, #0284c7);
     color: #ffffff;
     border-color: #075985;
     box-shadow: 0 2px 8px rgba(3, 105, 161, 0.22);
