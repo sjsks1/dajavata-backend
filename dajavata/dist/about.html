@@ -15,7 +15,7 @@
   <meta name="twitter:card" content="summary_large_image">
   <meta name="theme-color" content="#0a0b10">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-  <script type="application/ld+json">{"@context":"https://schema.org","@type":"AboutPage","name":"다자바타(DAJAVATA) 소개 및 데이터·차트 분석 방법론","url":"https://dajavata.com/about","inLanguage":"ko-KR","mainEntity":{"@type":"Organization","@id":"https://dajavata.com/#organization","name":"DAJAVATA","alternateName":"다자바타","url":"https://dajavata.com/","email":"dkqk_485@naver.com"}}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"AboutPage","name":"다자바타(DAJAVATA) 소개 및 데이터·차트 분석 방법론","url":"https://dajavata.com/about","inLanguage":"ko-KR","mainEntity":{"@type":"Organization","@id":"https://dajavata.com/#organization","name":"DAJAVATA","alternateName":"다자바타","url":"https://dajavata.com/","email":"contact@dajavata.com"}}</script>
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin="anonymous">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
   <style>:root {
@@ -74,6 +74,10 @@ li { margin-bottom: 8px; color: #e2e8f0; font-size: 14.8px; }
   border-radius: 10px; padding: 16px;
 }
 .mini-card strong { color: #93c5fd; display: block; margin-bottom: 6px; }
+.audit-table { width: 100%; border-collapse: collapse; margin: 14px 0 18px; font-size: 13.8px; }
+.audit-table th, .audit-table td { border: 1px solid rgba(148,163,184,0.22); padding: 10px 12px; text-align: left; vertical-align: top; }
+.audit-table th { background: rgba(59,130,246,0.12); color: #e2e8f0; font-weight: 700; }
+.audit-table tr:nth-child(even) td { background: rgba(255,255,255,0.02); }
 .btn-row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 22px; }
 .btn {
   display: inline-block; padding: 10px 18px; border-radius: 8px; font-weight: 700; font-size: 14px;
@@ -92,6 +96,8 @@ footer {
 .footer-links a { color: var(--muted); }
 .footer-links a:hover { color: #e2e8f0; }
 @media (max-width: 640px) { .card { padding: 20px 16px; } .container { padding: 18px 14px 48px; } }</style>
+  <meta name="google-adsense-account" content="ca-pub-1550353566137169">
+  <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-1550353566137169" crossorigin="anonymous"></script>
 </head>
 <body>
   <header class="topbar">
@@ -151,6 +157,49 @@ footer {
       <li><strong>시세·수급·무역·거시 지표:</strong> 한국거래소(KRX), 네이버 금융(하나은행 공식 매매기준율 포함), 관세청 수출입 무역통계(공공데이터포털), 한국예탁결제원(SEIBro), Yahoo Finance, Cboe Global Markets(VIX 기간구조), 미 연준 세인트루이스 FRED(5대 거시 레짐), Kalshi CFTC 규제 예측시장, 미국 금융산업규제기구 FINRA Reg SHO 일별 공매도 거래량, 미국 재무부 OFR(MMF), 미국 상품선물거래위원회(CFTC) 공식 공개 데이터</li>
       <li><strong>중립적 서술 원칙:</strong> 모든 리포트는 정보 제공 및 학습 목적의 객관적 관찰 어조를 유지하며, 투자 판단의 최종 책임은 이용자 본인에게 있음을 명시합니다.</li>
     </ul>
+
+    <h2>4. 데이터 검수 체계 · 업데이트 주기 및 운영 투명성 (E-E-A-T)</h2>
+    <p>다자바타(DAJAVATA)는 금융 정보(YMYL)의 정확성과 재현 가능성을 최우선으로 삼아, 모든 자동화 파이프라인과 퀀트 알고리즘에 <strong>인과적 무-미래참조(Zero-Lookahead) 원칙</strong>과 <strong>교차 품질 검증 게이트</strong>를 상시 적용합니다.</p>
+    <table class="audit-table">
+      <thead>
+        <tr>
+          <th style="width:22%;">영역</th>
+          <th style="width:36%;">공식 1차 데이터 출처</th>
+          <th style="width:20%;">업데이트 주기</th>
+          <th style="width:22%;">검수·무결성 기준</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>국내·미국 시세 &amp; 차트</strong></td>
+          <td>KRX · 네이버 금융 · Yahoo Finance · 업비트(KRW)</td>
+          <td>장중 실시간 / 매시간</td>
+          <td>가짜 합성 캔들 0% · 정밀 호가단위 검증</td>
+        </tr>
+        <tr>
+          <td><strong>기업 재무 · 공시 리포트</strong></td>
+          <td>금융감독원 OpenDART · 미국 SEC EDGAR (8-K/4)</td>
+          <td>공시 기준 수시 발행</td>
+          <td>연결 기준 교차 확인 · 정정 공시 즉시 반영</td>
+        </tr>
+        <tr>
+          <td><strong>거시 · 수급 · 무역 지표</strong></td>
+          <td>FRED · 미 재무부(OFR) · Cboe · FINRA · 관세청 · SEIBro</td>
+          <td>일별 / 월별 자동 동기화</td>
+          <td>빈 데이터 덮어쓰기 방지 · 스키마 자동 감사</td>
+        </tr>
+        <tr>
+          <td><strong>퀀트 · 백테스트 엔진</strong></td>
+          <td>브라우저 로컬 연산 (Zero-PII Local-First)</td>
+          <td>사용자 실행 즉시</td>
+          <td>OOS·워크포워드·부트스트랩 표본 검증</td>
+        </tr>
+      </tbody>
+    </table>
+    <div class="box">
+      <strong>📬 운영 주체 및 정정·오류 제보 데스크</strong>
+      <p style="margin:6px 0 0;">운영 주체: <strong>DAJAVATA(다자바타) 독립 리서치 데스크</strong> · 공식 이메일: <a href="mailto:contact@dajavata.com">contact@dajavata.com</a><br>정정 공시나 수치 불일치가 발견되면 해당 URL과 함께 제보해 주세요. 평일 09:00~18:00(KST) 기준 확인 후 신속히 정정 반영합니다.</p>
+    </div>
     <div class="btn-row">
       <a class="btn" href="/company/">최신 기업분석 리포트 보기</a>
       <a class="btn secondary" href="/?view=news-wire">실시간 속보 · 공시 (LIVE)</a>

@@ -159,6 +159,8 @@ def render_shell(title: str, desc: str, canonical: str, ld_obj: dict, active_nav
   <meta property="og:image" content="{SITE_ORIGIN}/og-image.png">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="theme-color" content="#0a0b10">
+  <meta name="google-adsense-account" content="ca-pub-1550353566137169">
+  <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-1550353566137169" crossorigin="anonymous"></script>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   {json_ld_script(ld_obj)}
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin="anonymous">

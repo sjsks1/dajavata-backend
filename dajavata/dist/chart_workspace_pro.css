@@ -53,6 +53,8 @@ body.light-theme .dj-macro-cd-pill .dj-macro-cd-time {
     border-radius: 999px;
     font-size: 12px;
     font-weight: 600;
+    white-space: nowrap;
+    flex-shrink: 0;
     cursor: pointer;
     border: 1px solid rgba(148, 163, 184, 0.35);
     background: rgba(30, 41, 59, 0.72);
