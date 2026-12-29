@@ -1834,22 +1834,18 @@ def main():
             **HEADERS,
             "Referer": "https://stock.naver.com/market/stock/kr/deposit",
         }
-        # [v165 P1-16] Paginate trendDeposit (page=1..3, 20/page) & merge with prior cached dates for full 60d history
+        # [v205 Track D-1] Single trendDeposit call (API ignores page=1..3) + rolling 60-day cache merge
         dep_by_date = {}
         for prev_row in (prev_mf_full.get("krDepositSeries") or []):
             if isinstance(prev_row, list) and len(prev_row) >= 3 and prev_row[0]:
                 dep_by_date[str(prev_row[0])] = prev_row[:3]
-        for pg in (1, 2, 3):
-            dep_resp = requests.get(
-                f"https://stock.naver.com/api/domestic/market/trendDeposit?page={pg}&pageSize=20",
-                headers=nav_dep_headers,
-                timeout=10,
-            )
-            if dep_resp.status_code != 200:
-                break
+        dep_resp = requests.get(
+            "https://stock.naver.com/api/domestic/market/trendDeposit?page=1&pageSize=20",
+            headers=nav_dep_headers,
+            timeout=10,
+        )
+        if dep_resp.status_code == 200:
             dep_items = (dep_resp.json() or {}).get("content") or []
-            if not dep_items:
-                break
             for item in dep_items:
                 b_dt = str(item.get("bizdate") or "").strip()
                 if len(b_dt) == 8:

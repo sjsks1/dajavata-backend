@@ -2233,6 +2233,10 @@
         { cmd: '/scanner', needsTicker: true, label: '/scanner <종목>', desc: 'AI 차트 스캐너에서 종목 차트 즉시 열기' },
         { cmd: '/watch', needsTicker: true, label: '/watch <종목>', desc: '실시간 워치리스트에 종목 즉시 등록' },
         { cmd: '/xray', needsTicker: false, label: '/xray', desc: '포트폴리오 X-Ray 백테스트 & 상관계수 열기' },
+        { cmd: '/oled', needsTicker: false, label: '/oled', desc: 'OLED 순수 블랙 테마 즉시 토글' },
+        { cmd: '/flip', needsTicker: false, label: '/flip', desc: '글로벌 상승·하락 색상 반전(초록↑/빨강↓) 즉시 토글' },
+        { cmd: '/dock', needsTicker: false, label: '/dock', desc: '우측 퀵 유틸리티 독 표시/숨김 토글' },
+        { cmd: '/mtf', needsTicker: false, label: '/mtf', desc: '차트 인과적 MTF 합류 매트릭스 토글 (0-API)' },
         { cmd: '/news', needsTicker: false, label: '/news [검색어]', desc: '실시간 속보·공시 와이어 열기 (검색어 자동 필터 지원)' },
         { cmd: '/crypto', needsTicker: false, label: '/crypto', desc: '실시간 크립토 김프·펀딩비 차익 데스크 열기' },
         { cmd: '/book', needsTicker: false, label: '/book', desc: '투자 서재 · 북리뷰 아카이브로 즉시 이동' },
@@ -2612,6 +2616,39 @@
             if (window.TraderRoom && typeof window.TraderRoom.exportWorkspaceV2 === 'function') {
                 window.TraderRoom.exportWorkspaceV2();
                 showProToast('📦 전체 워크스페이스 통합 백업(Vault v3) 파일을 다운로드했습니다.');
+            }
+            return;
+        }
+        if (cmd === '/oled') {
+            if (window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.toggleOled === 'function') {
+                window.DajavataWorkspaceUX.toggleOled();
+            } else {
+                const isOled = document.body.classList.toggle('oled-black-theme');
+                showProToast(isOled ? '🖤 OLED 순수 블랙 모드 활성화' : '🌙 기본 다크 모드 복귀');
+            }
+            return;
+        }
+        if (cmd === '/flip') {
+            if (window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.toggleGlobalColors === 'function') {
+                window.DajavataWorkspaceUX.toggleGlobalColors();
+            } else {
+                const isFlip = document.body.classList.toggle('global-colors-theme');
+                showProToast(isFlip ? '🌐 글로벌 색상 반전 활성화 (초록↑/빨강↓)' : '🇰🇷 한국 표준 색상 복귀 (빨강↑/파랑↓)');
+            }
+            return;
+        }
+        if (cmd === '/dock') {
+            const hideBtn = document.getElementById('tvd-rail-hide-btn');
+            const restBtn = document.getElementById('tvd-restore-tab');
+            if (document.body.classList.contains('tvd-rail-visible') && hideBtn) hideBtn.click();
+            else if (restBtn) restBtn.click();
+            return;
+        }
+        if (cmd === '/mtf') {
+            if (window.DajavataTvWave2 && typeof window.DajavataTvWave2.toggleMtfConfluenceMatrix === 'function') {
+                window.DajavataTvWave2.toggleMtfConfluenceMatrix();
+            } else {
+                showProToast('AI 차트 스캐너에서 /mtf 명령을 실행하면 MTF 합류 매트릭스가 열립니다.');
             }
             return;
         }

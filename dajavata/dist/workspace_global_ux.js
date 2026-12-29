@@ -642,6 +642,32 @@
                 rBtn.title = `크로스자산 매크로 레짐 요약 (${regime.tip}) · 클릭 시 마켓 인텔 이동`;
                 rBtn.innerHTML = `<span>🧭 레짐</span><strong class="${regime.cls}">${regime.label}</strong>`;
             }
+            // [v205 Track C-3] Conditional Zero-PII "My Portfolio Pulse" pill (hidden for new visitors; shown when watchlist/plans exist)
+            try {
+                const wlArr = JSON.parse(localStorage.getItem('dajavata_watchlist_v1') || '[]');
+                const alArr = JSON.parse(localStorage.getItem('dajavata_price_alerts_v1') || '[]');
+                const wlCnt = Array.isArray(wlArr) ? wlArr.length : 0;
+                const hitAlCnt = Array.isArray(alArr) ? alArr.filter(a => a && a.triggered).length : 0;
+                const actAlCnt = Array.isArray(alArr) ? alArr.filter(a => a && !a.triggered).length : 0;
+                let pBtn = document.getElementById('dj-home-portfolio-pill');
+                if (wlCnt > 0 || actAlCnt > 0 || hitAlCnt > 0) {
+                    if (!pBtn) {
+                        pBtn = document.createElement('button');
+                        pBtn.type = 'button';
+                        pBtn.id = 'dj-home-portfolio-pill';
+                        pBtn.className = 'dj-home-xasset-pill';
+                        pBtn.addEventListener('click', () => {
+                            const li = document.querySelector('#sidebar li[data-action="pro-watchlist"]');
+                            if (li) li.click();
+                        });
+                        parent.appendChild(pBtn);
+                    }
+                    pBtn.title = `내 로컬 워치리스트 ${wlCnt}종목 · 활성 알림 ${actAlCnt}건 (클릭 시 워치리스트 이동)`;
+                    pBtn.innerHTML = `<span>🛡️ 내 관심</span><strong class="${hitAlCnt > 0 ? 'text-up' : ''}">${wlCnt}종${hitAlCnt > 0 ? ` · 🔔${hitAlCnt}` : (actAlCnt > 0 ? ` · 알림 ${actAlCnt}` : '')}</strong>`;
+                } else if (pBtn) {
+                    pBtn.remove();
+                }
+            } catch (e) {}
         };
 
         renderChips();

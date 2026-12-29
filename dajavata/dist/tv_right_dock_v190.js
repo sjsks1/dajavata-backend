@@ -357,9 +357,15 @@
         } else {
             rowsHtml = filtered.map(renderRow).join('');
         }
+        const curChart = getCurrentScannerStock();
+        const curWatched = curChart && list.some(it => String(it.code || '').toUpperCase() === curChart.code);
+        const curQuickBtn = curChart
+            ? `<button type="button" class="tvd-btn-pri" id="tvd-watch-add-cur" style="margin-top:6px;width:100%;font-size:11.5px;padding:5px 8px;" title="현재 열린 차트 종목을 관심종목에 추가/해제">${curWatched ? `★ ${esc(curChart.name)} 관심 해제` : `⭐ ${esc(curChart.name)} 관심 추가`}</button>`
+            : '';
         return `
             <div class="tvd-section-bar">
                 <input type="text" class="tvd-inp" id="tvd-watch-search" value="${esc(dockState.watchQuery)}" placeholder="관심종목 필터 (종목명/티커)..." aria-label="관심종목 필터">
+                ${curQuickBtn}
             </div>
             <div class="tvd-list">${rowsHtml}</div>
             <div class="tvd-foot-actions">
@@ -547,6 +553,15 @@
         }
         const list = dockState.calendarCache;
         if (!list.length) return '<div class="tvd-empty">표시할 주요 일정이 없습니다.</div>';
+        const todayUtcMs = Date.parse(new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10) + 'T00:00:00Z');
+        const fmtDDayBadge = (dtStr) => {
+            const tMs = Date.parse(String(dtStr || '').slice(0, 10) + 'T00:00:00Z');
+            if (!Number.isFinite(tMs)) return '';
+            const diffD = Math.round((tMs - todayUtcMs) / 86400000);
+            if (diffD === 0) return '<span class="tvd-badge is-hit" style="font-size:10px;padding:1px 5px;">D-DAY</span>';
+            if (diffD > 0 && diffD <= 7) return `<span class="tvd-badge is-wait" style="font-size:10px;padding:1px 5px;">D-${diffD}</span>`;
+            return '';
+        };
         return `
             <div class="tvd-list">
                 ${list.map(ev => `
@@ -554,6 +569,7 @@
                         <div class="tvd-cal-top">
                             <span class="tvd-cal-ico">${esc(ev.badge)}</span>
                             <strong class="tvd-cal-t">${esc(ev.title)}</strong>
+                            ${fmtDDayBadge(ev.date)}
                             <span class="tvd-cal-dt">${esc(ev.date)}</span>
                         </div>
                         ${ev.sub ? `<div class="tvd-cal-sub">${esc(ev.sub)}</div>` : ''}
@@ -648,6 +664,34 @@
                 renderDrawerBody();
             });
         });
+        const addCurBtn = body.querySelector('#tvd-watch-add-cur');
+        if (addCurBtn) {
+            addCurBtn.addEventListener('click', () => {
+                const cur = getCurrentScannerStock();
+                if (!cur || !cur.code) return;
+                const curList = loadWatchlist();
+                const exists = curList.some(it => String(it.code || '').toUpperCase() === cur.code);
+                const next = exists
+                    ? curList.filter(it => String(it.code || '').toUpperCase() !== cur.code)
+                    : [{
+                        id: 'wl-' + cur.code + '-' + Date.now(),
+                        code: cur.code,
+                        name: cur.name || cur.code,
+                        lastPrice: cur.price || 0,
+                        lastDay1: 0,
+                        price: cur.price || 0,
+                        day1: 0,
+                        direction: 'long',
+                        targetPrice: 0,
+                        stopPrice: 0,
+                        addedAt: new Date().toISOString().slice(0, 10)
+                    }, ...curList];
+                try { localStorage.setItem(WATCHLIST_KEY, JSON.stringify(next.slice(0, 60))); } catch (err) {}
+                window.dispatchEvent(new CustomEvent('dajavata:watchlist-updated'));
+                window.dispatchEvent(new CustomEvent('dajavata:watchlist-changed'));
+                renderDrawerBody();
+            });
+        }
         const fullW = body.querySelector('#tvd-open-full-watch');
         if (fullW) {
             fullW.addEventListener('click', () => {
