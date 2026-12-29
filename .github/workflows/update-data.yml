@@ -207,3 +207,37 @@ jobs:
           curl -fsS -m 10 -X POST "https://api.indexnow.org/indexnow" \
             -H "Content-Type: application/json; charset=utf-8" \
             -d "{\"host\":\"dajavata.com\",\"key\":\"dajavata9f3c7e2b4a81650d9c4e7f2a1b8c6d5e\",\"keyLocation\":\"https://dajavata.com/dajavata9f3c7e2b4a81650d9c4e7f2a1b8c6d5e.txt\",\"urlList\":${URL_LIST}}" || true
+
+      - name: Publish CI Data Health Summary (v181 U-10)
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          dist = Path("dajavata/dist")
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if not summary_path:
+              raise SystemExit(0)
+          def load(p):
+              try: return json.loads((dist / p).read_text(encoding="utf-8"))
+              except Exception: return {}
+          th = load("data/theme_cache.json")
+          cd = load("data/crypto_desk_cache.json")
+          nw = load("data/news_wire_cache.json")
+          mn = load("data/market_note_cache.json")
+          th_cnt = len(th) if isinstance(th, list) else len((th or {}).get("themes") or [])
+          th_upd = (th[0].get("updated_at") if (isinstance(th, list) and th and isinstance(th[0], dict)) else (th.get("updated_at") or th.get("updated") if isinstance(th, dict) else "-")) or "-"
+          mn_hs = (mn.get("customs_trade") or mn.get("customs") or {}).get("hsItems") or []
+          rows = [
+              ("Themes", th_cnt, th_upd),
+              ("Crypto Kimchi", len(cd.get("kimp_rows") or []), cd.get("updated_at") or "-"),
+              ("Crypto Funding", len(cd.get("funding_rows") or []), cd.get("updated_at") or "-"),
+              ("News Wire", len(nw.get("items") or []), nw.get("updatedAt") or nw.get("updated_at") or "-"),
+              ("Market Note HS", len(mn_hs), mn.get("updated_at") or mn.get("updatedAt") or "-"),
+          ]
+          lines = ["## DAJAVATA Data Pipeline Health Summary", "", "| Dataset | Count | Updated |", "|---|---:|---|"]
+          for k, cnt, upd in rows:
+              lines.append(f"| {k} | {cnt} | {upd} |")
+          with open(summary_path, "a", encoding="utf-8") as fp:
+              fp.write("\n".join(lines) + "\n")
+          PY

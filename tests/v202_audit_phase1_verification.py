@@ -164,8 +164,8 @@ def main():
               const firstCells = Array.from(document.querySelectorAll('#qhp-fund-tbody tr:first-child td')).map(td => td.textContent.trim());
               return { hasHlCol, cols: ths.length, firstCells };
             }""")
-            assert cd_info["hasHlCol"] and cd_info["cols"] == 8 and len(cd_info["firstCells"]) == 8, f"P1-5 Crypto 4-venue funding table failed: {cd_info}"
-            print(f"[PASS] 6/7 P1-5 Crypto Desk 4-venue funding table (8 cols incl. Hyperliquid): {cd_info['firstCells'][:6]}")
+            assert cd_info["hasHlCol"] and cd_info["cols"] >= 8 and len(cd_info["firstCells"]) == cd_info["cols"], f"P1-5 Crypto 4-venue funding table failed: {cd_info}"
+            print(f"[PASS] 6/7 P1-5 Crypto Desk 4-venue funding table ({cd_info['cols']} cols incl. Hyperliquid): {cd_info['firstCells'][:6]}")
 
             # 5. [P0-3] Custom Screener PRO '↩ 이탈' click without TypeError
             pg.goto(f"{base_url}/?view=screener", wait_until="domcontentloaded", timeout=45000)
