@@ -402,12 +402,12 @@
     }
 
     // =========================================================================
-    // 1. 카카오 간편 로그인 & 트레이더 프로필/클라우드 동기화 모달
+    // 1. 닉네임 간편 시작 & 트레이더 익명 프로필/클라우드 동기화 모달 (Zero-PII)
     // =========================================================================
     function openKakaoLoginModal(onSuccessCallback) {
         const cur = state.user;
         const modal = openModal(
-            cur ? '내 트레이더 프로필 & 카카오 계정 관리' : '카카오 1초 간편 시작 & 트레이더 프로필 설정',
+            cur ? '내 트레이더 익명 프로필 관리' : '닉네임 1초 간편 시작 · 트레이더 프로필 설정',
             `
                 <div style="background:rgba(16,185,129,0.12); border:1.5px solid rgba(16,185,129,0.55); border-radius:10px; padding:13px 16px; display:flex; align-items:flex-start; gap:11px; box-shadow:0 4px 16px rgba(16,185,129,0.12);">
                     <i class="ph-fill ph-shield-check" style="color:#34d399; font-size:22px; flex-shrink:0; margin-top:1px;"></i>
@@ -417,10 +417,10 @@
                     </div>
                 </div>
 
-                <div style="background:rgba(254,229,0,0.08); border:1px solid rgba(254,229,0,0.3); border-radius:10px; padding:12px 16px; display:flex; align-items:center; gap:12px;">
-                    <div style="width:36px; height:36px; border-radius:9px; background:#FEE500; color:#191919; display:flex; align-items:center; justify-content:center; font-size:18px; font-weight:900; flex-shrink:0;">K</div>
+                <div style="background:rgba(14,165,233,0.1); border:1px solid rgba(56,189,248,0.34); border-radius:10px; padding:12px 16px; display:flex; align-items:center; gap:12px;">
+                    <div style="width:36px; height:36px; border-radius:9px; background:linear-gradient(135deg,#0369a1,#0ea5e9); color:#ffffff; display:flex; align-items:center; justify-content:center; font-size:20px; font-weight:900; flex-shrink:0;"><i class="ph-fill ph-user-circle-check"></i></div>
                     <div style="font-size:12.5px; color:#e2e8f0; line-height:1.5;">
-                        <strong>1초 익명 프로필 연결로 알파 라운지 & 트레이더 룸 동기화를 즉시 활성화합니다.</strong><br>
+                        <strong>무회원 1초 익명 프로필 연결로 알파 라운지 & 트레이더 룸 동기화를 즉시 활성화합니다.</strong><br>
                         <span style="color:#94a3b8;">시작 즉시 <b>기본 3 패스(Pass)</b>가 지급되며, 매일 자정 무료 패스 3개가 자동 충전됩니다.</span>
                     </div>
                 </div>
@@ -444,9 +444,9 @@
                         </select>
                     </div>
                     <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-top:8px;">
-                        ${cur ? `<button type="button" class="al-ghost-btn" id="al-btn-logout" style="color:#f87171; border-color:rgba(248,113,113,0.35);">로그아웃</button>` : `<span></span>`}
-                        <button type="submit" class="al-kakao-btn" style="padding:10px 20px; font-size:13.5px;">
-                            <i class="ph-fill ph-chat-circle-dots"></i> ${cur ? '익명 프로필 저장 및 동기화' : '카카오 간편 연결로 1초 시작하기'}
+                        ${cur ? `<button type="button" class="al-ghost-btn" id="al-btn-logout" style="color:#f87171; border-color:rgba(248,113,113,0.35);">프로필 연결 해제</button>` : `<span></span>`}
+                        <button type="submit" class="al-quick-profile-btn al-kakao-btn" style="padding:10px 20px; font-size:13.5px;">
+                            <i class="ph-fill ph-user-circle-check"></i> ${cur ? '익명 프로필 저장 및 동기화' : '닉네임으로 1초 간편 시작'}
                         </button>
                     </div>
                 </form>
@@ -1118,8 +1118,8 @@
         if (!state.user) {
             authSlot.innerHTML = `
                 ${adminAnalyticsBtnHtml}
-                <button type="button" class="al-kakao-btn" id="al-header-kakao-btn" style="padding:5px 12px; font-size:12px;">
-                    <i class="ph-fill ph-chat-circle-dots"></i> 카카오 로그인
+                <button type="button" class="al-quick-profile-btn al-kakao-btn" id="al-header-kakao-btn" style="padding:5px 12px; font-size:12px;" title="회원가입·개인정보 수집 없이 익명 닉네임으로 1초 시작">
+                    <i class="ph-fill ph-user-circle-plus"></i> 닉네임 간편 시작
                 </button>
             `;
         } else {
@@ -2550,9 +2550,9 @@
                         <button type="button" class="al-ghost-btn" id="al-btn-cloud-sync">☁️ 트레이더 룸 동기화</button>
                         <button type="button" class="al-ghost-btn" id="al-btn-profile-edit">계정</button>
                     ` : `
-                        <span style="font-size:12.5px; color:#cbd5e1;">로그인하면 매일 <b>무료 패스 3개</b>와 클라우드 동기화가 제공됩니다.</span>
-                        <button type="button" class="al-kakao-btn" id="al-btn-kakao-login">
-                            <i class="ph-fill ph-chat-circle-dots"></i> 카카오 1초 로그인
+                        <span style="font-size:12.5px; color:#cbd5e1;">익명 닉네임을 설정하면 매일 <b>무료 패스 3개</b>와 클라우드 동기화가 제공됩니다.</span>
+                        <button type="button" class="al-quick-profile-btn al-kakao-btn" id="al-btn-kakao-login" title="회원가입·개인정보 없이 익명 닉네임으로 1초 시작">
+                            <i class="ph-fill ph-user-circle-plus"></i> 닉네임 1초 간편 시작
                         </button>
                     `}
                     <button type="button" class="al-ghost-btn" id="al-btn-tier-guide">🏆 등급·패스 안내</button>
@@ -4771,7 +4771,7 @@
                                 <i class="ph-fill ph-chart-line-up" style="color:#38bdf8;"></i>
                                 <span>실시간 글로벌 · 국내 주요 증시 상황판</span>
                             </h2>
-                            <span style="font-size:11.5px; color:#94a3b8;">한국(KST) · 미국(ET) · 유럽(CET) 현지 거래소 개장 시간 자동 연동</span>
+                            <span class="mh-sec-sub" style="font-size:11.5px; color:#94a3b8;">한국(KST) · 미국(ET) · 유럽(CET) 현지 거래소 개장 시간 자동 연동</span>
                         </div>
                         <div class="al-pill-group">
                             <button type="button" class="al-pill-btn ${homeState.indexRegion === 'GLOBAL' ? 'active' : ''}" data-mh-idx-region="GLOBAL">
