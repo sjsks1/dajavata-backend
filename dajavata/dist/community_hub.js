@@ -472,7 +472,22 @@
                 notify('닉네임을 2글자 이상 입력해 주세요.');
                 return;
             }
-            const uid = syncCode ? ('kakao_' + syncCode.toLowerCase().replace(/[^a-z0-9]/g, '_')) : (cur ? cur.id : ('kakao_' + nick.replace(/\s+/g, '_')));
+            // [v203 P2] Preserve 100% backward compatibility for ASCII sync codes while preventing non-ASCII (Korean) UID collisions via FNV-1a hash
+            const buildSyncUid = (rawCode) => {
+                const asciiClean = rawCode.toLowerCase().replace(/[^a-z0-9]/g, '_');
+                if (/[a-z0-9]/.test(asciiClean) && !/[^\x00-\x7f]/.test(rawCode)) {
+                    return 'kakao_' + asciiClean;
+                }
+                let h = 2166136261;
+                const s = rawCode.toLowerCase();
+                for (let i = 0; i < s.length; i++) {
+                    h ^= s.charCodeAt(i);
+                    h = Math.imul(h, 16777619);
+                }
+                const hex = (h >>> 0).toString(16).padStart(8, '0');
+                return 'kakao_u_' + hex + (asciiClean.replace(/_+/g, '') ? '_' + asciiClean.replace(/_+/g, '').slice(0, 12) : '');
+            };
+            const uid = syncCode ? buildSyncUid(syncCode) : (cur ? cur.id : ('kakao_' + nick.replace(/\s+/g, '_')));
             const today = getKstTodayIso();
             const newProfile = {
                 id: uid,

@@ -2168,6 +2168,17 @@ def main():
     cur_guru_us = payload["guru"]["us"].get("items") or []
     if (not cur_guru_us or _dropped_too_much(len(cur_guru_us), len(prev_guru_us), 5)) and prev_guru_us:
         payload["guru"]["us"] = prev_cache["guru"]["us"]
+    else:
+        # [v203 P2] Independent per-CIK safeguard for guru.us.holdingsSample so transient rate-limits never wipe cached 13F portfolios
+        prev_hs = ((prev_cache.get("guru") or {}).get("us") or {}).get("holdingsSample") or {}
+        cur_hs = payload["guru"]["us"].get("holdingsSample")
+        if not isinstance(cur_hs, dict):
+            cur_hs = {}
+            payload["guru"]["us"]["holdingsSample"] = cur_hs
+        if isinstance(prev_hs, dict):
+            for _cik, _hval in prev_hs.items():
+                if _cik not in cur_hs or not cur_hs.get(_cik):
+                    cur_hs[_cik] = _hval
 
     prev_cal = prev_cache.get("calendar") or {}
     cur_ym_cal = str(payload["calendar"].get("month") or "")

@@ -558,7 +558,10 @@
                         const v = d.value || [];
                         const chg = Number(v[1] || 0);
                         const px = Number(v[2] || 0);
-                        const col = chg >= 0 ? (light ? '#be123c' : '#f43f5e') : (light ? '#0369a1' : '#38bdf8');
+                        const isGlobalFlip = document.body.classList.contains('global-colors-theme');
+                        const col = chg >= 0
+                            ? (isGlobalFlip ? (light ? '#047857' : '#10b981') : (light ? '#be123c' : '#f43f5e'))
+                            : (isGlobalFlip ? (light ? '#be123c' : '#f43f5e') : (light ? '#0369a1' : '#38bdf8'));
                         const isTh = !!(isThemeTab || d.isTheme);
                         return `<div style="font-variant-numeric:tabular-nums;">
                             <div style="font-weight:800;">${escHtml(d.name)}${!isTh ? ` <span style="opacity:0.7; font-size:11px;">${escHtml(d.code)}</span>` : ''}</div>

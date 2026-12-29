@@ -1983,9 +1983,9 @@
             barcolorActives.forEach(f => {
                 const res = state.results.get(f.id);
                 if (!res || !res.ok || res.kind !== 'barcolor' || !Array.isArray(res.rules) || !res.rules.length) return;
-                // [v180 D-10] Skip painting barcolor candle bodies when chart is in line/area/baseline mode
+                // [v180 D-10 / v203 P2] Skip painting barcolor candle bodies on line/area/baseline/OHLC bar/Renko modes
                 const cwpSt = window.ChartWorkspacePro && typeof window.ChartWorkspacePro.getState === 'function' ? window.ChartWorkspacePro.getState() : null;
-                if (cwpSt && (cwpSt.chartType === 'line' || cwpSt.chartType === 'area' || cwpSt.chartType === 'baseline')) return;
+                if (cwpSt && (cwpSt.chartType === 'line' || cwpSt.chartType === 'area' || cwpSt.chartType === 'baseline' || cwpSt.chartType === 'bar' || cwpSt.chartType === 'renko')) return;
                 const uxCols = (window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.getCandleColors === 'function')
                     ? window.DajavataWorkspaceUX.getCandleColors()
                     : { up: '#ef4444', down: '#3b82f6' };

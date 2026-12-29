@@ -3828,7 +3828,10 @@
                     cdWrap.innerHTML = slice.map(s => {
                         const d1 = Number(s.day1) || 0;
                         const d3 = Number(s.day3) || 0;
-                        const off52 = Number.isFinite(Number(s.offHigh52)) ? Number(s.offHigh52) : null;
+                        const rawOff = (s._offHigh52 != null && Number.isFinite(Number(s._offHigh52)))
+                            ? Number(s._offHigh52)
+                            : ((s.offHigh52 != null && Number.isFinite(Number(s.offHigh52))) ? Number(s.offHigh52) : calcOffHigh52(s));
+                        const off52 = (rawOff != null && Number.isFinite(rawOff)) ? rawOff : null;
                         // Map 52w drawdown (-60%..0%) to 0..100% progress position + synthetic 4-point trend sparkline from actual day3 & day1
                         const pos52 = off52 == null ? 50 : Math.max(4, Math.min(98, 100 + off52 * 1.45));
                         const y0 = 26;
@@ -4028,14 +4031,14 @@
 
         renderDeltaBarAndList(filtered);
 
-        // 3-뷰 스위처 (표 <-> 히트맵 <-> 미니차트 카드)
+        // 3-뷰 스위처 (표 <-> 히트맵 <-> 미니차트 카드) — [v203 P1-13] 활성 변화함 서브셋 유지
         container.querySelectorAll('[data-scr-view]').forEach(btn => {
             btn.addEventListener('click', () => {
                 const nextV = btn.getAttribute('data-scr-view') || 'table';
                 if (proState.screenerViewMode === nextV) return;
                 proState.screenerViewMode = nextV;
                 container.querySelectorAll('[data-scr-view]').forEach(b => b.classList.toggle('active', b.getAttribute('data-scr-view') === nextV));
-                renderScreenerAltViews(currentFilteredRef);
+                renderDeltaBarAndList(currentFilteredRef);
             });
         });
 
@@ -5590,6 +5593,16 @@
         }
         kpiEl.innerHTML = kpiHtml;
         tbodyEl.innerHTML = rowsHtml;
+        // [v203 P1-13] Re-apply active Watchlist section filter after partial live refresh
+        const activeSecNow = proState.wlActiveSection || 'ALL';
+        if (activeSecNow !== 'ALL') {
+            const secStateNow = loadWlSections();
+            tbodyEl.querySelectorAll('tr[data-wl-code]').forEach(tr => {
+                const cd = String(tr.getAttribute('data-wl-code') || '').toUpperCase();
+                const assigned = secStateNow.map[cd] || '';
+                tr.style.display = (assigned === (activeSecNow === '__UNASSIGNED__' ? '' : activeSecNow)) ? '' : 'none';
+            });
+        }
         const insEl = container.querySelector('#pro-wl-insights-slot');
         if (insEl) insEl.innerHTML = buildWatchlistInsightsHtml(list);
         const syncEl = container.querySelector('#pro-wl-sync-time');
@@ -5711,18 +5724,26 @@
                     const st = byCode.get(cd) || {};
                     const px = Number(it.lastPrice || st.current_price || 0);
                     const d1 = it.lastDay1 != null ? Number(it.lastDay1) : Number(st.day1 || 0);
-                    const d3 = Number.isFinite(Number(st.day3)) ? Number(st.day3) : null;
-                    const off52 = Number.isFinite(Number(st.offHigh52)) ? Number(st.offHigh52) : null;
-                    const neg52 = Number.isFinite(Number(st.neglect52)) ? Number(st.neglect52) : null;
+                    const d3 = (st.day3 != null && Number.isFinite(Number(st.day3))) ? Number(st.day3) : null;
+                    const off52Raw = (st.offHigh52 != null && Number.isFinite(Number(st.offHigh52)))
+                        ? Number(st.offHigh52)
+                        : calcOffHigh52({ ...st, current_price: px || st.current_price });
+                    const off52 = (off52Raw != null && Number.isFinite(off52Raw)) ? off52Raw : null;
+                    const neg52 = (st.neglect52 != null && Number.isFinite(Number(st.neglect52))) ? Number(st.neglect52) : null;
                     const per = Number(st.PER) > 0 ? `${Number(st.PER).toFixed(1)}x` : '-';
                     const pbr = Number(st.PBR) > 0 ? `${Number(st.PBR).toFixed(2)}x` : '-';
                     const mc = Number(st.marcap) > 0 ? (st.marcap >= 1e12 ? `${(st.marcap / 1e12).toFixed(1)}조` : `${Math.round(st.marcap / 1e8).toLocaleString()}억`) : '-';
                     const secTag = secState.map[cd] ? `<span class="pro-wl-sec-tag">${esc(secState.map[cd])}</span>` : '';
+                    const fmtAdvPx = (v) => {
+                        if (!(v > 0)) return '-';
+                        if (typeof window.dajavataFormatAssetPrice === 'function') return window.dajavataFormatAssetPrice(v, cd, it.market || st.market);
+                        return fmtNum(v);
+                    };
                     if (activeTab === 'perf') {
                         return `
                             <tr>
                                 <td><strong class="pro-strong-title" style="cursor:pointer;" data-wl-chart="${esc(cd)}">${esc(it.name)}</strong> <span class="pro-muted" style="font-size:11px;font-family:monospace;">${esc(cd)}</span> ${secTag}</td>
-                                <td class="right"><b>${px > 0 ? fmtNum(px) : '-'}</b></td>
+                                <td class="right"><b>${esc(fmtAdvPx(px))}</b></td>
                                 <td class="right ${d1 >= 0 ? 'pro-pos' : 'pro-neg'}"><b>${d1 >= 0 ? '+' : ''}${d1.toFixed(2)}%</b></td>
                                 <td class="right ${d3 != null ? (d3 >= 0 ? 'pro-pos' : 'pro-neg') : ''}">${d3 != null ? `${d3 >= 0 ? '+' : ''}${d3.toFixed(2)}%` : '-'}</td>
                                 <td class="right">${off52 != null ? `${off52.toFixed(1)}%` : '-'}</td>
@@ -5734,11 +5755,11 @@
                     return `
                         <tr>
                             <td><strong class="pro-strong-title" style="cursor:pointer;" data-wl-chart="${esc(cd)}">${esc(it.name)}</strong> <span class="pro-muted" style="font-size:11px;font-family:monospace;">${esc(cd)}</span> ${secTag}</td>
-                            <td class="right"><b>${px > 0 ? fmtNum(px) : '-'}</b></td>
+                            <td class="right"><b>${esc(fmtAdvPx(px))}</b></td>
                             <td class="right">${esc(mc)}</td>
                             <td class="right">${esc(per)}</td>
                             <td class="right">${esc(pbr)}</td>
-                            <td class="right">${it.targetPrice > 0 ? fmtNum(it.targetPrice) : '-'}</td>
+                            <td class="right">${esc(fmtAdvPx(Number(it.targetPrice || 0)))}</td>
                             <td class="center"><button type="button" class="pro-btn sm" data-wl-chart="${esc(cd)}">차트</button></td>
                         </tr>
                     `;
@@ -5752,7 +5773,7 @@
                         <button type="button" class="pro-preset-chip ${activeSec === 'ALL' ? 'active' : ''}" data-wl-sec-filter="ALL">전체 (${list.length})</button>
                         ${secState.sections.map(sn => {
                             const cnt = list.filter(x => secState.map[String(x.code || '').toUpperCase()] === sn).length;
-                            return `<span class="pro-preset-chip ${activeSec === sn ? 'active' : ''}" data-wl-sec-filter="${esc(sn)}">${esc(sn)} (${cnt}) <i class="ph ph-x" data-wl-sec-del="${esc(sn)}" title="섹션 삭제" style="margin-left:3px;opacity:0.75;"></i></span>`;
+                            return `<span style="display:inline-flex;align-items:center;gap:2px;"><button type="button" class="pro-preset-chip ${activeSec === sn ? 'active' : ''}" data-wl-sec-filter="${esc(sn)}">${esc(sn)} (${cnt})</button><button type="button" class="pro-preset-chip" data-wl-sec-del="${esc(sn)}" title="${esc(sn)} 섹션 삭제" aria-label="${esc(sn)} 섹션 삭제" style="padding:3px 6px;min-width:22px;">×</button></span>`;
                         }).join('')}
                         <button type="button" class="pro-preset-chip" id="pro-wl-add-sec-btn">+ 섹션 추가</button>
                         <span id="pro-wl-add-sec-form" style="display:none; align-items:center; gap:4px;">

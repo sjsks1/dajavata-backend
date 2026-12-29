@@ -735,7 +735,10 @@
             const pct = Number(it.changePct) || 0;
             const widthPct = Math.min(48, (Math.abs(pct) / maxAbs) * 48);
             const leftPct = pct >= 0 ? 50 : (50 - widthPct);
-            const barCol = pct >= 0 ? 'linear-gradient(90deg, #f87171, #ef4444)' : 'linear-gradient(90deg, #0284c7, #38bdf8)';
+            const isGlobalFlip = document.body.classList.contains('global-colors-theme');
+            const barCol = pct >= 0
+                ? (isGlobalFlip ? 'linear-gradient(90deg, #10b981, #059669)' : 'linear-gradient(90deg, #f87171, #ef4444)')
+                : (isGlobalFlip ? 'linear-gradient(90deg, #ef4444, #f87171)' : 'linear-gradient(90deg, #0284c7, #38bdf8)');
             const digits = it.unit === '원' ? 0 : 2;
             const priceDisp = it.unit === '$' ? `$${fmtNum(it.price, digits)}` : `${fmtNum(it.price, digits)}원`;
             const mktTag = it.group === 'semi_kr' ? 'KRX' : 'US';
@@ -1687,8 +1690,16 @@
 
         const renderUpcomingEstRowsHtml = (limitN = 0, ignoreFilters = false) => {
             const uSet = getUserPortfolioLockupSet();
+            const matchLockupMarket = (it) => {
+                if (state.lockupMarket === 'all') return true;
+                const m = String(it.market || '').toUpperCase();
+                if (state.lockupMarket === 'kospi') return m.includes('코스피') || m.includes('KOSPI') || m.includes('유가');
+                if (state.lockupMarket === 'kosdaq') return m.includes('코스닥') || m.includes('KOSDAQ');
+                return !m.includes('코스피') && !m.includes('KOSPI') && !m.includes('유가') && !m.includes('코스닥') && !m.includes('KOSDAQ');
+            };
             const list = upcomingEst.filter(it => {
                 if (ignoreFilters) return true;
+                if (!matchLockupMarket(it)) return false;
                 if (state.lockupMineOnly && !isUserLockupStock(it, uSet)) return false;
                 const q = (state.lockupQuery || '').trim().toLowerCase();
                 if (q && !(String(it.name || '').toLowerCase().includes(q) || String(it.code || '').toLowerCase().includes(q) || String(it.date || '').includes(q) || String(it.milestone || '').toLowerCase().includes(q))) return false;
@@ -2464,7 +2475,15 @@
                     const uSet = getUserPortfolioLockupSet();
                     const qLock = (state.lockupQuery || '').trim().toLowerCase();
                     // [v153 P1-12 / U-12] Respect ⭐ 내 종목만 & search query when exporting .ics + use KST date
+                    const matchLockupMktIcs = (it) => {
+                        if (state.lockupMarket === 'all') return true;
+                        const m = String(it.market || '').toUpperCase();
+                        if (state.lockupMarket === 'kospi') return m.includes('코스피') || m.includes('KOSPI') || m.includes('유가');
+                        if (state.lockupMarket === 'kosdaq') return m.includes('코스닥') || m.includes('KOSDAQ');
+                        return !m.includes('코스피') && !m.includes('KOSPI') && !m.includes('유가') && !m.includes('코스닥') && !m.includes('KOSDAQ');
+                    };
                     const estRows = (lockObj.upcomingEstimated || []).filter(it => {
+                        if (!matchLockupMktIcs(it)) return false;
                         if (state.lockupMineOnly && !isUserLockupStock(it, uSet)) return false;
                         if (qLock && !(String(it.name || '').toLowerCase().includes(qLock) || String(it.code || '').toLowerCase().includes(qLock) || String(it.date || '').includes(qLock) || String(it.milestone || '').toLowerCase().includes(qLock))) return false;
                         return true;
@@ -2566,7 +2585,7 @@
     function hideOtherViews() {
         if (window.ChartScanner && typeof window.ChartScanner.hide === 'function') window.ChartScanner.hide();
         if (window.QuantHub && typeof window.QuantHub.hide === 'function') window.QuantHub.hide();
-        ['default-view-container', 'chart-scanner-container', 'trader-workspace-container', 'quant-hub-container', 'community-hub-container', 'pro-workspace-container', 'news-wire-container'].forEach((id) => {
+        ['default-view-container', 'chart-scanner-container', 'formula-vault-container', 'trader-workspace-container', 'quant-hub-container', 'community-hub-container', 'pro-workspace-container', 'news-wire-container'].forEach((id) => {
             const el = document.getElementById(id);
             if (el) el.style.display = 'none';
         });

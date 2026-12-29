@@ -2256,7 +2256,8 @@ document.addEventListener('DOMContentLoaded', () => {
             const idx = decl.indexOf(':');
             if (idx <= 0) return;
             const prop = decl.slice(0, idx).trim().toLowerCase();
-            const val = decl.slice(idx + 1).trim();
+            const rawVal = decl.slice(idx + 1).trim();
+            const val = rawVal.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\\/g, '').trim();
             if (!allowedProps.has(prop) || !val) return;
             if (/(?:expression|url\s*\(|javascript:|vbscript:|behavior|@import|-moz-binding)/i.test(val)) return;
             safeParts.push(`${prop}: ${val}`);
@@ -8734,8 +8735,9 @@ document.addEventListener('DOMContentLoaded', () => {
             if (trig) {
                 trig.addEventListener('click', (e) => {
                     e.preventDefault();
-                    // Clicking the caret toggles dropdown without navigating; clicking label navigates immediately
-                    if (e.target.closest('.dj-tn-caret')) {
+                    // Clicking the caret toggles dropdown without navigating; on hoverless touch tablets, first tap opens dropdown
+                    const isTouchTablet = window.matchMedia && window.matchMedia('(hover: none)').matches;
+                    if (e.target.closest('.dj-tn-caret') || (isTouchTablet && activeOpenItem !== item)) {
                         if (activeOpenItem === item) closeAllDropdowns();
                         else openDropdown(item);
                         return;

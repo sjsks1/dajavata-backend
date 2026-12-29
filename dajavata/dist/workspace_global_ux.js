@@ -626,7 +626,14 @@
                     rBtn.id = 'dj-home-regime-pill';
                     rBtn.className = 'dj-home-xasset-pill';
                     rBtn.addEventListener('click', () => {
-                        const go = () => { if (window.MarketNote && typeof window.MarketNote.show === 'function') window.MarketNote.show(); else if (typeof window.showMarketNoteView === 'function') window.showMarketNoteView(); };
+                        // [v203 P1-12] Call canonical MarketNote.open('pulse', true)
+                        const go = () => {
+                            if (window.MarketNote && typeof window.MarketNote.open === 'function') window.MarketNote.open('pulse', true);
+                            else {
+                                const li = document.querySelector('#sidebar li[data-action="market-note"]');
+                                if (li) li.click();
+                            }
+                        };
                         if (typeof window.ensureMarketNoteLoaded === 'function') Promise.resolve(window.ensureMarketNoteLoaded()).then(go);
                         else go();
                     });

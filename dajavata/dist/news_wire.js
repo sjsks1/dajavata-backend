@@ -1651,7 +1651,8 @@
             const pinCheckBtn = e.target.closest('[data-nw-pin-check]');
             if (pinCheckBtn) {
                 const nid = pinCheckBtn.getAttribute('data-nw-pin-check');
-                const found = (state.items || []).find(x => String(x.id) === String(nid));
+                const found = (state.items || []).find(x => String(x.id) === String(nid))
+                    || (state.bookmarks || []).find(x => String(x.id) === String(nid));
                 if (found) {
                     try {
                         const DB_KEY = 'dajavata_trader_db_v1';
@@ -1888,6 +1889,7 @@
         const ids = [
             'default-view-container',
             'chart-scanner-container',
+            'formula-vault-container',
             'trader-workspace-container',
             'quant-hub-container',
             'community-hub-container',

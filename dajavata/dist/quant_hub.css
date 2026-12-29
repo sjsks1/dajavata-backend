@@ -873,4 +873,12 @@ body.light-theme .qh-etf-sim-sub {
     color: #334155;
 }
 
+/* [v203 P2] Light-theme WCAG AA contrast for COT / FINRA numeric table cells */
+body.light-theme .quant-hub-container td[style*="#34d399"] {
+    color: #047857 !important;
+}
+body.light-theme .quant-hub-container td[style*="#60a5fa"] {
+    color: #0369a1 !important;
+}
+
 

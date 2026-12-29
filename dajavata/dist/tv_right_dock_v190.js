@@ -184,8 +184,12 @@
     function openInScanner(code, name) {
         const clean = String(code || '').trim().toUpperCase();
         if (!clean) return;
-        if (window.ChartScanner && typeof window.ChartScanner.openStock === 'function') {
-            window.ChartScanner.openStock(clean, name || clean);
+        // [v203 P1-12] Use SPA navigation (openInDajavataScanner) instead of full window.location.href reload
+        if (typeof window.openInDajavataScanner === 'function') {
+            window.openInDajavataScanner(clean, name || clean);
+        } else if (window.ChartScanner && typeof window.ChartScanner.show === 'function') {
+            window.ChartScanner.show();
+            if (typeof window.ChartScanner.selectStock === 'function') window.ChartScanner.selectStock(clean, name || clean);
         } else {
             window.location.href = `/?view=scanner&code=${encodeURIComponent(clean)}`;
         }
@@ -256,7 +260,9 @@
     function loadTraderChecklist() {
         try {
             const db = JSON.parse(localStorage.getItem(TRADER_DB_KEY) || '{}');
-            if (db && Array.isArray(db.checklist)) return db.checklist;
+            // [v203 P1-12] Sync with Trader Room canonical db.focusList (fallback to legacy db.checklist)
+            if (db && Array.isArray(db.focusList) && db.focusList.length) return db.focusList;
+            if (db && Array.isArray(db.checklist) && db.checklist.length) return db.checklist;
         } catch (e) {}
         return [
             { id: 'c1', text: '손절가 및 1R 포지션 크기 계산 완료', done: false },
@@ -267,9 +273,10 @@
     function toggleTraderChecklistItem(id) {
         try {
             const raw = JSON.parse(localStorage.getItem(TRADER_DB_KEY) || '{}') || {};
-            const list = Array.isArray(raw.checklist) ? raw.checklist : loadTraderChecklist();
-            raw.checklist = list.map(it => (String(it.id) === String(id) ? { ...it, done: !it.done } : it));
+            const src = (Array.isArray(raw.focusList) && raw.focusList.length) ? raw.focusList : loadTraderChecklist();
+            raw.focusList = src.map(it => (String(it.id) === String(id) ? { ...it, done: !it.done } : it));
             localStorage.setItem(TRADER_DB_KEY, JSON.stringify(raw));
+            try { window.dispatchEvent(new CustomEvent('dajavata:trader-db-updated')); } catch (err) {}
         } catch (e) {}
     }
 
@@ -307,10 +314,13 @@
         const renderRow = (it) => {
             const code = String(it.code || '').toUpperCase();
             const live = quotes[code] || quotes[String(it.code || '')] || null;
-            const px = live && Number(live.price) > 0 ? Number(live.price) : Number(it.price || it.current_price || 0);
-            const chg = live && Number.isFinite(Number(live.changeRate))
-                ? Number(live.changeRate)
-                : (Number.isFinite(Number(it.day1)) ? Number(it.day1) : null);
+            // [v203 P1-12] Read canonical DajavataLiveQuotes (.chg/.price) & Watchlist (.lastPrice/.lastDay1) fields
+            const px = (live && Number(live.price) > 0) ? Number(live.price) : Number(it.lastPrice || it.price || it.current_price || 0);
+            const liveChg = live != null ? (live.chg != null ? live.chg : live.changeRate) : null;
+            const itemChg = it.lastDay1 != null ? it.lastDay1 : it.day1;
+            const chg = (liveChg != null && Number.isFinite(Number(liveChg)))
+                ? Number(liveChg)
+                : ((itemChg != null && Number.isFinite(Number(itemChg))) ? Number(itemChg) : null);
             const cls = chg == null ? '' : (chg > 0 ? 'is-up' : (chg < 0 ? 'is-down' : ''));
             const chgStr = chg == null ? '-' : `${chg > 0 ? '+' : ''}${chg.toFixed(2)}%`;
             return `
@@ -517,8 +527,11 @@
                     });
                 });
             }
-            events.sort((a, b) => b.date.localeCompare(a.date));
-            dockState.calendarCache = events.slice(0, 45);
+            // [v203 P2] Upcoming-first ascending sort (filter out past stale events)
+            const todayIso = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+            const upcoming = events.filter(ev => ev.date && ev.date >= todayIso);
+            const finalEvs = upcoming.length ? upcoming.sort((a, b) => a.date.localeCompare(b.date)) : events.sort((a, b) => b.date.localeCompare(a.date));
+            dockState.calendarCache = finalEvs.slice(0, 45);
         } catch (e) {
             dockState.calendarCache = [];
         } finally {
@@ -559,7 +572,7 @@
         const activeCode = dockState.noteSelectedCode || (cur && cur.code) || Object.keys(notes)[0] || '';
         const activeName = (cur && cur.code === activeCode) ? cur.name : (notes[activeCode] && notes[activeCode].name) || activeCode;
         const noteText = (notes[activeCode] && typeof notes[activeCode] === 'object')
-            ? (notes[activeCode].text || notes[activeCode].memo || '')
+            ? (notes[activeCode].memo || notes[activeCode].text || '')
             : (typeof notes[activeCode] === 'string' ? notes[activeCode] : '');
         const checklist = loadTraderChecklist();
         return `
@@ -608,12 +621,20 @@
         });
         const wSearch = body.querySelector('#tvd-watch-search');
         if (wSearch) {
-            wSearch.addEventListener('input', () => {
+            // [v203 P1-12] Guard Korean IME composition so Hangul input never breaks
+            let _imeComposing = false;
+            const applyWatchFilter = () => {
                 dockState.watchQuery = wSearch.value;
                 const pos = wSearch.selectionStart;
                 renderDrawerBody();
                 const next = document.getElementById('tvd-watch-search');
                 if (next) { next.focus(); try { next.setSelectionRange(pos, pos); } catch (e) {} }
+            };
+            wSearch.addEventListener('compositionstart', () => { _imeComposing = true; });
+            wSearch.addEventListener('compositionend', () => { _imeComposing = false; applyWatchFilter(); });
+            wSearch.addEventListener('input', (ev) => {
+                if (_imeComposing || (ev && ev.isComposing)) return;
+                applyWatchFilter();
             });
         }
         body.querySelectorAll('[data-tvd-rm-watch]').forEach(btn => {
@@ -622,6 +643,7 @@
                 const rmCode = String(btn.getAttribute('data-tvd-rm-watch') || '').toUpperCase();
                 const next = loadWatchlist().filter(it => String(it.code || '').toUpperCase() !== rmCode);
                 try { localStorage.setItem(WATCHLIST_KEY, JSON.stringify(next)); } catch (err) {}
+                window.dispatchEvent(new CustomEvent('dajavata:watchlist-updated'));
                 window.dispatchEvent(new CustomEvent('dajavata:watchlist-changed'));
                 renderDrawerBody();
             });
@@ -714,24 +736,35 @@
                 if (li) li.click();
             });
         }
+        const persistDockMemo = (quiet) => {
+            const cur = getCurrentScannerStock();
+            const ta = body.querySelector('#tvd-memo-ta');
+            const stEl = body.querySelector('#tvd-memo-status');
+            const code = dockState.noteSelectedCode || (cur && cur.code) || '';
+            if (!code || !ta) return;
+            const notes = loadStockNotes();
+            // [v203 P1-12] Write canonical .memo (and mirror .text) so Briefing, /note & Heatmap share 100% same note
+            notes[code] = {
+                ...(typeof notes[code] === 'object' ? notes[code] : {}),
+                name: (cur && cur.code === code) ? cur.name : ((notes[code] && notes[code].name) || code),
+                memo: ta.value,
+                text: ta.value,
+                updatedAt: new Date().toISOString().slice(0, 16).replace('T', ' ')
+            };
+            saveStockNotes(notes);
+            if (stEl) stEl.textContent = quiet ? '✓ 자동 저장됨' : '✓ 저장 완료!';
+        };
+        const memoTa = body.querySelector('#tvd-memo-ta');
+        if (memoTa) {
+            let _memoDeb = null;
+            memoTa.addEventListener('input', () => {
+                clearTimeout(_memoDeb);
+                _memoDeb = setTimeout(() => persistDockMemo(true), 450);
+            });
+        }
         const memoSave = body.querySelector('#tvd-memo-save');
         if (memoSave) {
-            memoSave.addEventListener('click', () => {
-                const cur = getCurrentScannerStock();
-                const ta = body.querySelector('#tvd-memo-ta');
-                const stEl = body.querySelector('#tvd-memo-status');
-                const code = dockState.noteSelectedCode || (cur && cur.code) || '';
-                if (!code || !ta) return;
-                const notes = loadStockNotes();
-                notes[code] = {
-                    ...(typeof notes[code] === 'object' ? notes[code] : {}),
-                    name: (cur && cur.code === code) ? cur.name : ((notes[code] && notes[code].name) || code),
-                    text: ta.value,
-                    updatedAt: new Date().toISOString().slice(0, 16).replace('T', ' ')
-                };
-                saveStockNotes(notes);
-                if (stEl) stEl.textContent = '✓ 저장 완료!';
-            });
+            memoSave.addEventListener('click', () => persistDockMemo(false));
         }
         body.querySelectorAll('[data-tvd-chk]').forEach(chk => {
             chk.addEventListener('change', () => {
@@ -935,10 +968,20 @@
                 renderDrawerBody();
             }
         };
+        const onScannerChartSync = () => {
+            const cur = getCurrentScannerStock();
+            if (dockState.activeTab === 'notes') {
+                const ta = document.getElementById('tvd-memo-ta');
+                if (ta && document.activeElement === ta) return; // Never wipe unsaved typing
+                if (cur && cur.code) dockState.noteSelectedCode = cur.code;
+            }
+            refreshIfOpen(['gauge', 'alerts', 'notes']);
+        };
         window.addEventListener('dajavata:alerts-changed', () => refreshIfOpen(['alerts']));
+        window.addEventListener('dajavata:watchlist-updated', () => refreshIfOpen(['watch']));
         window.addEventListener('dajavata:watchlist-changed', () => refreshIfOpen(['watch']));
-        window.addEventListener('dajavata:chart-rendered', () => refreshIfOpen(['gauge', 'alerts', 'notes']));
-        window.addEventListener('dajavata:scanner-chart-rendered', () => refreshIfOpen(['gauge', 'alerts', 'notes']));
+        window.addEventListener('dajavata:chart-rendered', onScannerChartSync);
+        window.addEventListener('dajavata:scanner-chart-rendered', onScannerChartSync);
         window.addEventListener('dajavata:replay-step', () => refreshIfOpen(['gauge']));
         window.addEventListener('dajavata:blind-changed', () => refreshIfOpen(['gauge']));
         window.addEventListener('dajavata:live-quotes-updated', () => {
@@ -1054,11 +1097,18 @@
             const meta = (_hoverAllStocksMap && _hoverAllStocksMap.get(code)) || null;
             const name = fallbackName || (meta && meta.name) || (live && live.name) || code;
             const px = (live && Number(live.price) > 0) ? Number(live.price) : Number((meta && (meta.current_price || meta.price)) || 0);
-            const d1 = (live && Number.isFinite(Number(live.changeRate)))
-                ? Number(live.changeRate)
-                : (meta && Number.isFinite(Number(meta.day1)) ? Number(meta.day1) : null);
-            const d3 = (meta && Number.isFinite(Number(meta.day3))) ? Number(meta.day3) : (d1 != null ? d1 * 1.4 : 0);
-            const off52 = (meta && Number.isFinite(Number(meta.offHigh52))) ? Number(meta.offHigh52) : null;
+            const liveChg = live != null ? (live.chg != null ? live.chg : live.changeRate) : null;
+            const d1 = (liveChg != null && Number.isFinite(Number(liveChg)))
+                ? Number(liveChg)
+                : (meta && meta.day1 != null && Number.isFinite(Number(meta.day1)) ? Number(meta.day1) : null);
+            const d3 = (meta && meta.day3 != null && Number.isFinite(Number(meta.day3))) ? Number(meta.day3) : (d1 != null ? d1 * 1.4 : 0);
+            // [v203 P1-13] Derive 52W drawdown from high52 when offHigh52 is absent in all_stocks.json
+            const off52 = (() => {
+                if (meta && meta.offHigh52 != null && Number.isFinite(Number(meta.offHigh52))) return Number(meta.offHigh52);
+                const h52 = meta ? Number(meta.high52) : 0;
+                if (h52 > 0 && px > 0) return ((px - h52) / h52) * 100;
+                return null;
+            })();
             const isCrypto = code.startsWith('KRW-');
             const isUs = !isCrypto && (typeof window.dajavataIsUsStock === 'function' ? window.dajavataIsUsStock(code) : /^[A-Z][A-Z0-9.-]{0,6}$/.test(code));
             const mktTag = isCrypto ? 'UPBIT' : (meta && meta.market ? meta.market : (isUs ? 'US' : 'KRX'));
@@ -1120,8 +1170,22 @@
                 const exists = curList.some(w => String(w.code || '').toUpperCase() === code);
                 const next = exists
                     ? curList.filter(w => String(w.code || '').toUpperCase() !== code)
-                    : [{ code, name, price: px || 0, day1: d1 != null ? d1 : 0, addedAt: Date.now() }, ...curList];
+                    : [{
+                        id: 'wl-' + code + '-' + Date.now(),
+                        code,
+                        name,
+                        market: mktTag,
+                        lastPrice: px || 0,
+                        lastDay1: d1 != null ? d1 : 0,
+                        price: px || 0,
+                        day1: d1 != null ? d1 : 0,
+                        direction: 'long',
+                        targetPrice: 0,
+                        stopPrice: 0,
+                        addedAt: new Date().toISOString().slice(0, 10)
+                    }, ...curList];
                 try { localStorage.setItem(WATCHLIST_KEY, JSON.stringify(next.slice(0, 60))); } catch (e) {}
+                window.dispatchEvent(new CustomEvent('dajavata:watchlist-updated'));
                 window.dispatchEvent(new CustomEvent('dajavata:watchlist-changed'));
                 ev.currentTarget.textContent = exists ? '⭐ 관심 추가' : '★ 관심 해제';
             });

@@ -703,7 +703,8 @@
         if (Math.abs(dx) < 1e-6) return null;
         const slope = (midPrice - origPrice) / dx;
         const dir = dx >= 0 ? 1 : -1;
-        const farIdx = Math.max(i1, i2, i3) + 60 * dir;
+        // [v203 P2] Extend past min(i1,i2,i3) when user picks P1 chronologically after P2/P3 (dir === -1)
+        const farIdx = dir > 0 ? (Math.max(i1, i2, i3) + 60) : (Math.min(i1, i2, i3) - 60);
 
         const evalRay = (startI, startP, targetI) => startP + slope * (targetI - startI);
         const half2Idx = (midIdx + i2) / 2;
@@ -914,7 +915,11 @@
                 const x2 = ts.logicalToCoordinate(endLog);
                 if (x1 == null || x2 == null) return;
 
-                const ptY = (k, mult) => ser.priceToCoordinate(reg.intercept + reg.slope * k + mult * reg.sigma);
+                // [v203 P2] Log-scale safe price clamping so steep downtrend rails never drop <= 0 and vanish
+                const isLogMode = !!(st.logScale || (window.ChartWorkspacePro && window.ChartWorkspacePro.getState && Number(window.ChartWorkspacePro.getState().priceScaleMode) === 1));
+                const minLogPx = Math.max(1e-6, Math.min(Number(candles[reg.startIdx]?.low || 1), Number(candles[reg.endIdx]?.low || 1)) * 0.05);
+                const safeCoordY = (val) => ser.priceToCoordinate(isLogMode && val <= 0 ? minLogPx : val);
+                const ptY = (k, mult) => safeCoordY(reg.intercept + reg.slope * k + mult * reg.sigma);
                 const yM1 = ptY(0, 0), yM2 = ptY(endK, 0);
                 const yU1 = ptY(0, 1), yU2 = ptY(endK, 1);
                 const yD1 = ptY(0, -1), yD2 = ptY(endK, -1);
@@ -1013,9 +1018,12 @@
                 );
                 if (!geom) return;
 
+                const isLogPf = !!(st.logScale || (window.ChartWorkspacePro && window.ChartWorkspacePro.getState && Number(window.ChartWorkspacePro.getState().priceScaleMode) === 1));
+                const minPfPx = Math.max(1e-6, Math.min(dr.p1.price, dr.p2.price, dr.p3.price) * 0.05);
                 const toXY = (pt) => {
                     const x = ts.logicalToCoordinate(pt.idx);
-                    const y = ser.priceToCoordinate(pt.price);
+                    const pVal = (isLogPf && pt.price <= 0) ? minPfPx : pt.price;
+                    const y = ser.priceToCoordinate(pVal);
                     return (x != null && y != null) ? { x, y } : null;
                 };
                 const oXY = toXY(geom.origin);
@@ -1468,21 +1476,27 @@
         const curScale = Number(cwpSt.priceScaleMode || 0);
         const hasVps = getProfilesForCode(meta.code).length > 0;
         const pxStr = px > 0 ? fmtPx(px, meta.code) : '-';
+        const isBlindNow = document.body.classList.contains('tv2-replay-blind');
+        const isRatioNow = !!(window.ChartWorkspacePro && typeof window.ChartWorkspacePro.isRatioMode === 'function' && window.ChartWorkspacePro.isRatioMode());
+        const dispName = isBlindNow ? '🙈 블라인드 종목' : meta.name;
+        const dispDate = isBlindNow ? 'BLIND' : barYmd;
+        const canAlertHere = px > 0 && !isRatioNow && !st.replayMode;
+        const canHlineHere = px > 0 && !isRatioNow;
 
         menu.innerHTML = `
             <div class="tv2-ctx-hdr">
-                <strong>${esc(meta.name)}</strong>
-                <span>${esc(barYmd)} · ${esc(pxStr)}</span>
+                <strong>${esc(dispName)}</strong>
+                <span>${esc(dispDate)} · ${esc(pxStr)}</span>
             </div>
-            ${px > 0 ? `<button type="button" class="tv2-ctx-item" data-tv2-act="alert">🔔 이 가격에 알림 추가 <b>${esc(pxStr)}</b></button>` : ''}
-            ${px > 0 ? `<button type="button" class="tv2-ctx-item" data-tv2-act="hline">➖ 이 가격에 수평선 작도</button>` : ''}
+            ${canAlertHere ? `<button type="button" class="tv2-ctx-item" data-tv2-act="alert">🔔 이 가격에 알림 추가 <b>${esc(pxStr)}</b></button>` : ''}
+            ${canHlineHere ? `<button type="button" class="tv2-ctx-item" data-tv2-act="hline">➖ 이 가격에 수평선 작도</button>` : ''}
             <div class="tv2-ctx-sep"></div>
-            <button type="button" class="tv2-ctx-item" data-tv2-act="avp">⚓ 이 봉(${esc(barYmd)})부터 앵커드 매물대 (AVP)</button>
+            <button type="button" class="tv2-ctx-item" data-tv2-act="avp">⚓ 이 봉(${esc(dispDate)})부터 앵커드 매물대 (AVP)</button>
             <button type="button" class="tv2-ctx-item" data-tv2-act="frvp">📊 고정 구간 매물대 (FRVP 2점 지정)</button>
             ${hasVps ? '<button type="button" class="tv2-ctx-item is-danger" data-tv2-act="clear-vp">🗑️ 구간·앵커드 매물대 모두 삭제</button>' : ''}
             <div class="tv2-ctx-sep"></div>
-            <button type="button" class="tv2-ctx-item" data-tv2-act="replay">⏪ 이 시점(${esc(barYmd)})부터 바 리플레이</button>
-            <button type="button" class="tv2-ctx-item" data-tv2-act="goto">📅 지정 날짜 이동 (Alt+G)</button>
+            <button type="button" class="tv2-ctx-item" data-tv2-act="replay">⏪ 이 시점(${esc(dispDate)})부터 바 리플레이</button>
+            ${isBlindNow ? '' : '<button type="button" class="tv2-ctx-item" data-tv2-act="goto">📅 지정 날짜 이동 (Alt+G)</button>'}
             <div class="tv2-ctx-sep"></div>
             <div class="tv2-ctx-scale-row">
                 <span class="tv2-ctx-scale-lbl">축:</span>
@@ -1521,7 +1535,10 @@
                         api.add({ code: meta.code, name: meta.name, price: px, dir, note: '우클릭 등록' });
                     }
                 } else if (act === 'hline' && px > 0) {
-                    if (Array.isArray(st.userDrawings)) {
+                    if (window.ChartScanner && typeof window.ChartScanner.addHorizontalLevel === 'function') {
+                        window.ChartScanner.addHorizontalLevel(px, { color: '#38bdf8', label: '' });
+                        showToast(`➖ 수평선 작도: ${pxStr}`);
+                    } else if (Array.isArray(st.userDrawings)) {
                         st.userDrawings.push({ type: 'horizontal', y: ry, price: px, color: '#38bdf8' });
                         if (window.ChartScanner && window.ChartScanner._workspaceApi && typeof window.ChartScanner._workspaceApi.persistAndRedrawDrawings === 'function') {
                             window.ChartScanner._workspaceApi.persistAndRedrawDrawings();
@@ -1552,7 +1569,9 @@
                         showToast('🔄 차트 뷰를 자동 맞춤으로 초기화했습니다');
                     } catch (err) {}
                 } else if (act === 'copy-ohlc') {
-                    const txt = `${meta.name} (${meta.code}) ${barYmd} | 시 ${fmtPx(bar.open, meta.code)} · 고 ${fmtPx(bar.high, meta.code)} · 저 ${fmtPx(bar.low, meta.code)} · 종 ${fmtPx(bar.close, meta.code)}`;
+                    const txt = isBlindNow
+                        ? `블라인드 봉 | 시 ${fmtPx(bar.open, meta.code)} · 고 ${fmtPx(bar.high, meta.code)} · 저 ${fmtPx(bar.low, meta.code)} · 종 ${fmtPx(bar.close, meta.code)}`
+                        : `${meta.name} (${meta.code}) ${barYmd} | 시 ${fmtPx(bar.open, meta.code)} · 고 ${fmtPx(bar.high, meta.code)} · 저 ${fmtPx(bar.low, meta.code)} · 종 ${fmtPx(bar.close, meta.code)}`;
                     if (navigator.clipboard && navigator.clipboard.writeText) {
                         navigator.clipboard.writeText(txt).catch(() => {});
                     }
@@ -1718,7 +1737,8 @@
                 { sel: '#cs-stock-header .cs-sh-name', label: '블라인드 종목' },
                 { sel: '#cs-stock-header .cs-sh-code', label: 'BLIND' },
                 { sel: '#cs-feed-meta-badge', label: '🙈 블라인드 훈련 중' },
-                { sel: '.cwp-tab-chip.active', label: '🙈 블라인드' },
+                // [v203 P2] Mask only inner label span of active tab chip so close button (×) & pin/flag DOM stay intact
+                { sel: '.cwp-tab-chip.active > span:not(.cwp-tab-pin-ico):not(.cwp-flag-dot-inline)', label: '🙈 블라인드' },
             ];
             maskTargets.forEach(({ sel, label }) => {
                 const el = document.querySelector(sel);
@@ -2617,7 +2637,7 @@
                     </thead>
                     <tbody>
                         ${res.trades.slice().reverse().map((tr, idx) => `
-                            <tr class="tv2-st-trow" data-st-jump="${esc(tr.entryDate)}" style="cursor:pointer;">
+                            <tr class="tv2-st-trow" data-st-jump="${esc(tr.entryDate)}" data-st-jump-idx="${Number.isInteger(tr.entryIdx) ? tr.entryIdx : ''}" style="cursor:pointer;">
                                 <td>${res.trades.length - idx}</td>
                                 <td><b>${esc(tr.entryDate)}</b></td>
                                 <td>${esc(fmtPx(tr.entryPx, meta.code))}</td>
@@ -2654,7 +2674,24 @@
         body.querySelectorAll('[data-st-jump]').forEach(tr => {
             tr.addEventListener('click', () => {
                 const dt = tr.getAttribute('data-st-jump');
+                const rawIdx = tr.getAttribute('data-st-jump-idx');
                 closeStrategyModal();
+                // [v203 P3] Jump directly to exact logical bar index on intraday charts when available
+                if (rawIdx !== null && rawIdx !== '' && Number.isInteger(Number(rawIdx))) {
+                    const stNow = getScannerState();
+                    const candlesNow = getActiveCausalCandles();
+                    const bIdx = Number(rawIdx);
+                    if (stNow && stNow.chartInstance && bIdx >= 0 && bIdx < candlesNow.length) {
+                        try {
+                            const span = 45;
+                            stNow.chartInstance.timeScale().setVisibleLogicalRange({
+                                from: Math.max(0, bIdx - span),
+                                to: Math.min(candlesNow.length + 5, bIdx + span)
+                            });
+                            return;
+                        } catch (err) {}
+                    }
+                }
                 jumpChartToDate(dt);
             });
         });

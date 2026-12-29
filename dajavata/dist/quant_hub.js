@@ -2385,37 +2385,41 @@
         }
 
         const krMonthObj = buildKrCalendarForMonth(year, month);
-        // [v192 TV-09] Lazy-load market_note_cache.json once to unify KR IPO subscription schedule into Calendar Hub
-        if (mkt === 'KR' && !state.marketNoteCalCache && !state.marketNoteCalLoading) {
+        // [v192 TV-09 / v203 P2] Reuse canonical state.marketNoteCache & state.currentTab + exact ipo_subscription schema keys
+        const mnCache = state.marketNoteCache || state.marketNoteCalCache;
+        if (mkt === 'KR' && !mnCache && !state.marketNoteCalLoading) {
             state.marketNoteCalLoading = true;
             fetch('data/market_note_cache.json')
                 .then(r => (r.ok ? r.json() : null))
                 .then(d => {
-                    state.marketNoteCalCache = d || {};
-                    if (state.activeTab === 'quant-calendar') render();
+                    state.marketNoteCache = d || {};
+                    state.marketNoteCalCache = state.marketNoteCache;
+                    if (state.currentTab === 'quant-calendar') render();
                 })
                 .catch(() => { state.marketNoteCalCache = {}; })
                 .finally(() => { state.marketNoteCalLoading = false; });
         }
         const mnIpoExtra = (() => {
-            if (mkt !== 'KR' || !state.marketNoteCalCache || !state.marketNoteCalCache.ipo_subscription) return [];
-            const ipoObj = state.marketNoteCalCache.ipo_subscription;
+            const cacheNow = state.marketNoteCache || state.marketNoteCalCache;
+            if (mkt !== 'KR' || !cacheNow || !cacheNow.ipo_subscription) return [];
+            const ipoObj = cacheNow.ipo_subscription;
             const src = Array.isArray(ipoObj.items) ? ipoObj.items : (Array.isArray(ipoObj.active) ? ipoObj.active : []);
             const out = [];
             const seen = new Set((krMonthObj.ipos || []).map(x => `${x.date}|${x.name}`));
             src.forEach(it => {
-                if (!it || it.withdrawn) return;
-                const rawDt = String(it.listingDate || it.subStart || it.date || '').replace(/\./g, '-').slice(0, 10);
+                if (!it || it.withdrawn || String(it.status || '').includes('철회')) return;
+                const rawDt = String(it.listingDate || it.poStartDate || it.subStart || it.date || '').replace(/\./g, '-').slice(0, 10);
                 if (!rawDt || !rawDt.startsWith(ym)) return;
                 const nm = String(it.name || it.company || '').trim();
                 if (!nm || seen.has(`${rawDt}|${nm}`)) return;
                 seen.add(`${rawDt}|${nm}`);
+                const pxTxt = (Number(it.fixPrice) > 0) ? `${Number(it.fixPrice).toLocaleString()}원` : (it.fixedPrice || it.hopeRange || it.bandPrice || '');
                 out.push({
                     date: rawDt,
                     code: String(it.code || '').trim(),
                     name: nm,
                     title: `${nm} (${it.listingDate ? '신규상장' : '공모청약'})`,
-                    sub: [it.fixedPrice || it.bandPrice ? `공모가 ${it.fixedPrice || it.bandPrice}` : '', it.underwriter ? `주간사 ${it.underwriter}` : ''].filter(Boolean).join(' · ') || '마켓 인텔리전스 공모주 연동',
+                    sub: [pxTxt ? `공모가 ${pxTxt}` : '', it.underwriter ? `주간사 ${it.underwriter}` : ''].filter(Boolean).join(' · ') || '마켓 인텔리전스 공모주 연동',
                     badge: it.listingDate ? 'KR 상장' : 'KR 청약',
                     key: true,
                     isEstimated: false
@@ -4154,7 +4158,11 @@
                                 return;
                             }
                         }
-                        liveParent.appendChild(pNode);
+                            if (pNode.id === 'qhp-etf-compare-card') {
+                                liveParent.insertBefore(pNode, liveParent.firstChild);
+                                return;
+                            }
+                            liveParent.appendChild(pNode);
                     });
                     if (nextAnchorIdx >= 0 && anchor !== liveInp) {
                         syncBranch(anchor, nextKids[nextAnchorIdx]);

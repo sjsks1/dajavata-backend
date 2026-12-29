@@ -4606,14 +4606,26 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle", chart_
             kr_intra_spec = _parse_intraday_spec(periodType)
             if kr_intra_spec is not None:
                 bucket_min, y_int, y_rng, kr_needs_resample = kr_intra_spec
+                # [v203 P3] Market-aware .KQ/.KS ordering (eliminates KOSDAQ double-404 Yahoo latency)
+                _kr_mkt_hint = ""
+                try:
+                    for _st_item in (stock_list or []):
+                        if str(_st_item.get("code") or "") == code:
+                            _kr_mkt_hint = str(_st_item.get("market") or "").upper()
+                            break
+                except Exception:
+                    pass
+                _sfx_order = (".KQ", ".KS") if ("KOSDAQ" in _kr_mkt_hint or "코스닥" in _kr_mkt_hint) else (".KS", ".KQ")
                 # 1차: Yahoo Finance KRX 분/시봉 (.KS / .KQ) — 최근 5일~1년 분/시봉 OHLCV 확보 후 필요 시 KRX 09:00 기준 정밀 리샘플링
                 kst_tz = datetime.timezone(datetime.timedelta(hours=9))
-                for sfx in (".KS", ".KQ"):
+                for sfx in _sfx_order:
                     fetched_kr_intra = False
                     for yf_host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
                         try:
                             y_url = f"https://{yf_host}/v8/finance/chart/{code}{sfx}?interval={y_int}&range={y_rng}"
                             yr = _FAST_HTTP_SESSION.get(y_url, headers={'User-Agent': headers['User-Agent']}, timeout=5)
+                            if yr.status_code == 404:
+                                break
                             if yr.status_code == 200:
                                 y_res = (yr.json().get("chart") or {}).get("result")
                                 if y_res:
@@ -6091,8 +6103,10 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str, header_a
             uid = str(body.get("userId") or body.get("importerId") or "").strip()[:64]
             if uid:
                 _enforce_profile_mutation_auth(uid, profiles, body, header_owner_secret, is_admin)
+            # [v203 P2] Never let unauthenticated arbitrary X-Owner-Secret bypass IP-based dedup
+            verified_actor = uid if (uid and uid in profiles) else client_ip
             import_actor_key = hashlib.sha256(
-                f"imp|{item_id}|{uid or header_owner_secret or client_ip}".encode("utf-8")
+                f"imp|{item_id}|{verified_actor}".encode("utf-8")
             ).hexdigest()[:24]
             for it in db.get("vaultItems") or []:
                 if it.get("id") == item_id:
@@ -6148,7 +6162,13 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str, header_a
             t_id = str(body.get("targetId") or "")
             is_unlike = bool(body.get("unlike"))
             delta = -1 if is_unlike else 1
-            actor_key = hashlib.sha256(f"{t_type}|{t_id}|{header_owner_secret or client_ip}".encode("utf-8")).hexdigest()[:24]
+            # [v203 P2] Bind like dedup to verified profile or client_ip (prevents rotating fake X-Owner-Secret inflation)
+            like_uid = str(body.get("userId") or "").strip()[:64]
+            if like_uid and like_uid in profiles and header_owner_secret and _verify_owner_secret(header_owner_secret, str(profiles[like_uid].get("ownerSecretHash") or "")):
+                like_actor = f"u:{like_uid}"
+            else:
+                like_actor = f"ip:{client_ip}"
+            actor_key = hashlib.sha256(f"{t_type}|{t_id}|{like_actor}".encode("utf-8")).hexdigest()[:24]
             arr = db.get("vaultItems") if t_type == "vault" else db.get("loungePosts")
             for it in (arr or []):
                 if it.get("id") == t_id:

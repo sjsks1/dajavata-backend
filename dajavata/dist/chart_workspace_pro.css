@@ -291,9 +291,20 @@ body.oled-black-theme:not(.light-theme) .quant-hub-container,
 body.oled-black-theme:not(.light-theme) .trader-workspace-container,
 body.oled-black-theme:not(.light-theme) .pro-workspace-container,
 body.oled-black-theme:not(.light-theme) .mn-container,
+body.oled-black-theme:not(.light-theme) .market-note-container,
 body.oled-black-theme:not(.light-theme) .nw-container,
+body.oled-black-theme:not(.light-theme) .news-wire-container,
 body.oled-black-theme:not(.light-theme) .dajavata-global-footer {
     background: #000000 !important;
+}
+
+body.oled-black-theme:not(.light-theme) .nw-header,
+body.oled-black-theme:not(.light-theme) .nw-toolbar,
+body.oled-black-theme:not(.light-theme) .nw-stat-card,
+body.oled-black-theme:not(.light-theme) .nw-watch-bar,
+body.oled-black-theme:not(.light-theme) .nw-card {
+    background: #090b10 !important;
+    border-color: rgba(148, 163, 184, 0.2) !important;
 }
 
 body.oled-black-theme:not(.light-theme) .cs-stock-item,

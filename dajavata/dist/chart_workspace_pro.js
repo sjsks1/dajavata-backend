@@ -118,6 +118,11 @@
         const n = Number(v);
         if (!Number.isFinite(n)) return '-';
         if (ws.ratioActive) return n.toFixed(4);
+        if (n > 0 && n < 1 && typeof window.dajavataFormatAssetPrice === 'function') {
+            const stNow = getScannerState();
+            const cd = stNow && stNow.currentStock ? stNow.currentStock.code : '';
+            if (cd) return window.dajavataFormatAssetPrice(n, cd, stNow.currentStock.market);
+        }
         if (isUs) {
             return n < 1 ? `$${n.toFixed(4)}` : `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
         }

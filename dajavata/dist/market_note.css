@@ -1278,3 +1278,11 @@ body.light-theme .mn-session-pill strong { color: #0369a1; }
 .mn-adr-legend-kq { color: #f59e0b; }
 body.light-theme .mn-adr-legend-kp { color: #0369a1; }
 body.light-theme .mn-adr-legend-kq { color: #b45309; }
+
+/* [v203 P1-14] Reserve vertical space above #mn-tabs-bar to prevent async pulse/provenance CLS */
+#mn-pulse-strip { min-height: 76px; }
+#mn-data-provenance-bar { min-height: 36px; }
+@media (max-width: 768px) {
+    #mn-pulse-strip { min-height: 168px; }
+    #mn-data-provenance-bar { min-height: 108px; }
+}

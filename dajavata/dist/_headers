@@ -128,6 +128,15 @@
 /crypto_desk_v170.js
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800
 
+/chart_tv_power_v187.js
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/tv_right_dock_v190.js
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/chart_tv_wave2_v193.js
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
 /vendor/*
   Cache-Control: public, max-age=604800, immutable
 

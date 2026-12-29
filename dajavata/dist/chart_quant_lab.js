@@ -176,7 +176,7 @@
         } else {
             code = String(stockOrCode).trim().toUpperCase();
         }
-        if (['KOSPI', 'KOSDAQ', 'KONEX', 'KRX'].includes(market) || currency === 'KRW') return false;
+        if (code.startsWith('KRW-') || ['KOSPI', 'KOSDAQ', 'KONEX', 'KRX', 'UPBIT', 'CRYPTO'].includes(market) || currency === 'KRW') return false;
         if (_CQL_KR_BENCHMARKS.has(code)) return false;
         if (/^\d{6}$/.test(code) || /^[0-9][0-9A-Z]{5}$/.test(code)) return false;
         if (/^\d+$/.test(code)) return false;

@@ -1013,19 +1013,30 @@
             { key: 'dajavata_color_flags_v1', label: '관심종목 4색 우선순위 깃발', type: 'json' },
             { key: 'dajavata_quick_bookmarks_v1', label: '트레이더 퀵 바로가기 북마크', type: 'json' },
             { key: 'dajavata_workspace_prefs_v1', label: '화면 커스텀(OLED·차트색상·유형)', type: 'json' },
-            { key: 'dajavata_kimp_alerts_v1', label: '크립토 로컬 김프 목표 알림', type: 'json' }
+            { key: 'dajavata_kimp_alerts_v1', label: '크립토 로컬 김프 목표 알림', type: 'json' },
+            { key: 'dajavata_wl_sections_v1', label: '워치리스트 사용자 섹션 폴더', type: 'json' },
+            { key: 'dajavata_tv_dock_hidden_v1', label: '우측 유틸리티 독 표시 설정', type: 'raw' }
         ],
         ROLLBACK_KEY: 'dajavata_vault_rollback_v1',
         sanitizeTraderDb(rawObj) {
-            const filterObjs = (arr) => Array.isArray(arr) ? arr.filter(x => x && typeof x === 'object' && !Array.isArray(x)) : [];
+            // [v203 P2] Strip unsafe characters from record IDs on import/sync to block DOM attribute breakout
+            const cleanId = (v, fallback) => {
+                const s = String(v == null ? '' : v).replace(/[^A-Za-z0-9_:-]/g, '').slice(0, 64);
+                return s || fallback;
+            };
+            const filterObjs = (arr, prefix) => Array.isArray(arr)
+                ? arr.filter(x => x && typeof x === 'object' && !Array.isArray(x)).map((x, idx) => (
+                    x.id !== undefined ? { ...x, id: cleanId(x.id, `${prefix}-${idx}`) } : x
+                ))
+                : [];
             const base = cloneDefaultData();
             if (!rawObj || typeof rawObj !== 'object' || Array.isArray(rawObj)) return base;
             return Object.assign(base, rawObj, {
                 profile: Object.assign(base.profile || {}, (rawObj.profile && typeof rawObj.profile === 'object' && !Array.isArray(rawObj.profile)) ? rawObj.profile : {}),
-                plans: rawObj.plans !== undefined ? filterObjs(rawObj.plans) : base.plans,
-                journal: rawObj.journal !== undefined ? filterObjs(rawObj.journal) : base.journal,
-                skipLogs: rawObj.skipLogs !== undefined ? filterObjs(rawObj.skipLogs) : base.skipLogs,
-                focusList: rawObj.focusList !== undefined ? filterObjs(rawObj.focusList) : base.focusList,
+                plans: rawObj.plans !== undefined ? filterObjs(rawObj.plans, 'plan') : base.plans,
+                journal: rawObj.journal !== undefined ? filterObjs(rawObj.journal, 'jrn') : base.journal,
+                skipLogs: rawObj.skipLogs !== undefined ? filterObjs(rawObj.skipLogs, 'skip') : base.skipLogs,
+                focusList: rawObj.focusList !== undefined ? filterObjs(rawObj.focusList, 'chk') : base.focusList,
             });
         },
         redactFormulaVaultForVisitor(obj) {

@@ -1119,8 +1119,10 @@
     document.addEventListener('visibilitychange', () => {
         if (document.hidden) {
             closeUpbitWs();
+            stopFundingCountdown();
         } else if (state.active && isDeskVisible()) {
             connectUpbitWs();
+            startFundingCountdown();
         }
     });
 

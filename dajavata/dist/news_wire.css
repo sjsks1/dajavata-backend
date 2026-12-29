@@ -1200,6 +1200,7 @@ body.light-theme .nw-hl { background: #fef08a; color: #854d0e; }
     .nw-actions {
         margin-left: 0;
         width: 100%;
+        flex-wrap: wrap;
         justify-content: flex-end;
     }
 }
