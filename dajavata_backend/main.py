@@ -3757,14 +3757,15 @@ _chart_negative_cache = {}  # [v153 P0-07] Short 60s negative cache for 404/inva
 
 
 @app.get("/api/chart/{code}")
-def get_stock_chart(request: Request, code: str, periodType: str = "dayCandle"):
+def get_stock_chart(request: Request, code: str, periodType: str = "dayCandle", range: str = ""):
     _check_rate_limit("stock_chart", get_client_ip(request), max_req=70, window_sec=60.0)
     clean_code = _validate_ticker_code(code)
     period_clean = str(periodType or "dayCandle").strip()
     if period_clean not in _ALLOWED_CHART_PERIODS and _parse_intraday_spec(period_clean) is None:
         raise HTTPException(status_code=400, detail="Invalid periodType")
     periodType = period_clean
-    clean_key = f"{clean_code}:{periodType}"
+    range_norm = "10y" if (str(range or "").strip().lower() == "10y" and periodType in ("dayCandle", "day")) else ""
+    clean_key = f"{clean_code}:{periodType}:{range_norm}" if range_norm else f"{clean_code}:{periodType}"
     now_ts = time.time()
     with _MEM_CACHE_LOCK:
         neg_ts = _chart_negative_cache.get(clean_key)
@@ -3788,9 +3789,9 @@ def get_stock_chart(request: Request, code: str, periodType: str = "dayCandle"):
             if should_spawn:
                 def _bg_chart():
                     try:
-                        res = _fetch_stock_chart_uncached(clean_code, periodType)
+                        res = _fetch_stock_chart_uncached(clean_code, periodType, chart_range=range_norm)
                         if isinstance(res, dict) and res.get("priceInfos"):
-                            _cache_set(_stock_chart_cache, clean_key, {"ts": time.time(), "data": res}, max_size=180 if os.getenv("RENDER") else 400, ttl_sec=3600)
+                            _cache_set(_stock_chart_cache, clean_key, {"ts": time.time(), "data": res}, max_size=160 if os.getenv("RENDER") else 400, ttl_sec=3600)
                     except Exception:
                         pass
                     finally:
@@ -3805,7 +3806,7 @@ def get_stock_chart(request: Request, code: str, periodType: str = "dayCandle"):
         if cached and (now_ts - cached["ts"] < cache_ttl):
             return cached["data"]
         try:
-            result = _fetch_stock_chart_uncached(clean_code, periodType)
+            result = _fetch_stock_chart_uncached(clean_code, periodType, chart_range=range_norm)
         except HTTPException as he:
             if he.status_code == 404:
                 with _MEM_CACHE_LOCK:
@@ -3817,7 +3818,7 @@ def get_stock_chart(request: Request, code: str, periodType: str = "dayCandle"):
             with _MEM_CACHE_LOCK:
                 _stock_chart_cache[clean_key] = {"ts": now_ts, "data": result}
                 _chart_negative_cache.pop(clean_key, None)
-            _chart_cap = 180 if os.getenv("RENDER") else 500
+            _chart_cap = 160 if os.getenv("RENDER") else 500
             _prune_ttl_cache(_stock_chart_cache, max_size=_chart_cap, ttl_sec=3600)
         elif not result or (isinstance(result, dict) and not result.get("priceInfos")):
             with _MEM_CACHE_LOCK:
@@ -4109,7 +4110,9 @@ def _fetch_upbit_candles_sync(code: str, periodType: str = "dayCandle") -> dict:
         to_param = None
         last_status = 0
         had_transient_err = False
-        for _ in range(pages):
+        for p_idx in range(pages):
+            if p_idx > 0:
+                time.sleep(0.04)
             url = f"https://api.upbit.com/v1/candles/{ep}?market={clean}&count=200"
             if to_param:
                 url += f"&to={to_param}"
@@ -4175,7 +4178,7 @@ def _fetch_upbit_candles_sync(code: str, periodType: str = "dayCandle") -> dict:
             pages = 2
     elif pt == "weekCandle":
         upbit_ep = "weeks"
-        pages = 1
+        pages = 2
     elif pt == "monthCandle":
         upbit_ep = "months"
         pages = 1
@@ -4184,7 +4187,7 @@ def _fetch_upbit_candles_sync(code: str, periodType: str = "dayCandle") -> dict:
         pages = 1
     else:
         upbit_ep = "days"
-        pages = 2
+        pages = 5
 
     raw, last_status, had_transient_err = _fetch_pages(upbit_ep, pages=pages)
     if not raw:
@@ -4286,7 +4289,7 @@ def _fetch_upbit_candles_sync(code: str, periodType: str = "dayCandle") -> dict:
     }
 
 
-def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
+def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle", chart_range: str = ""):
     try:
         headers = {
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
@@ -4324,18 +4327,18 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                 base_ticker = ticker.split('.')[0] if ticker.endswith(('.O', '.N', '.K', '.A')) else ticker
                 yf_ticker = base_ticker.replace('.', '-')
 
-            # 1차: Yahoo Finance v8 Chart API (전 세계 모든 미국 주식·ETF 6,000+ 실시간 지원 — 일봉 3년치 + 전 분/시봉 1m~8h)
+            # 1차: Yahoo Finance v8 Chart API (전 세계 모든 미국 주식·ETF 6,000+ 실시간 지원 — 일봉 기본 5년/온디맨드 10년 + 주봉 20년 + 월봉 전체 + 전 분/시봉 1m~8h)
             yf_interval = "1d"
-            yf_range = "3y"
+            yf_range = "10y" if chart_range == "10y" else "5y"
             us_intra_spec = _parse_intraday_spec(periodType)
             us_bucket_min = None
             us_needs_resample = False
             if periodType in ("weekCandle", "week"):
                 yf_interval = "1wk"
-                yf_range = "5y"
+                yf_range = "20y"
             elif periodType in ("monthCandle", "month"):
                 yf_interval = "1mo"
-                yf_range = "10y"
+                yf_range = "max"
             elif periodType in ("yearCandle", "year"):
                 yf_interval = "1mo"
                 yf_range = "max"
@@ -4418,12 +4421,14 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                                 min_bars = 2 if periodType in ("yearCandle", "year") else 5
                                 if len(priceInfos) >= min_bars:
                                     meta = res0.get("meta") or {}
+                                    _max_bars = 250 if is_intra else (2700 if chart_range == "10y" else (1400 if periodType in ("dayCandle", "day") else 1100))
                                     return {
                                         "symbol": base_ticker,
                                         "shortName": meta.get("shortName") or meta.get("longName") or base_ticker,
                                         "exchangeName": meta.get("exchangeName") or "US",
                                         "regularMarketPrice": meta.get("regularMarketPrice"),
-                                        "priceInfos": priceInfos[-250:] if is_intra else priceInfos[-800:]
+                                        "chartRange": chart_range or ("5y" if periodType in ("dayCandle", "day") else yf_range),
+                                        "priceInfos": priceInfos[-_max_bars:]
                                     }
                 except Exception as ye:
                     pass
@@ -4444,7 +4449,7 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
 
             # 3차: GoodStock123 Price History API 폴백 (가짜 꼬리 *1.008 합성 금지 + 주/월/년봉 집계 지원)
             try:
-                gs_range = "5Y" if periodType in ("weekCandle", "week", "monthCandle", "month", "yearCandle", "year") else "3Y"
+                gs_range = "10Y" if (chart_range == "10y" or periodType in ("weekCandle", "week", "monthCandle", "month", "yearCandle", "year")) else "5Y"
                 gs_url = f"https://goodstock123.com/api/fundamentals/price-history?symbol={base_ticker}&range={gs_range}"
                 gr = _FAST_HTTP_SESSION.get(gs_url, headers=headers, timeout=5)
                 if gr.status_code == 200:
@@ -4481,7 +4486,7 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                                 priceInfos = _resample_daily_period(priceInfos, periodType, vol_key="volume", price_digits=4)
                             is_intra_req = _parse_intraday_spec(periodType) is not None
                             return {
-                                "priceInfos": priceInfos[-800:],
+                                "priceInfos": priceInfos[-(2700 if chart_range == "10y" else 1400):],
                                 "isCloseOnly": not has_real_hl,
                                 "actualPeriod": "dayCandle" if is_intra_req else periodType,
                                 "periodFallback": is_intra_req,
@@ -4495,7 +4500,7 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                 clean_ticker = base_ticker
                 df = fdr.DataReader(clean_ticker)
                 if not df.empty:
-                    df = df.tail(1800 if periodType in ("monthCandle", "month", "yearCandle", "year") else 750)
+                    df = df.tail(2600 if (chart_range == "10y" or periodType in ("monthCandle", "month", "yearCandle", "year")) else 1300)
                     priceInfos = []
                     for dt, row in df.iterrows():
                         c_f = float(row['Close'])
@@ -4514,7 +4519,7 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                         priceInfos = _resample_daily_period(priceInfos, periodType, vol_key="volume", price_digits=4)
                     is_intra_req = _parse_intraday_spec(periodType) is not None
                     return {
-                        "priceInfos": priceInfos[-800:],
+                        "priceInfos": priceInfos[-(2700 if chart_range == "10y" else 1400):],
                         "actualPeriod": "dayCandle" if is_intra_req else periodType,
                         "periodFallback": is_intra_req,
                     }
@@ -4655,14 +4660,15 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                 except Exception:
                     pass
 
-            # 국내 일봉(dayCandle / day): 1차로 만 3년(약 750거래일) 기간 지정 API 호출 ([v140 P1-12] day 별칭 통일)
+            # 국내 일봉(dayCandle / day): [v196] 기본 만 5년(약 1,224봉) / 온디맨드 10년(약 2,456봉) 기간 지정 API 호출
             if periodType in ("dayCandle", "day"):
+                _kr_lookback_days = 3700 if chart_range == "10y" else 1850
                 try:
                     kst_now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9)))
-                    end_dt_s = kst_now.strftime("%Y%m%d") + "0000"
-                    start_dt_s = (kst_now - datetime.timedelta(days=1120)).strftime("%Y%m%d") + "0000"
+                    end_dt_s = kst_now.strftime("%Y%m%d") + "2359"
+                    start_dt_s = (kst_now - datetime.timedelta(days=_kr_lookback_days)).strftime("%Y%m%d") + "0000"
                     range_url = f"https://api.stock.naver.com/chart/domestic/item/{code}/day?startDateTime={start_dt_s}&endDateTime={end_dt_s}"
-                    rr = _FAST_HTTP_SESSION.get(range_url, headers=headers, timeout=5)
+                    rr = _FAST_HTTP_SESSION.get(range_url, headers=headers, timeout=6)
                     if rr.status_code == 200:
                         rdata = rr.json()
                         raw_items = rdata if isinstance(rdata, list) else (rdata.get("priceInfos") or [])
@@ -4685,14 +4691,15 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                                 r_d["closePrice"] = c_f
                                 sanitized_day.append(r_d)
                             if len(sanitized_day) >= 5:
-                                return {"priceInfos": sanitized_day}
+                                return {"priceInfos": sanitized_day, "chartRange": chart_range or "5y"}
                 except Exception:
                     pass
 
-                # 국내 일봉 2차 고속 폴백: 네이버 fchart XML 750봉 (~0.07초)
+                # 국내 일봉 2차 고속 폴백: 네이버 fchart XML (5년 1,300봉 / 10년 2,600봉)
                 try:
-                    fchart_day_url = f"https://fchart.stock.naver.com/sise.nhn?symbol={code}&timeframe=day&count=750&requestType=0"
-                    fr_day = _FAST_HTTP_SESSION.get(fchart_day_url, timeout=5)
+                    _fc_cnt = 2600 if chart_range == "10y" else 1300
+                    fchart_day_url = f"https://fchart.stock.naver.com/sise.nhn?symbol={code}&timeframe=day&count={_fc_cnt}&requestType=0"
+                    fr_day = _FAST_HTTP_SESSION.get(fchart_day_url, timeout=6)
                     if fr_day.status_code == 200:
                         root_day = ET.fromstring(fr_day.text)
                         items_day = root_day.findall('.//item')
@@ -4712,9 +4719,44 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                                     "closePrice": c_f,
                                     "accumulatedTradingVolume": int(parts[5])
                                 })
-                            return {"priceInfos": priceInfos}
+                            return {"priceInfos": priceInfos, "chartRange": chart_range or "5y"}
                 except Exception as fe_day:
                     print(f"[Chart API] 일봉 fchart 폴백 실패 ({code}):", fe_day)
+
+            # [v196] 국내 주봉·월봉 20년 고속 기간 지정 조회 (주봉 ~1,046봉 / 월봉 ~241봉, ~0.1초)
+            if periodType in ("weekCandle", "week", "monthCandle", "month"):
+                _wm_ep = "week" if periodType in ("weekCandle", "week") else "month"
+                try:
+                    kst_now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9)))
+                    end_wm = kst_now.strftime("%Y%m%d") + "2359"
+                    start_wm = (kst_now - datetime.timedelta(days=20 * 366)).strftime("%Y%m%d") + "0000"
+                    wm_url = f"https://api.stock.naver.com/chart/domestic/item/{code}/{_wm_ep}?startDateTime={start_wm}&endDateTime={end_wm}"
+                    rwm = _FAST_HTTP_SESSION.get(wm_url, headers=headers, timeout=6)
+                    if rwm.status_code == 200:
+                        wm_data = rwm.json()
+                        wm_items = wm_data if isinstance(wm_data, list) else (wm_data.get("priceInfos") or [])
+                        if wm_items and len(wm_items) >= 5:
+                            sanitized_wm = []
+                            for it in wm_items:
+                                c_f = float(it.get("closePrice") or it.get("currentPrice") or 0)
+                                if c_f <= 0:
+                                    continue
+                                o_f, h_f, l_f, c_f = _sanitize_ohlc_bar(
+                                    float(it.get("openPrice") or c_f),
+                                    float(it.get("highPrice") or c_f),
+                                    float(it.get("lowPrice") or c_f),
+                                    c_f,
+                                )
+                                r_w = dict(it)
+                                r_w["openPrice"] = o_f
+                                r_w["highPrice"] = h_f
+                                r_w["lowPrice"] = l_f
+                                r_w["closePrice"] = c_f
+                                sanitized_wm.append(r_w)
+                            if len(sanitized_wm) >= 5:
+                                return {"priceInfos": sanitized_wm, "chartRange": "20y"}
+                except Exception:
+                    pass
 
             # [v136 P2-09] Normalize short KR periodType aliases (week/month/year -> weekCandle/monthCandle/yearCandle)
             _kr_pt_norm = {
@@ -4768,7 +4810,7 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                 'year': 'month'
             }
             tf = tf_map.get(periodType, 'day')
-            count = 120 if tf == 'month' else (250 if tf == 'week' else 750)
+            count = 240 if tf == 'month' else (1050 if tf == 'week' else (2600 if chart_range == "10y" else 1300))
             fchart_url = f"https://fchart.stock.naver.com/sise.nhn?symbol={code}&timeframe={tf}&count={count}&requestType=0"
             try:
                 fr = _FAST_HTTP_SESSION.get(fchart_url, timeout=5)

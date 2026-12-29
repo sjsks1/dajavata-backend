@@ -169,7 +169,8 @@
         selectedStockCode: '000660',
         searchQuery: '',
         activeTimeframe: '1D',
-        dayRangeBars: 135, // 일봉 기본 표시 구간 (63=3개월, 135=6개월, 252=1년, 0=3년 전체)
+        dayRangeBars: 135, // 일봉 기본 표시 구간 (63=3M, 135=6M, 252=1Y, 756=3Y, 1260=5Y, 0=10Y 온디맨드)
+        dailyRangeExt: '', // [v196] ''(기본 5년) | '10y'(온디맨드 10년 일봉)
         chartInstance: null,
         candlestickSeries: null,
         supportLineSeries: null,
@@ -1715,12 +1716,13 @@
 
     // [P2-01] 동일 종목·주기 중복 네트워크 요청 병합(In-Flight Coalescing)
     const _inflightChartFetchMap = new Map();
-    async function fetchLiveChartDataset(stock, tf) {
-        const coalKey = `${String((stock && stock.code) || '').trim().toUpperCase()}|${String(tf || '1D').trim()}`;
+    async function fetchLiveChartDataset(stock, tf, rangeExt = '') {
+        const normExt = (tf === '1D' && String(rangeExt || '').toLowerCase() === '10y') ? '10y' : '';
+        const coalKey = `${String((stock && stock.code) || '').trim().toUpperCase()}|${String(tf || '1D').trim()}${normExt ? '|' + normExt : ''}`;
         if (coalKey && _inflightChartFetchMap.has(coalKey)) {
             return _inflightChartFetchMap.get(coalKey);
         }
-        const _p = _fetchLiveChartDatasetCore(stock, tf);
+        const _p = _fetchLiveChartDatasetCore(stock, tf, normExt);
         _inflightChartFetchMap.set(coalKey, _p);
         try {
             return await _p;
@@ -1728,8 +1730,9 @@
             if (_inflightChartFetchMap.get(coalKey) === _p) _inflightChartFetchMap.delete(coalKey);
         }
     }
-    async function _fetchLiveChartDatasetCore(stock, tf) {
-        const cacheKey = `${String(stock.code || '').trim().toUpperCase()}:${tf}`;
+    async function _fetchLiveChartDatasetCore(stock, tf, rangeExt = '') {
+        const normExt = (tf === '1D' && String(rangeExt || '').toLowerCase() === '10y') ? '10y' : '';
+        const cacheKey = `${String(stock.code || '').trim().toUpperCase()}:${tf}${normExt ? ':' + normExt : ''}`;
         const cachedEntry = liveChartMemCache.get(cacheKey);
         if (cachedEntry && (Date.now() - cachedEntry.ts) < LIVE_CHART_CACHE_TTL_MS && cachedEntry.dataset && cachedEntry.dataset.candles && cachedEntry.dataset.candles.length >= 5) {
             // LRU 최근 사용 갱신
@@ -1770,14 +1773,14 @@
         if (liveChartInFlight.has(cacheKey)) {
             return liveChartInFlight.get(cacheKey);
         }
-        const reqPromise = _fetchLiveChartDatasetNetwork(stock, tf, cacheKey).finally(() => {
+        const reqPromise = _fetchLiveChartDatasetNetwork(stock, tf, cacheKey, normExt).finally(() => {
             liveChartInFlight.delete(cacheKey);
         });
         liveChartInFlight.set(cacheKey, reqPromise);
         return reqPromise;
     }
 
-    async function _fetchLiveChartDatasetNetwork(stock, tf, cacheKey) {
+    async function _fetchLiveChartDatasetNetwork(stock, tf, cacheKey, rangeExt = '') {
         const isOverseas = isOverseasStock(stock.code, stock.market);
 
         let periodType = 'dayCandle';
@@ -1798,11 +1801,12 @@
         };
 
         // 1차 엔드포인트: 백엔드 멀티 소스 실시간 차트 API (Render 워밍업/해외→한국 왕복 지연 대응 18초 타임아웃 + 실패 시 1회 자동 재시도)
+        const rangeQ = (periodType === 'dayCandle' && rangeExt === '10y') ? '&range=10y' : '';
         const endpoints = [];
         if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
-            endpoints.push(`http://localhost:8001/api/chart/${stock.code}?periodType=${periodType}`);
+            endpoints.push(`http://localhost:8001/api/chart/${stock.code}?periodType=${periodType}${rangeQ}`);
         }
-        endpoints.push(`https://dajavata-backend.onrender.com/api/chart/${stock.code}?periodType=${periodType}`);
+        endpoints.push(`https://dajavata-backend.onrender.com/api/chart/${stock.code}?periodType=${periodType}${rangeQ}`);
 
         for (let attempt = 0; attempt < 2; attempt++) {
             for (const ep of endpoints) {
@@ -1841,7 +1845,7 @@
         if (isOverseas) {
             const baseSym = String(stock.code || '').trim().toUpperCase().split('.')[0];
             try {
-                const gsRange = (tf === '1W' || tf === '1M' || tf === '1Y') ? '5Y' : '3Y';
+                const gsRange = (rangeExt === '10y' || tf === '1W' || tf === '1M' || tf === '1Y') ? '10Y' : '5Y';
                 const ctrl = new AbortController();
                 const tid = setTimeout(() => ctrl.abort(), 8000);
                 const gsRes = await fetch(`https://goodstock123.com/api/fundamentals/price-history?symbol=${baseSym}&range=${gsRange}`, { signal: ctrl.signal });
@@ -2508,12 +2512,14 @@
                                     <button class="cs-tf-btn" data-tf="1Y">년봉</button>
                                 </div>
 
-                                <!-- 일봉 전용 원클릭 기간 뷰 버튼 (3년치 데이터 내 0.001초 즉시 줌 · 재요청 0회) -->
-                                <div class="cs-range-pill-group" id="cs-day-range-group" title="일봉 표시 기간 즉시 전환 (3년치 데이터 내 즉시 줌)">
-                                    <button type="button" class="cs-range-btn" data-bars="63">3개월</button>
-                                    <button type="button" class="cs-range-btn active" data-bars="135">6개월</button>
-                                    <button type="button" class="cs-range-btn" data-bars="252">1년</button>
-                                    <button type="button" class="cs-range-btn" data-bars="0">3년</button>
+                                <!-- [v196] 일봉 전용 원클릭 기간 뷰 버튼 (기본 5년 즉시 줌 · 10년 온디맨드 확장) -->
+                                <div class="cs-range-pill-group" id="cs-day-range-group" title="일봉 표시 기간 전환 (기본 5년 즉시 줌 · 10Y 온디맨드 확장)">
+                                    <button type="button" class="cs-range-btn" data-bars="63">3M</button>
+                                    <button type="button" class="cs-range-btn active" data-bars="135">6M</button>
+                                    <button type="button" class="cs-range-btn" data-bars="252">1Y</button>
+                                    <button type="button" class="cs-range-btn" data-bars="756">3Y</button>
+                                    <button type="button" class="cs-range-btn" data-bars="1260">5Y</button>
+                                    <button type="button" class="cs-range-btn cs-range-btn-10y" data-bars="0" data-range-ext="10y" title="10년 일봉(약 2,500봉) 온디맨드 불러오기">10Y</button>
                                 </div>
 
                                 <!-- 상대강도(RS) 벤치마크/대장주 비교 오버레이 -->
@@ -8656,13 +8662,23 @@
             });
         });
 
-        // 일봉 전용 3개월·6개월·1년·3년 원클릭 기간 줌 버튼 (API 재호출 없이 즉시 줌)
+        // [v196] 일봉 전용 3M·6M·1Y·3Y·5Y 즉시 줌 + 10Y 온디맨드 확장 버튼
         const rangeBtns = container.querySelectorAll('#cs-day-range-group .cs-range-btn');
         rangeBtns.forEach(btn => {
             btn.addEventListener('click', () => {
                 const bars = parseInt(btn.getAttribute('data-bars') || '135', 10);
+                const reqExt = btn.getAttribute('data-range-ext') || '';
+                const curCode = String((state.currentStock && state.currentStock.code) || state.selectedStockCode || '').toUpperCase();
+                const isCryptoNow = curCode.startsWith('KRW-');
                 state.dayRangeBars = isNaN(bars) ? 135 : bars;
                 rangeBtns.forEach(b => b.classList.toggle('active', b === btn));
+                if (reqExt === '10y' && !isCryptoNow && state.activeTimeframe === '1D' && state.currentStock) {
+                    state.dailyRangeExt = '10y';
+                    if (!state.currentCandles || state.currentCandles.length < 1500) {
+                        selectStock(state.currentStock.code, state.currentStock.name, { keepRangeExt: true, skipUrlSync: true });
+                        return;
+                    }
+                }
                 if (state.chartInstance && state.currentCandles && state.currentCandles.length > 0) {
                     applyDailyVisibleRange(state.chartInstance, state.currentCandles.length, true);
                     setTimeout(() => {
@@ -10233,10 +10249,14 @@
         const grp = document.getElementById('cs-day-range-group');
         if (!grp) return;
         const isDaily = state.activeTimeframe === '1D';
+        const curCode = String((state.currentStock && state.currentStock.code) || state.selectedStockCode || '').toUpperCase();
+        const isCryptoNow = curCode.startsWith('KRW-');
         grp.style.display = isDaily ? 'inline-flex' : 'none';
         if (isDaily) {
             grp.querySelectorAll('.cs-range-btn').forEach(b => {
                 const bars = parseInt(b.getAttribute('data-bars') || '135', 10);
+                const isExt = b.getAttribute('data-range-ext') === '10y' || bars === 1260;
+                b.style.display = (isCryptoNow && isExt) ? 'none' : '';
                 b.classList.toggle('active', bars === state.dayRangeBars);
             });
         }
@@ -12357,8 +12377,13 @@
             state.isLoadingChart = false;
             return;
         }
+        if (!opts || !opts.keepRangeExt) {
+            state.dailyRangeExt = '';
+            if (state.dayRangeBars === 0) state.dayRangeBars = 135;
+        }
         state.loadedStockCode = null;
         state.currentStock = stock;
+        syncDayRangeVisibility();
         try { window.dispatchEvent(new CustomEvent('dajavata:stock-changing', { detail: { code: stock.code } })); } catch (e) {}
 
         document.querySelectorAll('.cs-stock-item').forEach(item => {
@@ -12380,12 +12405,14 @@
                 loadBanner.style.cssText = 'position:absolute; top:14px; left:50%; transform:translateX(-50%); z-index:30; background:rgba(15,23,42,0.92); border:1px solid rgba(56,189,248,0.45); color:#e2e8f0; padding:7px 14px; border-radius:999px; font-size:12px; font-weight:700; box-shadow:0 8px 24px rgba(0,0,0,0.45); pointer-events:none;';
                 chartWrapEl.appendChild(loadBanner);
             }
-            loadBanner.textContent = `⏳ ${stock.name} 실시간 캔들 데이터 불러오는 중...`;
+            loadBanner.textContent = (state.activeTimeframe === '1D' && state.dailyRangeExt === '10y')
+                ? `⏳ ${stock.name} 10년 일봉(약 2,500봉) 불러오는 중...`
+                : `⏳ ${stock.name} 실시간 캔들 데이터 불러오는 중...`;
             loadBanner.style.display = 'block';
         }, 350);
 
         // 캔들 데이터셋 로드 (빠른 연속 클릭 시 이전 종목 응답 무시)
-        const dataset = await fetchLiveChartDataset(stock, state.activeTimeframe);
+        const dataset = await fetchLiveChartDataset(stock, state.activeTimeframe, state.activeTimeframe === '1D' ? state.dailyRangeExt : '');
         clearTimeout(loadTimer);
         // [P1-08] 최신 요청만 로딩 배너 해제 (구요청이 신규 종목 로딩 스피너를 끄는 현상 차단)
         if (mySeq !== selectStockSeq) return;
