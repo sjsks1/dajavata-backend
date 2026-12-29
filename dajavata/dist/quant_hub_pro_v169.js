@@ -8,7 +8,10 @@
     'use strict';
 
     const state = {
-        ycShow: { latest: true, w1: true, m1: true, y1: true },
+        ycShow: { latest: true, w1: false, m1: true, m3: false, m6: true, y1: true },
+        ycRefKey: 'y1',       // [v195 TV2-10] comparison reference horizon ('w1'|'m1'|'m3'|'m6'|'y1')
+        ycViewMode: 'curve',  // [v195 TV2-10] 'curve' | 'diff_bp'
+        ycShowTable: true,    // [v195 TV2-10] multi-horizon maturity diff table toggle
         ycHoverIdx: -1,
         mrTab: 'fomc', // 'fomc' | 'cpi'
         etfTickers: ['SPY', 'QQQ', 'SCHD'],
@@ -73,18 +76,139 @@
     }
 
     // =========================================================================
-    // CS-07: US Treasury 1M~30Y Par Yield Curve (SVG + Interactive Tooltip)
+    // CS-07 + TV2-10 (v195): US Treasury 1M~30Y Par Yield Curve Multi-Date Comparator
     // =========================================================================
-    function buildYieldCurveSvg(yc) {
+    const YC_SERIES_META = [
+        { key: 'latest', short: '현재', color: '#38bdf8', dash: '', width: 3 },
+        { key: 'w1', short: '1주 전', color: '#10b981', dash: '5,4', width: 2 },
+        { key: 'm1', short: '1개월 전', color: '#f59e0b', dash: '4,4', width: 2 },
+        { key: 'm3', short: '3개월 전', color: '#ec4899', dash: '6,3', width: 2 },
+        { key: 'm6', short: '6개월 전', color: '#22d3ee', dash: '3,3', width: 2 },
+        { key: 'y1', short: '1년 전', color: '#a78bfa', dash: '2,3', width: 2 }
+    ];
+
+    function getYcAvailableRefKeys(yc) {
+        return ['w1', 'm1', 'm3', 'm6', 'y1'].filter(k => yc && yc[k] && Array.isArray(yc[k].values));
+    }
+
+    function classifyYieldCurveRegime(yc, refKey) {
+        const mats = (yc && Array.isArray(yc.maturities)) ? yc.maturities : [];
+        const i2 = mats.indexOf('2Y');
+        const i10 = mats.indexOf('10Y');
+        const curV = yc && yc.latest && Array.isArray(yc.latest.values) ? yc.latest.values : [];
+        const refV = yc && yc[refKey] && Array.isArray(yc[refKey].values) ? yc[refKey].values : [];
+        if (i2 < 0 || i10 < 0) return null;
+        const c2 = curV[i2], c10 = curV[i10], r2 = refV[i2], r10 = refV[i10];
+        if (![c2, c10, r2, r10].every(v => typeof v === 'number' && Number.isFinite(v))) return null;
+
+        const d2 = Math.round((c2 - r2) * 100);
+        const d10 = Math.round((c10 - r10) * 100);
+        const curSp = Math.round((c10 - c2) * 100);
+        const refSp = Math.round((r10 - r2) * 100);
+        const dSp = curSp - refSp; // >0 steepening, <0 flattening
+        const avgMove = (d2 + d10) / 2;
+
+        let code = 'parallel';
+        let label = '⚪ 평행 이동 (Parallel Shift)';
+        let tone = 'is-info';
+        let desc = '단기·장기 금리가 유사한 폭으로 함께 움직였습니다.';
+
+        if (Math.abs(dSp) <= 5) {
+            code = 'parallel';
+            label = avgMove > 5 ? '⚪ 상방 평행 이동 (Parallel Up)' : (avgMove < -5 ? '⚪ 하방 평행 이동 (Parallel Down)' : '⚪ 보합·평행 유지');
+            tone = 'is-info';
+            desc = '전 만기 구간이 큰 기울기 변화 없이 평행하게 이동했습니다.';
+        } else if (dSp > 5) {
+            if (avgMove <= 0 || (d2 < 0 && Math.abs(d2) > Math.abs(d10))) {
+                code = 'bull_steepening';
+                label = '🟢 강세 스티프닝 (Bull Steepening)';
+                tone = 'is-ok';
+                desc = '단기 금리가 더 빠르게 하락 — 연준 금리 인하 기대 또는 경기 둔화 선반영 국면.';
+            } else {
+                code = 'bear_steepening';
+                label = '🟠 약세 스티프닝 (Bear Steepening)';
+                tone = 'is-warn';
+                desc = '장기 금리가 더 가파르게 상승 — 인플레이션·재정적자·장기 성장 압력 반영 국면.';
+            }
+        } else {
+            if (avgMove <= 0 || (d10 < 0 && Math.abs(d10) >= Math.abs(d2))) {
+                code = 'bull_flattening';
+                label = '🔵 강세 플래트닝 (Bull Flattening)';
+                tone = 'is-info';
+                desc = '장기 금리가 더 빠르게 하락 — 장기 경기 둔화 우려·안전자산(장기채) 매수 유입.';
+            } else {
+                code = 'bear_flattening';
+                label = '🔴 약세 플래트닝 (Bear Flattening)';
+                tone = 'is-warn';
+                desc = '단기 금리가 더 빠르게 상승 — 연준 매파적 긴축 경계·단기 유동성 압박 국면.';
+            }
+        }
+        return { code, label, tone, desc, d2, d10, curSp, refSp, dSp };
+    }
+
+    function buildYieldCurveDiffSvg(yc, refKey) {
+        const mats = Array.isArray(yc.maturities) ? yc.maturities : [];
+        const curVals = (yc.latest && yc.latest.values) || [];
+        const refVals = (yc[refKey] && yc[refKey].values) || [];
+        if (!mats.length || !curVals.length || !refVals.length) {
+            return '<div class="qhp-muted" style="padding:16px;">비교할 과거 수익률 곡선 데이터가 없습니다.</div>';
+        }
+        const diffs = mats.map((m, i) => {
+            const a = curVals[i], b = refVals[i];
+            return (typeof a === 'number' && typeof b === 'number') ? Math.round((a - b) * 100) : null;
+        });
+        const finiteDiffs = diffs.filter(v => v != null);
+        if (!finiteDiffs.length) return '';
+
+        const maxAbs = Math.max(20, Math.ceil(Math.max(...finiteDiffs.map(Math.abs)) / 20) * 20);
+        const W = 820, H = 240, padL = 52, padR = 24, padT = 22, padB = 34;
+        const plotW = W - padL - padR, plotH = H - padT - padB;
+        const zeroY = padT + plotH / 2;
+        const yAt = (bp) => zeroY - (bp / maxAbs) * (plotH / 2 - 4);
+        const stepX = plotW / mats.length;
+        const barW = Math.max(14, Math.min(36, stepX * 0.56));
+
+        const isLight = document.body.classList.contains('light-theme');
+        const gridColor = isLight ? 'rgba(15, 23, 42, 0.12)' : 'rgba(148, 163, 184, 0.18)';
+        const axisText = isLight ? '#334155' : '#94a3b8';
+
+        let gridSvg = '';
+        [-maxAbs, -maxAbs / 2, 0, maxAbs / 2, maxAbs].forEach(bp => {
+            const y = yAt(bp);
+            gridSvg += `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="${bp === 0 ? axisText : gridColor}" stroke-width="${bp === 0 ? 1.4 : 1}" ${bp === 0 ? '' : 'stroke-dasharray="3,3"'}/>`;
+            gridSvg += `<text x="${padL - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="${axisText}" font-size="11" font-weight="600">${bp > 0 ? '+' : ''}${Math.round(bp)}bp</text>`;
+        });
+
+        let barsSvg = '';
+        mats.forEach((m, idx) => {
+            const cx = padL + (idx + 0.5) * stepX;
+            const bp = diffs[idx];
+            barsSvg += `<text x="${cx.toFixed(1)}" y="${H - 10}" text-anchor="middle" fill="${axisText}" font-size="11" font-weight="700">${esc(m)}</text>`;
+            if (bp == null) return;
+            const yVal = yAt(bp);
+            const topY = Math.min(zeroY, yVal);
+            const bh = Math.max(2, Math.abs(yVal - zeroY));
+            const fill = bp >= 0 ? (isLight ? '#dc2626' : '#f87171') : (isLight ? '#2563eb' : '#60a5fa');
+            barsSvg += `<rect x="${(cx - barW / 2).toFixed(1)}" y="${topY.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="3" fill="${fill}" opacity="0.86" data-yc-idx="${idx}" style="cursor:pointer;"/>`;
+            const lblY = bp >= 0 ? topY - 5 : topY + bh + 12;
+            barsSvg += `<text x="${cx.toFixed(1)}" y="${lblY.toFixed(1)}" text-anchor="middle" fill="${fill}" font-size="10.5" font-weight="700">${bp > 0 ? '+' : ''}${bp}</text>`;
+        });
+
+        return `
+            <svg viewBox="0 0 ${W} ${H}" class="qhp-svg-chart" id="qhp-yc-svg" role="img" aria-label="미국 국채 만기별 금리 변화폭(bp)">
+                ${gridSvg}
+                ${barsSvg}
+            </svg>
+        `;
+    }
+
+    function buildYieldCurveSvg(yc, refKey) {
         const mats = Array.isArray(yc.maturities) ? yc.maturities : [];
         if (!mats.length) return '';
 
-        const seriesDefs = [
-            { key: 'latest', label: `현재 (${yc.latest && yc.latest.date || '-'})`, color: '#38bdf8', dash: '', width: 3 },
-            { key: 'w1', label: `1주 전 (${yc.w1 && yc.w1.date || '-'})`, color: '#10b981', dash: '5,4', width: 2 },
-            { key: 'm1', label: `1개월 전 (${yc.m1 && yc.m1.date || '-'})`, color: '#f59e0b', dash: '4,4', width: 2 },
-            { key: 'y1', label: `1년 전 (${yc.y1 && yc.y1.date || '-'})`, color: '#a78bfa', dash: '2,3', width: 2 }
-        ].filter(s => state.ycShow[s.key] && yc[s.key] && Array.isArray(yc[s.key].values));
+        const seriesDefs = YC_SERIES_META
+            .map(m => ({ ...m, label: `${m.short} (${yc[m.key] && yc[m.key].date || '-'})` }))
+            .filter(s => state.ycShow[s.key] && yc[s.key] && Array.isArray(yc[s.key].values));
 
         const allVals = [];
         seriesDefs.forEach(s => {
@@ -128,6 +252,23 @@
             xSvg += `<text x="${x.toFixed(1)}" y="${H - 10}" text-anchor="middle" fill="${axisText}" font-size="11" font-weight="700">${esc(m)}</text>`;
         });
 
+        // [v195 TV2-10] Spread difference ribbon shading between 'latest' and selected reference curve
+        let ribbonSvg = '';
+        if (state.ycShow.latest && refKey && state.ycShow[refKey] && yc.latest && yc[refKey]) {
+            const curV = yc.latest.values || [];
+            const refV = yc[refKey].values || [];
+            for (let i = 0; i < mats.length - 1; i++) {
+                const c0 = curV[i], c1 = curV[i + 1], r0 = refV[i], r1 = refV[i + 1];
+                if (![c0, c1, r0, r1].every(v => typeof v === 'number' && Number.isFinite(v))) continue;
+                const avgD = ((c0 - r0) + (c1 - r1)) / 2;
+                const fill = avgD >= 0
+                    ? (isLight ? 'rgba(239, 68, 68, 0.11)' : 'rgba(248, 113, 113, 0.12)')
+                    : (isLight ? 'rgba(37, 99, 235, 0.11)' : 'rgba(56, 189, 248, 0.12)');
+                const poly = `${xAt(i).toFixed(1)},${yAt(c0).toFixed(1)} ${xAt(i + 1).toFixed(1)},${yAt(c1).toFixed(1)} ${xAt(i + 1).toFixed(1)},${yAt(r1).toFixed(1)} ${xAt(i).toFixed(1)},${yAt(r0).toFixed(1)}`;
+                ribbonSvg += `<polygon points="${poly}" fill="${fill}"/>`;
+            }
+        }
+
         // Curves + points
         let pathsSvg = '';
         seriesDefs.forEach(s => {
@@ -162,6 +303,7 @@
         return `
             <svg viewBox="0 0 ${W} ${H}" class="qhp-svg-chart" id="qhp-yc-svg" role="img" aria-label="미국 국채 1M~30Y 수익률 곡선">
                 ${gridSvg}
+                ${ribbonSvg}
                 ${xSvg}
                 ${pathsSvg}
                 ${hitsSvg}
@@ -182,29 +324,89 @@
             bodyRoot.insertBefore(card, bodyRoot.firstChild);
         }
 
+        const availRefs = getYcAvailableRefKeys(yc);
+        if (!availRefs.includes(state.ycRefKey)) {
+            state.ycRefKey = availRefs.includes('y1') ? 'y1' : (availRefs[availRefs.length - 1] || 'm1');
+        }
+        const refKey = state.ycRefKey;
+        const refMeta = YC_SERIES_META.find(m => m.key === refKey) || { short: '1년 전' };
+        const regime = classifyYieldCurveRegime(yc, refKey);
+
         const sp10_2 = yc.spread_10y_2y;
         const sp10_3m = yc.spread_10y_3m;
         const isInv = !!yc.inverted;
         const latestVals = (yc.latest && yc.latest.values) || [];
-        const y1Vals = (yc.y1 && yc.y1.values) || [];
+        const refVals = (yc[refKey] && yc[refKey].values) || [];
 
         const matPills = yc.maturities.map((m, idx) => {
             const cur = latestVals[idx];
-            const prevY = y1Vals[idx];
-            const bpDiff = (typeof cur === 'number' && typeof prevY === 'number') ? Math.round((cur - prevY) * 100) : null;
+            const prevR = refVals[idx];
+            const bpDiff = (typeof cur === 'number' && typeof prevR === 'number') ? Math.round((cur - prevR) * 100) : null;
             return `
                 <div class="qhp-mat-cell" data-yc-cell="${idx}">
                     <span class="qhp-mat-k">${esc(m)}</span>
                     <strong class="qhp-mat-v">${typeof cur === 'number' ? cur.toFixed(2) + '%' : '-'}</strong>
-                    <span class="qhp-mat-d ${bpDiff != null ? (bpDiff >= 0 ? 'qhp-up' : 'qhp-down') : 'qhp-muted'}">${bpDiff != null ? (bpDiff >= 0 ? '+' : '') + bpDiff + 'bp(1Y)' : ''}</span>
+                    <span class="qhp-mat-d ${bpDiff != null ? (bpDiff >= 0 ? 'qhp-up' : 'qhp-down') : 'qhp-muted'}">${bpDiff != null ? (bpDiff >= 0 ? '+' : '') + bpDiff + 'bp(' + refKey.toUpperCase() + ')' : ''}</span>
                 </div>
             `;
         }).join('');
 
+        const availCheckboxes = YC_SERIES_META
+            .filter(m => yc[m.key] && Array.isArray(yc[m.key].values))
+            .map(m => `
+                <label class="qhp-chk">
+                    <input type="checkbox" data-yc-toggle="${m.key}"${state.ycShow[m.key] ? ' checked' : ''}>
+                    <span class="qhp-swatch" style="background:${m.color};"></span>
+                    ${esc(m.short)} (${esc(yc[m.key].date || '-')})
+                </label>
+            `).join('');
+
+        const refBtns = availRefs.map(k => {
+            const m = YC_SERIES_META.find(x => x.key === k);
+            return `<button type="button" class="qhp-yc-ref-btn${refKey === k ? ' active' : ''}" data-yc-ref="${k}">${esc(m ? m.short : k)}</button>`;
+        }).join('');
+
+        const fmtBpCell = (a, b) => {
+            if (typeof a !== 'number' || typeof b !== 'number') return '<td class="qhp-muted">-</td>';
+            const d = Math.round((a - b) * 100);
+            const cls = d > 0 ? 'qhp-up' : (d < 0 ? 'qhp-down' : 'qhp-muted');
+            return `<td class="${cls}">${d > 0 ? '+' : ''}${d}bp</td>`;
+        };
+
+        const histTableHtml = state.ycShowTable ? `
+            <div class="qhp-yc-table-wrap" id="qhp-yc-hist-table">
+                <table class="qhp-yc-table">
+                    <thead>
+                        <tr>
+                            <th>만기</th>
+                            <th>현재 (${esc(yc.latest && yc.latest.date || '-')})</th>
+                            ${availRefs.map(k => {
+                                const m = YC_SERIES_META.find(x => x.key === k);
+                                return `<th class="${k === refKey ? 'is-ref-col' : ''}">${esc(m ? m.short : k)} 대비</th>`;
+                            }).join('')}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${yc.maturities.map((mat, idx) => `
+                            <tr data-yc-row="${idx}">
+                                <td><strong>${esc(mat)}</strong></td>
+                                <td><b>${typeof latestVals[idx] === 'number' ? latestVals[idx].toFixed(2) + '%' : '-'}</b></td>
+                                ${availRefs.map(k => fmtBpCell(latestVals[idx], yc[k] && yc[k].values ? yc[k].values[idx] : null)).join('')}
+                            </tr>
+                        `).join('')}
+                    </tbody>
+                </table>
+            </div>
+        ` : '';
+
+        const chartSvg = state.ycViewMode === 'diff_bp'
+            ? buildYieldCurveDiffSvg(yc, refKey)
+            : buildYieldCurveSvg(yc, refKey);
+
         card.innerHTML = `
             <div class="qhp-card-head">
                 <div>
-                    <h3 class="qhp-card-title">📐 미국 국채 수익률 곡선 (1M ~ 30Y 만기 구조)</h3>
+                    <h3 class="qhp-card-title">📐 미국 국채 수익률 곡선 (1M ~ 30Y 만기 구조 · 시점별 비교)</h3>
                     <div class="qhp-card-sub">출처: US Treasury 공식 일별 Par Yield Curve · 기준일 <strong>${esc(yc.updated || '-')}</strong></div>
                 </div>
                 <div class="qhp-badges">
@@ -217,15 +419,38 @@
                     <button type="button" class="qhp-action-btn" id="qhp-jump-etf-comp" title="ETF 3종 거치+적립+환율 비교기로 이동">📈 ETF 3종 비교기 →</button>
                 </div>
             </div>
+            ${regime ? `
+                <div class="qhp-yc-regime-bar" id="qhp-yc-regime-bar">
+                    <div class="qhp-yc-regime-main">
+                        <span class="qhp-pill-badge ${regime.tone}">${esc(regime.label)}</span>
+                        <span class="qhp-yc-regime-metrics">
+                            ${esc(refMeta.short)} 대비:
+                            <b>2Y ${regime.d2 >= 0 ? '+' : ''}${regime.d2}bp</b> ·
+                            <b>10Y ${regime.d10 >= 0 ? '+' : ''}${regime.d10}bp</b> ·
+                            <b>장단기차(10Y-2Y) ${regime.refSp >= 0 ? '+' : ''}${regime.refSp}bp → ${regime.curSp >= 0 ? '+' : ''}${regime.curSp}bp (${regime.dSp >= 0 ? '+' : ''}${regime.dSp}bp)</b>
+                        </span>
+                    </div>
+                    <div class="qhp-yc-regime-desc">${esc(regime.desc)}</div>
+                </div>
+            ` : ''}
+            <div class="qhp-yc-controls-row">
+                <div class="qhp-yc-ref-group">
+                    <span class="qhp-yc-ctrl-lbl">비교 기준:</span>
+                    ${refBtns}
+                </div>
+                <div class="qhp-yc-mode-group">
+                    <button type="button" class="qhp-yc-mode-btn${state.ycViewMode === 'curve' ? ' active' : ''}" data-yc-mode="curve">📈 수익률 곡선</button>
+                    <button type="button" class="qhp-yc-mode-btn${state.ycViewMode === 'diff_bp' ? ' active' : ''}" data-yc-mode="diff_bp">📊 만기별 변화폭 (bp)</button>
+                    <button type="button" class="qhp-yc-mode-btn${state.ycShowTable ? ' active' : ''}" id="qhp-yc-table-toggle">📋 시점 비교표</button>
+                </div>
+            </div>
             <div class="qhp-toggle-bar">
-                <label class="qhp-chk"><input type="checkbox" data-yc-toggle="latest"${state.ycShow.latest ? ' checked' : ''}><span class="qhp-swatch" style="background:#38bdf8;"></span>현재 (${esc(yc.latest && yc.latest.date || '-')})</label>
-                <label class="qhp-chk"><input type="checkbox" data-yc-toggle="w1"${state.ycShow.w1 ? ' checked' : ''}><span class="qhp-swatch" style="background:#10b981;"></span>1주 전 (${esc(yc.w1 && yc.w1.date || '-')})</label>
-                <label class="qhp-chk"><input type="checkbox" data-yc-toggle="m1"${state.ycShow.m1 ? ' checked' : ''}><span class="qhp-swatch" style="background:#f59e0b;"></span>1개월 전 (${esc(yc.m1 && yc.m1.date || '-')})</label>
-                <label class="qhp-chk"><input type="checkbox" data-yc-toggle="y1"${state.ycShow.y1 ? ' checked' : ''}><span class="qhp-swatch" style="background:#a78bfa;"></span>1년 전 (${esc(yc.y1 && yc.y1.date || '-')})</label>
+                ${availCheckboxes}
                 <span class="qhp-hover-readout" id="qhp-yc-hover-readout">차트 위에 마우스를 올리면 만기별 기간 변화를 비교합니다</span>
             </div>
-            <div class="qhp-chart-box">${buildYieldCurveSvg(yc)}</div>
+            <div class="qhp-chart-box">${chartSvg}</div>
             <div class="qhp-mat-grid">${matPills}</div>
+            ${histTableHtml}
         `;
 
         card.querySelectorAll('[data-yc-toggle]').forEach(chk => {
@@ -237,6 +462,35 @@
                 }
             });
         });
+
+        card.querySelectorAll('[data-yc-ref]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const k = btn.getAttribute('data-yc-ref');
+                if (k && yc[k]) {
+                    state.ycRefKey = k;
+                    state.ycShow[k] = true;
+                    renderYieldCurveCard(yc);
+                }
+            });
+        });
+
+        card.querySelectorAll('[data-yc-mode]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const m = btn.getAttribute('data-yc-mode');
+                if (m === 'curve' || m === 'diff_bp') {
+                    state.ycViewMode = m;
+                    renderYieldCurveCard(yc);
+                }
+            });
+        });
+
+        const tblBtn = card.querySelector('#qhp-yc-table-toggle');
+        if (tblBtn) {
+            tblBtn.addEventListener('click', () => {
+                state.ycShowTable = !state.ycShowTable;
+                renderYieldCurveCard(yc);
+            });
+        }
 
         const jumpBtn = card.querySelector('#qhp-jump-etf-comp');
         if (jumpBtn) {
@@ -256,17 +510,20 @@
             if (!readout || !Number.isFinite(idx) || idx < 0 || idx >= yc.maturities.length) return;
             const mat = yc.maturities[idx];
             const vNow = yc.latest && yc.latest.values ? yc.latest.values[idx] : null;
-            const vW1 = yc.w1 && yc.w1.values ? yc.w1.values[idx] : null;
-            const vM1 = yc.m1 && yc.m1.values ? yc.m1.values[idx] : null;
-            const vY1 = yc.y1 && yc.y1.values ? yc.y1.values[idx] : null;
             const fmtD = (a, b) => (typeof a === 'number' && typeof b === 'number') ? `${(a - b) >= 0 ? '+' : ''}${Math.round((a - b) * 100)}bp` : '-';
-            readout.textContent = `[${mat}] 현재 ${typeof vNow === 'number' ? vNow.toFixed(2) + '%' : '-'} · 1주전 ${fmtD(vNow, vW1)} · 1개월전 ${fmtD(vNow, vM1)} · 1년전 ${fmtD(vNow, vY1)}`;
+            const parts = availRefs.map(k => {
+                const m = YC_SERIES_META.find(x => x.key === k);
+                const vv = yc[k] && yc[k].values ? yc[k].values[idx] : null;
+                return `${m ? m.short : k} ${fmtD(vNow, vv)}`;
+            });
+            readout.textContent = `[${mat}] 현재 ${typeof vNow === 'number' ? vNow.toFixed(2) + '%' : '-'} · ${parts.join(' · ')}`;
             card.querySelectorAll('.qhp-mat-cell').forEach((c, ci) => c.classList.toggle('is-active', ci === idx));
+            card.querySelectorAll('tr[data-yc-row]').forEach((r, ri) => r.classList.toggle('is-active', ri === idx));
         };
-        card.querySelectorAll('[data-yc-idx]').forEach(rect => {
-            const idx = Number(rect.getAttribute('data-yc-idx'));
-            rect.addEventListener('mouseenter', () => showMatReadout(idx));
-            rect.addEventListener('click', () => showMatReadout(idx));
+        card.querySelectorAll('[data-yc-idx]').forEach(el => {
+            const idx = Number(el.getAttribute('data-yc-idx'));
+            el.addEventListener('mouseenter', () => showMatReadout(idx));
+            el.addEventListener('click', () => showMatReadout(idx));
         });
         card.querySelectorAll('.qhp-mat-cell').forEach((cell, ci) => {
             cell.style.cursor = 'pointer';
@@ -1121,6 +1378,18 @@
     window.QuantHubProV169 = {
         refresh: onQuantRendered,
         runEtfComparison,
+        classifyYieldCurveRegime,
+        setYcRefKey: (k) => {
+            state.ycRefKey = k;
+            state.ycShow[k] = true;
+            const yc = state.lastCache && state.lastCache.money_flow && state.lastCache.money_flow.treasuryYieldCurve;
+            if (yc) renderYieldCurveCard(yc);
+        },
+        setYcViewMode: (m) => {
+            state.ycViewMode = m === 'diff_bp' ? 'diff_bp' : 'curve';
+            const yc = state.lastCache && state.lastCache.money_flow && state.lastCache.money_flow.treasuryYieldCurve;
+            if (yc) renderYieldCurveCard(yc);
+        },
         getState: () => ({ ...state })
     };
 

@@ -12,10 +12,14 @@
     if (window.DajavataTvWave2 && window.DajavataTvWave2.__loaded) return;
 
     const VP_STORAGE_KEY = 'dajavata_tv2_vp_v1';
+    const PRO_DRAW_STORAGE_KEY = 'dajavata_tv2_prodraw_v1';
 
     const state = {
         vpPickingMode: null, // null | 'frvp'
         vpPickStart: null,   // { time, idx }
+        proDrawMode: null,   // null | 'bar_pattern' | 'reg_channel' | 'pitchfork'
+        proDrawPoints: [],   // [{ time, idx, price }]
+        proDrawMenuOpen: false,
         vpBoundChart: null,
         vpTimer: 0,
         gotoOpen: false,
@@ -382,7 +386,6 @@
         }
 
         const profiles = getProfilesForCode(meta.code);
-        if (!profiles.length) return 0;
 
         let rendered = 0;
         const upRgb = isGlobal ? '16, 185, 129' : '239, 68, 68';
@@ -488,6 +491,8 @@
             rendered += 1;
         });
 
+        rendered += renderProDrawingsOverlay(ctx, st, meta, candles, ts, ser, plotRight, plotBottom, isLight, isGlobal, chipWrap);
+
         return rendered;
     }
 
@@ -496,13 +501,885 @@
         state.vpTimer = setTimeout(renderVolumeProfiles, 45);
     }
 
+    // =========================================================================
+    // TV2-09: Pro Drawing Tools (Bars Pattern Ghost · OLS Regression Channel · Andrews Pitchfork)
+    // =========================================================================
+    function loadAllProDrawStore() {
+        try {
+            const obj = JSON.parse(localStorage.getItem(PRO_DRAW_STORAGE_KEY) || '{}');
+            return obj && typeof obj === 'object' ? obj : {};
+        } catch (e) { return {}; }
+    }
+
+    function saveAllProDrawStore(obj) {
+        try {
+            const keys = Object.keys(obj || {});
+            if (keys.length > 30) {
+                keys.slice(0, keys.length - 30).forEach(k => delete obj[k]);
+            }
+            localStorage.setItem(PRO_DRAW_STORAGE_KEY, JSON.stringify(obj));
+        } catch (e) {}
+    }
+
+    function getProDrawingsForCode(code) {
+        if (!code) return [];
+        const store = loadAllProDrawStore();
+        return Array.isArray(store[code]) ? store[code] : [];
+    }
+
+    function addProDrawing(code, item) {
+        if (!code || !item || !item.kind) return null;
+        const store = loadAllProDrawStore();
+        const list = Array.isArray(store[code]) ? store[code] : [];
+        const entry = { id: 'pd-' + Date.now() + '-' + Math.floor(Math.random() * 999), ...item };
+        list.push(entry);
+        store[code] = list.slice(-10);
+        saveAllProDrawStore(store);
+        renderVolumeProfiles();
+        return entry;
+    }
+
+    function updateProDrawing(code, id, patch) {
+        if (!code || !id) return;
+        const store = loadAllProDrawStore();
+        const list = Array.isArray(store[code]) ? store[code] : [];
+        store[code] = list.map(x => (x.id === id ? { ...x, ...patch } : x));
+        saveAllProDrawStore(store);
+        renderVolumeProfiles();
+    }
+
+    function removeProDrawing(code, id) {
+        if (!code) return;
+        const store = loadAllProDrawStore();
+        const list = Array.isArray(store[code]) ? store[code] : [];
+        store[code] = list.filter(x => x.id !== id);
+        if (!store[code].length) delete store[code];
+        saveAllProDrawStore(store);
+        renderVolumeProfiles();
+    }
+
+    function clearProDrawingsForCode(code) {
+        if (!code) return;
+        const store = loadAllProDrawStore();
+        delete store[code];
+        saveAllProDrawStore(store);
+        renderVolumeProfiles();
+    }
+
+    function computeBarsPatternGhost(candles, startIdx, endIdx, targetIdx, opts) {
+        if (!Array.isArray(candles) || candles.length < 4) return null;
+        const lo = Math.max(0, Math.min(candles.length - 1, Math.min(startIdx, endIdx)));
+        const hi = Math.max(0, Math.min(candles.length - 1, Math.max(startIdx, endIdx)));
+        if (hi - lo < 1) return null;
+        const baseBar = candles[lo];
+        const basePx = Number(baseBar.open) > 0 ? Number(baseBar.open) : Number(baseBar.close);
+        if (!Number.isFinite(basePx) || basePx <= 0) return null;
+
+        const tgtIdx = Number.isFinite(Number(targetIdx))
+            ? Math.max(0, Math.min(candles.length - 1, Math.round(Number(targetIdx))))
+            : candles.length - 1;
+        const shiftBars = Number.isFinite(Number(opts && opts.shiftBars)) ? Math.round(Number(opts.shiftBars)) : 0;
+        const inverted = !!(opts && opts.inverted);
+        const anchorLogical = tgtIdx + shiftBars;
+        const anchorBar = candles[Math.max(0, Math.min(candles.length - 1, tgtIdx))];
+        const anchorPx = Number(anchorBar && anchorBar.close) || basePx;
+
+        const mapPx = (raw) => {
+            const r = Number(raw) / basePx;
+            if (!Number.isFinite(r) || r <= 0) return anchorPx;
+            const adj = inverted ? (2 - r) : r;
+            return Math.max(anchorPx * 0.05, anchorPx * adj);
+        };
+
+        const ghostBars = [];
+        let srcMin = Infinity, srcMax = -Infinity;
+        for (let i = lo; i <= hi; i++) {
+            const c = candles[i];
+            const o = Number(c.open), h = Number(c.high), l = Number(c.low), cl = Number(c.close);
+            if (!Number.isFinite(cl)) continue;
+            if (Number.isFinite(l) && l < srcMin) srcMin = l;
+            if (Number.isFinite(h) && h > srcMax) srcMax = h;
+            const go = mapPx(Number.isFinite(o) ? o : cl);
+            const gc = mapPx(cl);
+            const ghRaw = mapPx(Number.isFinite(h) ? h : cl);
+            const glRaw = mapPx(Number.isFinite(l) ? l : cl);
+            ghostBars.push({
+                logical: anchorLogical + (i - lo),
+                open: go,
+                high: Math.max(go, gc, ghRaw, glRaw),
+                low: Math.min(go, gc, ghRaw, glRaw),
+                close: gc,
+                isUp: gc >= go,
+            });
+        }
+        if (!ghostBars.length) return null;
+        const firstG = ghostBars[0].open;
+        const lastG = ghostBars[ghostBars.length - 1].close;
+        const totalPct = firstG > 0 ? ((lastG - firstG) / firstG) * 100 : 0;
+        return {
+            startIdx: lo,
+            endIdx: hi,
+            barCount: hi - lo + 1,
+            anchorLogical,
+            anchorPx,
+            inverted,
+            srcMin,
+            srcMax,
+            totalPct,
+            ghostBars,
+        };
+    }
+
+    function computeRegressionChannel(candles, startIdx, endIdx) {
+        if (!Array.isArray(candles) || candles.length < 3) return null;
+        const lo = Math.max(0, Math.min(candles.length - 1, Math.min(startIdx, endIdx)));
+        const hi = Math.max(0, Math.min(candles.length - 1, Math.max(startIdx, endIdx)));
+        const n = hi - lo + 1;
+        if (n < 3) return null;
+
+        let sumX = 0, sumY = 0, sumXX = 0, sumXY = 0;
+        const ys = [];
+        for (let k = 0; k < n; k++) {
+            const y = Number(candles[lo + k].close);
+            if (!Number.isFinite(y)) return null;
+            ys.push(y);
+            sumX += k;
+            sumY += y;
+            sumXX += k * k;
+            sumXY += k * y;
+        }
+        const meanX = sumX / n;
+        const meanY = sumY / n;
+        const denom = sumXX - n * meanX * meanX;
+        const slope = Math.abs(denom) > 1e-12 ? (sumXY - n * meanX * meanY) / denom : 0;
+        const intercept = meanY - slope * meanX;
+
+        let ssRes = 0, ssTot = 0;
+        for (let k = 0; k < n; k++) {
+            const pred = intercept + slope * k;
+            const err = ys[k] - pred;
+            ssRes += err * err;
+            const dt = ys[k] - meanY;
+            ssTot += dt * dt;
+        }
+        const sigma = Math.sqrt(ssRes / n);
+        const r2 = ssTot > 1e-12 ? Math.max(0, Math.min(1, 1 - ssRes / ssTot)) : 0;
+        const slopePct = meanY > 0 ? (slope / meanY) * 100 : 0;
+        return {
+            startIdx: lo,
+            endIdx: hi,
+            barCount: n,
+            intercept,
+            slope,
+            sigma,
+            r2,
+            slopePct,
+            startMid: intercept,
+            endMid: intercept + slope * (n - 1),
+        };
+    }
+
+    function computePitchforkGeometry(p1, p2, p3, mode) {
+        if (!p1 || !p2 || !p3) return null;
+        const i1 = Number(p1.idx), y1 = Number(p1.price);
+        const i2 = Number(p2.idx), y2 = Number(p2.price);
+        const i3 = Number(p3.idx), y3 = Number(p3.price);
+        if (![i1, y1, i2, y2, i3, y3].every(Number.isFinite)) return null;
+
+        const midIdx = (i2 + i3) / 2;
+        const midPrice = (y2 + y3) / 2;
+        let origIdx = i1;
+        let origPrice = y1;
+        const m = mode || 'andrews';
+        if (m === 'schiff') {
+            origIdx = i1;
+            origPrice = (y1 + y2) / 2;
+        } else if (m === 'mod_schiff') {
+            origIdx = (i1 + i2) / 2;
+            origPrice = (y1 + y2) / 2;
+        }
+
+        const dx = midIdx - origIdx;
+        if (Math.abs(dx) < 1e-6) return null;
+        const slope = (midPrice - origPrice) / dx;
+        const dir = dx >= 0 ? 1 : -1;
+        const farIdx = Math.max(i1, i2, i3) + 60 * dir;
+
+        const evalRay = (startI, startP, targetI) => startP + slope * (targetI - startI);
+        const half2Idx = (midIdx + i2) / 2;
+        const half2Price = (midPrice + y2) / 2;
+        const half3Idx = (midIdx + i3) / 2;
+        const half3Price = (midPrice + y3) / 2;
+
+        return {
+            mode: m,
+            origin: { idx: origIdx, price: origPrice },
+            mid: { idx: midIdx, price: midPrice },
+            p1: { idx: i1, price: y1 },
+            p2: { idx: i2, price: y2 },
+            p3: { idx: i3, price: y3 },
+            slope,
+            farIdx,
+            medianEnd: { idx: farIdx, price: evalRay(origIdx, origPrice, farIdx) },
+            upperEnd: { idx: farIdx, price: evalRay(i2, y2, farIdx) },
+            lowerEnd: { idx: farIdx, price: evalRay(i3, y3, farIdx) },
+            halfUpperStart: { idx: half2Idx, price: half2Price },
+            halfUpperEnd: { idx: farIdx, price: evalRay(half2Idx, half2Price, farIdx) },
+            halfLowerStart: { idx: half3Idx, price: half3Price },
+            halfLowerEnd: { idx: farIdx, price: evalRay(half3Idx, half3Price, farIdx) },
+        };
+    }
+
+    function autoDetectSwingPitchfork(candles) {
+        if (!Array.isArray(candles) || candles.length < 30) return null;
+        const winLen = Math.min(candles.length, 90);
+        const base = candles.length - winLen;
+        const seg = Math.floor(winLen / 3);
+        const pickExtreme = (s, e, wantHigh) => {
+            let best = s;
+            for (let i = s + 1; i <= e; i++) {
+                const v = wantHigh ? Number(candles[i].high) : Number(candles[i].low);
+                const bv = wantHigh ? Number(candles[best].high) : Number(candles[best].low);
+                if (wantHigh ? v > bv : v < bv) best = i;
+            }
+            return { idx: best, time: candles[best].time, price: wantHigh ? Number(candles[best].high) : Number(candles[best].low) };
+        };
+        const seg1Low = pickExtreme(base, base + seg - 1, false);
+        const seg1High = pickExtreme(base, base + seg - 1, true);
+        const lastClose = Number(candles[candles.length - 1].close);
+        const startClose = Number(candles[base].close);
+        const isUpBias = lastClose >= startClose;
+        const p1 = isUpBias ? seg1Low : seg1High;
+        const p2 = pickExtreme(Math.min(candles.length - 2, p1.idx + 3), Math.min(candles.length - 2, base + seg * 2), isUpBias);
+        const p3 = pickExtreme(Math.min(candles.length - 1, p2.idx + 3), candles.length - 1, !isUpBias);
+        if (p2.idx <= p1.idx || p3.idx <= p2.idx) return null;
+        return { p1, p2, p3 };
+    }
+
+    function renderProDrawingsOverlay(ctx, st, meta, candles, ts, ser, plotRight, plotBottom, isLight, isGlobal, chipWrap) {
+        let count = 0;
+
+        // Pending pick preview markers for TV2-09
+        if (state.proDrawMode && state.proDrawPoints.length) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(4, 0, plotRight - 4, plotBottom);
+            ctx.clip();
+            state.proDrawPoints.forEach((pt, pi) => {
+                const x = ts.logicalToCoordinate(pt.idx);
+                const y = ser.priceToCoordinate(pt.price);
+                if (x == null || y == null) return;
+                ctx.fillStyle = '#a855f7';
+                ctx.strokeStyle = isLight ? '#ffffff' : '#0f172a';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.arc(x, y, 5, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.stroke();
+                ctx.font = 'bold 11px Pretendard, sans-serif';
+                ctx.fillStyle = isLight ? '#6b21a8' : '#e9d5ff';
+                ctx.fillText(`P${pi + 1}`, x + 7, y - 6);
+            });
+            ctx.restore();
+        }
+
+        const list = getProDrawingsForCode(meta.code);
+        if (!list.length) return 0;
+
+        const upColor = isGlobal ? 'rgba(16, 185, 129, 0.72)' : 'rgba(239, 68, 68, 0.72)';
+        const dnColor = isGlobal ? 'rgba(239, 68, 68, 0.72)' : 'rgba(59, 130, 246, 0.72)';
+        const upFill = isGlobal ? 'rgba(16, 185, 129, 0.28)' : 'rgba(239, 68, 68, 0.28)';
+        const dnFill = isGlobal ? 'rgba(239, 68, 68, 0.28)' : 'rgba(59, 130, 246, 0.28)';
+
+        // Estimate candle body width from adjacent logical coordinates
+        let barStepPx = 7;
+        try {
+            const cA = ts.logicalToCoordinate(Math.max(0, candles.length - 2));
+            const cB = ts.logicalToCoordinate(candles.length - 1);
+            if (cA != null && cB != null && Math.abs(cB - cA) > 1) {
+                barStepPx = Math.max(2.5, Math.min(24, Math.abs(cB - cA)));
+            }
+        } catch (e) {}
+
+        list.forEach((dr, drIdx) => {
+            if (dr.kind === 'bar_pattern') {
+                const sIdx = findBarIndexByTime(candles, dr.startTime);
+                const eIdx = findBarIndexByTime(candles, dr.endTime);
+                if (sIdx < 0 || eIdx < 0) return;
+                const tgtIdx = dr.targetTime ? findBarIndexByTime(candles, dr.targetTime) : candles.length - 1;
+                const res = computeBarsPatternGhost(candles, sIdx, eIdx, tgtIdx >= 0 ? tgtIdx : candles.length - 1, {
+                    shiftBars: dr.shiftBars || 0,
+                    inverted: !!dr.inverted,
+                });
+                if (!res) return;
+
+                ctx.save();
+                ctx.beginPath();
+                ctx.rect(4, 0, plotRight - 4, plotBottom);
+                ctx.clip();
+
+                // 1) Dashed source bounding box
+                const sx1 = ts.logicalToCoordinate(res.startIdx);
+                const sx2 = ts.logicalToCoordinate(res.endIdx);
+                const syTop = ser.priceToCoordinate(res.srcMax);
+                const syBot = ser.priceToCoordinate(res.srcMin);
+                if (sx1 != null && sx2 != null && syTop != null && syBot != null) {
+                    const bx = Math.min(sx1, sx2) - barStepPx * 0.4;
+                    const bw = Math.abs(sx2 - sx1) + barStepPx * 0.8;
+                    const by = Math.min(syTop, syBot) - 4;
+                    const bh = Math.abs(syBot - syTop) + 8;
+                    ctx.fillStyle = isLight ? 'rgba(168, 85, 247, 0.06)' : 'rgba(192, 132, 252, 0.07)';
+                    ctx.fillRect(bx, by, bw, bh);
+                    ctx.strokeStyle = isLight ? 'rgba(126, 34, 206, 0.55)' : 'rgba(192, 132, 252, 0.55)';
+                    ctx.lineWidth = 1.2;
+                    ctx.setLineDash([4, 3]);
+                    ctx.strokeRect(bx, by, bw, bh);
+                    ctx.setLineDash([]);
+                }
+
+                // 2) Ghost candles
+                const bodyW = Math.max(2, Math.min(14, barStepPx * 0.66));
+                let firstX = null, firstY = null;
+                res.ghostBars.forEach(gb => {
+                    const gx = ts.logicalToCoordinate(gb.logical);
+                    if (gx == null || gx < 4 || gx > plotRight) return;
+                    const yo = ser.priceToCoordinate(gb.open);
+                    const yc = ser.priceToCoordinate(gb.close);
+                    const yh = ser.priceToCoordinate(gb.high);
+                    const yl = ser.priceToCoordinate(gb.low);
+                    if (yo == null || yc == null || yh == null || yl == null) return;
+                    if (firstX == null) { firstX = gx; firstY = Math.min(yh, yo, yc); }
+                    ctx.strokeStyle = gb.isUp ? upColor : dnColor;
+                    ctx.fillStyle = gb.isUp ? upFill : dnFill;
+                    ctx.lineWidth = 1.1;
+                    // Wick
+                    ctx.beginPath();
+                    ctx.moveTo(Math.round(gx) + 0.5, yh);
+                    ctx.lineTo(Math.round(gx) + 0.5, yl);
+                    ctx.stroke();
+                    // Body
+                    const topY = Math.min(yo, yc);
+                    const botY = Math.max(yo, yc);
+                    const bh = Math.max(1.8, botY - topY);
+                    ctx.fillRect(gx - bodyW / 2, topY, bodyW, bh);
+                    ctx.strokeRect(gx - bodyW / 2, topY, bodyW, bh);
+                });
+
+                ctx.restore();
+
+                const chipX = firstX != null ? Math.max(8, Math.min(plotRight - 275, firstX - 10)) : (14 + drIdx * 16);
+                const chipY = firstY != null ? Math.max(6, Math.min(plotBottom - 36, firstY - 26)) : (36 + drIdx * 28);
+                const chip = document.createElement('div');
+                chip.className = 'tv2-pro-chip';
+                chip.dataset.tv2ProKind = 'bar_pattern';
+                chip.style.left = `${Math.round(chipX)}px`;
+                chip.style.top = `${Math.round(chipY)}px`;
+                const pctStr = `${res.totalPct >= 0 ? '+' : ''}${res.totalPct.toFixed(1)}%`;
+                chip.innerHTML = `
+                    <span>👻 바패턴 (${res.barCount}봉 · <b>${pctStr}</b>${res.inverted ? ' 반전' : ''})</span>
+                    <button type="button" class="tv2-pro-mini" data-pd-act="left" title="왼쪽 5봉 이동">◀</button>
+                    <button type="button" class="tv2-pro-mini" data-pd-act="right" title="오른쪽 5봉 이동">▶</button>
+                    <button type="button" class="tv2-pro-mini" data-pd-act="flip" title="상하 반전">⇅</button>
+                    <button type="button" class="tv2-vp-x" data-pd-act="del" aria-label="바패턴 삭제">✕</button>
+                `;
+                chip.querySelector('[data-pd-act="left"]').addEventListener('click', (ev) => {
+                    ev.stopPropagation();
+                    updateProDrawing(meta.code, dr.id, { shiftBars: (dr.shiftBars || 0) - 5 });
+                });
+                chip.querySelector('[data-pd-act="right"]').addEventListener('click', (ev) => {
+                    ev.stopPropagation();
+                    updateProDrawing(meta.code, dr.id, { shiftBars: (dr.shiftBars || 0) + 5 });
+                });
+                chip.querySelector('[data-pd-act="flip"]').addEventListener('click', (ev) => {
+                    ev.stopPropagation();
+                    updateProDrawing(meta.code, dr.id, { inverted: !dr.inverted });
+                });
+                chip.querySelector('[data-pd-act="del"]').addEventListener('click', (ev) => {
+                    ev.stopPropagation();
+                    removeProDrawing(meta.code, dr.id);
+                    showToast('바 패턴 고스트 삭제 완료');
+                });
+                chipWrap.appendChild(chip);
+                count += 1;
+            } else if (dr.kind === 'reg_channel') {
+                const sIdx = findBarIndexByTime(candles, dr.startTime);
+                const eIdx = findBarIndexByTime(candles, dr.endTime);
+                if (sIdx < 0 || eIdx < 0) return;
+                const reg = computeRegressionChannel(candles, sIdx, eIdx);
+                if (!reg) return;
+                const ext = dr.extendRight !== false ? 20 : 0;
+                const endLog = reg.endIdx + ext;
+                const endK = (reg.barCount - 1) + ext;
+                const x1 = ts.logicalToCoordinate(reg.startIdx);
+                const x2 = ts.logicalToCoordinate(endLog);
+                if (x1 == null || x2 == null) return;
+
+                const ptY = (k, mult) => ser.priceToCoordinate(reg.intercept + reg.slope * k + mult * reg.sigma);
+                const yM1 = ptY(0, 0), yM2 = ptY(endK, 0);
+                const yU1 = ptY(0, 1), yU2 = ptY(endK, 1);
+                const yD1 = ptY(0, -1), yD2 = ptY(endK, -1);
+                const yU21 = ptY(0, 2), yU22 = ptY(endK, 2);
+                const yD21 = ptY(0, -2), yD22 = ptY(endK, -2);
+                if ([yM1, yM2, yU21, yU22, yD21, yD22].some(v => v == null)) return;
+
+                ctx.save();
+                ctx.beginPath();
+                ctx.rect(4, 0, plotRight - 4, plotBottom);
+                ctx.clip();
+
+                // ±2σ outer shaded channel
+                ctx.fillStyle = isLight ? 'rgba(14, 165, 233, 0.08)' : 'rgba(56, 189, 248, 0.08)';
+                ctx.beginPath();
+                ctx.moveTo(x1, yU21);
+                ctx.lineTo(x2, yU22);
+                ctx.lineTo(x2, yD22);
+                ctx.lineTo(x1, yD21);
+                ctx.closePath();
+                ctx.fill();
+
+                // ±1σ inner shaded band
+                if (yU1 != null && yU2 != null && yD1 != null && yD2 != null) {
+                    ctx.fillStyle = isLight ? 'rgba(14, 165, 233, 0.07)' : 'rgba(56, 189, 248, 0.07)';
+                    ctx.beginPath();
+                    ctx.moveTo(x1, yU1);
+                    ctx.lineTo(x2, yU2);
+                    ctx.lineTo(x2, yD2);
+                    ctx.lineTo(x1, yD1);
+                    ctx.closePath();
+                    ctx.fill();
+                }
+
+                // ±2σ outer solid rails
+                ctx.strokeStyle = isLight ? '#0284c7' : '#38bdf8';
+                ctx.lineWidth = 1.6;
+                ctx.beginPath();
+                ctx.moveTo(x1, yU21); ctx.lineTo(x2, yU22);
+                ctx.moveTo(x1, yD21); ctx.lineTo(x2, yD22);
+                ctx.stroke();
+
+                // ±1σ dashed lines
+                if (yU1 != null && yU2 != null && yD1 != null && yD2 != null) {
+                    ctx.strokeStyle = isLight ? 'rgba(2, 132, 199, 0.55)' : 'rgba(125, 211, 252, 0.55)';
+                    ctx.lineWidth = 1.1;
+                    ctx.setLineDash([4, 4]);
+                    ctx.beginPath();
+                    ctx.moveTo(x1, yU1); ctx.lineTo(x2, yU2);
+                    ctx.moveTo(x1, yD1); ctx.lineTo(x2, yD2);
+                    ctx.stroke();
+                    ctx.setLineDash([]);
+                }
+
+                // Center OLS regression midline
+                ctx.strokeStyle = isLight ? '#d97706' : '#fbbf24';
+                ctx.lineWidth = 1.9;
+                ctx.beginPath();
+                ctx.moveTo(x1, yM1);
+                ctx.lineTo(x2, yM2);
+                ctx.stroke();
+
+                ctx.restore();
+
+                const chip = document.createElement('div');
+                chip.className = 'tv2-pro-chip';
+                chip.dataset.tv2ProKind = 'reg_channel';
+                chip.style.left = `${Math.round(Math.max(8, Math.min(plotRight - 285, x1 + 4)))}px`;
+                chip.style.top = `${Math.round(Math.max(6, Math.min(plotBottom - 36, Math.min(yU21, yM1) - 24)))}px`;
+                chip.innerHTML = `
+                    <span>📐 회귀채널 (${reg.barCount}봉) · R² <b>${reg.r2.toFixed(2)}</b> · ${reg.slopePct >= 0 ? '+' : ''}${reg.slopePct.toFixed(2)}%/봉</span>
+                    <button type="button" class="tv2-pro-mini${ext ? ' is-on' : ''}" data-pd-act="ext" title="우측 +20봉 연장 토글">연장</button>
+                    <button type="button" class="tv2-vp-x" data-pd-act="del" aria-label="회귀채널 삭제">✕</button>
+                `;
+                chip.querySelector('[data-pd-act="ext"]').addEventListener('click', (ev) => {
+                    ev.stopPropagation();
+                    updateProDrawing(meta.code, dr.id, { extendRight: !(dr.extendRight !== false) });
+                });
+                chip.querySelector('[data-pd-act="del"]').addEventListener('click', (ev) => {
+                    ev.stopPropagation();
+                    removeProDrawing(meta.code, dr.id);
+                    showToast('선형회귀 채널 삭제 완료');
+                });
+                chipWrap.appendChild(chip);
+                count += 1;
+            } else if (dr.kind === 'pitchfork' && dr.p1 && dr.p2 && dr.p3) {
+                const i1 = findBarIndexByTime(candles, dr.p1.time);
+                const i2 = findBarIndexByTime(candles, dr.p2.time);
+                const i3 = findBarIndexByTime(candles, dr.p3.time);
+                if (i1 < 0 || i2 < 0 || i3 < 0) return;
+                const geom = computePitchforkGeometry(
+                    { idx: i1, price: dr.p1.price },
+                    { idx: i2, price: dr.p2.price },
+                    { idx: i3, price: dr.p3.price },
+                    dr.mode || 'andrews'
+                );
+                if (!geom) return;
+
+                const toXY = (pt) => {
+                    const x = ts.logicalToCoordinate(pt.idx);
+                    const y = ser.priceToCoordinate(pt.price);
+                    return (x != null && y != null) ? { x, y } : null;
+                };
+                const oXY = toXY(geom.origin);
+                const p1XY = toXY(geom.p1);
+                const p2XY = toXY(geom.p2);
+                const p3XY = toXY(geom.p3);
+                const medEnd = toXY(geom.medianEnd);
+                const upEnd = toXY(geom.upperEnd);
+                const loEnd = toXY(geom.lowerEnd);
+                const hUpS = toXY(geom.halfUpperStart);
+                const hUpE = toXY(geom.halfUpperEnd);
+                const hLoS = toXY(geom.halfLowerStart);
+                const hLoE = toXY(geom.halfLowerEnd);
+                if (!oXY || !p1XY || !p2XY || !p3XY || !medEnd || !upEnd || !loEnd) return;
+
+                ctx.save();
+                ctx.beginPath();
+                ctx.rect(4, 0, plotRight - 4, plotBottom);
+                ctx.clip();
+
+                // Translucent upper & lower fork channels
+                ctx.fillStyle = isLight ? 'rgba(16, 185, 129, 0.08)' : 'rgba(52, 211, 153, 0.075)';
+                ctx.beginPath();
+                ctx.moveTo(p2XY.x, p2XY.y);
+                ctx.lineTo(upEnd.x, upEnd.y);
+                ctx.lineTo(medEnd.x, medEnd.y);
+                ctx.lineTo((p2XY.x + p3XY.x) / 2, (p2XY.y + p3XY.y) / 2);
+                ctx.closePath();
+                ctx.fill();
+
+                ctx.fillStyle = isLight ? 'rgba(245, 158, 11, 0.08)' : 'rgba(251, 191, 36, 0.075)';
+                ctx.beginPath();
+                ctx.moveTo(p3XY.x, p3XY.y);
+                ctx.lineTo(loEnd.x, loEnd.y);
+                ctx.lineTo(medEnd.x, medEnd.y);
+                ctx.lineTo((p2XY.x + p3XY.x) / 2, (p2XY.y + p3XY.y) / 2);
+                ctx.closePath();
+                ctx.fill();
+
+                // Connector P2-P3
+                ctx.strokeStyle = isLight ? 'rgba(100, 116, 139, 0.55)' : 'rgba(148, 163, 184, 0.55)';
+                ctx.lineWidth = 1.1;
+                ctx.setLineDash([3, 3]);
+                ctx.beginPath();
+                ctx.moveTo(p2XY.x, p2XY.y);
+                ctx.lineTo(p3XY.x, p3XY.y);
+                ctx.stroke();
+
+                // Internal ±50% dotted warning lines
+                if (hUpS && hUpE && hLoS && hLoE) {
+                    ctx.strokeStyle = isLight ? 'rgba(15, 118, 110, 0.45)' : 'rgba(94, 234, 212, 0.42)';
+                    ctx.beginPath();
+                    ctx.moveTo(hUpS.x, hUpS.y); ctx.lineTo(hUpE.x, hUpE.y);
+                    ctx.moveTo(hLoS.x, hLoS.y); ctx.lineTo(hLoE.x, hLoE.y);
+                    ctx.stroke();
+                }
+                ctx.setLineDash([]);
+
+                // Upper & Lower Prongs
+                ctx.strokeStyle = isLight ? '#059669' : '#34d399';
+                ctx.lineWidth = 1.6;
+                ctx.beginPath();
+                ctx.moveTo(p2XY.x, p2XY.y); ctx.lineTo(upEnd.x, upEnd.y);
+                ctx.moveTo(p3XY.x, p3XY.y); ctx.lineTo(loEnd.x, loEnd.y);
+                ctx.stroke();
+
+                // Median Line
+                ctx.strokeStyle = isLight ? '#d97706' : '#fbbf24';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.moveTo(oXY.x, oXY.y);
+                ctx.lineTo(medEnd.x, medEnd.y);
+                ctx.stroke();
+
+                // Pivot dots P1, P2, P3
+                [[p1XY, 'P1'], [p2XY, 'P2'], [p3XY, 'P3']].forEach(([pt, lbl]) => {
+                    ctx.fillStyle = isLight ? '#0f172a' : '#f8fafc';
+                    ctx.strokeStyle = '#fbbf24';
+                    ctx.lineWidth = 1.6;
+                    ctx.beginPath();
+                    ctx.arc(pt.x, pt.y, 4, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.stroke();
+                    ctx.font = 'bold 10px Pretendard, sans-serif';
+                    ctx.fillStyle = isLight ? '#b45309' : '#fde68a';
+                    ctx.fillText(lbl, pt.x + 6, pt.y - 5);
+                });
+
+                ctx.restore();
+
+                const modeLabels = { andrews: '정통', schiff: '쉬프', mod_schiff: '수정쉬프' };
+                const modeOrder = ['andrews', 'schiff', 'mod_schiff'];
+                const curMode = dr.mode || 'andrews';
+                const chip = document.createElement('div');
+                chip.className = 'tv2-pro-chip';
+                chip.dataset.tv2ProKind = 'pitchfork';
+                chip.style.left = `${Math.round(Math.max(8, Math.min(plotRight - 275, p1XY.x + 4)))}px`;
+                chip.style.top = `${Math.round(Math.max(6, Math.min(plotBottom - 36, p1XY.y - 24)))}px`;
+                chip.innerHTML = `
+                    <span>🔱 피치포크 (<b>${modeLabels[curMode] || '정통'}</b>)</span>
+                    <button type="button" class="tv2-pro-mini" data-pd-act="mode" title="정통 / 쉬프 / 수정쉬프 전환">모드</button>
+                    <button type="button" class="tv2-vp-x" data-pd-act="del" aria-label="피치포크 삭제">✕</button>
+                `;
+                chip.querySelector('[data-pd-act="mode"]').addEventListener('click', (ev) => {
+                    ev.stopPropagation();
+                    const nextMode = modeOrder[(modeOrder.indexOf(curMode) + 1) % modeOrder.length];
+                    updateProDrawing(meta.code, dr.id, { mode: nextMode });
+                    showToast(`🔱 피치포크 모드: ${modeLabels[nextMode]}`);
+                });
+                chip.querySelector('[data-pd-act="del"]').addEventListener('click', (ev) => {
+                    ev.stopPropagation();
+                    removeProDrawing(meta.code, dr.id);
+                    showToast('앤드류스 피치포크 삭제 완료');
+                });
+                chipWrap.appendChild(chip);
+                count += 1;
+            }
+        });
+
+        return count;
+    }
+
+    function setProDrawMode(mode) {
+        if (mode) setFrvpPickMode(false);
+        state.proDrawMode = mode || null;
+        state.proDrawPoints = [];
+        closeProDrawMenu();
+        const btn = document.getElementById('tv2-btn-prodraw');
+        if (btn) btn.classList.toggle('active', !!state.proDrawMode);
+        const host = document.getElementById('cs-chart-canvas-box');
+        if (host) host.classList.toggle('tv2-picking-vp', !!(state.vpPickingMode || state.proDrawMode));
+        if (mode === 'bar_pattern') {
+            showToast('👻 바 패턴 고스트: 복제할 원본 시작봉 → 종료봉을 클릭하세요 (Esc 취소)');
+        } else if (mode === 'reg_channel') {
+            showToast('📐 선형회귀 채널: 시작봉 → 종료봉 2점을 클릭하세요 (Esc 취소)');
+        } else if (mode === 'pitchfork') {
+            showToast('🔱 앤드류스 피치포크: P1(기점) → P2(스윙 고/저) → P3(되돌림) 3점을 클릭하세요 (Esc 취소)');
+        }
+        renderVolumeProfiles();
+    }
+
+    function addQuickProDrawing(kind) {
+        const st = getScannerState();
+        const meta = getActiveStockMeta(st);
+        const candles = getActiveCausalCandles();
+        if (!meta || candles.length < 15) return null;
+        closeProDrawMenu();
+        if (kind === 'bar_pattern') {
+            const hi = candles.length - 1;
+            const lo = Math.max(0, hi - Math.min(20, Math.floor(candles.length / 3)));
+            const entry = addProDrawing(meta.code, {
+                kind: 'bar_pattern',
+                startTime: candles[lo].time,
+                endTime: candles[hi].time,
+                targetTime: candles[hi].time,
+                shiftBars: 1,
+                inverted: false,
+            });
+            showToast(`👻 최근 ${hi - lo + 1}봉 바 패턴 고스트 복제 완료`);
+            return entry;
+        }
+        if (kind === 'reg_channel') {
+            const hi = candles.length - 1;
+            const lo = Math.max(0, hi - Math.min(59, candles.length - 5));
+            const entry = addProDrawing(meta.code, {
+                kind: 'reg_channel',
+                startTime: candles[lo].time,
+                endTime: candles[hi].time,
+                extendRight: true,
+            });
+            showToast(`📐 최근 ${hi - lo + 1}봉 OLS 선형회귀 채널 작도 완료`);
+            return entry;
+        }
+        if (kind === 'pitchfork') {
+            const sw = autoDetectSwingPitchfork(candles);
+            if (!sw) return null;
+            const entry = addProDrawing(meta.code, {
+                kind: 'pitchfork',
+                p1: sw.p1,
+                p2: sw.p2,
+                p3: sw.p3,
+                mode: 'andrews',
+            });
+            showToast('🔱 자동 스윙 앤드류스 피치포크 작도 완료');
+            return entry;
+        }
+        return null;
+    }
+
+    function handleProDrawCanvasClick(e) {
+        if (!state.proDrawMode) return false;
+        if (e.button !== 0) return false;
+        if (e.target && e.target.closest && e.target.closest('button, .tv2-vp-chip, .tv2-pro-chip, #tv2-ctx-menu, #tv2-prodraw-pop, #tvp-fav-draw-bar')) return false;
+        const host = document.getElementById('cs-chart-canvas-box');
+        const st = getScannerState();
+        const meta = getActiveStockMeta(st);
+        const candles = getActiveCausalCandles();
+        if (!host || !st || !st.chartInstance || !st.candlestickSeries || !meta || !candles.length) return false;
+
+        const rect = host.getBoundingClientRect();
+        const rx = e.clientX - rect.left;
+        const ry = e.clientY - rect.top;
+        const logical = st.chartInstance.timeScale().coordinateToLogical(rx);
+        if (logical == null || !Number.isFinite(logical)) return false;
+        const idx = Math.max(0, Math.min(candles.length - 1, Math.round(logical)));
+        const bar = candles[idx];
+        if (!bar) return false;
+        let px = Number(bar.close);
+        try {
+            const cp = st.candlestickSeries.coordinateToPrice(ry);
+            if (Number.isFinite(cp) && cp > 0) px = roundPx(cp, meta.code) || cp;
+        } catch (err) {}
+
+        e.stopPropagation();
+        state.proDrawPoints.push({ idx, time: bar.time, price: px });
+
+        if (state.proDrawMode === 'bar_pattern') {
+            if (state.proDrawPoints.length === 1) {
+                showToast(`👻 시작봉 선택 (${candleTimeToYmd(bar.time)}) — 종료봉을 클릭하세요`);
+                renderVolumeProfiles();
+            } else {
+                const [pA, pB] = state.proDrawPoints;
+                const lo = Math.min(pA.idx, pB.idx);
+                const hi = Math.max(pA.idx, pB.idx);
+                setProDrawMode(null);
+                if (hi - lo < 1) {
+                    showToast('최소 2봉 이상 구간을 선택해 주세요');
+                    return true;
+                }
+                addProDrawing(meta.code, {
+                    kind: 'bar_pattern',
+                    startTime: candles[lo].time,
+                    endTime: candles[hi].time,
+                    targetTime: candles[candles.length - 1].time,
+                    shiftBars: 1,
+                    inverted: false,
+                });
+                showToast(`👻 바 패턴 고스트 (${hi - lo + 1}봉) 복제 완료`);
+            }
+            return true;
+        }
+
+        if (state.proDrawMode === 'reg_channel') {
+            if (state.proDrawPoints.length === 1) {
+                showToast(`📐 시작봉 선택 (${candleTimeToYmd(bar.time)}) — 종료봉을 클릭하세요`);
+                renderVolumeProfiles();
+            } else {
+                const [pA, pB] = state.proDrawPoints;
+                const lo = Math.min(pA.idx, pB.idx);
+                const hi = Math.max(pA.idx, pB.idx);
+                setProDrawMode(null);
+                if (hi - lo < 2) {
+                    showToast('선형회귀 채널은 최소 3봉 이상 구간을 선택해 주세요');
+                    return true;
+                }
+                addProDrawing(meta.code, {
+                    kind: 'reg_channel',
+                    startTime: candles[lo].time,
+                    endTime: candles[hi].time,
+                    extendRight: true,
+                });
+                showToast(`📐 선형회귀 채널 (${hi - lo + 1}봉) 작도 완료`);
+            }
+            return true;
+        }
+
+        if (state.proDrawMode === 'pitchfork') {
+            if (state.proDrawPoints.length < 3) {
+                showToast(`🔱 P${state.proDrawPoints.length} 선택 (${candleTimeToYmd(bar.time)}) — P${state.proDrawPoints.length + 1} 지점을 클릭하세요`);
+                renderVolumeProfiles();
+            } else {
+                const [p1, p2, p3] = state.proDrawPoints;
+                setProDrawMode(null);
+                addProDrawing(meta.code, {
+                    kind: 'pitchfork',
+                    p1,
+                    p2,
+                    p3,
+                    mode: 'andrews',
+                });
+                showToast('🔱 앤드류스 피치포크 작도 완료');
+            }
+            return true;
+        }
+        return false;
+    }
+
+    function closeProDrawMenu() {
+        state.proDrawMenuOpen = false;
+        const pop = document.getElementById('tv2-prodraw-pop');
+        if (pop) pop.remove();
+    }
+
+    function toggleProDrawMenu(anchorBtn) {
+        if (state.proDrawMenuOpen) {
+            closeProDrawMenu();
+            return;
+        }
+        const st = getScannerState();
+        const meta = getActiveStockMeta(st);
+        const existingCnt = meta ? getProDrawingsForCode(meta.code).length : 0;
+        state.proDrawMenuOpen = true;
+        let pop = document.getElementById('tv2-prodraw-pop');
+        if (pop) pop.remove();
+        pop = document.createElement('div');
+        pop.id = 'tv2-prodraw-pop';
+        pop.className = 'tv2-prodraw-pop';
+        pop.setAttribute('role', 'menu');
+        pop.innerHTML = `
+            <div class="tv2-pd-head">📐 프로 작도 도구 <span class="tv2-pd-sub">TV2-09</span></div>
+            <button type="button" class="tv2-pd-item" data-pd-pick="bar_pattern">👻 바 패턴 고스트 복제 <span>2점 클릭</span></button>
+            <button type="button" class="tv2-pd-item is-quick" data-pd-quick="bar_pattern">⚡ 최근 20봉 고스트 즉시 복제 <span>원클릭</span></button>
+            <div class="tv2-ctx-sep"></div>
+            <button type="button" class="tv2-pd-item" data-pd-pick="reg_channel">📐 OLS 선형회귀 채널 (±1σ/±2σ) <span>2점 클릭</span></button>
+            <button type="button" class="tv2-pd-item is-quick" data-pd-quick="reg_channel">⚡ 최근 60봉 회귀채널 즉시 작도 <span>원클릭</span></button>
+            <div class="tv2-ctx-sep"></div>
+            <button type="button" class="tv2-pd-item" data-pd-pick="pitchfork">🔱 앤드류스 피치포크 (정통·쉬프) <span>3점 클릭</span></button>
+            <button type="button" class="tv2-pd-item is-quick" data-pd-quick="pitchfork">⚡ 자동 스윙 피치포크 즉시 작도 <span>원클릭</span></button>
+            ${existingCnt > 0 ? `<div class="tv2-ctx-sep"></div><button type="button" class="tv2-pd-item is-danger" data-pd-clear="1">🗑️ 프로 작도 모두 삭제 (${existingCnt}개)</button>` : ''}
+        `;
+        document.body.appendChild(pop);
+        const r = anchorBtn.getBoundingClientRect();
+        const pw = pop.offsetWidth || 268;
+        const left = Math.max(8, Math.min(window.innerWidth - pw - 12, r.left));
+        const top = Math.min(window.innerHeight - (pop.offsetHeight || 280) - 10, r.bottom + 6);
+        pop.style.left = `${Math.round(left)}px`;
+        pop.style.top = `${Math.round(top)}px`;
+
+        pop.querySelectorAll('[data-pd-pick]').forEach(b => {
+            b.addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                setProDrawMode(b.getAttribute('data-pd-pick'));
+            });
+        });
+        pop.querySelectorAll('[data-pd-quick]').forEach(b => {
+            b.addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                addQuickProDrawing(b.getAttribute('data-pd-quick'));
+            });
+        });
+        const clr = pop.querySelector('[data-pd-clear]');
+        if (clr) {
+            clr.addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                closeProDrawMenu();
+                if (meta) clearProDrawingsForCode(meta.code);
+                showToast('프로 작도를 모두 삭제했습니다');
+            });
+        }
+    }
+
     function setFrvpPickMode(active) {
+        if (active) {
+            state.proDrawMode = null;
+            state.proDrawPoints = [];
+            const pb = document.getElementById('tv2-btn-prodraw');
+            if (pb) pb.classList.remove('active');
+        }
         state.vpPickingMode = active ? 'frvp' : null;
         state.vpPickStart = null;
         const btn = document.getElementById('tv2-btn-frvp');
         if (btn) btn.classList.toggle('active', !!state.vpPickingMode);
         const host = document.getElementById('cs-chart-canvas-box');
-        if (host) host.classList.toggle('tv2-picking-vp', !!state.vpPickingMode);
+        if (host) host.classList.toggle('tv2-picking-vp', !!(state.vpPickingMode || state.proDrawMode));
         if (active) {
             showToast('📊 고정 구간 매물대: 시작 캔들 클릭 → 종료 캔들 클릭 (Esc 취소)');
         }
@@ -510,6 +1387,7 @@
     }
 
     function handleFrvpCanvasClick(e) {
+        if (handleProDrawCanvasClick(e)) return;
         if (state.vpPickingMode !== 'frvp') return;
         if (e.button !== 0) return;
         if (e.target && e.target.closest && e.target.closest('button, .tv2-vp-chip, #tv2-ctx-menu, #tvp-fav-draw-bar')) return;
@@ -1762,11 +2640,28 @@
             stratBtn.textContent = '🧪 전략테스터';
             stratBtn.addEventListener('click', openStrategyModal);
 
+            const proDrawBtn = document.createElement('button');
+            proDrawBtn.type = 'button';
+            proDrawBtn.id = 'tv2-btn-prodraw';
+            proDrawBtn.className = 'cwp-mini-pill-btn';
+            proDrawBtn.title = '프로 작도 도구: 바 패턴 고스트 복제 · OLS 선형회귀 채널 · 앤드류스 피치포크';
+            proDrawBtn.textContent = '📐 프로작도 ▾';
+            proDrawBtn.addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                if (state.proDrawMode) {
+                    setProDrawMode(null);
+                    showToast('프로 작도 모드 취소');
+                } else {
+                    toggleProDrawMenu(proDrawBtn);
+                }
+            });
+
             inlineCtrl.appendChild(frvpBtn);
             inlineCtrl.appendChild(gotoBtn);
             inlineCtrl.appendChild(cpatBtn);
             inlineCtrl.appendChild(mcmpBtn);
             inlineCtrl.appendChild(stratBtn);
+            inlineCtrl.appendChild(proDrawBtn);
         }
         bindCanvasListeners();
         enhanceBarReplayControls();
@@ -1779,15 +2674,21 @@
             if (menu && menu.style.display !== 'none' && (!e.target || !e.target.closest || !e.target.closest('#tv2-ctx-menu'))) {
                 hideContextMenu();
             }
+            const pdPop = document.getElementById('tv2-prodraw-pop');
+            if (pdPop && (!e.target || !e.target.closest || (!e.target.closest('#tv2-prodraw-pop') && !e.target.closest('#tv2-btn-prodraw')))) {
+                closeProDrawMenu();
+            }
         });
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape') {
                 hideContextMenu();
                 hideCpatTip();
+                closeProDrawMenu();
                 if (state.gotoOpen) closeGoToDateModal();
                 if (state.multiCmpOpen) closeMultiCmpModal();
                 if (state.strategyOpen) closeStrategyModal();
                 if (state.vpPickingMode) setFrvpPickMode(false);
+                if (state.proDrawMode) setProDrawMode(null);
                 return;
             }
             if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.key === 'g' || e.key === 'G')) {
@@ -1820,10 +2721,12 @@
         window.addEventListener('dajavata:scanner-hidden', () => {
             hideContextMenu();
             hideCpatTip();
+            closeProDrawMenu();
             closeGoToDateModal();
             closeMultiCmpModal();
             closeStrategyModal();
             setFrvpPickMode(false);
+            setProDrawMode(null);
             state.blindReplay = false;
             applyBlindReplayClass();
         });
@@ -1857,6 +2760,15 @@
         computeStrategyBacktest,
         openStrategyModal,
         closeStrategyModal,
+        computeBarsPatternGhost,
+        computeRegressionChannel,
+        computePitchforkGeometry,
+        addProDrawing,
+        removeProDrawing,
+        clearProDrawingsForCode,
+        setProDrawMode,
+        addQuickProDrawing,
+        getProDrawingsForCode,
         getState: () => ({ ...state }),
     };
 

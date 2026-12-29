@@ -3286,7 +3286,7 @@ body.oled-black-theme:not(.light-theme) .tvp-hover-preview {
     position: absolute;
     inset: 0;
     pointer-events: none;
-    z-index: 26;
+    z-index: 37;
 }
 .tv2-vp-chip {
     position: absolute;
@@ -3591,3 +3591,259 @@ body.light-theme .tv2-cpat-tip-stat { color: #1d4ed8; }
     .tv2-st-controls { grid-template-columns: repeat(2, 1fr); }
     .tv2-st-kpis { grid-template-columns: repeat(2, 1fr); }
 }
+
+/* ==========================================================================
+   v195 TradingView Wave 2 Stage 3 (TV2-09 Pro Drawing Tools + TV2-10 Historical Yield Curve)
+   ========================================================================== */
+.tv2-pro-chip {
+    position: absolute;
+    pointer-events: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 7px;
+    border-radius: 7px;
+    background: rgba(15, 23, 42, 0.92);
+    border: 1px solid rgba(192, 132, 252, 0.55);
+    color: #f1f5f9;
+    font-size: 11px;
+    font-weight: 700;
+    white-space: nowrap;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+    z-index: 40;
+}
+.tv2-pro-mini {
+    border: 1px solid rgba(148, 163, 184, 0.36);
+    background: rgba(30, 41, 59, 0.85);
+    color: #e2e8f0;
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 1px 5px;
+    border-radius: 4px;
+    cursor: pointer;
+    line-height: 1.3;
+}
+.tv2-pro-mini:hover,
+.tv2-pro-mini.is-on {
+    background: rgba(56, 189, 248, 0.25);
+    border-color: #38bdf8;
+    color: #ffffff;
+}
+.tv2-prodraw-pop {
+    position: fixed;
+    z-index: 12000;
+    min-width: 264px;
+    padding: 6px;
+    border-radius: 11px;
+    background: rgba(11, 17, 32, 0.97);
+    border: 1px solid rgba(96, 165, 250, 0.45);
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65);
+    backdrop-filter: blur(10px);
+    color: #f1f5f9;
+}
+.tv2-pd-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 5px 8px 6px;
+    font-size: 11.5px;
+    font-weight: 800;
+    color: #93c5fd;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+    margin-bottom: 4px;
+}
+.tv2-pd-sub {
+    font-size: 10px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: rgba(56, 189, 248, 0.16);
+    color: #38bdf8;
+}
+.tv2-pd-item {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 6px 8px;
+    border: none;
+    border-radius: 7px;
+    background: transparent;
+    color: #e2e8f0;
+    font-size: 12px;
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+}
+.tv2-pd-item span {
+    font-size: 10.5px;
+    color: #94a3b8;
+    font-weight: 700;
+}
+.tv2-pd-item:hover {
+    background: rgba(59, 130, 246, 0.22);
+    color: #ffffff;
+}
+.tv2-pd-item.is-quick {
+    color: #fde68a;
+    padding-left: 14px;
+    font-size: 11.5px;
+}
+.tv2-pd-item.is-danger {
+    color: #fca5a5;
+}
+.tv2-pd-item.is-danger:hover {
+    background: rgba(239, 68, 68, 0.2);
+}
+
+/* TV2-10 Historical US Treasury Yield Curve Multi-Date Comparator */
+.qhp-yc-regime-bar {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 10px 13px;
+    margin-bottom: 10px;
+    border-radius: 10px;
+    background: rgba(30, 41, 59, 0.56);
+    border: 1px solid rgba(148, 163, 184, 0.24);
+}
+.qhp-yc-regime-main {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+.qhp-yc-regime-metrics {
+    font-size: 12px;
+    color: #cbd5e1;
+    font-variant-numeric: tabular-nums;
+}
+.qhp-yc-regime-metrics b {
+    color: #f8fafc;
+}
+.qhp-yc-regime-desc {
+    font-size: 11.5px;
+    color: #94a3b8;
+}
+.qhp-yc-controls-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+.qhp-yc-ref-group,
+.qhp-yc-mode-group {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+}
+.qhp-yc-ctrl-lbl {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: #94a3b8;
+    margin-right: 2px;
+}
+.qhp-yc-ref-btn,
+.qhp-yc-mode-btn {
+    padding: 4px 9px;
+    border-radius: 7px;
+    border: 1px solid rgba(148, 163, 184, 0.28);
+    background: rgba(15, 23, 42, 0.65);
+    color: #cbd5e1;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+.qhp-yc-ref-btn:hover,
+.qhp-yc-mode-btn:hover {
+    border-color: rgba(56, 189, 248, 0.65);
+    color: #ffffff;
+}
+.qhp-yc-ref-btn.active,
+.qhp-yc-mode-btn.active {
+    background: rgba(37, 99, 235, 0.34);
+    border-color: #38bdf8;
+    color: #ffffff;
+}
+.qhp-yc-table-wrap {
+    margin-top: 12px;
+    overflow-x: auto;
+    border-radius: 9px;
+    border: 1px solid rgba(148, 163, 184, 0.22);
+}
+.qhp-yc-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+}
+.qhp-yc-table th,
+.qhp-yc-table td {
+    padding: 7px 10px;
+    text-align: right;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+    white-space: nowrap;
+}
+.qhp-yc-table th:first-child,
+.qhp-yc-table td:first-child {
+    text-align: left;
+}
+.qhp-yc-table thead th {
+    background: rgba(30, 41, 59, 0.72);
+    color: #cbd5e1;
+    font-weight: 800;
+    font-size: 11.5px;
+}
+.qhp-yc-table thead th.is-ref-col {
+    color: #38bdf8;
+    border-bottom-color: #38bdf8;
+}
+.qhp-yc-table tbody tr:hover,
+.qhp-yc-table tbody tr.is-active {
+    background: rgba(56, 189, 248, 0.12);
+}
+
+/* Light theme overrides for v195 */
+body.light-theme .tv2-pro-chip {
+    background: rgba(255, 255, 255, 0.96);
+    border-color: #9333ea;
+    color: #0f172a;
+}
+body.light-theme .tv2-pro-mini {
+    background: #f1f5f9;
+    border-color: #cbd5e1;
+    color: #1e293b;
+}
+body.light-theme .tv2-prodraw-pop {
+    background: rgba(255, 255, 255, 0.98);
+    border-color: #cbd5e1;
+    color: #0f172a;
+}
+body.light-theme .tv2-pd-head { color: #1d4ed8; }
+body.light-theme .tv2-pd-item { color: #1e293b; }
+body.light-theme .tv2-pd-item:hover { background: #eff6ff; color: #0f172a; }
+body.light-theme .tv2-pd-item.is-quick { color: #b45309; }
+body.light-theme .qhp-yc-regime-bar { background: #f8fafc; border-color: #cbd5e1; }
+body.light-theme .qhp-yc-regime-metrics { color: #334155; }
+body.light-theme .qhp-yc-regime-metrics b { color: #0f172a; }
+body.light-theme .qhp-yc-regime-desc { color: #475569; }
+body.light-theme .qhp-yc-ref-btn,
+body.light-theme .qhp-yc-mode-btn {
+    background: #ffffff;
+    border-color: #cbd5e1;
+    color: #334155;
+}
+body.light-theme .qhp-yc-ref-btn.active,
+body.light-theme .qhp-yc-mode-btn.active {
+    background: #2563eb;
+    border-color: #2563eb;
+    color: #ffffff;
+}
+body.light-theme .qhp-yc-table-wrap { border-color: #cbd5e1; }
+body.light-theme .qhp-yc-table thead th { background: #f1f5f9; color: #334155; }
+body.light-theme .qhp-yc-table thead th.is-ref-col { color: #1d4ed8; }
+body.light-theme .qhp-yc-table td { border-bottom-color: #e2e8f0; }

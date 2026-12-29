@@ -962,6 +962,8 @@ def fetch_us_treasury_yield_curve():
     latest = pick_offset(0)
     w1 = pick_offset(5)
     m1 = pick_offset(21)
+    m3 = pick_offset(63)
+    m6 = pick_offset(126)
     y1 = pick_offset(250)
 
     def _get(snap, key_idx):
@@ -970,9 +972,9 @@ def fetch_us_treasury_yield_curve():
 
     y10 = _get(latest, 8)
     y2 = _get(latest, 4)
-    m3 = _get(latest, 1)
+    m3_v = _get(latest, 1)
     sp_10_2 = round(y10 - y2, 2) if (y10 is not None and y2 is not None) else None
-    sp_10_3m = round(y10 - m3, 2) if (y10 is not None and m3 is not None) else None
+    sp_10_3m = round(y10 - m3_v, 2) if (y10 is not None and m3_v is not None) else None
 
     return {
         "source": "US Department of the Treasury (Daily Par Yield Curve)",
@@ -981,6 +983,8 @@ def fetch_us_treasury_yield_curve():
         "latest": latest,
         "w1": w1,
         "m1": m1,
+        "m3": m3,
+        "m6": m6,
         "y1": y1,
         "spread_10y_2y": sp_10_2,
         "spread_10y_3m": sp_10_3m,
