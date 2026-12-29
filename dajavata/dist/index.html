@@ -158,14 +158,14 @@
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.2/src/bold/style.css" />
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.2/src/fill/style.css" />
     <!-- Styles (Core Home/Mobile synchronous; Off-screen modules non-blocking -240KB on first paint, deep-link promoted immediately) -->
-    <link rel="stylesheet" href="style.css?v=30">
+    <link rel="stylesheet" href="style.css?v=31">
     <link rel="stylesheet" href="community_hub.css?v=26">
     <link rel="stylesheet" href="dajavata_pro.css?v=12">
     <link rel="stylesheet" href="mobile.css?v=19">
     <link rel="stylesheet" href="dajavata_suite.css?v=10">
     <link rel="stylesheet" href="dajavata_scorecard.css?v=6">
     <link rel="stylesheet" href="design_tokens_v154.css?v=11">
-    <link rel="stylesheet" href="chart_workspace_pro.css?v=180">
+    <link rel="stylesheet" href="chart_workspace_pro.css?v=181">
     <link rel="stylesheet" href="vendor/uPlot.min.css?v=1">
     <link rel="stylesheet" href="trader_room.css?v=24" media="print" onload="this.media='all'" data-view-css="trader">
     <link rel="stylesheet" href="chart_scanner.css?v=62" media="print" onload="this.media='all'" data-view-css="scanner">
@@ -292,6 +292,199 @@
                 </nav>
             </section>
         </noscript>
+        <!-- [v184] PC TradingView-Style Top Navigation Bar & Mega-Menus (PC >=769px; Mobile <=768px keeps Drawer & Bottom Bar) -->
+        <header id="dj-topnav" class="dj-topnav" aria-label="주요 내비게이션">
+            <div class="dj-tn-left">
+                <a href="/" class="dj-tn-brand" id="dj-topnav-logo" data-tn-action="main-home" title="DAJAVATA 메인 홈">
+                    <svg class="dajavata-brand-svg" width="26" height="26" viewBox="0 0 256 256" aria-hidden="true">
+                        <rect x="8" y="8" width="240" height="240" rx="54" fill="#131826" stroke="rgba(96,165,250,0.28)" stroke-width="8" />
+                        <path fill="#3b82f6" d="M 56 48 H 132 C 182 48 216 81 216 128 C 216 175 182 208 132 208 H 56 C 51.6 208 48 204.4 48 200 V 56 C 48 51.6 51.6 48 56 48 Z M 76 76 V 180 H 130 C 164 180 188 158 188 128 C 188 98 164 76 130 76 H 76 Z" />
+                        <rect x="92" y="136" width="16" height="30" rx="4" fill="#60a5fa" />
+                        <rect x="116" y="116" width="16" height="50" rx="4" fill="#38bdf8" />
+                        <rect x="140" y="94" width="16" height="72" rx="4" fill="#f94d5d" />
+                    </svg>
+                    <span>DAJAVATA</span>
+                </a>
+                <button type="button" id="dj-topnav-search-btn" class="dj-tn-search-pill" aria-label="통합검색 열기 (Ctrl+K)">
+                    <i class="ph ph-magnifying-glass" aria-hidden="true"></i>
+                    <span class="dj-tn-search-txt">찾기 (Ctrl+K)</span>
+                </button>
+            </div>
+
+            <nav class="dj-tn-nav" aria-label="카테고리 메뉴">
+                <!-- 1. 마켓 (3) -->
+                <div class="dj-tn-item" data-tn-group="market">
+                    <button type="button" class="dj-tn-trigger" data-tn-action="main-home" aria-expanded="false" aria-haspopup="true">
+                        <span>마켓</span>
+                        <i class="ph ph-caret-down dj-tn-caret" aria-hidden="true"></i>
+                    </button>
+                    <div class="dj-tn-mega dj-tn-mega-sm" role="menu">
+                        <div class="dj-tn-col">
+                            <div class="dj-tn-col-title">메인 대시보드</div>
+                            <a href="/" class="dj-tn-link" data-tn-action="main-home" role="menuitem">
+                                <i class="ph-fill ph-house-line" style="color:#38bdf8;"></i>
+                                <span class="dj-tn-link-body">
+                                    <span class="dj-tn-link-label">메인 홈 · 마켓 브리핑 <em class="dj-tn-badge is-home">HOME</em></span>
+                                    <span class="dj-tn-link-desc">지수 · 섹터 히트맵 · 자금순환 · 데일리 시황</span>
+                                </span>
+                            </a>
+                            <a href="/?view=market-note" rel="nofollow" class="dj-tn-link" data-tn-action="market-note" role="menuitem">
+                                <i class="ph-fill ph-pulse" style="color:#38bdf8;"></i>
+                                <span class="dj-tn-link-body">
+                                    <span class="dj-tn-link-label">마켓 인텔리전스 <em class="dj-tn-badge is-pulse">PULSE</em></span>
+                                    <span class="dj-tn-link-desc">의무보유 해제 · 공모주 · 수출입 수급 레이더</span>
+                                </span>
+                            </a>
+                            <a href="/?view=news-wire" rel="nofollow" class="dj-tn-link" data-tn-action="news-wire" role="menuitem">
+                                <i class="ph-fill ph-lightning" style="color:#f87171;"></i>
+                                <span class="dj-tn-link-body">
+                                    <span class="dj-tn-link-label">실시간 속보 · 공시 <em class="dj-tn-badge is-live">LIVE</em></span>
+                                    <span class="dj-tn-link-desc">한·미 속보 · 공시 · 키워드 트리아지 피드</span>
+                                </span>
+                            </a>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 2. 테마·종목 (5 + 7 = 12) -->
+                <div class="dj-tn-item" data-tn-group="themes-stocks">
+                    <button type="button" class="dj-tn-trigger" data-tn-action="all" aria-expanded="false" aria-haspopup="true">
+                        <span>테마·종목</span>
+                        <i class="ph ph-caret-down dj-tn-caret" aria-hidden="true"></i>
+                    </button>
+                    <div class="dj-tn-mega dj-tn-mega-2col" role="menu">
+                        <div class="dj-tn-col">
+                            <div class="dj-tn-col-title">테마 보기 (KRX)</div>
+                            <a href="/?view=themes&amp;action=all" rel="nofollow" class="dj-tn-link" data-tn-action="all" role="menuitem"><i class="ph ph-squares-four"></i><span class="dj-tn-link-label">전체 테마</span></a>
+                            <a href="/?view=themes&amp;action=rising" rel="nofollow" class="dj-tn-link" data-tn-action="rising" role="menuitem"><i class="ph ph-trend-up"></i><span class="dj-tn-link-label">상승중인 테마</span></a>
+                            <a href="/?view=themes&amp;action=falling" rel="nofollow" class="dj-tn-link" data-tn-action="falling" role="menuitem"><i class="ph ph-trend-down"></i><span class="dj-tn-link-label">하락중인 테마</span></a>
+                            <a href="/?view=themes&amp;action=high-return" rel="nofollow" class="dj-tn-link" data-tn-action="high-return" role="menuitem"><i class="ph ph-rocket"></i><span class="dj-tn-link-label">52주 고점 복귀 여력 테마</span></a>
+                            <a href="/?view=themes&amp;action=neglected" rel="nofollow" class="dj-tn-link" data-tn-action="neglected" role="menuitem"><i class="ph ph-ghost"></i><span class="dj-tn-link-label">많이 소외된 테마</span></a>
+                        </div>
+                        <div class="dj-tn-col">
+                            <div class="dj-tn-col-title">조건별 종목 · 스크리너</div>
+                            <a href="/?view=stocks&amp;action=stock-rising" rel="nofollow" class="dj-tn-link" data-tn-action="stock-rising" role="menuitem"><i class="ph ph-arrow-up-right"></i><span class="dj-tn-link-label">상승중인 종목</span></a>
+                            <a href="/?view=stocks&amp;action=stock-falling" rel="nofollow" class="dj-tn-link" data-tn-action="stock-falling" role="menuitem"><i class="ph ph-arrow-down-right"></i><span class="dj-tn-link-label">하락중인 종목</span></a>
+                            <a href="/?view=stocks&amp;action=stock-low-pbr" rel="nofollow" class="dj-tn-link" data-tn-action="stock-low-pbr" role="menuitem"><i class="ph ph-tag"></i><span class="dj-tn-link-label">PBR 낮은 종목</span></a>
+                            <a href="/?view=stocks&amp;action=stock-low-per" rel="nofollow" class="dj-tn-link" data-tn-action="stock-low-per" role="menuitem"><i class="ph ph-calculator"></i><span class="dj-tn-link-label">PER 낮은 종목</span></a>
+                            <a href="/?view=stocks&amp;action=stock-high-marcap" rel="nofollow" class="dj-tn-link" data-tn-action="stock-high-marcap" role="menuitem"><i class="ph ph-money"></i><span class="dj-tn-link-label">시가총액 높은 종목</span></a>
+                            <a href="/?view=stocks&amp;action=stock-high52" rel="nofollow" class="dj-tn-link" data-tn-action="stock-high52" role="menuitem"><i class="ph ph-crown"></i><span class="dj-tn-link-label">신고점 돌파 종목 (52주)</span></a>
+                            <a href="/?view=screener" rel="nofollow" class="dj-tn-link" data-tn-action="custom-screener" role="menuitem"><i class="ph-fill ph-sliders-horizontal" style="color:#38bdf8;"></i><span class="dj-tn-link-label">나만의 조건검색식 <em class="dj-tn-badge is-pro">PRO</em></span></a>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 3. AI 차트 (2) -->
+                <div class="dj-tn-item" data-tn-group="chart">
+                    <button type="button" class="dj-tn-trigger" data-tn-action="chart-scanner" aria-expanded="false" aria-haspopup="true">
+                        <span>AI 차트</span>
+                        <i class="ph ph-caret-down dj-tn-caret" aria-hidden="true"></i>
+                    </button>
+                    <div class="dj-tn-mega dj-tn-mega-sm" role="menu">
+                        <div class="dj-tn-col">
+                            <div class="dj-tn-col-title">차트 분석 &amp; 시그널 랩</div>
+                            <a href="/?view=scanner" rel="nofollow" class="dj-tn-link" data-tn-action="chart-scanner" role="menuitem">
+                                <i class="ph-fill ph-trend-up" style="color:#3b82f6;"></i>
+                                <span class="dj-tn-link-body">
+                                    <span class="dj-tn-link-label">AI 차트 스캐너 <em class="dj-tn-badge is-pro">NEW</em></span>
+                                    <span class="dj-tn-link-desc">KR · US · 코인 실시간 · 37대 엔진 · 2~6분할</span>
+                                </span>
+                            </a>
+                            <a href="/?view=formula-vault" rel="nofollow" class="dj-tn-link" data-tn-action="formula-vault" role="menuitem">
+                                <i class="ph-fill ph-books" style="color:#38bdf8;"></i>
+                                <span class="dj-tn-link-body">
+                                    <span class="dj-tn-link-label">보조지표 도서관 <em class="dj-tn-badge is-lib">LIBRARY</em></span>
+                                    <span class="dj-tn-link-desc">80종 큐레이션 수식 · 캔들색칠 · 1클릭 적용</span>
+                                </span>
+                            </a>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 4. 퀀트 허브 (9) -->
+                <div class="dj-tn-item" data-tn-group="quant">
+                    <button type="button" class="dj-tn-trigger" data-tn-action="quant-rising" aria-expanded="false" aria-haspopup="true">
+                        <span>퀀트 허브</span>
+                        <i class="ph ph-caret-down dj-tn-caret" aria-hidden="true"></i>
+                    </button>
+                    <div class="dj-tn-mega dj-tn-mega-2col" role="menu">
+                        <div class="dj-tn-col">
+                            <div class="dj-tn-col-title">종목 · 섹터 퀀트 (KR/US)</div>
+                            <a href="/?view=quant&amp;tab=quant-rising" rel="nofollow" class="dj-tn-link" data-tn-action="quant-rising" role="menuitem"><i class="ph-fill ph-lightning" style="color:#f59e0b;"></i><span class="dj-tn-link-label">급등 초입 포착 (Rising) <em class="dj-tn-badge is-hot">HOT</em></span></a>
+                            <a href="/?view=quant&amp;tab=quant-promising" rel="nofollow" class="dj-tn-link" data-tn-action="quant-promising" role="menuitem"><i class="ph ph-arrows-clockwise"></i><span class="dj-tn-link-label">낙폭과대 우량주 랭킹</span></a>
+                            <a href="/?view=quant&amp;tab=quant-market-view" rel="nofollow" class="dj-tn-link" data-tn-action="quant-market-view" role="menuitem"><i class="ph ph-globe-hemisphere-west"></i><span class="dj-tn-link-label">글로벌 마켓 뷰 (수급/회전율)</span></a>
+                            <a href="/?view=quant&amp;tab=quant-peer" rel="nofollow" class="dj-tn-link" data-tn-action="quant-peer" role="menuitem"><i class="ph ph-tree-structure"></i><span class="dj-tn-link-label">섹터·동종업계 비교 (Peer)</span></a>
+                            <a href="/?view=quant&amp;tab=quant-etf-finder" rel="nofollow" class="dj-tn-link" data-tn-action="quant-etf-finder" role="menuitem"><i class="ph ph-funnel"></i><span class="dj-tn-link-label">한·미 ETF 파인더</span></a>
+                        </div>
+                        <div class="dj-tn-col">
+                            <div class="dj-tn-col-title">매크로 · 수급 · 크립토</div>
+                            <a href="/?view=quant&amp;tab=quant-calendar" rel="nofollow" class="dj-tn-link" data-tn-action="quant-calendar" role="menuitem"><i class="ph ph-calendar-check"></i><span class="dj-tn-link-label">증시 일정 캘린더</span></a>
+                            <a href="/?view=quant&amp;tab=quant-guru" rel="nofollow" class="dj-tn-link" data-tn-action="quant-guru" role="menuitem"><i class="ph ph-strategy"></i><span class="dj-tn-link-label">대가·큰손 포트폴리오 (Guru)</span></a>
+                            <a href="/?view=quant&amp;tab=quant-money-flow" rel="nofollow" class="dj-tn-link" data-tn-action="quant-money-flow" role="menuitem"><i class="ph ph-currency-circle-dollar"></i><span class="dj-tn-link-label">머니 플로우 (IPO·금리·유동성)</span></a>
+                            <a href="/?view=quant-crypto-desk" rel="nofollow" class="dj-tn-link" data-tn-action="quant-crypto-desk" role="menuitem"><i class="ph-fill ph-currency-btc" style="color:#f59e0b;"></i><span class="dj-tn-link-label">크립토 차익 데스크 <em class="dj-tn-badge is-live">LIVE</em></span></a>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 5. 트레이더 룸 (7) -->
+                <div class="dj-tn-item dj-tn-align-right" data-tn-group="trader">
+                    <button type="button" class="dj-tn-trigger" data-tn-action="trader-today" aria-expanded="false" aria-haspopup="true">
+                        <span>트레이더 룸</span>
+                        <i class="ph ph-caret-down dj-tn-caret" aria-hidden="true"></i>
+                    </button>
+                    <div class="dj-tn-mega dj-tn-mega-2col" role="menu">
+                        <div class="dj-tn-col">
+                            <div class="dj-tn-col-title">매매 실행 · 리스크</div>
+                            <a href="/?view=trader&amp;tab=trader-today" rel="nofollow" class="dj-tn-link" data-tn-action="trader-today" role="menuitem"><i class="ph ph-gauge"></i><span class="dj-tn-link-label">오늘의 매매</span></a>
+                            <a href="/?view=trader&amp;tab=trader-plan" rel="nofollow" class="dj-tn-link" data-tn-action="trader-plan" role="menuitem"><i class="ph ph-notepad"></i><span class="dj-tn-link-label">매매 시나리오</span></a>
+                            <a href="/?view=trader&amp;tab=trader-calc" rel="nofollow" class="dj-tn-link" data-tn-action="trader-calc" role="menuitem"><i class="ph ph-calculator"></i><span class="dj-tn-link-label">리스크 &amp; 비중 계산기</span></a>
+                            <a href="/?view=watchlist" rel="nofollow" class="dj-tn-link" data-tn-action="pro-watchlist" role="menuitem"><i class="ph-fill ph-bell-ringing" style="color:#f59e0b;"></i><span class="dj-tn-link-label">실시간 워치리스트·알림 <em class="dj-tn-badge is-live">LIVE</em></span></a>
+                        </div>
+                        <div class="dj-tn-col">
+                            <div class="dj-tn-col-title">복기 · 성과 · 백업</div>
+                            <a href="/?view=trader&amp;tab=trader-journal" rel="nofollow" class="dj-tn-link" data-tn-action="trader-journal" role="menuitem"><i class="ph ph-book-open"></i><span class="dj-tn-link-label">매매일지 &amp; 복기</span></a>
+                            <a href="/?view=trader&amp;tab=trader-analytics" rel="nofollow" class="dj-tn-link" data-tn-action="trader-analytics" role="menuitem"><i class="ph ph-chart-line-up"></i><span class="dj-tn-link-label">성과 분석실</span></a>
+                            <a href="/?view=trader&amp;tab=trader-vault" rel="nofollow" class="dj-tn-link" data-tn-action="trader-vault" role="menuitem"><i class="ph ph-hard-drive"></i><span class="dj-tn-link-label">데이터 보관함</span></a>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 6. 리서치·커뮤니티 (4 + 4 = 8) -->
+                <div class="dj-tn-item dj-tn-align-right" data-tn-group="research-community">
+                    <button type="button" class="dj-tn-trigger" data-tn-action="company" aria-expanded="false" aria-haspopup="true">
+                        <span>리서치·커뮤니티</span>
+                        <i class="ph ph-caret-down dj-tn-caret" aria-hidden="true"></i>
+                    </button>
+                    <div class="dj-tn-mega dj-tn-mega-2col" role="menu">
+                        <div class="dj-tn-col">
+                            <div class="dj-tn-col-title">리서치 · 투자 아카이브</div>
+                            <a href="/company/" class="dj-tn-link" data-tn-action="company" role="menuitem"><i class="ph ph-chart-line-up"></i><span class="dj-tn-link-label">기업개요 및 차트분석</span></a>
+                            <a href="/learning/" class="dj-tn-link" data-tn-action="learning" role="menuitem"><i class="ph ph-book-open"></i><span class="dj-tn-link-label">학습 자료</span></a>
+                            <a href="/books/" class="dj-tn-link" data-tn-action="books" role="menuitem"><i class="ph-fill ph-books" style="color:#f59e0b;"></i><span class="dj-tn-link-label">투자 서재 · 북리뷰 <em class="dj-tn-badge is-hot">BOOK</em></span></a>
+                            <a href="/?view=insights" rel="nofollow" class="dj-tn-link" data-tn-action="insights" role="menuitem"><i class="ph ph-folder-simple-star"></i><span class="dj-tn-link-label">이것저것</span></a>
+                        </div>
+                        <div class="dj-tn-col">
+                            <div class="dj-tn-col-title">알파 라운지 &amp; 커뮤니티</div>
+                            <a href="/?view=community&amp;tab=community-vault" rel="nofollow" class="dj-tn-link" data-tn-action="community-vault" role="menuitem"><i class="ph-fill ph-sparkle" style="color:#38bdf8;"></i><span class="dj-tn-link-label">알파 차트·시나리오 볼트 <em class="dj-tn-badge is-pro">NEW</em></span></a>
+                            <a href="/?view=community&amp;tab=community-lounge" rel="nofollow" class="dj-tn-link" data-tn-action="community-lounge" role="menuitem"><i class="ph ph-chats-circle"></i><span class="dj-tn-link-label">마켓 라운지 · 종목토론</span></a>
+                            <a href="/?view=community&amp;tab=community-research" rel="nofollow" class="dj-tn-link" data-tn-action="community-research" role="menuitem"><i class="ph ph-crosshair"></i><span class="dj-tn-link-label">종목·차트 리서치 의뢰소</span></a>
+                            <a href="/?view=community&amp;tab=community-support" rel="nofollow" class="dj-tn-link" data-tn-action="community-support" role="menuitem"><i class="ph ph-shield-check"></i><span class="dj-tn-link-label">고객센터 &amp; 파트너십</span></a>
+                        </div>
+                    </div>
+                </div>
+            </nav>
+
+            <div class="dj-tn-right">
+                <button type="button" id="dj-topnav-lang-btn" class="dj-tn-util-btn notranslate" title="언어 변경 (KO / EN)" aria-label="언어 변경">
+                    <i class="ph ph-globe" aria-hidden="true"></i>
+                    <span id="dj-topnav-lang-label">EN</span>
+                </button>
+                <button type="button" id="dj-topnav-theme-btn" class="dj-tn-util-btn" title="다크 / 라이트 테마 전환" aria-label="테마 전환">
+                    <i class="ph ph-sun" id="dj-topnav-theme-icon" aria-hidden="true"></i>
+                </button>
+            </div>
+        </header>
+
         <!-- Sidebar -->
         <aside class="sidebar" id="sidebar">
             <div class="sidebar-header">
@@ -508,6 +701,9 @@
                         </span>
                     </div>
                 </header>
+
+                <!-- [v184] Context Sub-Tab Pill Bar (TradingView-style 1-click sub-category switcher + inline table filter for Themes/Stocks/Research) -->
+                <nav id="dj-subnav-bar" class="dj-subnav-bar" aria-label="하위 카테고리" style="display: none;"></nav>
 
                 <!-- 신규: 다자바타 메인 홈 (마켓 커맨드 센터) 대시보드 -->
                 <section id="main-home-dashboard" class="main-home-dashboard" style="display: flex;"></section>
@@ -1155,7 +1351,7 @@
     <script defer src="dajavata_visual_v157.js?v=6"></script>
     <script defer src="dajavata_scorecard.js?v=12"></script>
     <script defer src="community_hub.js?v=82"></script>
-    <script defer src="app.js?v=125"></script>
+    <script defer src="app.js?v=126"></script>
     <script defer src="dajavata_pro.js?v=50"></script>
     <script defer src="workspace_global_ux.js?v=181"></script>
     <script defer src="mobile_ux.js?v=13"></script>

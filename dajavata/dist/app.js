@@ -8456,6 +8456,295 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // 언어 전환기 초기화 실행
     initLanguageSwitcher();
+
+    // [v184] PC TradingView-Style Top Mega-Menu & Context Sub-Tab Pill Bar Controller
+    function initDajavataTopNav() {
+        const topnav = document.getElementById('dj-topnav');
+        const sidebarEl = document.getElementById('sidebar');
+        const subnavBar = document.getElementById('dj-subnav-bar');
+        if (!topnav || !sidebarEl) return;
+
+        const items = Array.from(topnav.querySelectorAll('.dj-tn-item'));
+        const ACTION_TO_GROUP = {
+            'main-home': 'market',
+            'market-note': 'market',
+            'news-wire': 'market',
+            'all': 'themes-stocks',
+            'rising': 'themes-stocks',
+            'falling': 'themes-stocks',
+            'high-return': 'themes-stocks',
+            'neglected': 'themes-stocks',
+            'stock-rising': 'themes-stocks',
+            'stock-falling': 'themes-stocks',
+            'stock-low-pbr': 'themes-stocks',
+            'stock-low-per': 'themes-stocks',
+            'stock-high-marcap': 'themes-stocks',
+            'stock-high52': 'themes-stocks',
+            'custom-screener': 'themes-stocks',
+            'chart-scanner': 'chart',
+            'formula-vault': 'chart',
+            'quant-rising': 'quant',
+            'quant-promising': 'quant',
+            'quant-market-view': 'quant',
+            'quant-peer': 'quant',
+            'quant-etf-finder': 'quant',
+            'quant-calendar': 'quant',
+            'quant-guru': 'quant',
+            'quant-money-flow': 'quant',
+            'quant-crypto-desk': 'quant',
+            'trader-today': 'trader',
+            'trader-plan': 'trader',
+            'trader-calc': 'trader',
+            'trader-journal': 'trader',
+            'trader-analytics': 'trader',
+            'trader-vault': 'trader',
+            'pro-watchlist': 'trader',
+            'company': 'research-community',
+            'learning': 'research-community',
+            'books': 'research-community',
+            'insights': 'research-community',
+            'community-vault': 'research-community',
+            'community-lounge': 'research-community',
+            'community-research': 'research-community',
+            'community-support': 'research-community',
+        };
+
+        const SUBNAV_GROUPS = {
+            themes: {
+                placeholder: '테마명·종목 필터...',
+                pills: [
+                    { action: 'all', label: '전체 테마' },
+                    { action: 'rising', label: '상승중인 테마' },
+                    { action: 'falling', label: '하락중인 테마' },
+                    { action: 'high-return', label: '52주 고점 복귀 여력' },
+                    { action: 'neglected', label: '많이 소외된 테마' },
+                ],
+            },
+            stocks: {
+                placeholder: '종목명·코드 필터...',
+                pills: [
+                    { action: 'stock-rising', label: '상승 종목' },
+                    { action: 'stock-falling', label: '하락 종목' },
+                    { action: 'stock-low-pbr', label: '저PBR' },
+                    { action: 'stock-low-per', label: '저PER' },
+                    { action: 'stock-high-marcap', label: '시가총액 TOP' },
+                    { action: 'stock-high52', label: '52주 신고점' },
+                    { action: 'custom-screener', label: '조건검색식 PRO' },
+                ],
+            },
+            research: {
+                placeholder: '제목·키워드 필터...',
+                pills: [
+                    { action: 'company', label: '기업개요 및 차트분석' },
+                    { action: 'learning', label: '학습 자료' },
+                    { action: 'books', label: '투자 서재 · 북리뷰' },
+                    { action: 'insights', label: '이것저것' },
+                ],
+            },
+        };
+
+        function getSubnavGroupForAction(act) {
+            if (['all', 'rising', 'falling', 'high-return', 'neglected'].includes(act)) return 'themes';
+            if (['stock-rising', 'stock-falling', 'stock-low-pbr', 'stock-low-per', 'stock-high-marcap', 'stock-high52'].includes(act)) return 'stocks';
+            if (['company', 'learning', 'books', 'insights'].includes(act)) return 'research';
+            return '';
+        }
+
+        function closeAllDropdowns() {
+            items.forEach(it => {
+                it.classList.remove('is-open');
+                const trig = it.querySelector('.dj-tn-trigger');
+                if (trig) trig.setAttribute('aria-expanded', 'false');
+            });
+        }
+
+        function openDropdown(item) {
+            items.forEach(it => {
+                const open = it === item;
+                it.classList.toggle('is-open', open);
+                const trig = it.querySelector('.dj-tn-trigger');
+                if (trig) trig.setAttribute('aria-expanded', open ? 'true' : 'false');
+            });
+        }
+
+        function triggerSidebarMenu(action) {
+            if (!action) return;
+            closeAllDropdowns();
+            const safeAct = String(action).replace(/[^a-z0-9_-]/gi, '');
+            const li = sidebarEl.querySelector(`li[data-action="${safeAct}"]`);
+            if (li) li.click();
+        }
+
+        // Hover-intent + click handlers for each mega-menu item
+        items.forEach(item => {
+            let closeTimer = null;
+            item.addEventListener('mouseenter', () => {
+                if (closeTimer) { clearTimeout(closeTimer); closeTimer = null; }
+                openDropdown(item);
+            });
+            item.addEventListener('mouseleave', () => {
+                closeTimer = setTimeout(() => {
+                    item.classList.remove('is-open');
+                    const trig = item.querySelector('.dj-tn-trigger');
+                    if (trig) trig.setAttribute('aria-expanded', 'false');
+                }, 140);
+            });
+            const trig = item.querySelector('.dj-tn-trigger');
+            if (trig) {
+                trig.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    const act = trig.getAttribute('data-tn-action');
+                    if (act) triggerSidebarMenu(act);
+                });
+                trig.addEventListener('keydown', (e) => {
+                    if (e.key === 'ArrowDown') {
+                        e.preventDefault();
+                        openDropdown(item);
+                        const firstLink = item.querySelector('.dj-tn-link');
+                        if (firstLink) firstLink.focus();
+                    }
+                });
+            }
+        });
+
+        // Delegate all dropdown item clicks & logo click (allow Ctrl/Meta/Shift/Middle-click native new tab!)
+        topnav.addEventListener('click', (e) => {
+            const link = e.target.closest('.dj-tn-link, #dj-topnav-logo');
+            if (!link) return;
+            if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button === 1) return;
+            e.preventDefault();
+            const act = link.getAttribute('data-tn-action');
+            if (act) triggerSidebarMenu(act);
+        });
+
+        document.addEventListener('click', (e) => {
+            if (!topnav.contains(e.target)) closeAllDropdowns();
+        });
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') closeAllDropdowns();
+        });
+
+        // Search pill -> canonical Ctrl+K Command Palette
+        const searchBtn = document.getElementById('dj-topnav-search-btn');
+        if (searchBtn) {
+            searchBtn.addEventListener('click', () => {
+                closeAllDropdowns();
+                if (window.DajavataPro && typeof window.DajavataPro.openCommandPalette === 'function') {
+                    window.DajavataPro.openCommandPalette();
+                    return;
+                }
+                const origBtn = document.querySelector('.pro-cmdk-trigger');
+                if (origBtn) origBtn.click();
+            });
+        }
+
+        // Language toggle sync
+        const tnLangBtn = document.getElementById('dj-topnav-lang-btn');
+        const tnLangLbl = document.getElementById('dj-topnav-lang-label');
+        const hdrLangBtn = document.getElementById('header-lang-btn');
+        const hdrLangLbl = document.getElementById('header-lang-label');
+        if (tnLangBtn && hdrLangBtn) {
+            tnLangBtn.addEventListener('click', () => hdrLangBtn.click());
+        }
+        if (tnLangLbl && hdrLangLbl) {
+            const syncLang = () => { tnLangLbl.textContent = hdrLangLbl.textContent || 'EN'; };
+            syncLang();
+            new MutationObserver(syncLang).observe(hdrLangLbl, { childList: true, characterData: true, subtree: true });
+        }
+
+        // Theme toggle sync
+        const tnThemeBtn = document.getElementById('dj-topnav-theme-btn');
+        const tnThemeIcon = document.getElementById('dj-topnav-theme-icon');
+        const syncThemeIcon = () => {
+            if (!tnThemeIcon) return;
+            const isLight = document.body.classList.contains('light-theme');
+            tnThemeIcon.className = isLight ? 'ph ph-moon' : 'ph ph-sun';
+            if (tnThemeBtn) tnThemeBtn.title = isLight ? '다크 모드로 전환' : '라이트 모드로 전환';
+        };
+        if (tnThemeBtn) {
+            tnThemeBtn.addEventListener('click', () => {
+                const orig = document.getElementById('footer-theme-toggle');
+                if (orig) orig.click();
+            });
+        }
+        syncThemeIcon();
+        new MutationObserver(syncThemeIcon).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+
+        // Render context sub-tab pill bar & sync inline filter bidirectionally with sidebar searchInput
+        let lastSubGroup = '';
+        function renderSubnav(activeAction) {
+            if (!subnavBar) return;
+            const gKey = getSubnavGroupForAction(activeAction);
+            if (!gKey || !SUBNAV_GROUPS[gKey]) {
+                subnavBar.style.display = 'none';
+                lastSubGroup = '';
+                return;
+            }
+            const cfg = SUBNAV_GROUPS[gKey];
+            subnavBar.style.display = '';
+            if (lastSubGroup !== gKey) {
+                lastSubGroup = gKey;
+                const pillsHtml = cfg.pills.map(p =>
+                    `<button type="button" class="dj-subnav-pill${p.action === activeAction ? ' is-active' : ''}" data-sub-action="${p.action}">${p.label}</button>`
+                ).join('');
+                subnavBar.innerHTML =
+                    `<div class="dj-subnav-pills">${pillsHtml}</div>` +
+                    `<div class="dj-subnav-filter-wrap">` +
+                    `<i class="ph ph-magnifying-glass" aria-hidden="true"></i>` +
+                    `<input type="text" id="dj-subnav-filter" class="dj-subnav-filter-input" placeholder="${cfg.placeholder}" aria-label="${cfg.placeholder}">` +
+                    `</div>`;
+                const sideInput = sidebarEl.querySelector('.search-box input');
+                const subInput = subnavBar.querySelector('#dj-subnav-filter');
+                if (subInput && sideInput) {
+                    subInput.value = sideInput.value || '';
+                    subInput.addEventListener('input', () => {
+                        sideInput.value = subInput.value;
+                        sideInput.dispatchEvent(new Event('input', { bubbles: true }));
+                    });
+                }
+            } else {
+                subnavBar.querySelectorAll('.dj-subnav-pill').forEach(btn => {
+                    btn.classList.toggle('is-active', btn.getAttribute('data-sub-action') === activeAction);
+                });
+                const sideInput = sidebarEl.querySelector('.search-box input');
+                const subInput = subnavBar.querySelector('#dj-subnav-filter');
+                if (subInput && sideInput && document.activeElement !== subInput) {
+                    subInput.value = sideInput.value || '';
+                }
+            }
+        }
+
+        if (subnavBar) {
+            subnavBar.addEventListener('click', (e) => {
+                const btn = e.target.closest('.dj-subnav-pill');
+                if (!btn) return;
+                const act = btn.getAttribute('data-sub-action');
+                if (act) triggerSidebarMenu(act);
+            });
+        }
+
+        // Sync active top-level group + active mega-menu link + subnav bar from canonical #sidebar active li
+        function syncFromSidebar() {
+            const activeLi = sidebarEl.querySelector('li.active[data-action]');
+            const act = activeLi ? activeLi.getAttribute('data-action') : 'main-home';
+            const grp = ACTION_TO_GROUP[act] || '';
+            items.forEach(it => {
+                it.classList.toggle('is-active', it.getAttribute('data-tn-group') === grp);
+            });
+            topnav.querySelectorAll('.dj-tn-link').forEach(lnk => {
+                lnk.classList.toggle('is-active', lnk.getAttribute('data-tn-action') === act);
+            });
+            renderSubnav(act);
+        }
+
+        syncFromSidebar();
+        new MutationObserver(syncFromSidebar).observe(sidebarEl, {
+            attributes: true,
+            attributeFilter: ['class'],
+            subtree: true,
+        });
+    }
+    initDajavataTopNav();
 });
 
 // [v150 U-09] Shared Single Source of Truth for normalized stock metadata across all modules

@@ -280,6 +280,8 @@ body.oled-black-theme:not(.light-theme) {
 }
 
 body.oled-black-theme:not(.light-theme) .sidebar,
+body.oled-black-theme:not(.light-theme) .dj-topnav,
+body.oled-black-theme:not(.light-theme) .dj-subnav-bar,
 body.oled-black-theme:not(.light-theme) .main-content,
 body.oled-black-theme:not(.light-theme) .chart-scanner-container,
 body.oled-black-theme:not(.light-theme) .cs-stock-panel,
@@ -304,6 +306,7 @@ body.oled-black-theme:not(.light-theme) .pro-card,
 body.oled-black-theme:not(.light-theme) .pro-kpi-box,
 body.oled-black-theme:not(.light-theme) .pro-table-wrap,
 body.oled-black-theme:not(.light-theme) .pro-cmdk-dialog,
+body.oled-black-theme:not(.light-theme) .dj-tn-mega,
 body.oled-black-theme:not(.light-theme) .tw-section-card,
 body.oled-black-theme:not(.light-theme) .tw-calc-result-card,
 body.oled-black-theme:not(.light-theme) .tw-kpi-card,
