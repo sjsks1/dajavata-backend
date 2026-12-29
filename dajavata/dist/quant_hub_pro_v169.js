@@ -1059,7 +1059,7 @@
                                         <th>총 투자원금</th>
                                         <th>최종 평가액</th>
                                         <th>누적 수익률</th>
-                                        <th title="${state.etfMonthly > 0 ? '월 적립식 현금흐름 반영 연환산 수익률(XIRR). 각 셀에 마우스를 올리면 단위가격 CAGR도 확인 가능' : '거치식 연환산 복리 수익률(CAGR)'}">${state.etfMonthly > 0 ? '연환산 XIRR' : '연환산 CAGR'}</th>
+                                        <th title="${state.etfMonthlyMan > 0 ? '월 적립식 현금흐름 반영 연환산 수익률(XIRR). 각 셀에 마우스를 올리면 단위가격 CAGR도 확인 가능' : '거치식 연환산 복리 수익률(CAGR)'}">${state.etfMonthlyMan > 0 ? '연환산 XIRR' : '연환산 CAGR'}</th>
                                         <th>최대낙폭 MDD</th>
                                     </tr>
                                 </thead>

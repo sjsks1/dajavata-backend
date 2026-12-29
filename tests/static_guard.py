@@ -2234,7 +2234,7 @@ def main():
         and "qhp-etf-compare-card" in qhp_js
         and "dajavata:quant-rendered" in qh_js
         and "cwp-quick-filter-bar" in cwp_js
-        and "quant_hub_pro_v169.js?v=183" in idx_html
+        and "quant_hub_pro_v169.js?v=184" in idx_html
         and "dajavata-static-v197" in sw_txt,
     )
 
@@ -2781,7 +2781,7 @@ def main():
         and '"m6": m6' in uqh_py
         and uqh_py == uqh_be
         and "chart_tv_wave2_v193.js?v=4" in idx_html
-        and "quant_hub_pro_v169.js?v=183" in idx_html
+        and "quant_hub_pro_v169.js?v=184" in idx_html
         and "chart_workspace_pro.css?v=189" in idx_html
         and "dajavata-static-v197" in sw_txt,
     )

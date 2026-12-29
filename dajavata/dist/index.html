@@ -1200,7 +1200,7 @@
             };
             window.ensureQuantHubLoaded = function () {
                 if (window.QuantHub && !window.QuantHub.__isStub && window.QuantHubProV169 && window.CryptoDeskV170) return Promise.resolve(window.QuantHub);
-                return loadModuleOnce('quant', ['quant_hub.js?v=64', 'quant_hub_pro_v169.js?v=183', 'crypto_desk_v170.js?v=182'], function () { return window.QuantHub; });
+                return loadModuleOnce('quant', ['quant_hub.js?v=64', 'quant_hub_pro_v169.js?v=184', 'crypto_desk_v170.js?v=182'], function () { return window.QuantHub; });
             };
             window.ensureMarketNoteLoaded = function () {
                 if (window.MarketNote && !window.MarketNote.__isStub) return Promise.resolve(window.MarketNote);
