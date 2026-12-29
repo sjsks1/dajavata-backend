@@ -36,6 +36,12 @@
         strategySlipPct: 0.05,
         strategySlPct: 0,
         strategyTpPct: 0,
+        // [v208 Track A-1..A-4] Pro chart overlays & Blind Reveal state
+        strategyOverlayOn: false,
+        strategyOverlayTrades: [],
+        strategyOverlayLabel: '',
+        mtfRibbonMode: null, // null | 'htf1' | 'htf2'
+        vpExtendNpoc: false,
     };
 
     function esc(s) {
@@ -449,7 +455,7 @@
                 ctx.fillRect(leftX + 1 + upW, ry, dnW, rh);
             });
 
-            // POC line (bright amber/gold)
+            // POC line (bright amber/gold) + [v208 Track A-4] Optional causal Naked POC (nPOC) right-ray extension
             const yPoc = ser.priceToCoordinate(vp.pocPrice);
             if (yPoc != null && Number.isFinite(yPoc)) {
                 ctx.strokeStyle = isLight ? '#d97706' : '#fbbf24';
@@ -458,6 +464,35 @@
                 ctx.moveTo(leftX, Math.round(yPoc) + 0.5);
                 ctx.lineTo(rightX, Math.round(yPoc) + 0.5);
                 ctx.stroke();
+
+                if (state.vpExtendNpoc && endIdx < candles.length - 1) {
+                    let hitIdx = -1;
+                    for (let mi = endIdx + 1; mi < candles.length; mi++) {
+                        const cM = candles[mi];
+                        if (Number(cM.low) <= vp.pocPrice && Number(cM.high) >= vp.pocPrice) {
+                            hitIdx = mi;
+                            break;
+                        }
+                    }
+                    const rayEndX = hitIdx >= 0
+                        ? Math.min(plotRight, Number(ts.logicalToCoordinate(hitIdx)) || plotRight)
+                        : plotRight;
+                    if (rayEndX > rightX + 4) {
+                        ctx.strokeStyle = hitIdx < 0 ? (isLight ? '#d97706' : '#fbbf24') : (isLight ? 'rgba(217,119,6,0.45)' : 'rgba(251,191,36,0.45)');
+                        ctx.lineWidth = hitIdx < 0 ? 1.5 : 1.1;
+                        ctx.setLineDash([5, 4]);
+                        ctx.beginPath();
+                        ctx.moveTo(rightX, Math.round(yPoc) + 0.5);
+                        ctx.lineTo(rayEndX, Math.round(yPoc) + 0.5);
+                        ctx.stroke();
+                        ctx.setLineDash([]);
+                        if (hitIdx < 0) {
+                            ctx.font = 'bold 10px Pretendard, sans-serif';
+                            ctx.fillStyle = isLight ? '#b45309' : '#fde68a';
+                            ctx.fillText('nPOC', Math.max(rightX + 4, rayEndX - 34), Math.round(yPoc) - 4);
+                        }
+                    }
+                }
             }
 
             // VAH / VAL dashed lines
@@ -481,7 +516,16 @@
             chip.className = 'tv2-vp-chip';
             chip.style.left = `${Math.round(Math.min(plotRight - 150, leftX + 4))}px`;
             chip.style.top = `${Math.round(Math.max(6, boxTop + 4))}px`;
-            chip.innerHTML = `<span>${pr.mode === 'avp' ? '⚓ AVP' : '📊 FRVP'} (${vp.barCount}봉) · POC <b>${esc(fmtPx(vp.pocPrice, meta.code))}</b></span><button type="button" class="tv2-vp-x" aria-label="매물대 삭제">✕</button>`;
+            chip.innerHTML = `<span>${pr.mode === 'avp' ? '⚓ AVP' : '📊 FRVP'} (${vp.barCount}봉) · POC <b>${esc(fmtPx(vp.pocPrice, meta.code))}</b></span><button type="button" class="tv2-pro-mini${state.vpExtendNpoc ? ' active' : ''}" data-vp-npoc="1" title="미테스트 POC(nPOC) 우측 자석 연장선 토글">🧲 nPOC</button><button type="button" class="tv2-vp-x" aria-label="매물대 삭제">✕</button>`;
+            const npocBtn = chip.querySelector('[data-vp-npoc]');
+            if (npocBtn) {
+                npocBtn.addEventListener('click', (ev) => {
+                    ev.stopPropagation();
+                    state.vpExtendNpoc = !state.vpExtendNpoc;
+                    renderVolumeProfiles();
+                    showToast(state.vpExtendNpoc ? '🧲 미테스트 nPOC 연장선 ON (인과적)' : '🧲 nPOC 연장선 OFF');
+                });
+            }
             chip.querySelector('.tv2-vp-x').addEventListener('click', (ev) => {
                 ev.stopPropagation();
                 removeVolumeProfile(meta.code, pr.id);
@@ -492,6 +536,114 @@
         });
 
         rendered += renderProDrawingsOverlay(ctx, st, meta, candles, ts, ser, plotRight, plotBottom, isLight, isGlobal, chipWrap);
+
+        // [v208 Track A-2] Causal Higher-TF EMA20/50 Step Ribbon Overlay (0-API)
+        if (state.mtfRibbonMode && candles.length >= 30) {
+            const isDailyTf = !st.activeTimeframe || st.activeTimeframe === '1D' || st.activeTimeframe === 'dayCandle';
+            const modeKey = state.mtfRibbonMode;
+            const stepN = modeKey === 'htf2' ? 20 : 5;
+            const htfBars = isDailyTf
+                ? resampleCausalCalendar(candles, modeKey === 'htf2' ? 'month' : 'week')
+                : resampleCausalBars(candles, stepN);
+            const useBars = htfBars.length >= 12 ? htfBars : resampleCausalBars(candles, stepN);
+            if (useBars.length >= 6) {
+                const emaCalc = (vals, p) => {
+                    const k = 2 / (Math.min(p, vals.length) + 1);
+                    const arr = new Float64Array(vals.length);
+                    arr[0] = vals[0];
+                    for (let i = 1; i < vals.length; i++) arr[i] = vals[i] * k + arr[i - 1] * (1 - k);
+                    return arr;
+                };
+                const hCloses = useBars.map(b => Number(b.close));
+                const hE20 = emaCalc(hCloses, 20);
+                const hE50 = emaCalc(hCloses, 50);
+                const hEndIndices = useBars.map(b => findBarIndexByTime(candles, b.time));
+                ctx.save();
+                ctx.beginPath();
+                ctx.rect(4, 0, plotRight - 4, plotBottom);
+                ctx.clip();
+                const drawHtfLine = (seriesArr, strokeCol, dash) => {
+                    ctx.strokeStyle = strokeCol;
+                    ctx.lineWidth = 1.8;
+                    ctx.setLineDash(dash);
+                    ctx.beginPath();
+                    let started = false;
+                    let hiPtr = 0;
+                    for (let ci = 0; ci < candles.length; ci++) {
+                        while (hiPtr + 1 < hEndIndices.length && hEndIndices[hiPtr + 1] >= 0 && hEndIndices[hiPtr + 1] <= ci) {
+                            hiPtr += 1;
+                        }
+                        if (hEndIndices[hiPtr] < 0 || ci < hEndIndices[hiPtr]) continue;
+                        const x = ts.logicalToCoordinate(ci);
+                        const y = ser.priceToCoordinate(seriesArr[hiPtr]);
+                        if (x == null || y == null || !Number.isFinite(x) || !Number.isFinite(y)) continue;
+                        if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+                    }
+                    ctx.stroke();
+                    ctx.setLineDash([]);
+                };
+                drawHtfLine(hE20, isLight ? '#0284c7' : '#38bdf8', []);
+                drawHtfLine(hE50, isLight ? '#7c3aed' : '#a78bfa', [5, 3]);
+                ctx.restore();
+                rendered += 1;
+            }
+        }
+
+        // [v208 Track A-1] Strategy Tester Pro On-Chart Causal Trade Overlay (Entry ▲ / Exit ▼ + Connectors)
+        if (state.strategyOverlayOn && Array.isArray(state.strategyOverlayTrades) && state.strategyOverlayTrades.length) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(4, 0, plotRight - 4, plotBottom);
+            ctx.clip();
+            const winCol = isGlobal ? '#10b981' : '#ef4444';
+            const lossCol = isGlobal ? '#ef4444' : '#3b82f6';
+            let drawnTr = 0;
+            state.strategyOverlayTrades.forEach(tr => {
+                if (!tr || !Number.isInteger(tr.entryIdx) || !Number.isInteger(tr.exitIdx)) return;
+                if (tr.entryIdx >= candles.length) return;
+                const exIdx = Math.min(tr.exitIdx, candles.length - 1);
+                const x1 = ts.logicalToCoordinate(tr.entryIdx);
+                const y1 = ser.priceToCoordinate(tr.entryPx);
+                const x2 = ts.logicalToCoordinate(exIdx);
+                const y2 = ser.priceToCoordinate(tr.exitPx);
+                if (x1 == null || y1 == null || x2 == null || y2 == null) return;
+                const isWin = Number(tr.pnlPct) >= 0;
+                const col = isWin ? winCol : lossCol;
+                ctx.strokeStyle = col;
+                ctx.lineWidth = 1.6;
+                ctx.setLineDash([4, 3]);
+                ctx.beginPath();
+                ctx.moveTo(x1, y1);
+                ctx.lineTo(x2, y2);
+                ctx.stroke();
+                ctx.setLineDash([]);
+                // Entry ▲ marker
+                ctx.fillStyle = '#10b981';
+                ctx.beginPath();
+                ctx.moveTo(x1, y1 - 7); ctx.lineTo(x1 - 5, y1 + 3); ctx.lineTo(x1 + 5, y1 + 3); ctx.closePath(); ctx.fill();
+                // Exit ▼ marker
+                ctx.fillStyle = col;
+                ctx.beginPath();
+                ctx.moveTo(x2, y2 + 7); ctx.lineTo(x2 - 5, y2 - 3); ctx.lineTo(x2 + 5, y2 - 3); ctx.closePath(); ctx.fill();
+                drawnTr += 1;
+            });
+            ctx.restore();
+            if (drawnTr > 0) {
+                const stChip = document.createElement('div');
+                stChip.className = 'tv2-pro-chip';
+                stChip.id = 'tv2-st-overlay-chip';
+                stChip.style.left = '12px';
+                stChip.style.top = '10px';
+                stChip.innerHTML = `<span>📍 전략 오버레이 (<b>${esc(state.strategyOverlayLabel || state.strategyId)}</b> · ${drawnTr}건)</span><button type="button" class="tv2-vp-x" aria-label="전략 오버레이 숨김">✕</button>`;
+                stChip.querySelector('.tv2-vp-x').addEventListener('click', (ev) => {
+                    ev.stopPropagation();
+                    state.strategyOverlayOn = false;
+                    renderVolumeProfiles();
+                });
+                chipWrap.appendChild(stChip);
+                rendered += 1;
+            }
+        }
 
         return rendered;
     }
@@ -1818,22 +1970,111 @@
             blindBtn.className = `cs-dsb-btn${state.blindReplay ? ' primary' : ''}`;
             blindBtn.title = '종목명과 날짜를 가리고 순수 캔들 구조만으로 훈련';
             blindBtn.textContent = state.blindReplay ? '👁️ 블라인드 해제' : '🙈 블라인드';
+            const revealBtn = document.createElement('button');
+            revealBtn.type = 'button';
+            revealBtn.id = 'tv2-rp-reveal-btn';
+            revealBtn.className = 'cs-dsb-btn';
+            revealBtn.style.display = state.blindReplay ? '' : 'none';
+            revealBtn.title = '블라인드 훈련 정체 공개 및 Buy&Hold 대비 알파 채점 (로컬 전적 저장)';
+            revealBtn.textContent = '🎭 정체 공개';
+            revealBtn.addEventListener('click', () => {
+                openBlindRevealModal();
+            });
+
             blindBtn.addEventListener('click', () => {
                 state.blindReplay = !state.blindReplay;
                 applyBlindReplayClass();
                 blindBtn.classList.toggle('primary', state.blindReplay);
                 blindBtn.textContent = state.blindReplay ? '👁️ 블라인드 해제' : '🙈 블라인드';
+                revealBtn.style.display = state.blindReplay ? '' : 'none';
                 showToast(state.blindReplay ? '🙈 블라인드 훈련 ON (종목명·날짜 숨김)' : '👁️ 블라인드 훈련 OFF');
             });
 
             if (pickBtn && pickBtn.parentNode === deck) {
+                pickBtn.insertAdjacentElement('afterend', revealBtn);
                 pickBtn.insertAdjacentElement('afterend', blindBtn);
                 pickBtn.insertAdjacentElement('afterend', randBtn);
             } else {
                 deck.appendChild(randBtn);
                 deck.appendChild(blindBtn);
+                deck.appendChild(revealBtn);
             }
+        } else {
+            const rv = deck.querySelector('#tv2-rp-reveal-btn');
+            if (rv) rv.style.display = state.blindReplay ? '' : 'none';
         }
+    }
+
+    // [v208 Track A-3] Blind Mode Reveal Card & Persistent Local Drill Scoreboard (Zero-PII)
+    function openBlindRevealModal() {
+        const st = getScannerState();
+        const meta = getActiveStockMeta(st);
+        const candles = getActiveCausalCandles();
+        if (!st || !meta || !candles.length) return;
+        state.blindReplay = false;
+        applyBlindReplayClass();
+        const bb = document.getElementById('tv2-rp-blind-btn');
+        if (bb) { bb.classList.remove('primary'); bb.textContent = '🙈 블라인드'; }
+        const rv = document.getElementById('tv2-rp-reveal-btn');
+        if (rv) rv.style.display = 'none';
+
+        const pp = (st.replayPaper && typeof st.replayPaper === 'object') ? st.replayPaper : { history: [] };
+        const hist = Array.isArray(pp.history) ? pp.history.slice().reverse() : [];
+        let eq = 100;
+        hist.forEach(h => {
+            const r = Number(h && (h.pct != null ? h.pct : h.pnlPct)) || 0;
+            eq *= (1 + r / 100);
+        });
+        const myRet = eq - 100;
+        const firstC = Number(candles[0].close || 1);
+        const lastC = Number(candles[candles.length - 1].close || firstC);
+        const bhRet = firstC > 0 ? ((lastC - firstC) / firstC) * 100 : 0;
+        const alpha = myRet - bhRet;
+        const dStart = candleTimeToYmd(candles[0].time);
+        const dEnd = candleTimeToYmd(candles[candles.length - 1].time);
+
+        const STATS_KEY = 'dajavata_blind_stats_v1';
+        let stats = { drills: 0, alphaWins: 0, totalRetSum: 0 };
+        try {
+            const prev = JSON.parse(localStorage.getItem(STATS_KEY) || '{}');
+            if (prev && Number.isFinite(prev.drills)) stats = prev;
+        } catch (e) {}
+        stats.drills += 1;
+        if (alpha > 0) stats.alphaWins += 1;
+        stats.totalRetSum = Number(((stats.totalRetSum || 0) + myRet).toFixed(2));
+        try { localStorage.setItem(STATS_KEY, JSON.stringify(stats)); } catch (e) {}
+
+        const old = document.getElementById('tv2-blind-reveal-modal');
+        if (old) old.remove();
+        const modal = document.createElement('div');
+        modal.id = 'tv2-blind-reveal-modal';
+        modal.className = 'tvp-modal-overlay';
+        modal.innerHTML = `
+            <div class="tvp-modal-box" style="max-width:460px;">
+                <div class="tvp-modal-hdr">
+                    <h3>🎭 블라인드 훈련 정체 공개</h3>
+                    <button type="button" class="tvp-modal-close" id="tv2-br-close" aria-label="닫기">✕</button>
+                </div>
+                <div style="padding:14px 16px; display:flex; flex-direction:column; gap:10px; font-size:13px;">
+                    <div style="padding:12px; border-radius:10px; background:rgba(56,189,248,0.12); border:1px solid rgba(56,189,248,0.32);">
+                        <div style="font-size:11.5px; opacity:0.8;">실제 종목 및 훈련 구간</div>
+                        <div style="font-size:18px; font-weight:900; margin-top:2px;">${esc(meta.name)} <span style="opacity:0.7; font-size:13px;">(${esc(meta.code)})</span></div>
+                        <div style="font-size:12px; margin-top:4px; opacity:0.85;">📅 ${esc(dStart)} ~ ${esc(dEnd)} (${candles.length}봉)</div>
+                    </div>
+                    <div class="tv2-st-kpis" style="grid-template-columns:repeat(3,1fr);">
+                        <div class="tv2-st-kpi"><span>내 모의 수익률</span><strong class="${myRet >= 0 ? 'tv2-pos' : 'tv2-neg'}">${myRet >= 0 ? '+' : ''}${myRet.toFixed(2)}%</strong></div>
+                        <div class="tv2-st-kpi"><span>단순보유(B&amp;H)</span><strong>${bhRet >= 0 ? '+' : ''}${bhRet.toFixed(2)}%</strong></div>
+                        <div class="tv2-st-kpi"><span>알파 (초과성과)</span><strong class="${alpha >= 0 ? 'tv2-pos' : 'tv2-neg'}">${alpha >= 0 ? '+' : ''}${alpha.toFixed(2)}%p</strong></div>
+                    </div>
+                    <div style="font-size:12px; opacity:0.85; padding:8px 10px; border-radius:8px; background:rgba(148,163,184,0.12);">
+                        🏆 누적 블라인드 훈련 <b>${stats.drills}회</b> · B&amp;H 초과 승률 <b>${Math.round((stats.alphaWins / stats.drills) * 100)}%</b> (체결 ${hist.length}건)
+                    </div>
+                </div>
+            </div>
+        `;
+        modal.addEventListener('click', (e) => { if (e.target === modal) modal.remove(); });
+        modal.querySelector('#tv2-br-close').addEventListener('click', () => modal.remove());
+        document.body.appendChild(modal);
     }
 
     // =========================================================================
@@ -2700,6 +2941,7 @@
                 <label class="tv2-st-field"><span>손절 SL(%)</span><input type="number" id="tv2-st-sl" class="tvd-inp" step="1" min="0" max="50" value="${esc(state.strategySlPct)}"></label>
                 <label class="tv2-st-field"><span>익절 TP(%)</span><input type="number" id="tv2-st-tp" class="tvd-inp" step="1" min="0" max="200" value="${esc(state.strategyTpPct)}"></label>
                 <button type="button" class="tvd-btn-pri" id="tv2-st-run" style="align-self:end;">▶ 시뮬레이션</button>
+                <button type="button" class="tvd-btn-sec${state.strategyOverlayOn ? ' active' : ''}" id="tv2-st-overlay-btn" style="align-self:end;" title="전략 진입(▲)·청산(▼)과 손익 연결선을 메인 차트 위에 직접 투영">${state.strategyOverlayOn ? '📍 차트 표시 ON' : '📍 차트에 매매 표시'}</button>
             </div>
 
             <div class="tv2-st-kpis">
@@ -2767,6 +3009,19 @@
         };
         const runBtn = body.querySelector('#tv2-st-run');
         if (runBtn) runBtn.addEventListener('click', rerun);
+        const ovBtn = body.querySelector('#tv2-st-overlay-btn');
+        if (ovBtn) {
+            ovBtn.addEventListener('click', () => {
+                state.strategyOverlayOn = !state.strategyOverlayOn;
+                const cat = STRATEGY_CATALOG.find(s => s.id === state.strategyId);
+                state.strategyOverlayLabel = cat ? cat.label : state.strategyId;
+                state.strategyOverlayTrades = state.strategyOverlayOn ? res.trades.slice() : [];
+                ovBtn.classList.toggle('active', state.strategyOverlayOn);
+                ovBtn.textContent = state.strategyOverlayOn ? '📍 차트 표시 ON' : '📍 차트에 매매 표시';
+                renderVolumeProfiles();
+                showToast(state.strategyOverlayOn ? `📍 전략 매매 ${res.trades.length}건 차트 투영 ON` : '📍 전략 차트 오버레이 OFF');
+            });
+        }
         const selEl = body.querySelector('#tv2-st-sel');
         if (selEl) selEl.addEventListener('change', rerun);
         body.querySelectorAll('[data-st-jump]').forEach(tr => {
@@ -3162,14 +3417,29 @@
         bar.innerHTML = `
             <strong class="tv2-mtf-title">🧭 인과적 MTF 합류</strong>
             <span class="tv2-mtf-score ${alignCls}">정렬 ${avgScore}점</span>
-            ${[r1, r2, r3].map(r => {
+            ${[
+                { r: r1, key: null },
+                { r: r2, key: 'htf1' },
+                { r: r3, key: 'htf2' }
+            ].map(({ r, key }) => {
                 const cls = r.score >= 65 ? 'is-bull' : (r.score <= 35 ? 'is-bear' : 'is-mid');
-                return `<span class="tv2-mtf-pill"><b>${r.label}</b>: <span class="tv2-mtf-trend ${cls}">${r.trend}</span>${r.ready ? ` · RSI ${r.rsi.toFixed(0)} · MACD ${r.macdDir} · ER ${(r.er * 100).toFixed(0)}%` : ' (표본 부족)'}</span>`;
+                const isAct = key && state.mtfRibbonMode === key;
+                const clickAttr = key ? ` data-mtf-ribbon="${key}" style="cursor:pointer;${isAct ? 'outline:1.5px solid #38bdf8;' : ''}" title="클릭 시 메인 차트에 ${r.label} 인과적 EMA20/50 밴드 오버레이 토글"` : '';
+                return `<span class="tv2-mtf-pill"${clickAttr}><b>${r.label}${isAct ? ' 📈' : ''}</b>: <span class="tv2-mtf-trend ${cls}">${r.trend}</span>${r.ready ? ` · RSI ${r.rsi.toFixed(0)} · MACD ${r.macdDir} · ER ${(r.er * 100).toFixed(0)}%` : ' (표본 부족)'}</span>`;
             }).join('')}
             <button type="button" id="tv2-mtf-close" class="tv2-mtf-close" aria-label="MTF 매트릭스 닫기">✕</button>
         `;
+        bar.querySelectorAll('[data-mtf-ribbon]').forEach(el => {
+            el.addEventListener('click', () => {
+                const k = el.getAttribute('data-mtf-ribbon');
+                state.mtfRibbonMode = state.mtfRibbonMode === k ? null : k;
+                renderMtfConfluenceMatrix();
+                renderVolumeProfiles();
+                showToast(state.mtfRibbonMode ? '📈 상위 주기 인과적 EMA20/50 밴드 오버레이 ON' : '📈 상위 주기 EMA 밴드 오버레이 OFF');
+            });
+        });
         const closeBtn = bar.querySelector('#tv2-mtf-close');
-        if (closeBtn) closeBtn.addEventListener('click', () => { state.mtfMatrixOpen = false; renderMtfConfluenceMatrix(); });
+        if (closeBtn) closeBtn.addEventListener('click', () => { state.mtfMatrixOpen = false; state.mtfRibbonMode = null; renderMtfConfluenceMatrix(); renderVolumeProfiles(); });
     }
 
     function toggleMtfConfluenceMatrix() {

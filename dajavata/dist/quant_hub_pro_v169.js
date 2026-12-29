@@ -26,6 +26,7 @@
         etfUrlHydrated: false,
         etfBusy: false,
         etfResult: null,
+        etfLastRaw: null,       // [v208 Track B-1] Cached raw candles/fx for instant 0ms Rf Auto <-> 0% recalculation
         etfError: '',
         lastCache: null,
         mrFallbackCache: null,
@@ -1030,6 +1031,7 @@
                 }
             }
 
+            state.etfLastRaw = { tickers, fxMap, seriesList, lumpV, monthlyV, years: state.etfYears, currency: state.etfCurrency, commonOverride };
             const results = tickers.map((code, idx) => ({
                 code,
                 color: ETF_COLORS[idx % ETF_COLORS.length],
@@ -1082,7 +1084,7 @@
                     ? (() => {
                         const validSorted = state.etfResult.filter(r => r && r.sim).sort((a, b) => (b.sim.totalRet || -9999) - (a.sim.totalRet || -9999));
                         const top2Btn = validSorted.length >= 2
-                            ? `<button type="button" class="qhp-preset-btn" id="qhp-etf-open-compare-btn" data-top1="${esc(validSorted[0].code)}" data-top2="${esc(validSorted[1].code)}" title="1위(${esc(validSorted[0].code)}) 차트에 2위(${esc(validSorted[1].code)}) 비교 오버레이를 얹어 AI 차트 스캐너에서 엽니다">📈 1·2위 차트 비교 열기</button>`
+                            ? `<button type="button" class="qhp-preset-btn" id="qhp-etf-open-compare-btn" data-top1="${esc(validSorted[0].code)}" data-top2="${esc(validSorted[1].code)}" title="1위(${esc(validSorted[0].code)}) 차트에 2위(${esc(validSorted[1].code)}) 비교 오버레이를 얹어 AI 차트 스캐너에서 엽니다">📈 1·2위 차트 비교 열기</button><button type="button" class="qhp-preset-btn" id="qhp-etf-open-xray-btn" title="비교 중인 ETF 종목들을 포트폴리오 X-Ray로 넘겨 상관계수·효율적 프론티어 정밀 진단">🧪 X-Ray 정밀 진단</button>`
                             : '';
                         const rfUsed = validSorted.length && validSorted[0].sim && Number.isFinite(validSorted[0].sim.rfPct) ? validSorted[0].sim.rfPct : (state.etfRfMode === 'zero' ? 0 : (state.etfCurrency === 'KRW' ? 3.25 : 4.0));
                         return `
@@ -1241,14 +1243,48 @@
         if (modeMddBtn) modeMddBtn.addEventListener('click', () => {
             if (state.etfChartMode !== 'mdd') { state.etfChartMode = 'mdd'; renderEtfCompareCard(); }
         });
+        const recomputeCachedEtfRf = () => {
+            const raw = state.etfLastRaw;
+            if (!raw || !Array.isArray(raw.tickers)) {
+                if (state.etfResult) runEtfComparison();
+                else renderEtfCompareCard();
+                return;
+            }
+            state.etfResult = raw.tickers.map((code, idx) => ({
+                code,
+                color: ETF_COLORS[idx % ETF_COLORS.length],
+                sim: simulateLumpDca(raw.seriesList[idx], raw.fxMap, isUsCode(code), raw.lumpV, raw.monthlyV, raw.years, raw.currency, raw.commonOverride)
+            }));
+            renderEtfCompareCard();
+        };
         const rfAutoBtn = card.querySelector('#qhp-etf-rf-auto');
         if (rfAutoBtn) rfAutoBtn.addEventListener('click', () => {
-            if (state.etfRfMode !== 'auto') { state.etfRfMode = 'auto'; if (state.etfResult) runEtfComparison(); else renderEtfCompareCard(); }
+            if (state.etfRfMode !== 'auto') { state.etfRfMode = 'auto'; recomputeCachedEtfRf(); }
         });
         const rfZeroBtn = card.querySelector('#qhp-etf-rf-zero');
         if (rfZeroBtn) rfZeroBtn.addEventListener('click', () => {
-            if (state.etfRfMode !== 'zero') { state.etfRfMode = 'zero'; if (state.etfResult) runEtfComparison(); else renderEtfCompareCard(); }
+            if (state.etfRfMode !== 'zero') { state.etfRfMode = 'zero'; recomputeCachedEtfRf(); }
         });
+        const openXrayBtn = card.querySelector('#qhp-etf-open-xray-btn');
+        if (openXrayBtn) {
+            openXrayBtn.addEventListener('click', () => {
+                const validCodes = (state.etfResult || []).filter(r => r && r.sim).map(r => r.code);
+                if (!validCodes.length) return;
+                const wEach = Math.floor(100 / validCodes.length);
+                const holdings = validCodes.map((c, idx) => ({
+                    code: c,
+                    name: c,
+                    weight: idx === 0 ? (100 - wEach * (validCodes.length - 1)) : wEach
+                }));
+                const openX = () => {
+                    if (window.DajavataSuite && typeof window.DajavataSuite.openXrayWithHoldings === 'function') {
+                        window.DajavataSuite.openXrayWithHoldings(holdings);
+                    }
+                };
+                if (typeof window.ensureDajavataSuiteLoaded === 'function') Promise.resolve(window.ensureDajavataSuiteLoaded()).then(openX);
+                else openX();
+            });
+        }
         const shareUrlBtn = card.querySelector('#qhp-etf-share-url-btn');
         if (shareUrlBtn) shareUrlBtn.addEventListener('click', () => {
             const p = new URLSearchParams();

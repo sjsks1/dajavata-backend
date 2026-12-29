@@ -5455,6 +5455,9 @@
                         <button type="button" class="tw-btn tw-btn-secondary" style="flex:1 1 170px;" id="calc-add-watchlist-tpsl" title="산출된 진입가·손절가(SL)·목표가(TP)·수량을 워치리스트 실시간 TP/SL 감시에 즉시 등록합니다">
                             ⭐ 워치리스트 TP/SL 등록
                         </button>
+                        <button type="button" class="tw-btn tw-btn-outline" style="flex:0 1 auto;" id="btn-copy-order-ticket" title="산출된 종목·진입가·손절가(틱)·목표가·1R 권장수량 주문 티켓을 클립보드로 복사합니다">
+                            📋 주문 티켓 복사
+                        </button>
                     </div>
 
                     ${(() => {
@@ -5659,6 +5662,25 @@
                         if (stop15) triggerEl = applyGarchStopValue(1.5, Number(stop15.getAttribute('data-garch-sigma') || 0)) || triggerEl;
                         if (scale1R) triggerEl = applyGarchScaleRValue(Number(scale1R.getAttribute('data-garch-scale-r') || 30)) || triggerEl;
                         if (triggerEl) triggerEl.dispatchEvent(new Event('input', { bubbles: true }));
+                    });
+                }
+                const copyTicketBtn = resultBox.querySelector('#btn-copy-order-ticket');
+                if (copyTicketBtn) {
+                    copyTicketBtn.addEventListener('click', async () => {
+                        const nm = String(stockNameInput?.value || selectedStockCode || currentAsset.toUpperCase()).trim();
+                        const dirTxt = res.direction === 'Short' ? '숏(매도)' : '롱(매수)';
+                        const tickStop = Number.isFinite(res.stopTicks) ? ` (${res.stopTicks}틱)` : '';
+                        const ticket = [
+                            `[DAJAVATA 주문 티켓 · ${dirTxt}]`,
+                            `종목: ${nm}${selectedStockCode ? ` (${selectedStockCode})` : ''}`,
+                            `진입가: ${fmt(entryVal)} | 손절가(SL): ${fmt(stopVal)}${tickStop} | 목표가(TP): ${targetVal > 0 ? fmt(targetVal) : '-'}`,
+                            `1R 권장수량: ${res.qty.toLocaleString('en-US', { maximumFractionDigits: res.qtyDecimals || 0 })} ${res.unitName || '주'} (허용리스크 ${fmt(res.allowedRisk)} / 기대손익비 ${res.rrRatio ? res.rrRatio.toFixed(2) + 'R' : '-'})`
+                        ].join('\n');
+                        try {
+                            if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(ticket);
+                            copyTicketBtn.textContent = '✅ 티켓 복사됨';
+                            setTimeout(() => { if (copyTicketBtn) copyTicketBtn.textContent = '📋 주문 티켓 복사'; }, 2000);
+                        } catch (err) {}
                     });
                 }
                 const wlRegBtn = resultBox.querySelector('#calc-add-watchlist-tpsl');

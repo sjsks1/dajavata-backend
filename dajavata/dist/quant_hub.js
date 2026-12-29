@@ -2753,6 +2753,35 @@
                 </button>
             </div>
         `;
+        // [v208 Track B-4] Inline Historical FOMC / US CPI Reaction Strip inside Economic Calendar (0-API reuse of macroEventReactions)
+        const macroRxStripHtml = (() => {
+            if (state.calCategory !== 'economic') return '';
+            const rx = calRoot && calRoot.macroEventReactions;
+            if (!rx || typeof rx !== 'object') return '';
+            const hasFomc = displayEvents.some(e => /FOMC|Fed Interest|Federal Funds/i.test(String(e.title || '')));
+            const hasCpi = displayEvents.some(e => /\bCPI\b|Consumer Price/i.test(String(e.title || '')));
+            const targetKey = hasFomc ? 'fomc' : (hasCpi ? 'cpi' : 'fomc');
+            const grp = rx[targetKey];
+            const sum = grp && grp.summary;
+            if (!sum || typeof sum !== 'object') return '';
+            const fmtS = (k, lbl) => {
+                const o1 = sum[`${k}_1d`];
+                const o5 = sum[`${k}_5d`];
+                if (!o1 || !Number.isFinite(Number(o1.avg))) return '';
+                const a1 = Number(o1.avg);
+                const a5 = (o5 && Number.isFinite(Number(o5.avg))) ? Number(o5.avg) : null;
+                return `<span><b>${lbl}</b> +1D <b class="${a1 >= 0 ? 'qh-pos' : 'qh-neg'}">${a1 >= 0 ? '+' : ''}${a1.toFixed(2)}%</b>${a5 != null ? ` · +5D ${a5 >= 0 ? '+' : ''}${a5.toFixed(2)}%` : ''}</span>`;
+            };
+            const parts = [fmtS('kospi', '코스피'), fmtS('spx', 'S&P500'), fmtS('ixic', '나스닥'), fmtS('fx', '달러/원')].filter(Boolean);
+            if (!parts.length) return '';
+            return `
+                <div id="qh-cal-macro-rx-strip" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:8px 14px;border-radius:9px;background:rgba(14,165,233,0.1);border:1px solid rgba(56,189,248,0.3);font-size:12px;margin-top:6px;">
+                    <strong style="color:#38bdf8;">📊 직전 ${targetKey === 'fomc' ? 'FOMC' : '미국 CPI'} 발표 후 평균 시장 반응</strong>
+                    ${parts.join('<span style="opacity:0.35;">|</span>')}
+                </div>
+            `;
+        })();
+
         const impChipsHtml = state.calCategory === 'economic' ? `
             <div class="qh-tv09-imp-bar" id="qh-cal-imp-bar">
                 <span class="qh-filter-label">중요도 필터:</span>
@@ -2760,6 +2789,7 @@
                 <button type="button" class="qh-pill ${impMode === 'high' ? 'active' : ''}" data-cal-imp="high">🔥 핵심(High · FOMC/CPI/고용)</button>
                 <button type="button" class="qh-pill ${impMode === 'medhigh' ? 'active' : ''}" data-cal-imp="medhigh">⚡ 중·고 중요도</button>
             </div>
+            ${macroRxStripHtml}
         ` : '';
 
         return `

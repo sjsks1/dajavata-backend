@@ -567,9 +567,27 @@
             return;
         }
         const curSecret = getDeviceOwnerSecret();
+        // [v208 Track B-3] Live UTF-8 payload size meter (XX KB / 250 KB cap) before Cloud Sync push
+        let payloadKb = 0;
+        try {
+            const rawTr = localStorage.getItem('dajavata_trader_db_v1') || '{}';
+            const byteLen = typeof TextEncoder === 'function' ? new TextEncoder().encode(rawTr).length : rawTr.length;
+            payloadKb = Number((byteLen / 1024).toFixed(1));
+        } catch (e) {}
+        const pctUsed = Math.min(100, Math.round((payloadKb / 250) * 100));
+        const meterCol = pctUsed >= 90 ? '#ef4444' : (pctUsed >= 70 ? '#f59e0b' : '#34d399');
         const modal = openModal('☁️ 내 트레이더 룸 & 차트 작도 클라우드 동기화', `
             <div style="font-size:13px; color:#cbd5e1; line-height:1.6;">
                 현재 연결된 계정(<strong style="color:#fbbf24;">${esc(state.user.nickname)}</strong> · ID: <code>${esc(state.user.id)}</code>)으로 브라우저의 <b>트레이더 룸 데이터(오늘의 관심종목, 매매 시나리오, 매매일지)</b>를 클라우드에 백업하거나, 아래 <b>소유권 복원 키</b>를 이용해 다른 기기(집 PC·회사 PC·모바일)에서도 안전하게 복원할 수 있습니다.
+            </div>
+            <div id="al-cloud-payload-meter" style="margin-top:8px; padding:8px 12px; border-radius:9px; background:rgba(15,23,42,0.65); border:1px solid rgba(148,163,184,0.2); font-size:12px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:5px;">
+                    <span style="color:#cbd5e1; font-weight:700;">📦 현재 클라우드 백업 크기</span>
+                    <strong style="color:${meterCol}; font-variant-numeric:tabular-nums;">${payloadKb.toFixed(1)} KB / 250.0 KB (${pctUsed}%)</strong>
+                </div>
+                <div style="height:6px; border-radius:999px; background:rgba(148,163,184,0.18); overflow:hidden;">
+                    <div style="height:100%; width:${pctUsed}%; background:${meterCol}; border-radius:999px;"></div>
+                </div>
             </div>
             <div style="margin-top:8px; padding:11px 12px; border-radius:10px; background:rgba(15,23,42,0.75); border:1px solid rgba(148,163,184,0.2); display:flex; flex-direction:column; gap:8px;">
                 <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">

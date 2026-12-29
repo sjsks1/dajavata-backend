@@ -123,6 +123,7 @@
         netFeePct: 0.15, // Upbit 0.05% + Global 0.04% + transfer/slippage 0.06%
         fundingQuery: '',
         onlyInKrw: false,
+        onlyRevFundCombo: false, // [v208 Track B-2] Reverse Kimchi (<0%) + Positive Funding Spread combo filter
         fundFeeRtPct: loadSavedFundFee(),
         fundSortKey: 'spread_8h_pct',
         fundSortDir: 'desc',
@@ -643,16 +644,39 @@
     function getFilteredFundingRows(d) {
         const rows = Array.isArray(d && d.funding_rows) ? d.funding_rows : [];
         const q = state.fundingQuery.trim().toLowerCase();
+        const revSet = new Set();
+        if (state.onlyRevFundCombo) {
+            (Array.isArray(d && d.kimp_rows) ? d.kimp_rows : []).forEach(kr => {
+                const kp = getEffectiveKimpVal(kr);
+                if (kr && kr.symbol && Number.isFinite(kp) && kp < 0) revSet.add(String(kr.symbol).toUpperCase());
+            });
+        }
         const filtered = rows.filter(r => {
+            const symUp = String((r && r.symbol) || '').toUpperCase();
+            if (!symUp || EQUITY_PERP_DENY_SET.has(symUp) || EQUITY_PERP_DENY_RE.test(symUp)) return false;
             if (state.onlyInKrw && !r.in_krw) return false;
-            if (q && !String(r.symbol).toLowerCase().includes(q)) return false;
+            if (state.onlyRevFundCombo && !(r.in_krw && revSet.has(symUp) && Number(r.spread_8h_pct || 0) > 0)) return false;
+            if (q && !symUp.toLowerCase().includes(q)) return false;
             return true;
         });
+        const rtFee = (state.fundFeeRtPct != null && Number.isFinite(Number(state.fundFeeRtPct))) ? Math.max(0, Number(state.fundFeeRtPct)) : 0.20;
         const k = state.fundSortKey || 'spread_8h_pct';
         const mul = state.fundSortDir === 'asc' ? 1 : -1;
+        const getVal = (row) => {
+            if (k === 'be_intervals') {
+                const sp8 = Number(row && row.spread_8h_pct || 0);
+                if (sp8 <= 0) return Infinity;
+                return rtFee === 0 ? 0 : Math.ceil(rtFee / sp8);
+            }
+            if (k === 'net_7d_carry') {
+                const sp8 = Number(row && row.spread_8h_pct || 0);
+                return (21 * sp8) - rtFee;
+            }
+            return (row && row[k] != null && Number.isFinite(Number(row[k]))) ? Number(row[k]) : -Infinity;
+        };
         return [...filtered].sort((a, b) => {
-            const va = a && a[k] != null && Number.isFinite(Number(a[k])) ? Number(a[k]) : -Infinity;
-            const vb = b && b[k] != null && Number.isFinite(Number(b[k])) ? Number(b[k]) : -Infinity;
+            const va = getVal(a);
+            const vb = getVal(b);
             if (va === vb) return 0;
             return (va - vb) * mul;
         });
@@ -679,6 +703,9 @@
                 const dayTxt = days < 1 ? `${intervals * 8}h` : `${days.toFixed(1)}일`;
                 beHtml = `<span class="${beCls}" title="왕복 수수료 ${rtFee.toFixed(2)}% ÷ 8h 스프레드 ${sp8.toFixed(4)}% = ${intervals}회 정산">${intervals}회 (${dayTxt})</span>`;
             }
+            const net7d = (21 * sp8) - rtFee;
+            const net7dTxt = `${net7d >= 0 ? '+' : ''}${net7d.toFixed(2)}%`;
+            const beSub = `<span class="${net7d > 0 ? 'qhp-up' : 'qhp-muted'}" style="font-size:10.5px;display:block;" title="7일(21회 정산) 누적 스프레드 - 왕복수수료">7일 ${net7dTxt}</span>`;
             const spCls = sp8 > 0 ? 'qhp-up' : (sp8 < 0 ? 'qhp-down' : 'qhp-muted');
             const spSign = sp8 > 0 ? '+' : '';
             return `
@@ -690,7 +717,7 @@
                     <td>${fmtFundingRate(r.bitget_8h)}</td>
                     <td><strong class="${spCls}">${spSign}${sp8.toFixed(4)}%</strong></td>
                     <td><strong>${Number(r.spread_apr_pct || 0).toFixed(1)}%</strong></td>
-                    <td>${beHtml}</td>
+                    <td>${beHtml}${beSub}</td>
                     <td><span class="qhp-arb-leg">숏 ${esc(r.short_ex)} / 롱 ${esc(r.long_ex)}</span></td>
                 </tr>
             `;
@@ -788,7 +815,15 @@
             <div class="qhp-crypto-toolbar">
                 <input type="text" class="qhp-inp" id="qhp-fund-search" value="${esc(state.fundingQuery)}" placeholder="선물 심볼 검색 (예: BTC, SOL, SUI)..." aria-label="펀딩비 심볼 검색">
                 <label class="qhp-chk"><input type="checkbox" id="qhp-fund-krw"${state.onlyInKrw ? ' checked' : ''}>🇰🇷 업비트 원화 상장 코인만</label>
-                <label class="qhp-chk" title="양쪽 거래소 진입+청산 왕복 수수료 합계(%) — 손익분기 정산 횟수 계산 기준">왕복 수수료 <input type="number" id="qhp-fund-fee-inp" class="qhp-inp" step="0.02" min="0" max="5" value="${((state.fundFeeRtPct != null && Number.isFinite(Number(state.fundFeeRtPct))) ? Number(state.fundFeeRtPct) : 0.2).toFixed(2)}" style="width:66px;padding:3px 6px;font-size:12px;">%</label>
+                <label class="qhp-chk" title="업비트 역프(<0%)와 선물 펀딩비 양(+) 스프레드가 동시에 포착된 코인만 필터링"><input type="checkbox" id="qhp-fund-rev-combo"${state.onlyRevFundCombo ? ' checked' : ''}>⚡ 역프+펀딩 동시</label>
+                <label class="qhp-chk" title="양쪽 거래소 진입+청산 왕복 수수료 합계(%) — 손익분기 정산 횟수·7일 순캐리 계산 기준">왕복 수수료 <input type="number" id="qhp-fund-fee-inp" class="qhp-inp" step="0.02" min="0" max="5" value="${((state.fundFeeRtPct != null && Number.isFinite(Number(state.fundFeeRtPct))) ? Number(state.fundFeeRtPct) : 0.2).toFixed(2)}" style="width:66px;padding:3px 6px;font-size:12px;">%</label>
+                <span style="display:inline-flex;gap:4px;align-items:center;" aria-label="왕복 수수료 프리셋">
+                    ${[
+                        { v: 0.04, lbl: 'Maker 0.04%' },
+                        { v: 0.10, lbl: 'VIP 0.10%' },
+                        { v: 0.20, lbl: 'Taker 0.20%' }
+                    ].map(pr => `<button type="button" class="qhp-action-btn${Math.abs((state.fundFeeRtPct ?? 0.2) - pr.v) < 1e-4 ? ' is-active' : ''}" data-fund-fee-preset="${pr.v}" style="padding:3px 7px;font-size:11px;">${pr.lbl}</button>`).join('')}
+                </span>
                 <span class="qhp-muted" id="qhp-fund-count-lbl" style="margin-left:auto; font-size:12px;">표시 ${filtered.length} / 전체 ${rows.length}종목 · 전 거래소 8시간 정규화(Bitget 1h/4h 보정)</span>
             </div>
             <div class="qhp-table-wrap">
@@ -802,7 +837,7 @@
                             <th data-fund-sort="bitget_8h" style="cursor:pointer;">Bitget (8h)${sortArrow(state.fundSortKey, state.fundSortDir, 'bitget_8h')}</th>
                             <th data-fund-sort="spread_8h_pct" style="cursor:pointer;">8h 차익 스프레드${sortArrow(state.fundSortKey, state.fundSortDir, 'spread_8h_pct')}</th>
                             <th data-fund-sort="spread_apr_pct" style="cursor:pointer;">연환산 APR${sortArrow(state.fundSortKey, state.fundSortDir, 'spread_apr_pct')}</th>
-                            <th title="왕복 수수료 회수에 필요한 8시간 정산 횟수(일수)">손익분기</th>
+                            <th data-fund-sort="be_intervals" style="cursor:pointer;" title="왕복 수수료 회수에 필요한 8시간 정산 횟수 및 7일(21회) 순캐리">손익분기 · 7일순캐리${sortArrow(state.fundSortKey, state.fundSortDir, 'be_intervals')}</th>
                             <th>차익 매매 방향</th>
                         </tr>
                     </thead>
@@ -1104,6 +1139,18 @@
         }
         const fKrw = root.querySelector('#qhp-fund-krw');
         if (fKrw) fKrw.addEventListener('change', () => { state.onlyInKrw = !!fKrw.checked; patchSubTabBodyOnly(); });
+        const fCombo = root.querySelector('#qhp-fund-rev-combo');
+        if (fCombo) fCombo.addEventListener('change', () => { state.onlyRevFundCombo = !!fCombo.checked; patchSubTabBodyOnly(); });
+        root.querySelectorAll('[data-fund-fee-preset]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const v = Number(btn.getAttribute('data-fund-fee-preset'));
+                if (Number.isFinite(v)) {
+                    state.fundFeeRtPct = v;
+                    try { localStorage.setItem(FUND_FEE_LS_KEY, String(v)); } catch (e) {}
+                    renderCryptoDesk();
+                }
+            });
+        });
         const fFee = root.querySelector('#qhp-fund-fee-inp');
         if (fFee) {
             const onFeeUpdate = () => {

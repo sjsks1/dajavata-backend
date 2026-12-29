@@ -108,7 +108,7 @@ def main():
             pg.wait_for_function("() => !!document.getElementById('qhp-etf-rf-auto') && !!document.getElementById('qhp-etf-rf-zero')", timeout=35000)
             rf_before = pg.evaluate("() => ({ autoActive: document.getElementById('qhp-etf-rf-auto').classList.contains('active'), txt: document.getElementById('qhp-etf-rf-auto').textContent, tbl: (document.querySelector('#qhp-etf-compare-card table') || {}).innerText || '' })")
             pg.click("#qhp-etf-rf-zero")
-            pg.wait_for_timeout(1200)
+            pg.wait_for_function("() => { const el = document.getElementById('qhp-etf-rf-zero'); return el && el.classList.contains('active'); }", timeout=35000)
             rf_after = pg.evaluate("() => ({ zeroActive: document.getElementById('qhp-etf-rf-zero').classList.contains('active'), tbl: (document.querySelector('#qhp-etf-compare-card table') || {}).innerText || '' })")
             if not live:
                 pg.unroute("**/api/chart/**")
