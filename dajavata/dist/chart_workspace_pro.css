@@ -1985,3 +1985,497 @@ body.light-theme .qhp-common-info-bar {
     border-color: #0284c7;
     color: #0c4a6e;
 }
+
+/* ==========================================================================
+   [v187] TradingView Stage 1 Power Module (TV-02 Gauge, TV-03 Events, TV-07 Fav Bar)
+   ========================================================================== */
+:root {
+    --tvp-buy: #fb7185;
+    --tvp-buy-strong: #f43f5e;
+    --tvp-sell: #60a5fa;
+    --tvp-sell-strong: #3b82f6;
+    --tvp-neut: #94a3b8;
+}
+body.global-colors-theme {
+    --tvp-buy: #34d399;
+    --tvp-buy-strong: #10b981;
+    --tvp-sell: #f87171;
+    --tvp-sell-strong: #ef4444;
+}
+body.light-theme {
+    --tvp-buy: #be123c;
+    --tvp-buy-strong: #9f1239;
+    --tvp-sell: #1d4ed8;
+    --tvp-sell-strong: #1e40af;
+    --tvp-neut: #475569;
+}
+body.light-theme.global-colors-theme {
+    --tvp-buy: #047857;
+    --tvp-buy-strong: #065f46;
+    --tvp-sell: #b91c1c;
+    --tvp-sell-strong: #991b1b;
+}
+
+/* TV-02 Speedometer Gauge Modal */
+.tvp-modal-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 9500;
+    background: rgba(5, 8, 16, 0.72);
+    backdrop-filter: blur(4px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 18px;
+}
+.tvp-modal-card {
+    width: min(820px, 96vw);
+    max-height: 88vh;
+    overflow-y: auto;
+    background: #111622;
+    border: 1px solid rgba(148, 163, 184, 0.28);
+    border-radius: 14px;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.62);
+    color: #e2e8f0;
+}
+.tvp-modal-hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 14px 18px;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+}
+.tvp-modal-title {
+    font-size: 16px;
+    font-weight: 800;
+    color: #f8fafc;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+.tvp-modal-sub {
+    font-size: 12px;
+    font-weight: 500;
+    color: #94a3b8;
+}
+.tvp-modal-close {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    border: 1px solid rgba(148, 163, 184, 0.24);
+    background: rgba(255, 255, 255, 0.04);
+    color: #cbd5e1;
+    cursor: pointer;
+    font-size: 14px;
+}
+.tvp-modal-close:hover {
+    background: rgba(239, 68, 68, 0.18);
+    color: #ffffff;
+}
+.tvp-modal-body {
+    padding: 16px 18px 20px;
+}
+.tvp-gauge-submeta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    font-size: 12.5px;
+    color: #94a3b8;
+    margin-bottom: 14px;
+}
+.tvp-replay-tag {
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: rgba(245, 158, 11, 0.16);
+    border: 1px solid rgba(245, 158, 11, 0.42);
+    color: #fbbf24;
+    font-size: 11.5px;
+    font-weight: 700;
+}
+.tvp-gauge-grid {
+    display: grid;
+    grid-template-columns: 1fr 1.2fr 1fr;
+    gap: 12px;
+    align-items: stretch;
+}
+.tvp-gauge-card {
+    background: rgba(15, 23, 42, 0.55);
+    border: 1px solid rgba(148, 163, 184, 0.18);
+    border-radius: 12px;
+    padding: 14px 10px 12px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    color: #f8fafc;
+}
+.tvp-gauge-card.is-hero {
+    border-color: rgba(59, 130, 246, 0.42);
+    background: rgba(30, 41, 59, 0.55);
+}
+.tvp-gauge-title {
+    font-size: 13px;
+    font-weight: 700;
+    color: #cbd5e1;
+}
+.tvp-gauge-svg {
+    display: block;
+    max-width: 100%;
+    height: auto;
+}
+.tvp-gauge-rating {
+    font-size: 15px;
+    font-weight: 900;
+    letter-spacing: -0.2px;
+    margin-top: 2px;
+}
+.tvp-gauge-rating.is-strong_buy { color: var(--tvp-buy-strong); }
+.tvp-gauge-rating.is-buy { color: var(--tvp-buy); }
+.tvp-gauge-rating.is-neutral { color: var(--tvp-neut); }
+.tvp-gauge-rating.is-sell { color: var(--tvp-sell); }
+.tvp-gauge-rating.is-strong_sell { color: var(--tvp-sell-strong); }
+.tvp-gauge-counts {
+    display: flex;
+    gap: 10px;
+    font-size: 12px;
+    margin-top: 4px;
+    font-variant-numeric: tabular-nums;
+}
+.tvp-cnt-sell { color: var(--tvp-sell); }
+.tvp-cnt-neut { color: var(--tvp-neut); }
+.tvp-cnt-buy { color: var(--tvp-buy); }
+.tvp-detail-toggle-row {
+    margin-top: 14px;
+    text-align: center;
+}
+.tvp-detail-btn {
+    padding: 7px 14px;
+    border-radius: 8px;
+    border: 1px solid rgba(148, 163, 184, 0.28);
+    background: rgba(255, 255, 255, 0.04);
+    color: #cbd5e1;
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+}
+.tvp-detail-btn:hover {
+    background: rgba(59, 130, 246, 0.16);
+    border-color: rgba(96, 165, 250, 0.5);
+    color: #ffffff;
+}
+.tvp-detail-tables {
+    margin-top: 14px;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+}
+.tvp-tbl-col {
+    border: 1px solid rgba(148, 163, 184, 0.2);
+    border-radius: 10px;
+    overflow: hidden;
+}
+.tvp-tbl-hdr {
+    padding: 8px 12px;
+    background: rgba(59, 130, 246, 0.14);
+    font-size: 12.5px;
+    font-weight: 800;
+    color: #f8fafc;
+}
+.tvp-ind-table {
+    width: 100% !important;
+    min-width: 0 !important;
+    border-collapse: collapse;
+    font-size: 12px;
+}
+.tvp-ind-table th,
+.tvp-ind-table td {
+    padding: 6px 9px;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+    text-align: left;
+}
+.tvp-ind-table td.tvp-num {
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+    color: #cbd5e1;
+}
+.tvp-sig {
+    display: inline-block;
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-size: 11px;
+    font-weight: 800;
+}
+.tvp-sig.is-buy { color: var(--tvp-buy); background: rgba(244, 63, 94, 0.12); }
+.tvp-sig.is-sell { color: var(--tvp-sell); background: rgba(59, 130, 246, 0.12); }
+.tvp-sig.is-neutral { color: var(--tvp-neut); background: rgba(148, 163, 184, 0.12); }
+body.global-colors-theme .tvp-sig.is-buy { background: rgba(16, 185, 129, 0.14); }
+body.global-colors-theme .tvp-sig.is-sell { background: rgba(239, 68, 68, 0.14); }
+.tvp-disclaimer {
+    margin-top: 12px;
+    font-size: 11.5px;
+    color: #94a3b8;
+    text-align: center;
+}
+.tvp-empty {
+    padding: 28px 16px;
+    text-align: center;
+    color: #94a3b8;
+    font-size: 13.5px;
+}
+
+/* TV-03 Inline Chart Event Markers Strip */
+.tvp-event-strip {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 29px;
+    height: 22px;
+    pointer-events: none;
+    z-index: 16;
+    overflow: hidden;
+}
+.tvp-ev-dot {
+    position: absolute;
+    bottom: 0;
+    transform: translateX(-50%);
+    min-width: 20px;
+    height: 20px;
+    padding: 0 4px;
+    border-radius: 999px;
+    border: 1px solid rgba(148, 163, 184, 0.48);
+    background: rgba(15, 23, 42, 0.9);
+    color: #f8fafc;
+    font-size: 10.5px;
+    font-weight: 800;
+    line-height: 18px;
+    text-align: center;
+    cursor: pointer;
+    pointer-events: auto;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
+    transition: transform 0.12s ease, border-color 0.12s ease;
+}
+.tvp-ev-dot:hover {
+    transform: translateX(-50%) scale(1.16);
+    z-index: 3;
+}
+.tvp-ev-dot.is-lockup { border-color: #f59e0b; background: rgba(120, 53, 15, 0.92); color: #fef3c7; }
+.tvp-ev-dot.is-earnings { border-color: #38bdf8; background: rgba(12, 74, 110, 0.92); color: #e0f2fe; }
+.tvp-ev-dot.is-split { border-color: #a855f7; background: rgba(88, 28, 135, 0.92); color: #f3e8ff; }
+.tvp-ev-dot.is-macro { border-color: #64748b; background: rgba(30, 41, 59, 0.88); color: #e2e8f0; }
+
+.tvp-event-tooltip {
+    display: none;
+    position: absolute;
+    bottom: 56px;
+    z-index: 40;
+    min-width: 210px;
+    max-width: 300px;
+    padding: 9px 11px;
+    border-radius: 9px;
+    background: #0f172a;
+    border: 1px solid rgba(96, 165, 250, 0.42);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+    color: #e2e8f0;
+    font-size: 12px;
+    line-height: 1.48;
+    pointer-events: none;
+}
+.tvp-ev-tip-row + .tvp-ev-tip-row {
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px solid rgba(148, 163, 184, 0.2);
+}
+.tvp-ev-tip-hdr {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+}
+.tvp-ev-tip-dt {
+    margin-left: auto;
+    font-size: 11px;
+    color: #94a3b8;
+    font-variant-numeric: tabular-nums;
+}
+.tvp-ev-tip-desc {
+    margin-top: 2px;
+    font-size: 11.5px;
+    color: #cbd5e1;
+}
+
+/* TV-07 Draggable Favorite Drawing Floating Bar & Power Toast */
+.tvp-fav-draw-bar {
+    position: absolute;
+    top: 10px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 32;
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    padding: 4px 6px;
+    border-radius: 10px;
+    background: rgba(15, 23, 42, 0.92);
+    border: 1px solid rgba(148, 163, 184, 0.34);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.48);
+    backdrop-filter: blur(8px);
+}
+.tvp-fav-grip {
+    padding: 0 4px;
+    color: #94a3b8;
+    font-size: 12px;
+    cursor: grab;
+    user-select: none;
+}
+.tvp-fav-grip:active { cursor: grabbing; }
+.tvp-fav-tool-btn,
+.tvp-fav-cfg-btn,
+.tvp-fav-close-btn {
+    width: 28px;
+    height: 28px;
+    border-radius: 7px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: #cbd5e1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 15px;
+    cursor: pointer;
+}
+.tvp-fav-tool-btn:hover,
+.tvp-fav-cfg-btn:hover {
+    background: rgba(59, 130, 246, 0.18);
+    color: #ffffff;
+}
+.tvp-fav-tool-btn.active {
+    background: rgba(37, 99, 235, 0.32);
+    border-color: rgba(96, 165, 250, 0.65);
+    color: #ffffff;
+}
+.tvp-fav-cfg-btn { color: #f59e0b; font-size: 13px; }
+.tvp-fav-close-btn { font-size: 11px; color: #94a3b8; }
+.tvp-fav-close-btn:hover { background: rgba(239, 68, 68, 0.2); color: #ffffff; }
+.tvp-fav-picker {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    width: 196px;
+    padding: 8px;
+    border-radius: 10px;
+    background: #111622;
+    border: 1px solid rgba(148, 163, 184, 0.32);
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55);
+    flex-direction: column;
+    gap: 4px;
+    z-index: 45;
+}
+.tvp-fav-picker-title {
+    font-size: 11px;
+    font-weight: 800;
+    color: #94a3b8;
+    padding-bottom: 4px;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+}
+.tvp-fav-pick-row {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12px;
+    color: #e2e8f0;
+    cursor: pointer;
+    padding: 3px 4px;
+    border-radius: 5px;
+}
+.tvp-fav-pick-row:hover { background: rgba(59, 130, 246, 0.14); }
+
+.tvp-power-toast {
+    position: absolute;
+    top: 12px;
+    right: 68px;
+    z-index: 38;
+    padding: 5px 11px;
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.92);
+    border: 1px solid rgba(56, 189, 248, 0.5);
+    color: #e0f2fe;
+    font-size: 12px;
+    font-weight: 700;
+    pointer-events: none;
+    opacity: 0;
+    transform: translateY(-4px);
+    transition: opacity 0.15s ease, transform 0.15s ease;
+}
+.tvp-power-toast.is-visible {
+    opacity: 1;
+    transform: translateY(0);
+}
+
+/* Light & OLED Overrides */
+body.light-theme .tvp-modal-card {
+    background: #ffffff;
+    border-color: #cbd5e1;
+    color: #0f172a;
+}
+body.light-theme .tvp-modal-title,
+body.light-theme .tvp-gauge-card,
+body.light-theme .tvp-tbl-hdr {
+    color: #0f172a;
+}
+body.light-theme .tvp-modal-sub,
+body.light-theme .tvp-gauge-submeta,
+body.light-theme .tvp-disclaimer {
+    color: #475569;
+}
+body.light-theme .tvp-gauge-card {
+    background: #f8fafc;
+    border-color: #cbd5e1;
+}
+body.light-theme .tvp-gauge-card.is-hero {
+    background: #eff6ff;
+    border-color: #93c5fd;
+}
+body.light-theme .tvp-gauge-title,
+body.light-theme .tvp-ind-table td.tvp-num {
+    color: #334155;
+}
+body.light-theme .tvp-detail-btn {
+    background: #f8fafc;
+    border-color: #cbd5e1;
+    color: #1e293b;
+}
+body.light-theme .tvp-tbl-hdr {
+    background: #eef2ff;
+}
+body.light-theme .tvp-fav-draw-bar,
+body.light-theme .tvp-fav-picker,
+body.light-theme .tvp-event-tooltip {
+    background: #ffffff;
+    border-color: #cbd5e1;
+    color: #0f172a;
+}
+body.light-theme .tvp-fav-tool-btn,
+body.light-theme .tvp-fav-pick-row,
+body.light-theme .tvp-ev-tip-desc {
+    color: #1e293b;
+}
+body.light-theme .tvp-fav-tool-btn.active {
+    background: #dbeafe;
+    color: #1d4ed8;
+}
+body.oled-black-theme:not(.light-theme) .tvp-modal-card,
+body.oled-black-theme:not(.light-theme) .tvp-fav-draw-bar,
+body.oled-black-theme:not(.light-theme) .tvp-event-tooltip {
+    background: #050507 !important;
+}
+
+@media (max-width: 768px) {
+    .tvp-gauge-grid { grid-template-columns: 1fr; }
+    .tvp-detail-tables { grid-template-columns: 1fr; }
+}
