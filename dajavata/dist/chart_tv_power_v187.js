@@ -42,6 +42,7 @@
         })(),
         eventsCache: null,
         eventsLoading: null,
+        pinnedEventAnchor: null,
         favBarOpen: (() => {
             try { return localStorage.getItem(FAV_DRAW_OPEN_KEY) === '1'; } catch (e) { return false; }
         })(),
@@ -770,14 +771,14 @@
                         });
                     });
                     const highMacroRe = /(FOMC|Fed Interest Rate|Federal Funds|CPI\b|Core CPI|PCE Price|Nonfarm Payroll|Non-Farm|GDP\b|Unemployment Rate)/i;
+                    const noisySubMacroRe = /(\bn\.s\.a\b|\bs\.a\b|Cleveland\s+CPI|Index\b|Median\s+CPI|Trimmed\s+Mean|Atlanta\s+Fed|GDPNow)/i;
                     const seenMacroDate = new Set();
                     (c.us_economic || []).forEach(it => {
                         if (!it || !it.t || !it.event) return;
-                        const imp = String(it.impact || '').toLowerCase();
-                        if (imp !== 'high' && !highMacroRe.test(it.event)) return;
-                        if (!highMacroRe.test(it.event)) return;
+                        const evName = String(it.event);
+                        if (!highMacroRe.test(evName) || noisySubMacroRe.test(evName)) return;
                         const d = String(it.t).slice(0, 10);
-                        const dedupeKey = `${d}|${String(it.event).slice(0, 18)}`;
+                        const dedupeKey = `${d}|${evName.slice(0, 18)}`;
                         if (seenMacroDate.has(dedupeKey)) return;
                         seenMacroDate.add(dedupeKey);
                         const actStr = it.actual != null ? `실제 ${it.actual}` : '발표 예정';
@@ -786,7 +787,7 @@
                             date: d,
                             kind: 'macro',
                             badge: '🏛️',
-                            title: String(it.event),
+                            title: evName,
                             detail: [estStr, actStr].filter(Boolean).join(' · '),
                         });
                     });
@@ -811,14 +812,31 @@
         return '';
     }
 
-    function hideEventTooltip() {
+    function hideEventTooltip(force) {
+        if (!force && state.pinnedEventAnchor) return;
+        state.pinnedEventAnchor = null;
         const tip = document.getElementById('tvp-event-tooltip');
-        if (tip) tip.style.display = 'none';
+        if (tip) {
+            tip.style.display = 'none';
+            tip.classList.remove('is-pinned');
+        }
+        document.querySelectorAll('#tvp-event-strip .tvp-ev-dot.is-active').forEach(el => el.classList.remove('is-active'));
     }
 
-    function showEventTooltip(anchorEl, cluster) {
+    function showEventTooltip(anchorEl, cluster, pin) {
         const host = document.getElementById('cs-chart-canvas-box');
         if (!host) return;
+        if (pin) {
+            if (state.pinnedEventAnchor === anchorEl) {
+                hideEventTooltip(true);
+                return;
+            }
+            state.pinnedEventAnchor = anchorEl;
+            document.querySelectorAll('#tvp-event-strip .tvp-ev-dot.is-active').forEach(el => el.classList.remove('is-active'));
+            anchorEl.classList.add('is-active');
+        } else if (state.pinnedEventAnchor && state.pinnedEventAnchor !== anchorEl) {
+            return;
+        }
         let tip = document.getElementById('tvp-event-tooltip');
         if (!tip) {
             tip = document.createElement('div');
@@ -826,16 +844,40 @@
             tip.className = 'tvp-event-tooltip';
             host.appendChild(tip);
         }
-        tip.innerHTML = cluster.events.map(ev => `
+        const isPinned = Boolean(state.pinnedEventAnchor);
+        tip.classList.toggle('is-pinned', isPinned);
+        const uniqDates = Array.from(new Set(cluster.events.map(e => e.date).filter(Boolean))).sort();
+        const dtLabel = uniqDates.length > 1
+            ? `${uniqDates[0]} ~ ${uniqDates[uniqDates.length - 1].slice(5)}`
+            : (uniqDates[0] || '');
+        const hdrBar = `
+            <div class="tvp-ev-tip-top">
+                <span class="tvp-ev-tip-top-title">📅 ${escapeHtml(dtLabel)} 주요 이벤트 (${cluster.events.length}건)</span>
+                ${isPinned
+                    ? '<button type="button" class="tvp-ev-tip-close" id="tvp-ev-tip-close" aria-label="닫기">✕</button>'
+                    : '<span class="tvp-ev-tip-hint">클릭해 고정</span>'}
+            </div>
+        `;
+        const rowsHtml = cluster.events.map(ev => `
             <div class="tvp-ev-tip-row">
                 <div class="tvp-ev-tip-hdr"><span class="tvp-ev-tip-ico">${escapeHtml(ev.badge)}</span><b>${escapeHtml(ev.title)}</b> <span class="tvp-ev-tip-dt">${escapeHtml(ev.date)}</span></div>
                 ${ev.detail ? `<div class="tvp-ev-tip-desc">${escapeHtml(ev.detail)}</div>` : ''}
             </div>
         `).join('');
+        tip.innerHTML = `${hdrBar}<div class="tvp-ev-tip-list">${rowsHtml}</div>`;
+        const closeBtn = tip.querySelector('#tvp-ev-tip-close');
+        if (closeBtn) {
+            closeBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                hideEventTooltip(true);
+            });
+        }
         tip.style.display = 'block';
         const hostRect = host.getBoundingClientRect();
         const aRect = anchorEl.getBoundingClientRect();
-        const left = Math.max(8, Math.min(hostRect.width - tip.offsetWidth - 8, aRect.left - hostRect.left - tip.offsetWidth / 2 + 10));
+        const maxLeft = Math.max(10, hostRect.width - tip.offsetWidth - 62);
+        const desiredLeft = aRect.left - hostRect.left - tip.offsetWidth / 2 + aRect.width / 2;
+        const left = Math.max(10, Math.min(maxLeft, desiredLeft));
         tip.style.left = `${Math.round(left)}px`;
     }
 
@@ -893,7 +935,7 @@
         const clusters = [];
         positioned.forEach(p => {
             const lastC = clusters[clusters.length - 1];
-            if (lastC && Math.abs(p.x - lastC.x) < 24) {
+            if (lastC && Math.abs(p.x - lastC.x) < 40) {
                 lastC.events.push(p.ev);
             } else {
                 clusters.push({ x: p.x, events: [p.ev] });
@@ -907,7 +949,7 @@
             host.appendChild(strip);
         }
         strip.innerHTML = '';
-        hideEventTooltip();
+        hideEventTooltip(true);
 
         clusters.forEach(cl => {
             const primary = cl.events.find(e => e.kind !== 'macro') || cl.events[0];
@@ -917,10 +959,14 @@
             btn.style.left = `${Math.round(cl.x)}px`;
             btn.setAttribute('aria-label', `${primary.title} ${primary.date}`);
             btn.textContent = cl.events.length > 1 ? `${primary.badge}${cl.events.length}` : primary.badge;
-            btn.addEventListener('mouseenter', () => showEventTooltip(btn, cl));
-            btn.addEventListener('focus', () => showEventTooltip(btn, cl));
-            btn.addEventListener('mouseleave', hideEventTooltip);
-            btn.addEventListener('blur', hideEventTooltip);
+            btn.addEventListener('mouseenter', () => showEventTooltip(btn, cl, false));
+            btn.addEventListener('focus', () => showEventTooltip(btn, cl, false));
+            btn.addEventListener('mouseleave', () => hideEventTooltip(false));
+            btn.addEventListener('blur', () => hideEventTooltip(false));
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                showEventTooltip(btn, cl, true);
+            });
             strip.appendChild(btn);
         });
     }
@@ -1093,10 +1139,21 @@
         }
 
         // Ctrl-hold temporary Magnet snap while drawing
+        document.addEventListener('mousedown', (e) => {
+            if (!state.pinnedEventAnchor) return;
+            if (e.target && e.target.closest && e.target.closest('#tvp-event-tooltip, #tvp-event-strip')) return;
+            hideEventTooltip(true);
+        });
         document.addEventListener('keydown', (e) => {
-            if (e.key === 'Escape' && state.gaugeOpen) {
-                closeGaugeModal();
-                return;
+            if (e.key === 'Escape') {
+                if (state.gaugeOpen) {
+                    closeGaugeModal();
+                    return;
+                }
+                if (state.pinnedEventAnchor) {
+                    hideEventTooltip(true);
+                    return;
+                }
             }
             if (e.key !== 'Control' || e.repeat || e.altKey || e.metaKey || e.shiftKey) return;
             if (!isScannerVisible() || isTypingTarget(document.activeElement)) return;
