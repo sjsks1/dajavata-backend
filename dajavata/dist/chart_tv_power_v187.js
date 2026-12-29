@@ -15,6 +15,7 @@
     const FAV_DRAW_OPEN_KEY = 'dajavata_fav_draw_open_v1';
     const FAV_DRAW_POS_KEY = 'dajavata_fav_draw_pos_v1';
     const EVENTS_TOGGLE_KEY = 'dajavata_tv_events_v1';
+    const SESSIONS_TOGGLE_KEY = 'dajavata_tv_sessions_v1';
 
     const DEFAULT_FAV_TOOLS = ['trendline', 'horizontal', 'fibonacci', 'box', 'long_pos', 'ruler', 'text'];
 
@@ -43,6 +44,13 @@
         eventsCache: null,
         eventsLoading: null,
         pinnedEventAnchor: null,
+        seasonalsOpen: false,
+        sessionsEnabled: (() => {
+            try {
+                const v = localStorage.getItem(SESSIONS_TOGGLE_KEY);
+                return v === null ? true : v === '1';
+            } catch (e) { return true; }
+        })(),
         favBarOpen: (() => {
             try { return localStorage.getItem(FAV_DRAW_OPEN_KEY) === '1'; } catch (e) { return false; }
         })(),
@@ -987,6 +995,7 @@
             st.chartInstance.timeScale().subscribeVisibleLogicalRangeChange(() => {
                 if (state.eventsEnabled) scheduleEventRender();
                 scheduleAlertHandlesRender();
+                if (state.sessionsEnabled) scheduleSessionBreaksRender();
             });
         } catch (e) {}
     }
@@ -1147,6 +1156,10 @@
         });
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape') {
+                if (state.seasonalsOpen) {
+                    closeSeasonalsModal();
+                    return;
+                }
                 if (state.gaugeOpen) {
                     closeGaugeModal();
                     return;
@@ -1215,14 +1228,18 @@
     function syncToolbarButtons() {
         const gBtn = document.getElementById('tvp-btn-gauge');
         if (gBtn) gBtn.classList.toggle('active', state.gaugeOpen);
+        const sBtn = document.getElementById('tvp-btn-seasonals');
+        if (sBtn) sBtn.classList.toggle('active', state.seasonalsOpen);
         const eBtn = document.getElementById('tvp-btn-events');
         if (eBtn) eBtn.classList.toggle('active', state.eventsEnabled);
+        const sbBtn = document.getElementById('tvp-btn-sessions');
+        if (sbBtn) sbBtn.classList.toggle('active', state.sessionsEnabled);
         const fBtn = document.getElementById('tvp-btn-fav-draw');
         if (fBtn) fBtn.classList.toggle('active', state.favBarOpen);
     }
 
     function mountControls() {
-        // 1. Mount Gauge + Event Markers buttons neatly inside #cwp-inline-ctrl (does NOT widen QHD top header!)
+        // 1. Mount Gauge + Seasonals + Event Markers + Session Breaks neatly inside #cwp-inline-ctrl (does NOT widen QHD top header!)
         const inlineCtrl = document.getElementById('cwp-inline-ctrl');
         if (inlineCtrl && !document.getElementById('tvp-btn-gauge')) {
             const gBtn = document.createElement('button');
@@ -1234,6 +1251,17 @@
             gBtn.addEventListener('click', () => {
                 if (state.gaugeOpen) closeGaugeModal();
                 else openOrRefreshGaugeModal(true);
+            });
+
+            const sBtn = document.createElement('button');
+            sBtn.type = 'button';
+            sBtn.id = 'tvp-btn-seasonals';
+            sBtn.className = 'cwp-mini-pill-btn';
+            sBtn.title = '개별 종목 연도별 계절성(Seasonals) 수익률 궤적 & 12개월 히트맵';
+            sBtn.textContent = '🗓️ 계절성';
+            sBtn.addEventListener('click', () => {
+                if (state.seasonalsOpen) closeSeasonalsModal();
+                else openOrRefreshSeasonalsModal(true);
             });
 
             const eBtn = document.createElement('button');
@@ -1249,8 +1277,26 @@
                 renderEventMarkers();
             });
 
+            const sbBtn = document.createElement('button');
+            sbBtn.type = 'button';
+            sbBtn.id = 'tvp-btn-sessions';
+            sbBtn.className = `cwp-mini-pill-btn${state.sessionsEnabled ? ' active' : ''}`;
+            sbBtn.title = '분봉·시봉 거래일 세션 구분선 & 장외(프리·애프터·NXT) 시간대 음영 표시';
+            sbBtn.textContent = '║ 세션구분';
+            sbBtn.addEventListener('click', () => {
+                state.sessionsEnabled = !state.sessionsEnabled;
+                try { localStorage.setItem(SESSIONS_TOGGLE_KEY, state.sessionsEnabled ? '1' : '0'); } catch (err) {}
+                syncToolbarButtons();
+                const drawn = renderSessionBreaks();
+                if (state.sessionsEnabled && drawn === 0) {
+                    showPowerToast('║ 세션 구분선은 분봉·시봉(1m~8h) 차트에서 자동 표시됩니다');
+                }
+            });
+
             inlineCtrl.appendChild(gBtn);
+            inlineCtrl.appendChild(sBtn);
             inlineCtrl.appendChild(eBtn);
+            inlineCtrl.appendChild(sbBtn);
         }
 
         // 2. Mount Favorite Drawing Bar toggle (★) inside .cs-drawing-toolbar
@@ -1276,10 +1322,406 @@
         // 3. [v190 TV-06] Mount Y-axis '+' one-click alert button & active alert drag handles
         bindYAxisAlertControls();
         renderAlertDragHandles();
+        renderSessionBreaks();
 
         bindChartTimeScale();
         renderFavDrawingBar();
         syncToolbarButtons();
+    }
+
+    // =========================================================================
+    // [v192] TV-05: Individual Stock Seasonality Chart & 12-Month Return Heatmap
+    // =========================================================================
+    function computeSeasonality(candles) {
+        if (!Array.isArray(candles) || candles.length < 20) return null;
+        // Group strictly causal candles by YYYY-MM
+        const monthEnd = new Map(); // 'YYYY-MM' -> { year, month, firstOpen, lastClose }
+        for (let i = 0; i < candles.length; i++) {
+            const c = candles[i];
+            const cl = Number(c && c.close);
+            if (!Number.isFinite(cl) || cl <= 0) continue;
+            const ymd = candleTimeToYmd(c.time);
+            if (!ymd || ymd.length < 7) continue;
+            const ym = ymd.slice(0, 7);
+            const yr = Number(ym.slice(0, 4));
+            const mo = Number(ym.slice(5, 7));
+            if (!Number.isFinite(yr) || mo < 1 || mo > 12) continue;
+            const prev = monthEnd.get(ym);
+            if (!prev) {
+                const op = Number(c.open);
+                monthEnd.set(ym, { year: yr, month: mo, firstOpen: Number.isFinite(op) && op > 0 ? op : cl, lastClose: cl });
+            } else {
+                prev.lastClose = cl;
+            }
+        }
+        const keys = Array.from(monthEnd.keys()).sort();
+        if (keys.length < 2) return null;
+
+        const yearMap = new Map(); // year -> { year, months: Array(12).fill(null), cum: Array(12).fill(null), ytd: null }
+        let prevCloseGlobal = null;
+        for (let i = 0; i < keys.length; i++) {
+            const rec = monthEnd.get(keys[i]);
+            const base = prevCloseGlobal != null && prevCloseGlobal > 0 ? prevCloseGlobal : rec.firstOpen;
+            const retPct = base > 0 ? ((rec.lastClose - base) / base) * 100 : null;
+            prevCloseGlobal = rec.lastClose;
+            if (!yearMap.has(rec.year)) {
+                yearMap.set(rec.year, { year: rec.year, months: new Array(12).fill(null), cum: new Array(12).fill(null), ytd: null });
+            }
+            yearMap.get(rec.year).months[rec.month - 1] = retPct;
+        }
+
+        const years = Array.from(yearMap.values()).sort((a, b) => a.year - b.year);
+        years.forEach(yObj => {
+            let factor = 1;
+            let hasAny = false;
+            for (let m = 0; m < 12; m++) {
+                const r = yObj.months[m];
+                if (r != null && Number.isFinite(r)) {
+                    factor *= (1 + r / 100);
+                    yObj.cum[m] = (factor - 1) * 100;
+                    hasAny = true;
+                }
+            }
+            yObj.ytd = hasAny ? (factor - 1) * 100 : null;
+        });
+
+        // Monthly stats across all years
+        const monthStats = [];
+        for (let m = 0; m < 12; m++) {
+            const vals = years.map(y => y.months[m]).filter(v => v != null && Number.isFinite(v));
+            const avg = vals.length ? vals.reduce((s, v) => s + v, 0) / vals.length : null;
+            const winRate = vals.length ? (vals.filter(v => v > 0).length / vals.length) * 100 : null;
+            monthStats.push({ month: m + 1, count: vals.length, avg, winRate });
+        }
+
+        // Average cumulative trajectory across years
+        const avgCum = [];
+        let avgF = 1;
+        for (let m = 0; m < 12; m++) {
+            if (monthStats[m].avg != null) {
+                avgF *= (1 + monthStats[m].avg / 100);
+                avgCum.push((avgF - 1) * 100);
+            } else {
+                avgCum.push(null);
+            }
+        }
+
+        const validStats = monthStats.filter(s => s.avg != null);
+        const bestMonth = validStats.length ? validStats.reduce((a, b) => (b.avg > a.avg ? b : a)) : null;
+        const worstMonth = validStats.length ? validStats.reduce((a, b) => (b.avg < a.avg ? b : a)) : null;
+
+        return { years, monthStats, avgCum, bestMonth, worstMonth, monthCount: keys.length };
+    }
+
+    function renderSeasonalsModalHtml(candles, meta) {
+        const sea = computeSeasonality(candles);
+        if (!sea || !sea.years.length) {
+            return '<div class="tvp-empty">계절성 분석을 위해 최소 2개월 이상의 일봉/주봉 캔들이 필요합니다. (일봉 1년·3년 구간에서 가장 정확합니다)</div>';
+        }
+        const yearsDesc = sea.years.slice().reverse();
+        const latestYear = sea.years[sea.years.length - 1].year;
+        const palette = ['#38bdf8', '#a855f7', '#f59e0b', '#22d3ee', '#fb923c', '#818cf8', '#34d399', '#e879f9'];
+        const isGlobal = document.body && document.body.classList.contains('global-colors-theme');
+        const curYrColor = isGlobal ? '#10b981' : '#f43f5e';
+
+        // Build SVG multi-year YTD overlay chart (W=740, H=230)
+        const W = 740, H = 230, padL = 48, padR = 20, padT = 18, padB = 30;
+        const allVals = [0];
+        sea.years.forEach(y => y.cum.forEach(v => { if (v != null && Number.isFinite(v)) allVals.push(v); }));
+        sea.avgCum.forEach(v => { if (v != null && Number.isFinite(v)) allVals.push(v); });
+        let minV = Math.min(...allVals);
+        let maxV = Math.max(...allVals);
+        if (maxV - minV < 10) { maxV += 5; minV -= 5; }
+        const span = maxV - minV;
+        const xForM = (mIdx) => padL + ((W - padL - padR) * mIdx) / 11;
+        const yForV = (v) => padT + ((maxV - v) / span) * (H - padT - padB);
+        const yZero = yForV(0);
+
+        const yTicks = [maxV, (maxV + minV) / 2, 0, minV];
+        const gridSvg = yTicks.map(v => {
+            const yy = yForV(v).toFixed(1);
+            const isZ = Math.abs(v) < 1e-6;
+            return `<line x1="${padL}" y1="${yy}" x2="${W - padR}" y2="${yy}" stroke="${isZ ? 'rgba(148,163,184,0.55)' : 'rgba(148,163,184,0.16)'}" stroke-dasharray="${isZ ? '4 3' : ''}" />
+                    <text x="${padL - 6}" y="${(Number(yy) + 3.5).toFixed(1)}" text-anchor="end" font-size="10.5" fill="#94a3b8">${v > 0 ? '+' : ''}${v.toFixed(0)}%</text>`;
+        }).join('');
+        const xLabels = Array.from({ length: 12 }, (_, i) => `<text x="${xForM(i).toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="11" fill="#94a3b8">${i + 1}월</text>`).join('');
+
+        const yearLinesSvg = sea.years.map((yObj, idx) => {
+            const pts = [];
+            for (let m = 0; m < 12; m++) {
+                if (yObj.cum[m] != null) pts.push(`${xForM(m).toFixed(1)},${yForV(yObj.cum[m]).toFixed(1)}`);
+            }
+            if (pts.length < 2) return '';
+            const isCur = yObj.year === latestYear;
+            const col = isCur ? curYrColor : palette[idx % palette.length];
+            const sw = isCur ? 3.2 : 1.5;
+            const op = isCur ? 1 : 0.62;
+            return `<polyline fill="none" stroke="${col}" stroke-width="${sw}" stroke-opacity="${op}" stroke-linecap="round" stroke-linejoin="round" points="${pts.join(' ')}" />`;
+        }).join('');
+
+        const avgPts = [];
+        for (let m = 0; m < 12; m++) {
+            if (sea.avgCum[m] != null) avgPts.push(`${xForM(m).toFixed(1)},${yForV(sea.avgCum[m]).toFixed(1)}`);
+        }
+        const avgLineSvg = avgPts.length >= 2
+            ? `<polyline fill="none" stroke="#eab308" stroke-width="2.4" stroke-dasharray="6 4" points="${avgPts.join(' ')}" />`
+            : '';
+
+        const legendHtml = sea.years.map((yObj, idx) => {
+            const isCur = yObj.year === latestYear;
+            const col = isCur ? curYrColor : palette[idx % palette.length];
+            return `<span class="tvp-sea-leg-item"><i style="background:${col};"></i>${yObj.year}${isCur ? ' (올해)' : ''}</span>`;
+        }).join('') + '<span class="tvp-sea-leg-item"><i style="background:#eab308;"></i>다년 평균</span>';
+
+        const cellColor = (val) => {
+            if (val == null || !Number.isFinite(val)) return '';
+            if (window.DajavataTreemap && typeof window.DajavataTreemap.getHeatColor === 'function') {
+                const c = window.DajavataTreemap.getHeatColor(val, 14);
+                return `background:${c.bg};color:${c.fg};`;
+            }
+            return '';
+        };
+
+        const winBarHtml = sea.monthStats.map(st => {
+            const wr = st.winRate != null ? st.winRate : 0;
+            const avgTxt = st.avg != null ? `${st.avg > 0 ? '+' : ''}${st.avg.toFixed(1)}%` : '-';
+            const barCls = st.avg != null ? (st.avg >= 0 ? 'is-pos' : 'is-neg') : '';
+            return `
+                <div class="tvp-sea-mcard">
+                    <div class="tvp-sea-m">${st.month}월</div>
+                    <div class="tvp-sea-avg ${barCls}">${avgTxt}</div>
+                    <div class="tvp-sea-wr-bar"><div class="tvp-sea-wr-fill ${barCls}" style="width:${Math.round(wr)}%;"></div></div>
+                    <div class="tvp-sea-wr-lbl">${st.winRate != null ? `승률 ${Math.round(wr)}%` : '-'}</div>
+                </div>
+            `;
+        }).join('');
+
+        const tableRowsHtml = yearsDesc.map(yObj => `
+            <tr>
+                <th>${yObj.year}</th>
+                ${yObj.months.map(v => `<td style="${cellColor(v)}">${v != null ? `${v > 0 ? '+' : ''}${v.toFixed(1)}%` : '-'}</td>`).join('')}
+                <td class="tvp-sea-ytd" style="${cellColor(yObj.ytd)}">${yObj.ytd != null ? `${yObj.ytd > 0 ? '+' : ''}${yObj.ytd.toFixed(1)}%` : '-'}</td>
+            </tr>
+        `).join('');
+
+        return `
+            <div class="tvp-sea-wrap">
+                <div class="tvp-gauge-submeta">
+                    <span>${escapeHtml((meta && meta.label) || '현재 차트')} · <b>${sea.years.length}개 연도</b> (${sea.monthCount}개월 인과 집계)</span>
+                    ${meta && meta.replayMode ? '<span class="tvp-replay-tag">⏪ 바 리플레이 시점 기준</span>' : ''}
+                    ${sea.bestMonth ? `<span class="tvp-sea-chip is-pos">최강월: ${sea.bestMonth.month}월 (평균 ${sea.bestMonth.avg > 0 ? '+' : ''}${sea.bestMonth.avg.toFixed(1)}%)</span>` : ''}
+                    ${sea.worstMonth ? `<span class="tvp-sea-chip is-neg">최약월: ${sea.worstMonth.month}월 (평균 ${sea.worstMonth.avg > 0 ? '+' : ''}${sea.worstMonth.avg.toFixed(1)}%)</span>` : ''}
+                </div>
+                <div class="tvp-sea-chart-box">
+                    <svg class="tvp-sea-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="연도별 계절성 누적 수익률 차트">
+                        ${gridSvg}
+                        <line x1="${padL}" y1="${yZero.toFixed(1)}" x2="${W - padR}" y2="${yZero.toFixed(1)}" stroke="rgba(148,163,184,0.45)" stroke-dasharray="4 3"/>
+                        ${yearLinesSvg}
+                        ${avgLineSvg}
+                        ${xLabels}
+                    </svg>
+                    <div class="tvp-sea-legend">${legendHtml}</div>
+                </div>
+                <div class="tvp-sea-win-grid">${winBarHtml}</div>
+                <div class="tvp-sea-table-wrap">
+                    <table class="tvp-sea-table">
+                        <thead>
+                            <tr><th>연도</th>${Array.from({ length: 12 }, (_, i) => `<th>${i + 1}월</th>`).join('')}<th>연간 누적</th></tr>
+                        </thead>
+                        <tbody>${tableRowsHtml}</tbody>
+                    </table>
+                </div>
+                <div class="tvp-disclaimer">※ 로드된 실측 캔들 구간 기준 월별 수익률 통계이며 과거 패턴이 미래 수익을 보장하지 않습니다.</div>
+            </div>
+        `;
+    }
+
+    function openOrRefreshSeasonalsModal(forceOpen) {
+        if (forceOpen) state.seasonalsOpen = true;
+        if (!state.seasonalsOpen) return;
+        let ov = document.getElementById('tvp-seasonals-modal');
+        if (!ov) {
+            ov = document.createElement('div');
+            ov.id = 'tvp-seasonals-modal';
+            ov.className = 'tvp-modal-overlay';
+            ov.setAttribute('role', 'dialog');
+            ov.setAttribute('aria-modal', 'true');
+            ov.setAttribute('aria-label', '개별 종목 연도별 계절성 차트');
+            ov.innerHTML = `
+                <div class="tvp-modal-card tvp-modal-wide">
+                    <div class="tvp-modal-hdr">
+                        <div class="tvp-modal-title">🗓️ 개별 종목 계절성(Seasonals) &amp; 월별 수익률 히트맵 <span class="tvp-modal-sub">0-API 클라이언트 인과 연산</span></div>
+                        <button type="button" class="tvp-modal-close" id="tvp-seasonals-close" aria-label="닫기">✕</button>
+                    </div>
+                    <div class="tvp-modal-body" id="tvp-seasonals-body"></div>
+                </div>
+            `;
+            ov.addEventListener('click', (e) => { if (e.target === ov) closeSeasonalsModal(); });
+            document.body.appendChild(ov);
+            const closeBtn = ov.querySelector('#tvp-seasonals-close');
+            if (closeBtn) closeBtn.addEventListener('click', closeSeasonalsModal);
+        }
+        const st = getScannerState();
+        const candles = getActiveCausalCandles();
+        const meta = getActiveStockMeta(st);
+        const body = document.getElementById('tvp-seasonals-body');
+        if (body) {
+            body.innerHTML = renderSeasonalsModalHtml(candles, {
+                label: (meta && meta.name) || '현재 차트',
+                replayMode: !!(st && st.replayMode),
+            });
+        }
+        syncToolbarButtons();
+    }
+
+    function closeSeasonalsModal() {
+        state.seasonalsOpen = false;
+        const ov = document.getElementById('tvp-seasonals-modal');
+        if (ov) ov.remove();
+        syncToolbarButtons();
+    }
+
+    // =========================================================================
+    // [v192] TV-08: Intraday Session Breaks & Pre/After/NXT Extended Hours Shading
+    // =========================================================================
+    const _tzFmtCache = {};
+    function getMarketClockParts(epochSec, isUs) {
+        const tz = isUs ? 'America/New_York' : 'Asia/Seoul';
+        if (!_tzFmtCache[tz]) {
+            _tzFmtCache[tz] = new Intl.DateTimeFormat('en-CA', {
+                timeZone: tz,
+                year: 'numeric',
+                month: '2-digit',
+                day: '2-digit',
+                hour: '2-digit',
+                minute: '2-digit',
+                hour12: false
+            });
+        }
+        try {
+            const parts = _tzFmtCache[tz].formatToParts(new Date(epochSec * 1000));
+            let yr = '', mo = '', dy = '', hr = 0, mn = 0;
+            for (let i = 0; i < parts.length; i++) {
+                const p = parts[i];
+                if (p.type === 'year') yr = p.value;
+                else if (p.type === 'month') mo = p.value;
+                else if (p.type === 'day') dy = p.value;
+                else if (p.type === 'hour') hr = Number(p.value) % 24;
+                else if (p.type === 'minute') mn = Number(p.value);
+            }
+            return { dayKey: `${yr}-${mo}-${dy}`, label: `${mo}/${dy}`, mins: hr * 60 + mn };
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function renderSessionBreaks() {
+        const host = document.getElementById('cs-chart-canvas-box');
+        if (!host) return 0;
+        let cvs = document.getElementById('tvp-session-canvas');
+        if (!cvs) {
+            cvs = document.createElement('canvas');
+            cvs.id = 'tvp-session-canvas';
+            cvs.className = 'tvp-session-canvas';
+            host.appendChild(cvs);
+        }
+        const ctx = cvs.getContext('2d');
+        const w = host.clientWidth || 0;
+        const h = host.clientHeight || 0;
+        if (w <= 0 || h <= 0 || !ctx) return 0;
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        if (cvs.width !== Math.round(w * dpr) || cvs.height !== Math.round(h * dpr)) {
+            cvs.width = Math.round(w * dpr);
+            cvs.height = Math.round(h * dpr);
+        }
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, w, h);
+
+        if (!state.sessionsEnabled) return 0;
+        const st = getScannerState();
+        if (!st || !st.chartInstance) return 0;
+        const candles = getActiveCausalCandles();
+        if (!candles.length || typeof candles[candles.length - 1].time !== 'number') return 0;
+
+        const meta = getActiveStockMeta(st);
+        const code = meta ? meta.code : '';
+        const isCrypto = code.startsWith('KRW-');
+        const isUs = !isCrypto && (typeof window.dajavataIsUsStock === 'function' ? window.dajavataIsUsStock(code) : /^[A-Z][A-Z0-9.-]{0,6}$/.test(code));
+        const ts = st.chartInstance.timeScale();
+        const isLight = document.body && document.body.classList.contains('light-theme');
+        const plotRight = Math.max(80, w - 74);
+        const plotBottom = Math.max(40, h - 28);
+
+        // Estimate bar spacing for extended-hours shading bands
+        let barStep = 8;
+        if (candles.length >= 2) {
+            try {
+                const x1 = ts.timeToCoordinate(candles[candles.length - 1].time);
+                const x0 = ts.timeToCoordinate(candles[candles.length - 2].time);
+                if (x1 != null && x0 != null && Math.abs(x1 - x0) > 1) barStep = Math.min(28, Math.abs(x1 - x0));
+            } catch (e) {}
+        }
+
+        let prevDayKey = null;
+        let breaksDrawn = 0;
+        const lineClr = isLight ? 'rgba(51, 65, 85, 0.34)' : 'rgba(148, 163, 184, 0.28)';
+        const lblBg = isLight ? 'rgba(241, 245, 249, 0.92)' : 'rgba(15, 23, 42, 0.86)';
+        const lblFg = isLight ? '#334155' : '#94a3b8';
+        const extFill = isLight ? 'rgba(14, 165, 233, 0.08)' : 'rgba(56, 189, 248, 0.065)';
+
+        for (let i = 0; i < candles.length; i++) {
+            const t = candles[i].time;
+            if (typeof t !== 'number' || !Number.isFinite(t)) continue;
+            let x = null;
+            try { x = ts.timeToCoordinate(t); } catch (e) { x = null; }
+            if (x == null || !Number.isFinite(x) || x < 4 || x > plotRight) {
+                const clkSkip = getMarketClockParts(t, isUs);
+                if (clkSkip) prevDayKey = clkSkip.dayKey;
+                continue;
+            }
+            const clk = getMarketClockParts(t, isUs);
+            if (!clk) continue;
+
+            // Extended hours shading (KR NXT pre 08:00-08:59 / after 15:31-20:00; US pre <09:30 / after >=16:00)
+            if (!isCrypto) {
+                const isExt = isUs
+                    ? (clk.mins < 9 * 60 + 30 || clk.mins >= 16 * 60)
+                    : (clk.mins < 9 * 60 || clk.mins > 15 * 60 + 30);
+                if (isExt) {
+                    ctx.fillStyle = extFill;
+                    ctx.fillRect(Math.round(x - barStep / 2), 0, Math.max(2, Math.ceil(barStep)), plotBottom);
+                }
+            }
+
+            if (prevDayKey && clk.dayKey !== prevDayKey) {
+                ctx.save();
+                ctx.strokeStyle = lineClr;
+                ctx.lineWidth = 1;
+                ctx.setLineDash([4, 4]);
+                ctx.beginPath();
+                ctx.moveTo(Math.round(x) + 0.5, 0);
+                ctx.lineTo(Math.round(x) + 0.5, plotBottom);
+                ctx.stroke();
+                ctx.setLineDash([]);
+                ctx.font = '700 10px Pretendard, sans-serif';
+                const tw = Math.ceil(ctx.measureText(clk.label).width) + 8;
+                ctx.fillStyle = lblBg;
+                ctx.fillRect(Math.round(x - tw / 2), 4, tw, 16);
+                ctx.fillStyle = lblFg;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(clk.label, Math.round(x), 12.5);
+                ctx.restore();
+                breaksDrawn += 1;
+            }
+            prevDayKey = clk.dayKey;
+        }
+        return breaksDrawn;
+    }
+
+    function scheduleSessionBreaksRender() {
+        if (state._sbRenderTimer) clearTimeout(state._sbRenderTimer);
+        state._sbRenderTimer = setTimeout(renderSessionBreaks, 45);
     }
 
     // =========================================================================
@@ -1554,7 +1996,9 @@
             bindChartTimeScale();
             if (state.eventsEnabled) scheduleEventRender();
             scheduleAlertHandlesRender();
+            scheduleSessionBreaksRender();
             if (state.gaugeOpen) openOrRefreshGaugeModal(false);
+            if (state.seasonalsOpen) openOrRefreshSeasonalsModal(false);
         });
         window.addEventListener('dajavata:alerts-changed', () => {
             scheduleAlertHandlesRender();
@@ -1562,21 +2006,28 @@
         window.addEventListener('dajavata:replay-step', () => {
             if (state.eventsEnabled) scheduleEventRender();
             scheduleAlertHandlesRender();
+            scheduleSessionBreaksRender();
             if (state.gaugeOpen) openOrRefreshGaugeModal(false);
+            if (state.seasonalsOpen) openOrRefreshSeasonalsModal(false);
         });
         window.addEventListener('dajavata:candle-colors-changed', () => {
             if (state.gaugeOpen) openOrRefreshGaugeModal(false);
+            if (state.seasonalsOpen) openOrRefreshSeasonalsModal(false);
         });
         window.addEventListener('dajavata:theme-changed', () => {
             if (state.gaugeOpen) openOrRefreshGaugeModal(false);
+            if (state.seasonalsOpen) openOrRefreshSeasonalsModal(false);
+            scheduleSessionBreaksRender();
         });
         window.addEventListener('dajavata:scanner-hidden', () => {
             closeGaugeModal();
-            hideEventTooltip();
+            closeSeasonalsModal();
+            hideEventTooltip(true);
         });
         window.addEventListener('resize', () => {
             if (state.eventsEnabled) scheduleEventRender();
             scheduleAlertHandlesRender();
+            scheduleSessionBreaksRender();
         });
 
         // Retry mount briefly in case ChartWorkspacePro mounts #cwp-inline-ctrl right after us
@@ -1593,11 +2044,15 @@
     window.DajavataTvPower = {
         __loaded: true,
         computeTechnicals26,
+        computeSeasonality,
         renderGaugeWidgetHtml,
         openGauge: () => openOrRefreshGaugeModal(true),
         closeGauge: closeGaugeModal,
+        openSeasonals: () => openOrRefreshSeasonalsModal(true),
+        closeSeasonals: closeSeasonalsModal,
         refreshEvents: renderEventMarkers,
         refreshAlertHandles: renderAlertDragHandles,
+        refreshSessionBreaks: renderSessionBreaks,
         toggleFavBar: () => {
             state.favBarOpen = !state.favBarOpen;
             try { localStorage.setItem(FAV_DRAW_OPEN_KEY, state.favBarOpen ? '1' : '0'); } catch (e) {}
@@ -1606,9 +2061,11 @@
         },
         getState: () => ({
             eventsEnabled: state.eventsEnabled,
+            sessionsEnabled: state.sessionsEnabled,
             favBarOpen: state.favBarOpen,
             favTools: state.favTools.slice(),
             gaugeOpen: state.gaugeOpen,
+            seasonalsOpen: state.seasonalsOpen,
         }),
     };
 

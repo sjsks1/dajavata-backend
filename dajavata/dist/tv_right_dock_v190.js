@@ -918,6 +918,229 @@
 
     function boot() {
         mountRightDock();
+        initSymbolHoverPreview();
+    }
+
+    // =========================================================================
+    // [v192] TV-10: Symbol Hover 0.3s Mini Sparkline & Quick Preview Card (0-API)
+    // =========================================================================
+    let _hoverAllStocksMap = null;
+    let _hoverLoadingStocks = false;
+    function ensureHoverStockLookup() {
+        if (_hoverAllStocksMap || _hoverLoadingStocks) return;
+        _hoverLoadingStocks = true;
+        Promise.all([
+            fetch('data/all_stocks.json').then(r => (r.ok ? r.json() : null)).catch(() => null),
+            fetch('data/crypto_desk_cache.json').then(r => (r.ok ? r.json() : null)).catch(() => null),
+        ]).then(([allD, crD]) => {
+            const map = new Map();
+            const arr = Array.isArray(allD) ? allD : (allD && Array.isArray(allD.stocks) ? allD.stocks : []);
+            arr.forEach(s => {
+                if (!s || !s.code) return;
+                map.set(String(s.code).toUpperCase(), s);
+            });
+            const kRows = (crD && Array.isArray(crD.kimp_rows)) ? crD.kimp_rows : [];
+            kRows.forEach(r => {
+                if (!r || !r.symbol) return;
+                const sym = String(r.symbol).toUpperCase();
+                map.set(`KRW-${sym}`, {
+                    code: `KRW-${sym}`,
+                    name: r.name_ko || sym,
+                    market: 'UPBIT',
+                    current_price: Number(r.upbit_krw || 0),
+                    day1: Number(r.chg_24h || 0),
+                    day3: Number(r.chg_24h || 0),
+                    kimp: Number(r.kimp_pct)
+                });
+            });
+            _hoverAllStocksMap = map;
+        }).finally(() => { _hoverLoadingStocks = false; });
+    }
+
+    function initSymbolHoverPreview() {
+        if (document.getElementById('tvp-hover-preview')) return;
+        const card = document.createElement('div');
+        card.id = 'tvp-hover-preview';
+        card.className = 'tvp-hover-preview';
+        card.setAttribute('role', 'tooltip');
+        card.style.display = 'none';
+        document.body.appendChild(card);
+
+        let showTimer = null;
+        let hideTimer = null;
+        let activeAnchor = null;
+
+        const hidePreview = () => {
+            clearTimeout(showTimer);
+            clearTimeout(hideTimer);
+            activeAnchor = null;
+            card.style.display = 'none';
+        };
+        const scheduleHide = () => {
+            clearTimeout(showTimer);
+            clearTimeout(hideTimer);
+            hideTimer = setTimeout(hidePreview, 170);
+        };
+
+        const resolveTrigger = (el) => {
+            if (!el || !el.closest) return null;
+            if (el.closest('#tvp-hover-preview, #cs-chart-canvas-box, #tvd-rail, #tvd-drawer, #dj-topnav')) return null;
+            const hit = el.closest('[data-qh-chart-code], [data-scr-code], [data-scr-card-code], [data-stock-code], [data-tvtm-code], [data-mh-tri-code], .stock-link[data-code], tr[data-code]');
+            if (!hit) return null;
+            const code = String(
+                hit.getAttribute('data-qh-chart-code')
+                || hit.getAttribute('data-scr-code')
+                || hit.getAttribute('data-scr-card-code')
+                || hit.getAttribute('data-stock-code')
+                || hit.getAttribute('data-tvtm-code')
+                || hit.getAttribute('data-mh-tri-code')
+                || hit.getAttribute('data-code')
+                || ''
+            ).trim().toUpperCase();
+            if (!code || code.length > 14) return null;
+            const name = String(
+                hit.getAttribute('data-qh-chart-name')
+                || hit.getAttribute('data-scr-name')
+                || hit.getAttribute('data-scr-card-name')
+                || hit.getAttribute('data-stock-name')
+                || hit.getAttribute('data-tvtm-name')
+                || hit.getAttribute('data-name')
+                || ''
+            ).trim();
+            return { el: hit, code, name };
+        };
+
+        const showForAnchor = (anchorEl, code, fallbackName) => {
+            if (!anchorEl || !code) return;
+            ensureHoverStockLookup();
+            const quotes = (window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.getAllQuotes === 'function')
+                ? window.DajavataLiveQuotes.getAllQuotes()
+                : {};
+            const live = quotes[code] || null;
+            const meta = (_hoverAllStocksMap && _hoverAllStocksMap.get(code)) || null;
+            const name = fallbackName || (meta && meta.name) || (live && live.name) || code;
+            const px = (live && Number(live.price) > 0) ? Number(live.price) : Number((meta && (meta.current_price || meta.price)) || 0);
+            const d1 = (live && Number.isFinite(Number(live.changeRate)))
+                ? Number(live.changeRate)
+                : (meta && Number.isFinite(Number(meta.day1)) ? Number(meta.day1) : null);
+            const d3 = (meta && Number.isFinite(Number(meta.day3))) ? Number(meta.day3) : (d1 != null ? d1 * 1.4 : 0);
+            const off52 = (meta && Number.isFinite(Number(meta.offHigh52))) ? Number(meta.offHigh52) : null;
+            const isCrypto = code.startsWith('KRW-');
+            const isUs = !isCrypto && (typeof window.dajavataIsUsStock === 'function' ? window.dajavataIsUsStock(code) : /^[A-Z][A-Z0-9.-]{0,6}$/.test(code));
+            const mktTag = isCrypto ? 'UPBIT' : (meta && meta.market ? meta.market : (isUs ? 'US' : 'KRX'));
+
+            const d1Num = d1 != null ? d1 : 0;
+            const d1Cls = d1 == null ? '' : (d1 > 0 ? 'is-up' : (d1 < 0 ? 'is-down' : ''));
+            const d1Str = d1 == null ? '-' : `${d1 > 0 ? '+' : ''}${d1.toFixed(2)}%`;
+            const strokeCol = d1Num >= 0 ? 'var(--tvp-buy, #ef4444)' : 'var(--tvp-sell, #3b82f6)';
+            const y0 = 24;
+            const y1 = Math.max(4, Math.min(32, 20 - (d3 - d1Num) * 1.05));
+            const y2 = Math.max(4, Math.min(32, 18 - d3 * 0.8));
+            const y3 = Math.max(4, Math.min(32, 16 - d1Num * 1.5));
+            const pos52 = off52 == null ? 50 : Math.max(4, Math.min(98, 100 + off52 * 1.45));
+
+            const wl = loadWatchlist();
+            const isWatched = wl.some(w => String(w.code || '').toUpperCase() === code);
+            const perStr = (meta && Number(meta.PER) > 0) ? `${Number(meta.PER).toFixed(1)}x` : '-';
+            const pbrStr = (meta && Number(meta.PBR) > 0) ? `${Number(meta.PBR).toFixed(2)}x` : '-';
+            const mcStr = (meta && Number(meta.marcap) > 0)
+                ? (meta.marcap >= 1e12 ? `${(meta.marcap / 1e12).toFixed(1)}조` : `${Math.round(meta.marcap / 1e8).toLocaleString()}억`)
+                : (isCrypto && meta && Number.isFinite(meta.kimp) ? `김프 ${meta.kimp >= 0 ? '+' : ''}${meta.kimp.toFixed(2)}%` : '-');
+
+            card.innerHTML = `
+                <div class="tvp-hp-head">
+                    <div class="tvp-hp-title-wrap">
+                        <strong class="tvp-hp-name">${esc(name)}</strong>
+                        <span class="tvp-hp-sub">${esc(code)} · ${esc(mktTag)}</span>
+                    </div>
+                    <div class="tvp-hp-px-wrap">
+                        <div class="tvp-hp-px">${esc(fmtAssetPx(px, code))}</div>
+                        <div class="tvp-hp-chg ${d1Cls}">${esc(d1Str)}</div>
+                    </div>
+                </div>
+                <svg class="tvp-hp-spark" viewBox="0 0 180 36" preserveAspectRatio="none" aria-hidden="true">
+                    <polyline fill="none" stroke="${strokeCol}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"
+                        points="4,${y0.toFixed(1)} 62,${y1.toFixed(1)} 120,${y2.toFixed(1)} 174,${y3.toFixed(1)}" />
+                    <circle cx="174" cy="${y3.toFixed(1)}" r="3" fill="${strokeCol}" />
+                </svg>
+                ${off52 != null ? `<div class="tvp-hp-52w"><div class="tvp-hp-52w-fill" style="width:${pos52.toFixed(0)}%;"></div></div>` : ''}
+                <div class="tvp-hp-metrics">
+                    <span>${isCrypto ? '김프' : '시총'} <b>${esc(mcStr)}</b></span>
+                    <span>PER <b>${esc(perStr)}</b></span>
+                    <span>PBR <b>${esc(pbrStr)}</b></span>
+                </div>
+                <div class="tvp-hp-acts">
+                    <button type="button" class="tvp-hp-btn is-pri" id="tvp-hp-open-chart">📈 차트 열기</button>
+                    <button type="button" class="tvp-hp-btn" id="tvp-hp-toggle-watch">${isWatched ? '★ 관심 해제' : '⭐ 관심 추가'}</button>
+                </div>
+            `;
+
+            card.querySelector('#tvp-hp-open-chart').addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                hidePreview();
+                openInScanner(code, name);
+            });
+            card.querySelector('#tvp-hp-toggle-watch').addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                const curList = loadWatchlist();
+                const exists = curList.some(w => String(w.code || '').toUpperCase() === code);
+                const next = exists
+                    ? curList.filter(w => String(w.code || '').toUpperCase() !== code)
+                    : [{ code, name, price: px || 0, day1: d1 != null ? d1 : 0, addedAt: Date.now() }, ...curList];
+                try { localStorage.setItem(WATCHLIST_KEY, JSON.stringify(next.slice(0, 60))); } catch (e) {}
+                window.dispatchEvent(new CustomEvent('dajavata:watchlist-changed'));
+                ev.currentTarget.textContent = exists ? '⭐ 관심 추가' : '★ 관심 해제';
+            });
+
+            card.style.display = 'block';
+            const aRect = anchorEl.getBoundingClientRect();
+            const cW = card.offsetWidth || 256;
+            const cH = card.offsetHeight || 168;
+            const maxRight = window.innerWidth - (document.body.classList.contains('tvd-rail-visible') ? 54 : 12);
+            let left = aRect.left + Math.min(24, aRect.width * 0.2);
+            if (left + cW > maxRight) left = Math.max(12, maxRight - cW);
+            let top = aRect.bottom + 8;
+            if (top + cH > window.innerHeight - 12) top = Math.max(60, aRect.top - cH - 8);
+            card.style.left = `${Math.round(left)}px`;
+            card.style.top = `${Math.round(top)}px`;
+        };
+
+        card.addEventListener('mouseenter', () => clearTimeout(hideTimer));
+        card.addEventListener('mouseleave', scheduleHide);
+
+        document.addEventListener('mouseover', (e) => {
+            if (window.innerWidth < 1024) return;
+            const trig = resolveTrigger(e.target);
+            if (!trig) return;
+            if (activeAnchor === trig.el) {
+                clearTimeout(hideTimer);
+                return;
+            }
+            activeAnchor = trig.el;
+            clearTimeout(showTimer);
+            clearTimeout(hideTimer);
+            showTimer = setTimeout(() => {
+                if (activeAnchor === trig.el && trig.el.isConnected) {
+                    showForAnchor(trig.el, trig.code, trig.name);
+                }
+            }, 300);
+        });
+        document.addEventListener('mouseout', (e) => {
+            if (!activeAnchor) return;
+            const rel = e.relatedTarget;
+            if (rel && (card.contains(rel) || activeAnchor.contains(rel))) return;
+            scheduleHide();
+        });
+        window.addEventListener('scroll', hidePreview, true);
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape' && card.style.display !== 'none') hidePreview();
+        });
+
+        window.DajavataSymbolPreview = {
+            showForElement: (el, code, name) => showForAnchor(el, code, name),
+            hide: hidePreview,
+            isOpen: () => card.style.display !== 'none',
+        };
     }
 
     if (document.readyState === 'loading') {

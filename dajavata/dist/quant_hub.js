@@ -175,6 +175,9 @@
         etfCompareTickersUS: [],
         calCategory: 'earnings',        // 'earnings' | 'ipo' | 'split' | 'dividend' | 'economic'
         calSurpriseFilter: 'all',       // 'all' | 'beat' | 'miss' | 'bigbeat'
+        calImpactFilter: 'all',         // [v192 TV-09] 'all' | 'high' | 'medhigh'
+        marketNoteCalCache: null,       // [v192 TV-09] lazy Market Note KR IPO/Lockup enrichment
+        marketNoteCalLoading: false,
         calYear: _initKst.year,
         calMonth: _initKst.month,
         calSelectedDate: null,
@@ -2364,6 +2367,45 @@
         }
 
         const krMonthObj = buildKrCalendarForMonth(year, month);
+        // [v192 TV-09] Lazy-load market_note_cache.json once to unify KR IPO subscription schedule into Calendar Hub
+        if (mkt === 'KR' && !state.marketNoteCalCache && !state.marketNoteCalLoading) {
+            state.marketNoteCalLoading = true;
+            fetch('data/market_note_cache.json')
+                .then(r => (r.ok ? r.json() : null))
+                .then(d => {
+                    state.marketNoteCalCache = d || {};
+                    if (state.activeTab === 'quant-calendar') render();
+                })
+                .catch(() => { state.marketNoteCalCache = {}; })
+                .finally(() => { state.marketNoteCalLoading = false; });
+        }
+        const mnIpoExtra = (() => {
+            if (mkt !== 'KR' || !state.marketNoteCalCache || !state.marketNoteCalCache.ipo_subscription) return [];
+            const ipoObj = state.marketNoteCalCache.ipo_subscription;
+            const src = Array.isArray(ipoObj.items) ? ipoObj.items : (Array.isArray(ipoObj.active) ? ipoObj.active : []);
+            const out = [];
+            const seen = new Set((krMonthObj.ipos || []).map(x => `${x.date}|${x.name}`));
+            src.forEach(it => {
+                if (!it || it.withdrawn) return;
+                const rawDt = String(it.listingDate || it.subStart || it.date || '').replace(/\./g, '-').slice(0, 10);
+                if (!rawDt || !rawDt.startsWith(ym)) return;
+                const nm = String(it.name || it.company || '').trim();
+                if (!nm || seen.has(`${rawDt}|${nm}`)) return;
+                seen.add(`${rawDt}|${nm}`);
+                out.push({
+                    date: rawDt,
+                    code: String(it.code || '').trim(),
+                    name: nm,
+                    title: `${nm} (${it.listingDate ? '신규상장' : '공모청약'})`,
+                    sub: [it.fixedPrice || it.bandPrice ? `공모가 ${it.fixedPrice || it.bandPrice}` : '', it.underwriter ? `주간사 ${it.underwriter}` : ''].filter(Boolean).join(' · ') || '마켓 인텔리전스 공모주 연동',
+                    badge: it.listingDate ? 'KR 상장' : 'KR 청약',
+                    key: true,
+                    isEstimated: false
+                });
+            });
+            return out;
+        })();
+        const mergedKrIpos = (krMonthObj.ipos || []).concat(mnIpoExtra);
         const isKeyOnly = state.calFilterMode === 'key';
 
         // 카테고리별 이벤트 배열 및 일자별 정확한 카운트(counts_all, counts_key) 구성
@@ -2373,7 +2415,7 @@
         if (mkt === 'KR') {
             const krMap = {
                 earnings: krMonthObj.earnings,
-                ipo: krMonthObj.ipos,
+                ipo: mergedKrIpos,
                 split: krMonthObj.splits,
                 dividend: krMonthObj.dividends,
                 economic: krMonthObj.economic
@@ -2541,14 +2583,23 @@
         const myEventDates = new Set();
         rawList.forEach(ev => { if (ev.date && ev.date.startsWith(ym) && isMyEv(ev)) myEventDates.add(ev.date); });
 
-        // 검색어 + 내 종목만 + EPS 서프라이즈 필터링 (U-07)
+        // 검색어 + 내 종목만 + EPS 서프라이즈 + TV-09 중요도 필터링
         const term = state.calSearch.trim().toLowerCase();
         const surpMode = (mkt === 'US' && state.calCategory === 'earnings') ? (state.calSurpriseFilter || 'all') : 'all';
+        const impMode = state.calCategory === 'economic' ? (state.calImpactFilter || 'all') : 'all';
+        const highMacroRe = /(FOMC|Fed|CPI|PCE|GDP|Nonfarm|Non-Farm|Payroll|Unemployment|기준금리|금융통화|물가|고용|PMI|Retail Sales)/i;
         const searchFiltered = rawList.filter(e => {
             if (state.calMyOnly && !isMyEv(e)) return false;
             if (surpMode === 'beat' && e.surpriseStatus !== 'beat') return false;
             if (surpMode === 'miss' && e.surpriseStatus !== 'miss') return false;
             if (surpMode === 'bigbeat' && !(e.surpriseStatus === 'beat' && ((Number.isFinite(e.epsSurprisePct) && e.epsSurprisePct >= 10) || (e.epsSurprisePct == null && Number(e.epsAct) - Number(e.epsEst) >= 0.05)))) return false;
+            if (impMode === 'high') {
+                const impStr = String(e.impact || e.badge || '').toLowerCase();
+                if (!impStr.includes('high') && !impStr.includes('높음') && !highMacroRe.test(String(e.title || ''))) return false;
+            } else if (impMode === 'medhigh') {
+                const impStr = String(e.impact || e.badge || '').toLowerCase();
+                if (impStr === 'low' && !highMacroRe.test(String(e.title || ''))) return false;
+            }
             if (!term) return true;
             return String(e.code || '').toLowerCase().includes(term) || String(e.title || '').toLowerCase().includes(term);
         });
@@ -2651,7 +2702,55 @@
         const estCount = displayEvents.filter(e => e.isEstimated).length;
         const confirmedCount = Math.max(0, displayEvents.length - estCount);
 
+        // [v192 TV-09] Unified 4-Tab Calendar Hub monthly counts (Economic · Earnings · IPO · Dividend)
+        const hubCounts = mkt === 'KR'
+            ? {
+                economic: (krMonthObj.economic || []).length,
+                earnings: (krMonthObj.earnings || []).length,
+                ipo: mergedKrIpos.length,
+                dividend: (krMonthObj.dividends || []).length,
+            }
+            : {
+                economic: usMonthObj ? deduplicateEconomicRows(usMonthObj.economic || []).length : 0,
+                earnings: usMonthObj ? (usMonthObj.earnings || []).length : 0,
+                ipo: usMonthObj ? (usMonthObj.ipos || []).length : 0,
+                dividend: usMonthObj ? (usMonthObj.dividends || []).length : 0,
+            };
+        const tv09HubHtml = `
+            <div class="qh-tv09-hub-bar" id="qh-tv09-hub-bar" role="region" aria-label="통합 4탭 캘린더 요약 허브">
+                <button type="button" class="qh-tv09-card ${state.calCategory === 'economic' ? 'active' : ''}" data-cal-cat="economic">
+                    <span class="qh-tv09-ico">🏛️</span>
+                    <span class="qh-tv09-lbl">경제지표</span>
+                    <strong class="qh-tv09-cnt">${hubCounts.economic}건</strong>
+                </button>
+                <button type="button" class="qh-tv09-card ${state.calCategory === 'earnings' ? 'active' : ''}" data-cal-cat="earnings">
+                    <span class="qh-tv09-ico">📊</span>
+                    <span class="qh-tv09-lbl">실적 어닝</span>
+                    <strong class="qh-tv09-cnt">${hubCounts.earnings}건</strong>
+                </button>
+                <button type="button" class="qh-tv09-card ${state.calCategory === 'ipo' ? 'active' : ''}" data-cal-cat="ipo">
+                    <span class="qh-tv09-ico">🎟️</span>
+                    <span class="qh-tv09-lbl">공모주 IPO</span>
+                    <strong class="qh-tv09-cnt">${hubCounts.ipo}건</strong>
+                </button>
+                <button type="button" class="qh-tv09-card ${state.calCategory === 'dividend' ? 'active' : ''}" data-cal-cat="dividend">
+                    <span class="qh-tv09-ico">💰</span>
+                    <span class="qh-tv09-lbl">배당 · 배당락</span>
+                    <strong class="qh-tv09-cnt">${hubCounts.dividend}건</strong>
+                </button>
+            </div>
+        `;
+        const impChipsHtml = state.calCategory === 'economic' ? `
+            <div class="qh-tv09-imp-bar" id="qh-cal-imp-bar">
+                <span class="qh-filter-label">중요도 필터:</span>
+                <button type="button" class="qh-pill ${impMode === 'all' ? 'active' : ''}" data-cal-imp="all">전체 지표</button>
+                <button type="button" class="qh-pill ${impMode === 'high' ? 'active' : ''}" data-cal-imp="high">🔥 핵심(High · FOMC/CPI/고용)</button>
+                <button type="button" class="qh-pill ${impMode === 'medhigh' ? 'active' : ''}" data-cal-imp="medhigh">⚡ 중·고 중요도</button>
+            </div>
+        ` : '';
+
         return `
+            ${tv09HubHtml}
             <!-- 0. [U-01] 데이터 신뢰도 구분 배너 (확정 공시/API 일정 vs 정기 예상 일정) -->
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; padding:9px 14px; border-radius:9px; background:rgba(30,41,59,0.55); border:1px solid rgba(56,189,248,0.28); font-size:12px; color:var(--text-muted);">
                 <div style="display:flex; align-items:center; flex-wrap:wrap; gap:10px;">
@@ -2679,6 +2778,7 @@
                     <button type="button" class="qh-pill" data-mn-jump="ipo" style="border-color:rgba(56,189,248,0.45); color:#7dd3fc;">🎟️ IPO 청약 레이더</button>
                 </div>
             </div>
+            ${impChipsHtml}
 
             <!-- 2. GoodStock123 스타일 월 이동 골드 헤더 바 (< 이전 달 | 연·월 선택 | 오늘 | 다음 달 >) -->
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; background:linear-gradient(90deg, #f59e0b, #d97706); color:#0f172a; padding:10px 16px; border-radius:8px; font-weight:800;">
@@ -4319,6 +4419,12 @@
         container.querySelectorAll('[data-cal-surp]').forEach(btn => {
             btn.addEventListener('click', () => {
                 state.calSurpriseFilter = btn.getAttribute('data-cal-surp') || 'all';
+                render();
+            });
+        });
+        container.querySelectorAll('[data-cal-imp]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                state.calImpactFilter = btn.getAttribute('data-cal-imp') || 'all';
                 render();
             });
         });

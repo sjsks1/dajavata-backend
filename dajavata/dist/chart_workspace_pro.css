@@ -3072,3 +3072,201 @@ body.oled-black-theme:not(.light-theme) .tvd-drawer,
 body.oled-black-theme:not(.light-theme) .tvtm-board {
     background: #000000 !important;
 }
+
+/* ==========================================================================
+   [v192] TradingView Stage 3 (TV-05 Seasonals, TV-08 Sessions, TV-09 4-Tab Calendar Hub, TV-10 Hover Preview)
+   ========================================================================== */
+.tvp-modal-wide { width: min(920px, 96vw); }
+.tvp-sea-wrap { display: flex; flex-direction: column; gap: 12px; }
+.tvp-sea-chip {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 800;
+}
+.tvp-sea-chip.is-pos { background: rgba(244, 63, 94, 0.16); color: var(--tvp-buy); }
+.tvp-sea-chip.is-neg { background: rgba(59, 130, 246, 0.16); color: var(--tvp-sell); }
+body.global-colors-theme .tvp-sea-chip.is-pos { background: rgba(16, 185, 129, 0.18); }
+body.global-colors-theme .tvp-sea-chip.is-neg { background: rgba(239, 68, 68, 0.18); }
+.tvp-sea-chart-box {
+    padding: 12px;
+    border-radius: 12px;
+    background: rgba(15, 23, 42, 0.72);
+    border: 1px solid rgba(148, 163, 184, 0.22);
+}
+.tvp-sea-svg { width: 100%; height: auto; display: block; }
+.tvp-sea-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    justify-content: center;
+    margin-top: 8px;
+    font-size: 11.5px;
+    color: #cbd5e1;
+}
+.tvp-sea-leg-item { display: inline-flex; align-items: center; gap: 5px; font-weight: 700; }
+.tvp-sea-leg-item i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.tvp-sea-win-grid {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    gap: 6px;
+}
+.tvp-sea-mcard {
+    padding: 7px 6px;
+    border-radius: 8px;
+    background: rgba(30, 41, 59, 0.55);
+    border: 1px solid rgba(148, 163, 184, 0.18);
+    text-align: center;
+}
+.tvp-sea-m { font-size: 11px; color: #94a3b8; font-weight: 700; }
+.tvp-sea-avg { font-size: 12.5px; font-weight: 900; margin: 2px 0 4px; font-variant-numeric: tabular-nums; }
+.tvp-sea-avg.is-pos { color: var(--tvp-buy); }
+.tvp-sea-avg.is-neg { color: var(--tvp-sell); }
+.tvp-sea-wr-bar { height: 4px; border-radius: 999px; background: rgba(148, 163, 184, 0.22); overflow: hidden; }
+.tvp-sea-wr-fill { height: 100%; border-radius: 999px; }
+.tvp-sea-wr-fill.is-pos { background: var(--tvp-buy); }
+.tvp-sea-wr-fill.is-neg { background: var(--tvp-sell); }
+.tvp-sea-wr-lbl { font-size: 10px; color: #94a3b8; margin-top: 3px; }
+.tvp-sea-table-wrap { overflow-x: auto; border-radius: 10px; border: 1px solid rgba(148, 163, 184, 0.22); }
+.tvp-sea-table { width: 100%; border-collapse: collapse; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.tvp-sea-table th,
+.tvp-sea-table td { padding: 6px 5px; text-align: center; border: 1px solid rgba(148, 163, 184, 0.16); }
+.tvp-sea-table thead th { background: rgba(30, 41, 59, 0.85); color: #e2e8f0; font-weight: 800; }
+.tvp-sea-table tbody th { background: rgba(15, 23, 42, 0.85); color: #93c5fd; font-weight: 800; }
+.tvp-sea-ytd { font-weight: 900; }
+
+/* TV-08 Intraday Session Breaks Canvas Overlay */
+.tvp-session-canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 6;
+}
+
+/* TV-09 Unified 4-Tab Calendar Hub Summary Strip & Importance Filter */
+.qh-tv09-hub-bar {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+    margin-bottom: 10px;
+}
+.qh-tv09-card {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 14px;
+    border-radius: 11px;
+    background: rgba(15, 23, 42, 0.72);
+    border: 1px solid rgba(148, 163, 184, 0.24);
+    color: #e2e8f0;
+    cursor: pointer;
+    text-align: left;
+    transition: border-color 0.14s ease, background 0.14s ease, transform 0.1s ease;
+}
+.qh-tv09-card:hover { border-color: rgba(56, 189, 248, 0.6); transform: translateY(-1px); }
+.qh-tv09-card.active {
+    background: rgba(37, 99, 235, 0.25);
+    border-color: #60a5fa;
+    color: #ffffff;
+}
+.qh-tv09-ico { font-size: 18px; }
+.qh-tv09-lbl { font-size: 12.5px; font-weight: 800; flex: 1; }
+.qh-tv09-cnt { font-size: 13px; font-weight: 900; color: #38bdf8; font-variant-numeric: tabular-nums; }
+.qh-tv09-imp-bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 8px 14px;
+    margin-top: 6px;
+    border-radius: 9px;
+    background: rgba(15, 23, 42, 0.55);
+    border: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+/* TV-10 Symbol Hover 0.3s Quick Preview Card */
+.tvp-hover-preview {
+    position: fixed;
+    z-index: 9100;
+    width: 262px;
+    padding: 11px 12px;
+    border-radius: 12px;
+    background: rgba(11, 17, 32, 0.97);
+    backdrop-filter: blur(12px);
+    border: 1px solid rgba(96, 165, 250, 0.52);
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.68);
+    color: #f1f5f9;
+    font-size: 12px;
+}
+.tvp-hp-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 6px; }
+.tvp-hp-title-wrap { min-width: 0; flex: 1; }
+.tvp-hp-name { display: block; font-size: 13.5px; font-weight: 900; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tvp-hp-sub { font-size: 10.5px; color: #94a3b8; font-family: monospace; }
+.tvp-hp-px-wrap { text-align: right; font-variant-numeric: tabular-nums; }
+.tvp-hp-px { font-size: 13px; font-weight: 900; }
+.tvp-hp-chg { font-size: 11.5px; font-weight: 900; color: #94a3b8; }
+.tvp-hp-chg.is-up { color: var(--tvp-buy); }
+.tvp-hp-chg.is-down { color: var(--tvp-sell); }
+.tvp-hp-spark { width: 100%; height: 34px; display: block; margin: 2px 0 4px; }
+.tvp-hp-52w { height: 4px; border-radius: 999px; background: rgba(148, 163, 184, 0.22); overflow: hidden; margin-bottom: 6px; }
+.tvp-hp-52w-fill { height: 100%; background: linear-gradient(90deg, #38bdf8, #818cf8); }
+.tvp-hp-metrics {
+    display: flex;
+    justify-content: space-between;
+    font-size: 11px;
+    color: #94a3b8;
+    padding: 5px 0 8px;
+    border-top: 1px solid rgba(148, 163, 184, 0.16);
+    font-variant-numeric: tabular-nums;
+}
+.tvp-hp-metrics b { color: #e2e8f0; }
+.tvp-hp-acts { display: flex; gap: 6px; }
+.tvp-hp-btn {
+    flex: 1;
+    padding: 6px 8px;
+    border-radius: 7px;
+    border: 1px solid rgba(148, 163, 184, 0.34);
+    background: rgba(30, 41, 59, 0.85);
+    color: #e2e8f0;
+    font-size: 11.5px;
+    font-weight: 800;
+    cursor: pointer;
+}
+.tvp-hp-btn.is-pri { background: rgba(37, 99, 235, 0.42); border-color: rgba(96, 165, 250, 0.7); color: #ffffff; }
+.tvp-hp-btn:hover { filter: brightness(1.12); }
+
+/* Light & OLED Overrides for v192 Stage 3 */
+body.light-theme .tvp-sea-chart-box,
+body.light-theme .tvp-sea-mcard,
+body.light-theme .qh-tv09-card,
+body.light-theme .qh-tv09-imp-bar {
+    background: #f8fafc;
+    border-color: #cbd5e1;
+    color: #0f172a;
+}
+body.light-theme .qh-tv09-card.active { background: #dbeafe; border-color: #2563eb; color: #1e3a8a; }
+body.light-theme .qh-tv09-cnt { color: #1d4ed8; }
+body.light-theme .tvp-sea-legend { color: #334155; }
+body.light-theme .tvp-sea-table thead th { background: #e2e8f0; color: #0f172a; }
+body.light-theme .tvp-sea-table tbody th { background: #f1f5f9; color: #1d4ed8; }
+body.light-theme .tvp-hover-preview {
+    background: rgba(255, 255, 255, 0.98);
+    border-color: #94a3b8;
+    box-shadow: 0 14px 32px rgba(15, 23, 42, 0.2);
+    color: #0f172a;
+}
+body.light-theme .tvp-hp-metrics b { color: #0f172a; }
+body.light-theme .tvp-hp-btn { background: #f1f5f9; border-color: #cbd5e1; color: #0f172a; }
+body.light-theme .tvp-hp-btn.is-pri { background: #2563eb; border-color: #1d4ed8; color: #ffffff; }
+body.oled-black-theme:not(.light-theme) .tvp-sea-chart-box,
+body.oled-black-theme:not(.light-theme) .tvp-hover-preview {
+    background: #050507 !important;
+}
+
+@media (max-width: 768px) {
+    .tvp-sea-win-grid { grid-template-columns: repeat(3, 1fr); }
+    .qh-tv09-hub-bar { grid-template-columns: repeat(2, 1fr); }
+}
