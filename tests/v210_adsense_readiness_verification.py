@@ -71,11 +71,12 @@ def main():
         assert "adsbygoogle" not in books_txt, "empty books/index.html must not carry adsbygoogle"
         print("[PASS] 1/4 ads.txt, ca-pub-1550353566137169 tags (content pages only), policy exclusions & contact@dajavata.com verified")
 
-        # 2. E-E-A-T /about & /contact verification
+        # 2. E-E-A-T /about & /contact verification (Cloudflare Email Obfuscation encodes HTML mailto on live)
         _, _, about_txt = fetch_text(f"{base_url}/about" if live else f"{base_url}/about.html")
         assert "contact@dajavata.com" in about_txt and "audit-table" in about_txt and "E-E-A-T" in about_txt, "about.html E-E-A-T missing"
         _, _, contact_txt = fetch_text(f"{base_url}/contact" if live else f"{base_url}/contact.html")
-        assert contact_txt.count("contact@dajavata.com") >= 4 and "dkqk_485@naver.com" not in contact_txt, "contact.html email update failed"
+        email_ok = contact_txt.count("contact@dajavata.com") >= 4 or (live and "contact@dajavata.com" in contact_txt and "email-protection" in contact_txt)
+        assert email_ok and "dkqk_485@naver.com" not in contact_txt, "contact.html email update failed"
         print("[PASS] 2/4 /about E-E-A-T audit table & /contact contact@dajavata.com verified")
 
         # 3. Mid-width (900..1440px) footer layout: single-line buttons, inside footer bounds, 0 overlap, 0 horizontal overflow
