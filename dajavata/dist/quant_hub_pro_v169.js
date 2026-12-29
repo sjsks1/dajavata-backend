@@ -727,6 +727,8 @@
         let firstInvested = false;
         let fxStartDate = null;
 
+        let firstPx = 0;
+        let lastPx = 0;
         for (let i = 0; i < slice.length; i++) {
             const bar = slice[i];
             let px = bar.close;
@@ -737,6 +739,8 @@
                 px = bar.close * fxVal;
             }
             if (!(px > 0)) continue;
+            if (!(firstPx > 0)) firstPx = px;
+            lastPx = px;
             const barTs = Date.parse(bar.date + 'T00:00:00Z');
             // [v178 B-19] Track actual first invested bar so causal FX skips never double-invest monthlyMan on Day 1
             const isFirstBar = !firstInvested;
@@ -771,6 +775,10 @@
         const actualYears = Math.max(0.25, (curve[curve.length - 1].ts - curve[0].ts) / (365.25 * 86400000));
         cashflows.push({ ts: curve[curve.length - 1].ts, amt: finalEq });
         const xirr = computeXirrPct(cashflows);
+        const unitCagr = (firstPx > 0 && lastPx > 0)
+            ? ((Math.pow(Math.max(0.01, lastPx / firstPx), 1 / actualYears) - 1) * 100)
+            : null;
+        const isDcaMode = monthlyMan > 0;
         const cagr = (xirr != null && Number.isFinite(xirr))
             ? xirr
             : ((Math.pow(Math.max(0.01, finalEq / invested), 1 / actualYears) - 1) * 100);
@@ -783,6 +791,10 @@
             finalEquity: finalEq,
             totalRet,
             cagr,
+            xirr,
+            unitCagr,
+            metricType: isDcaMode ? 'XIRR' : 'CAGR',
+            xirrConverged: xirr != null && Number.isFinite(xirr),
             maxDd,
             curve,
             fxAdjusted: applyFx,
@@ -1047,7 +1059,7 @@
                                         <th>총 투자원금</th>
                                         <th>최종 평가액</th>
                                         <th>누적 수익률</th>
-                                        <th>연환산 CAGR</th>
+                                        <th title="${state.etfMonthly > 0 ? '월 적립식 현금흐름 반영 연환산 수익률(XIRR). 각 셀에 마우스를 올리면 단위가격 CAGR도 확인 가능' : '거치식 연환산 복리 수익률(CAGR)'}">${state.etfMonthly > 0 ? '연환산 XIRR' : '연환산 CAGR'}</th>
                                         <th>최대낙폭 MDD</th>
                                     </tr>
                                 </thead>
@@ -1056,6 +1068,9 @@
                                         if (!r.sim) {
                                             return `<tr><td><strong>${esc(r.code)}</strong></td><td colspan="6" class="qhp-muted">데이터 조회 불가</td></tr>`;
                                         }
+                                        const annTip = r.sim.unitCagr != null
+                                            ? `${r.sim.metricType || 'XIRR'}: ${r.sim.cagr >= 0 ? '+' : ''}${r.sim.cagr.toFixed(2)}% · 단위가격 CAGR: ${r.sim.unitCagr >= 0 ? '+' : ''}${r.sim.unitCagr.toFixed(2)}%`
+                                            : '';
                                         return `
                                             <tr>
                                                 <td><span class="qhp-swatch" style="background:${r.color};"></span><strong>${esc(r.code)}</strong>${r.sim.fxAdjusted ? ' <span class="qhp-fx-tag">환율반영</span>' : (r.sim.fxFailed ? ' <span class="qhp-muted" style="font-size:10.5px;">(환율 미수신)</span>' : '')}</td>
@@ -1063,7 +1078,7 @@
                                                 <td>${fmtManwon(r.sim.invested)}</td>
                                                 <td><strong>${fmtManwon(r.sim.finalEquity)}</strong></td>
                                                 <td>${fmtPctCell(r.sim.totalRet)}</td>
-                                                <td>${fmtPctCell(r.sim.cagr)}</td>
+                                                <td title="${esc(annTip)}">${fmtPctCell(r.sim.cagr)}</td>
                                                 <td><span class="qhp-down">${r.sim.maxDd.toFixed(1)}%</span></td>
                                             </tr>
                                         `;

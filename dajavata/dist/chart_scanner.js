@@ -12754,19 +12754,39 @@
         const headerEl = document.getElementById('cs-stock-header');
         if (!headerEl) return;
 
+        // [v197 R01] Zero-lookahead replay header override: show ONLY replay cursor bar close, delta & date
+        const isReplayActive = !!(state.replayMode && Array.isArray(state.currentCandles) && state.currentCandles.length > 0);
+        const replayCurBar = isReplayActive ? state.currentCandles[state.currentCandles.length - 1] : null;
+        const replayPrevBar = (isReplayActive && state.currentCandles.length >= 2) ? state.currentCandles[state.currentCandles.length - 2] : null;
+        const formatReplayBarLabel = (t) => {
+            if (typeof t === 'string') return t.slice(0, 10);
+            if (typeof t === 'number' && Number.isFinite(t)) {
+                const d = new Date((t > 1e12 ? t : t * 1000) + 9 * 3600000);
+                return `${d.toISOString().slice(0, 10)} ${d.toISOString().slice(11, 16)} KST`;
+            }
+            return '';
+        };
+
         // [H-03 / P0-06] 시세(전일 종가 대비)와 기간봉(주·월·연봉 직전 봉 대비) 표시 명확 분리
         const isIntradayTf = state.activeTimeframe.endsWith('m') || state.activeTimeframe.endsWith('h');
         const isPeriodTf = state.activeTimeframe === '1W' || state.activeTimeframe === '1M' || state.activeTimeframe === '1Y';
         const periodBarClose = (dataset && Number.isFinite(Number(dataset.lastCandleClose)) && Number(dataset.lastCandleClose) > 0)
             ? Number(dataset.lastCandleClose)
             : (stock.tfClosePrices && Number.isFinite(Number(stock.tfClosePrices[state.activeTimeframe])) ? Number(stock.tfClosePrices[state.activeTimeframe]) : null);
-        const displayPrice = (isPeriodTf && periodBarClose !== null)
-            ? periodBarClose
-            : ((stock.price !== null && stock.price !== undefined && Number.isFinite(Number(stock.price))) ? Number(stock.price) : null);
+        const displayPrice = isReplayActive
+            ? (replayCurBar && Number.isFinite(Number(replayCurBar.close)) ? Number(replayCurBar.close) : null)
+            : ((isPeriodTf && periodBarClose !== null)
+                ? periodBarClose
+                : ((stock.price !== null && stock.price !== undefined && Number.isFinite(Number(stock.price))) ? Number(stock.price) : null));
         const hasPrice = displayPrice !== null && Number.isFinite(displayPrice);
         let headerChg = null;
         let chgBasisLabel = '전일 대비';
-        if (isPeriodTf) {
+        if (isReplayActive) {
+            if (replayCurBar && replayPrevBar && Number(replayPrevBar.close) > 0) {
+                headerChg = ((Number(replayCurBar.close) - Number(replayPrevBar.close)) / Number(replayPrevBar.close)) * 100;
+            }
+            chgBasisLabel = '리플레이 직전 봉 대비';
+        } else if (isPeriodTf) {
             if (dataset && dataset.tfChangeRate !== null && dataset.tfChangeRate !== undefined) {
                 headerChg = Number(dataset.tfChangeRate);
             } else if (stock.tfChangeRates && stock.tfChangeRates[state.activeTimeframe] !== undefined) {
@@ -12831,9 +12851,12 @@
         if (dsMeta.provider) trustParts.push(dsMeta.provider);
         trustParts.push(sourceQualityLabel);
         if (dsMeta.isCloseOnly) trustParts.push('종가 기준(고·저가 결측)');
-        const feedMetaHtml = trustParts.length
-            ? `<span class="cs-sh-meta-item cs-feed-meta-pill" id="cs-feed-meta-badge" title="기준일 · 데이터 공급자 · 실측/진행봉/캐시 상태">${escCsHtml(tfBadgeSuffix)} · ${escCsHtml(trustParts.join(' · '))}</span>`
-            : '';
+        const replayCursorDateStr = isReplayActive && replayCurBar ? formatReplayBarLabel(replayCurBar.time) : '';
+        const feedMetaHtml = isReplayActive
+            ? `<span class="cs-sh-meta-item cs-feed-meta-pill" id="cs-feed-meta-badge" title="리플레이 커서 기준 시각 (미래 데이터 차단)">⏯ 리플레이 · ${escCsHtml(tfBadgeSuffix)} · 커서 ${escCsHtml(replayCursorDateStr || '-')}</span>`
+            : (trustParts.length
+                ? `<span class="cs-sh-meta-item cs-feed-meta-pill" id="cs-feed-meta-badge" title="기준일 · 데이터 공급자 · 실측/진행봉/캐시 상태">${escCsHtml(tfBadgeSuffix)} · ${escCsHtml(trustParts.join(' · '))}</span>`
+                : '');
         const finalitySt = state.lastCandleFinality || {
             status: state.lastCandleIsForming ? 'forming' : 'confirmed',
             isForming: !!state.lastCandleIsForming,
@@ -12879,11 +12902,11 @@
                 <span class="cs-sh-change ${colorClass}"${chgTitleAttr}>${hasChg ? `(${sign}${headerChg.toFixed(2)}%${isPeriodTf ? ` · ${escCsHtml(tfLabel)}` : ''})` : (hasPrice ? '(-)' : '')}</span>
                 
                 <div class="cs-sh-meta">
-                    <span class="cs-sh-meta-item">${escCsHtml(sizeMeta.label)} <strong>${escCsHtml(sizeMeta.value)}</strong></span>
+                    ${isReplayActive ? '' : `<span class="cs-sh-meta-item">${escCsHtml(sizeMeta.label)} <strong>${escCsHtml(sizeMeta.value)}</strong></span>`}
                     <span class="cs-sh-meta-item">테마 <strong>${escCsHtml(stock.theme)}</strong></span>
                     ${rsiHtml}
-                    ${mtfTrendStripHtml}
-                    ${candleStatusHtml}
+                    ${isReplayActive ? '' : mtfTrendStripHtml}
+                    ${isReplayActive ? '<span class="cs-candle-status-pill is-confirmed">리플레이 커서 기준</span>' : candleStatusHtml}
                     ${feedMetaHtml}
                 </div>
             </div>
@@ -13275,9 +13298,20 @@
 
         const dsMetaBr = state.currentDatasetMeta || {};
         const actualTfBrLabel = getTimeframeLabel(dsMetaBr.actualTf || state.activeTimeframe);
-        const priceBasisText = dsMetaBr.lastBarKst
-            ? `가격 기준: ${dsMetaBr.lastBarKst} (${dsMetaBr.provider || '실시간 시세'} · ${actualTfBrLabel})`
-            : `기준: ${actualTfBrLabel} 차트 시세`;
+        const isRepBr = !!(state.replayMode && Array.isArray(state.currentCandles) && state.currentCandles.length > 0);
+        const repBrLast = isRepBr ? state.currentCandles[state.currentCandles.length - 1] : null;
+        const repBrClose = (repBrLast && Number.isFinite(Number(repBrLast.close))) ? Number(repBrLast.close) : stock.price;
+        const repBrDateStr = repBrLast
+            ? (typeof repBrLast.time === 'string' ? repBrLast.time.slice(0, 10) : (typeof repBrLast.time === 'number' ? new Date((repBrLast.time > 1e12 ? repBrLast.time : repBrLast.time * 1000) + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' ') + ' KST' : ''))
+            : '';
+        if (isRepBr) {
+            dynamicTradePlan = `[리플레이 훈련 중 · ${actualTfBrLabel}] 커서 종가 ${formatPrice(repBrClose, isOverseas)} 기준 (미래 가격·목표가·손절선 비표시).`;
+        }
+        const priceBasisText = isRepBr
+            ? `리플레이 커서 기준: ${repBrDateStr || '-'} (${actualTfBrLabel} · 미래 정보 차단)`
+            : (dsMetaBr.lastBarKst
+                ? `가격 기준: ${dsMetaBr.lastBarKst} (${dsMetaBr.provider || '실시간 시세'} · ${actualTfBrLabel})`
+                : `기준: ${actualTfBrLabel} 차트 시세`);
         const bullZonesCnt = activeZones.filter(isBullishZone).length;
         const bearZonesCnt = activeZones.filter(isBearishZone).length;
         const totalBullActiveCnt = allActiveZones.filter(isBullishZone).length;
@@ -13289,7 +13323,7 @@
             const zoneSummaryTxt = (allActiveZones.length !== activeZones.length)
                 ? `전체 활성 ${allActiveZones.length}개(지지 ${totalBullActiveCnt}·저항 ${totalBearActiveCnt}) 중 필터 통과 ${filteredActiveZones.length}개 · 표 표시 ${activeZones.length}개(지지 ${bullZonesCnt}·저항 ${bearZonesCnt})`
                 : `활성 지지/구름대 ${bullZonesCnt}개 · 저항 ${bearZonesCnt}개`;
-            parts.push(`현재 ${escCsHtml(actualTfBrLabel)} 종가 ${formatPrice(stock.price, isOverseas)} 기준 ${zoneSummaryTxt}${rsiNow ? ` · ${escCsHtml(rsiNow)}` : ''}가 관측됩니다.`);
+            parts.push(`${isRepBr ? '리플레이 커서' : '현재'} ${escCsHtml(actualTfBrLabel)} 종가 ${formatPrice(isRepBr ? repBrClose : stock.price, isOverseas)} 기준 ${zoneSummaryTxt}${rsiNow ? ` · ${escCsHtml(rsiNow)}` : ''}가 관측됩니다.`);
             if (dsMetaBr.isFallbackDaily) {
                 parts.push(`<span style="color:#f59e0b;">※ 요청 주기(${escCsHtml(tfLabel)}) 공급자 지연으로 실제 일봉 데이터로 대체 표시 중입니다.</span>`);
             }
@@ -13297,6 +13331,7 @@
         })();
 
         const dynamicSupplyHtml = (() => {
+            if (isRepBr) return '<div class="cs-accum-brief-box" style="color:#94a3b8;">⏯ 리플레이 훈련 중에는 미래 구간이 포함된 수급·VPVR 요약을 숨깁니다.</div>';
             const acc = state.currentInvestorAccum || null;
             if (acc && acc.mode === 'US_VPVR' && acc.vpvr) {
                 const v = acc.vpvr;
@@ -17791,6 +17826,10 @@
             if (state.splitMtfEnabled) {
                 renderSplitMtfChart();
             }
+            if (state.currentStock) {
+                renderStockHeader(state.currentStock, { candles: full, lastCandleClose: full[full.length - 1] ? full[full.length - 1].close : null, isOverseas: isUsStockSafe(state.currentStock) });
+                renderBriefingAndTables(state.currentStock);
+            }
             refreshMarkersAndSeries();
             redrawDrawings();
             refreshBacktestPanelOnce();
@@ -17906,6 +17945,10 @@
         }
         if (window.ChartFormulaStudio && typeof window.ChartFormulaStudio.onCandlesLoaded === 'function' && state.currentStock) {
             window.ChartFormulaStudio.onCandlesLoaded(slice, state.currentStock, isOverseasStock(state.currentStock.code, state.currentStock.market), state.activeTimeframe, { isReplayTick: true });
+        }
+        if (state.currentStock) {
+            renderStockHeader(state.currentStock, { candles: slice, lastCandleClose: lastC ? lastC.close : null, isOverseas: isUsStockSafe(state.currentStock) });
+            renderBriefingAndTables(state.currentStock);
         }
         refreshMarkersAndSeries();
         redrawDrawings();

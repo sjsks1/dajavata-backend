@@ -23,11 +23,13 @@ window.dajavataFormatSignedPct = function (v, digits = 1) {
     return safeNum > 0 ? `+${fixed}%` : `${fixed}%`;
 };
 
-// [v179 U-01] Unified cross-module asset price & precision formatter (KR equity / US equity / Upbit KRW / Ratio)
+// [v179 U-01 / v197 T01] Unified cross-module asset price & precision formatter (KR equity / US equity / Upbit KRW / Ratio)
 window.dajavataFormatAssetPrice = function (val, opts) {
     const n = Number(val);
     if (!Number.isFinite(n)) return '-';
-    const o = (opts && typeof opts === 'object') ? opts : {};
+    const o = (opts && typeof opts === 'object')
+        ? opts
+        : (typeof opts === 'string' && opts.trim() ? { code: opts.trim() } : {});
     if (o.isRatio) return n.toFixed(4);
     const code = String(o.code || '').trim().toUpperCase();
     const isCr = code.startsWith('KRW-') || o.isCryptoKrw === true;
@@ -38,13 +40,13 @@ window.dajavataFormatAssetPrice = function (val, opts) {
         return `$${n.toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec })}`;
     }
     if ((isCr || (abs > 0 && abs < 100)) && abs > 0 && abs < 1000) {
-        const dec = abs < 0.1 ? 5 : (abs < 10 ? 4 : 2);
+        const dec = abs < 0.00001 ? 8 : (abs < 0.0001 ? 7 : (abs < 0.001 ? 6 : (abs < 0.01 ? 5 : (abs < 0.1 ? 5 : (abs < 10 ? 4 : 2)))));
         return `${n.toLocaleString('ko-KR', { minimumFractionDigits: dec, maximumFractionDigits: dec })}원`;
     }
     return `${Math.round(n).toLocaleString('ko-KR')}원`;
 };
 
-// [v180 D-12] Unified numeric price rounder preserving sub-1,000 KRW Upbit & sub-$1 US precision
+// [v180 D-12 / v197 T01] Unified numeric price rounder preserving sub-1,000 KRW Upbit (up to 8 dec) & sub-$1 US precision
 window.dajavataRoundAssetPrice = function (val, codeOrOpts, marketHint) {
     const n = Number(val);
     if (!Number.isFinite(n)) return 0;
@@ -60,7 +62,7 @@ window.dajavataRoundAssetPrice = function (val, codeOrOpts, marketHint) {
         return Number(n.toFixed(dec));
     }
     if (isCr && abs > 0 && abs < 1000) {
-        const dec = abs < 0.1 ? 5 : (abs < 10 ? 4 : 2);
+        const dec = abs < 0.00001 ? 8 : (abs < 0.0001 ? 7 : (abs < 0.001 ? 6 : (abs < 0.01 ? 5 : (abs < 0.1 ? 5 : (abs < 10 ? 4 : 2)))));
         return Number(n.toFixed(dec));
     }
     return Math.round(n);

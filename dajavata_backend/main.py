@@ -3754,6 +3754,21 @@ _ALLOWED_CHART_PERIODS = frozenset({"dayCandle", "weekCandle", "monthCandle", "y
 
 
 _chart_negative_cache = {}  # [v153 P0-07] Short 60s negative cache for 404/invalid tickers to block outbound amplification
+_CHART_SWR_POOL = None
+_CHART_SWR_POOL_LOCK = threading.Lock()
+
+
+def _get_chart_swr_pool():
+    global _CHART_SWR_POOL
+    if _CHART_SWR_POOL is None:
+        with _CHART_SWR_POOL_LOCK:
+            if _CHART_SWR_POOL is None:
+                from concurrent.futures import ThreadPoolExecutor
+                _CHART_SWR_POOL = ThreadPoolExecutor(
+                    max_workers=4 if os.getenv("RENDER") else 8,
+                    thread_name_prefix="chart_swr",
+                )
+    return _CHART_SWR_POOL
 
 
 @app.get("/api/chart/{code}")
@@ -3782,8 +3797,9 @@ def get_stock_chart(request: Request, code: str, periodType: str = "dayCandle", 
         if age < cache_ttl:
             return cached["data"]
         if age < 3600:
+            _swr_cap = 8 if os.getenv("RENDER") else 24
             with _swr_lock:
-                should_spawn = clean_key not in _chart_swr_inflight
+                should_spawn = (clean_key not in _chart_swr_inflight) and (len(_chart_swr_inflight) < _swr_cap)
                 if should_spawn:
                     _chart_swr_inflight.add(clean_key)
             if should_spawn:
@@ -3797,7 +3813,11 @@ def get_stock_chart(request: Request, code: str, periodType: str = "dayCandle", 
                     finally:
                         with _swr_lock:
                             _chart_swr_inflight.discard(clean_key)
-                threading.Thread(target=_bg_chart, daemon=True).start()
+                try:
+                    _get_chart_swr_pool().submit(_bg_chart)
+                except Exception:
+                    with _swr_lock:
+                        _chart_swr_inflight.discard(clean_key)
             return cached["data"]
     key_lock = _get_chart_key_lock(clean_key)
     with key_lock:
@@ -4327,7 +4347,7 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle", chart_
                 base_ticker = ticker.split('.')[0] if ticker.endswith(('.O', '.N', '.K', '.A')) else ticker
                 yf_ticker = base_ticker.replace('.', '-')
 
-            # 1차: Yahoo Finance v8 Chart API (전 세계 모든 미국 주식·ETF 6,000+ 실시간 지원 — 일봉 기본 5년/온디맨드 10년 + 주봉 20년 + 월봉 전체 + 전 분/시봉 1m~8h)
+            # 1차: Yahoo Finance v8 Chart API (전 세계 모든 미국 주식·ETF 6,000+ 실시간 지원 — 일봉 기본 5년/온디맨드 10년 + 주봉 20년 + 월봉 전체(3mo 강제축소 시 30y 정통월봉 폴백) + 전 분/시봉 1m~8h)
             yf_interval = "1d"
             yf_range = "10y" if chart_range == "10y" else "5y"
             us_intra_spec = _parse_intraday_spec(periodType)
@@ -4348,6 +4368,9 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle", chart_
                 yf_interval = "5m"
                 yf_range = "5d"
 
+            is_us_week = periodType in ("weekCandle", "week")
+            is_us_month = periodType in ("monthCandle", "month")
+
             for yf_host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
                 yf_url = f"https://{yf_host}/v8/finance/chart/{yf_ticker}?interval={yf_interval}&range={yf_range}"
                 try:
@@ -4357,6 +4380,28 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle", chart_
                         result_list = (ydata.get("chart") or {}).get("result") or []
                         if result_list:
                             res0 = result_list[0]
+                            meta0 = res0.get("meta") or {}
+                            actual_gran = str(meta0.get("dataGranularity") or yf_interval)
+                            eff_range = yf_range
+                            # [v197 D01] Yahoo silently downgrades interval=1mo&range=max to 3mo (quarterly) on long-lived tickers like AAPL.
+                            # Detect granularity mismatch and re-fetch with range=30y to preserve true 1mo bars.
+                            if is_us_month and actual_gran != "1mo":
+                                try:
+                                    yr_30 = _FAST_HTTP_SESSION.get(
+                                        f"https://{yf_host}/v8/finance/chart/{yf_ticker}?interval=1mo&range=30y",
+                                        headers=headers,
+                                        timeout=5,
+                                    )
+                                    if yr_30.status_code == 200:
+                                        ydata_30 = yr_30.json()
+                                        r30_list = (ydata_30.get("chart") or {}).get("result") or []
+                                        if r30_list and (r30_list[0].get("timestamp") or []):
+                                            res0 = r30_list[0]
+                                            meta0 = res0.get("meta") or {}
+                                            actual_gran = str(meta0.get("dataGranularity") or "1mo")
+                                            eff_range = "30y"
+                                except Exception:
+                                    pass
                             timestamps = res0.get("timestamp") or []
                             quote_list = ((res0.get("indicators") or {}).get("quote")) or []
                             if timestamps and quote_list:
@@ -4370,6 +4415,7 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle", chart_
                                 priceInfos = []
                                 raw_intra_bars = []
                                 seen_dates = set()
+                                last_period_key = None
                                 for idx_t, ts in enumerate(timestamps):
                                     if idx_t >= len(closes) or closes[idx_t] is None:
                                         continue
@@ -4404,12 +4450,41 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle", chart_
                                             "closePrice": round(c_val, 4),
                                             "volume": v_val
                                         }
+                                        # [v197 D02] Coalesce Yahoo trailing live-period duplicate bar into the active US week/month bar
+                                        cur_period_key = None
+                                        if is_us_week:
+                                            iso_y, iso_w, _ = dt_obj.isocalendar()
+                                            cur_period_key = (iso_y, iso_w)
+                                        elif is_us_month:
+                                            cur_period_key = d_str[:6]
+                                        if cur_period_key is not None and priceInfos and last_period_key == cur_period_key:
+                                            prev_bar = priceInfos[-1]
+                                            if prev_bar["localDate"] == d_str:
+                                                priceInfos[-1] = bar_obj
+                                            else:
+                                                merged_o = prev_bar["openPrice"]
+                                                merged_h = max(prev_bar["highPrice"], bar_obj["highPrice"])
+                                                merged_l = min(prev_bar["lowPrice"], bar_obj["lowPrice"])
+                                                merged_c = bar_obj["closePrice"]
+                                                merged_o, merged_h, merged_l, merged_c = _sanitize_ohlc_bar(merged_o, merged_h, merged_l, merged_c)
+                                                is_live_intraday_snap = (dt_obj.hour != 0 or dt_obj.minute != 0)
+                                                merged_v = (prev_bar["volume"] + bar_obj["volume"]) if is_live_intraday_snap else max(prev_bar["volume"], bar_obj["volume"])
+                                                priceInfos[-1] = {
+                                                    "localDate": prev_bar["localDate"],
+                                                    "openPrice": round(merged_o, 4),
+                                                    "highPrice": round(merged_h, 4),
+                                                    "lowPrice": round(merged_l, 4),
+                                                    "closePrice": round(merged_c, 4),
+                                                    "volume": int(merged_v),
+                                                }
+                                            continue
                                         if priceInfos and priceInfos[-1]["localDate"] == d_str:
                                             priceInfos[-1] = bar_obj
                                             continue
                                         if d_str in seen_dates:
                                             continue
                                         seen_dates.add(d_str)
+                                        last_period_key = cur_period_key
                                         priceInfos.append(bar_obj)
                                 if is_intra and us_needs_resample and us_bucket_min and raw_intra_bars:
                                     priceInfos = _resample_yahoo_intraday(raw_intra_bars, us_bucket_min, tz_mode="US", vol_key="volume", price_digits=4)
@@ -4420,14 +4495,15 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle", chart_
                                     priceInfos = _normalize_yahoo_intraday_tail(priceInfos, eff_us_min, vol_key="volume", price_digits=4)
                                 min_bars = 2 if periodType in ("yearCandle", "year") else 5
                                 if len(priceInfos) >= min_bars:
-                                    meta = res0.get("meta") or {}
+                                    meta = meta0
                                     _max_bars = 250 if is_intra else (2700 if chart_range == "10y" else (1400 if periodType in ("dayCandle", "day") else 1100))
                                     return {
                                         "symbol": base_ticker,
                                         "shortName": meta.get("shortName") or meta.get("longName") or base_ticker,
                                         "exchangeName": meta.get("exchangeName") or "US",
                                         "regularMarketPrice": meta.get("regularMarketPrice"),
-                                        "chartRange": chart_range or ("5y" if periodType in ("dayCandle", "day") else yf_range),
+                                        "chartRange": chart_range or ("5y" if periodType in ("dayCandle", "day") else eff_range),
+                                        "actualGranularity": actual_gran,
                                         "priceInfos": priceInfos[-_max_bars:]
                                     }
                 except Exception as ye:

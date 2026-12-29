@@ -509,22 +509,22 @@
         return { type: 'price', precision: 0, minMove: 1 };
     }
 
-    // [v193 TV2-03] Causal ATR-14 Renko brick builder (strictly ascending unique timestamps)
+    // [v193 TV2-03 / v197 V01] Strictly causal ATR-14 Renko brick builder (emits bricks only after ATR-14 is established)
     function computeRenkoCandles(candles) {
-        if (!Array.isArray(candles) || candles.length < 15) return candles || [];
+        if (!Array.isArray(candles) || candles.length < 16) return candles || [];
         let trSum = 0;
-        const atrLen = Math.min(14, candles.length - 1);
+        const atrLen = Math.min(14, candles.length - 2);
         for (let i = 1; i <= atrLen; i++) {
             const h = Number(candles[i].high), l = Number(candles[i].low), pc = Number(candles[i - 1].close);
             const tr = Math.max(h - l, Math.abs(h - pc), Math.abs(l - pc));
             if (Number.isFinite(tr) && tr > 0) trSum += tr;
         }
-        const firstClose = Number(candles[0].close) || 1;
-        const brick = Math.max(trSum / Math.max(1, atrLen), firstClose * 0.008);
+        const anchorClose = Number(candles[atrLen].close) || Number(candles[0].close) || 1;
+        const brick = Math.max(trSum / Math.max(1, atrLen), anchorClose * 0.008);
         if (!(brick > 0)) return candles;
         const out = [];
-        let base = firstClose;
-        for (let i = 1; i < candles.length; i++) {
+        let base = anchorClose;
+        for (let i = atrLen + 1; i < candles.length; i++) {
             const c = Number(candles[i].close);
             if (!Number.isFinite(c)) continue;
             const diff = c - base;
@@ -541,7 +541,7 @@
                 base = nextBase;
             }
         }
-        return out.length >= 4 ? out : candles;
+        return out.length >= 2 ? out : candles;
     }
 
     // [v193 TV2-03] Color Bars Based on Previous Close (optional toggle)
@@ -1677,6 +1677,12 @@
         }
 
         // Sync stock object + header (.cs-sh-price / .cs-sh-change) + left list item (.cs-stock-item-price / .cs-stock-item-chg)
+        // [v197 R01] Never leak live future price/change into header while Bar Replay is active
+        if (st.replayMode || st.isBarReplayActive) {
+            patchCryptoListCardDom(code, livePrice, liveChg);
+            maybeTriggerLiveAlerts(code, livePrice);
+            return;
+        }
         st.currentStock.price = livePrice;
         if (Number.isFinite(liveChg)) {
             st.currentStock.dailyChangeRate = liveChg;
@@ -2223,7 +2229,11 @@
         const cdTxt = openNow ? formatBarCountdown(tf, code) : '';
 
         pill.classList.remove('is-idle', 'is-paused');
-        if (!openNow) {
+        if (st && (st.replayMode || st.isBarReplayActive)) {
+            pill.classList.add('is-paused');
+            pill.textContent = '⏯ 리플레이 훈련 중';
+            pill.title = '바 리플레이 진행 중에는 미래 실시간 틱 표시가 일시 차단됩니다';
+        } else if (!openNow) {
             pill.classList.add('is-idle');
             pill.textContent = '⚪ 장외 대기 · ↻ 수동 갱신';
             pill.title = '정규장 개장 시 자동으로 경량 실시간 틱 갱신이 켜집니다. 클릭 시 최신 시세를 즉시 1회 조회합니다.';

@@ -1751,7 +1751,7 @@
 
     function fmtAlertPx(p, code) {
         if (typeof window.dajavataFormatAssetPrice === 'function') {
-            return window.dajavataFormatAssetPrice(p, code);
+            return window.dajavataFormatAssetPrice(p, { code });
         }
         const upCode = String(code || '').toUpperCase();
         const isUs = typeof window.dajavataIsUsStock === 'function'

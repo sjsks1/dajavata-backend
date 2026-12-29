@@ -113,7 +113,7 @@
         const n = Number(p);
         if (!Number.isFinite(n) || n <= 0) return '-';
         if (typeof window.dajavataFormatAssetPrice === 'function') {
-            return window.dajavataFormatAssetPrice(n, code);
+            return window.dajavataFormatAssetPrice(n, { code });
         }
         const up = String(code || '').toUpperCase();
         const isUs = typeof window.dajavataIsUsStock === 'function'
@@ -1683,11 +1683,58 @@
         });
     }
 
+    let _blindOrigTitle = null;
+    let _blindOrigNodes = [];
+    let _multiCmpReqSeq = 0;
+
+    function restoreBlindDomMasks() {
+        if (_blindOrigTitle !== null) {
+            document.title = _blindOrigTitle;
+            _blindOrigTitle = null;
+        }
+        if (_blindOrigNodes.length) {
+            _blindOrigNodes.forEach(({ el, origText, origAria }) => {
+                if (!el || !el.isConnected) return;
+                if (origText !== null) el.textContent = origText;
+                if (origAria === null) el.removeAttribute('aria-label');
+                else el.setAttribute('aria-label', origAria);
+                el.removeAttribute('data-tv2-blind-masked');
+            });
+            _blindOrigNodes = [];
+        }
+    }
+
     function applyBlindReplayClass() {
         const st = getScannerState();
         const active = !!(st && st.replayMode && state.blindReplay);
         document.body.classList.toggle('tv2-replay-blind', active);
         if (!st || !st.replayMode) state.blindReplay = false;
+        if (active) {
+            // Prune detached nodes from previous header re-renders
+            _blindOrigNodes = _blindOrigNodes.filter(item => item.el && item.el.isConnected);
+            if (_blindOrigTitle === null) _blindOrigTitle = document.title;
+            document.title = '🙈 블라인드 차트 훈련 — DAJAVATA';
+            const maskTargets = [
+                { sel: '#cs-stock-header .cs-sh-name', label: '블라인드 종목' },
+                { sel: '#cs-stock-header .cs-sh-code', label: 'BLIND' },
+                { sel: '#cs-feed-meta-badge', label: '🙈 블라인드 훈련 중' },
+                { sel: '.cwp-tab-chip.active', label: '🙈 블라인드' },
+            ];
+            maskTargets.forEach(({ sel, label }) => {
+                const el = document.querySelector(sel);
+                if (!el || el.getAttribute('data-tv2-blind-masked') === '1') return;
+                _blindOrigNodes.push({
+                    el,
+                    origText: el.textContent,
+                    origAria: el.getAttribute('aria-label'),
+                });
+                el.setAttribute('data-tv2-blind-masked', '1');
+                el.textContent = label;
+                el.setAttribute('aria-label', label);
+            });
+        } else {
+            restoreBlindDomMasks();
+        }
     }
 
     function enhanceBarReplayControls() {
@@ -1967,12 +2014,28 @@
     function computeMultiCompareStats(seriesList, maxYmd) {
         // seriesList: [{ code, name, candles: [{time, close}] }] (index 0 = base)
         if (!Array.isArray(seriesList) || !seriesList.length) return null;
-        const maps = seriesList.map(s => {
+        // [v197 R03] If base series (index 0) uses intraday numeric epoch timestamps, any daily (YYYY-MM-DD) comparison series
+        // MUST exclude maxYmd (same-day unconfirmed daily close) to guarantee zero intraday lookahead!
+        const baseCandles = (seriesList[0] && Array.isArray(seriesList[0].candles)) ? seriesList[0].candles : [];
+        const baseLastCandle = baseCandles.length ? baseCandles[baseCandles.length - 1] : null;
+        const baseIsIntraday = !!(baseLastCandle && typeof baseLastCandle.time === 'number' && Number.isFinite(baseLastCandle.time));
+        const effMaxYmd = maxYmd || (baseLastCandle ? candleTimeToYmd(baseLastCandle.time) : '');
+
+        const maps = seriesList.map((s, idx) => {
             const m = new Map();
             (s.candles || []).forEach(c => {
                 const ymd = candleTimeToYmd(c.time);
                 const cl = Number(c.close);
-                if (ymd && (!maxYmd || ymd <= maxYmd) && cl > 0) m.set(ymd, cl);
+                if (!ymd || !(cl > 0)) return;
+                const isDailyString = typeof c.time === 'string' && /^\d{4}-\d{2}-\d{2}/.test(c.time);
+                if (effMaxYmd) {
+                    if (baseIsIntraday && idx > 0 && isDailyString) {
+                        if (!(ymd < effMaxYmd)) return;
+                    } else if (ymd > effMaxYmd) {
+                        return;
+                    }
+                }
+                m.set(ymd, cl);
             });
             return m;
         });
@@ -2085,7 +2148,9 @@
             });
         });
 
+        const reqSeq = ++_multiCmpReqSeq;
         const fetched = await Promise.all(codes.map(async c => ({ code: c, name: c === curMeta.code ? curMeta.name : c, candles: await fetchDailyCandlesForCompare(c) })));
+        if (reqSeq !== _multiCmpReqSeq || !state.multiCmpOpen) return;
         const valid = fetched.filter(x => x.candles && x.candles.length >= 10);
         const resEl = document.getElementById('tv2-mc-result');
         if (!resEl) return;
@@ -2297,7 +2362,10 @@
             }
         }
 
-        // Strict causal simulation: signal at bar i -> enter/exit at bar i+1 open (or intra-bar SL/TP gap-first)
+        // [v197 B01/B02/B03/B04] Strict chronological causal ledger:
+        //   At bar i open: (1) Open-gap SL/TP on existing pos -> (2) Scheduled sellSig[i-1] exit at open -> (3) New entry at open (buySig[i-1])
+        //   During bar i (including entry bar i === pos.entryIdx!): (4) Intra-bar SL first (conservative), then TP
+        //   At last bar i === n-1: (5) Mark-to-market close with closing cost BEFORE recording final eqCurve/ddCurve/maxDd/barRets
         let eq = 100;
         let peak = 100;
         let maxDd = 0;
@@ -2311,18 +2379,17 @@
         let prevEq = 100;
 
         for (let i = 0; i < n; i++) {
-            // Check intra-bar SL/TP if in position (Open-Gap-First!)
+            // (1) & (2) Open-of-bar handling for existing position (Gap SL/TP first, then scheduled sellSig[i-1] at open)
             if (pos && i > pos.entryIdx) {
-                let exitPx = null, reason = '';
+                const openPx = opens[i] > 0 ? opens[i] : closes[i];
                 const slPx = slPct > 0 ? pos.entryPx * (1 - slPct / 100) : 0;
                 const tpPx = tpPct > 0 ? pos.entryPx * (1 + tpPct / 100) : 0;
-                if (slPx > 0 && opens[i] <= slPx) { exitPx = opens[i]; reason = 'SL 갭손절'; }
-                else if (tpPx > 0 && opens[i] >= tpPx) { exitPx = opens[i]; reason = 'TP 갭익절'; }
-                else if (slPx > 0 && lows[i] <= slPx) { exitPx = slPx; reason = 'SL 손절'; }
-                else if (tpPx > 0 && highs[i] >= tpPx) { exitPx = tpPx; reason = 'TP 익절'; }
-                else if (sellSig[i - 1]) { exitPx = opens[i] > 0 ? opens[i] : closes[i]; reason = '전략 청산'; }
-                if (exitPx != null && exitPx > 0) {
-                    const gross = (exitPx - pos.entryPx) / pos.entryPx;
+                let openExitPx = null, openReason = '';
+                if (slPx > 0 && openPx <= slPx) { openExitPx = openPx; openReason = 'SL 갭손절'; }
+                else if (tpPx > 0 && openPx >= tpPx) { openExitPx = openPx; openReason = 'TP 갭익절'; }
+                else if (sellSig[i - 1]) { openExitPx = openPx; openReason = '전략 청산'; }
+                if (openExitPx != null && openExitPx > 0) {
+                    const gross = (openExitPx - pos.entryPx) / pos.entryPx;
                     const net = gross - costRound;
                     eq *= (1 + net);
                     trades.push({
@@ -2331,17 +2398,61 @@
                         entryPx: pos.entryPx,
                         exitIdx: i,
                         exitDate: candleTimeToYmd(candles[i].time),
-                        exitPx,
+                        exitPx: openExitPx,
                         bars: i - pos.entryIdx,
                         pnlPct: net * 100,
-                        reason
+                        reason: openReason
                     });
                     pos = null;
                 }
             }
+            // (3) New entry at bar i open if flat and previous bar confirmed buySig
             if (!pos && i > 0 && buySig[i - 1]) {
                 const ep = opens[i] > 0 ? opens[i] : closes[i];
                 if (ep > 0) pos = { entryIdx: i, entryPx: ep };
+            }
+            // (4) Intra-bar SL/TP barrier check (applies on BOTH entry bar i === pos.entryIdx and holding bars; conservative SL-first)
+            if (pos) {
+                const slPx = slPct > 0 ? pos.entryPx * (1 - slPct / 100) : 0;
+                const tpPx = tpPct > 0 ? pos.entryPx * (1 + tpPct / 100) : 0;
+                let barExitPx = null, barReason = '';
+                if (slPx > 0 && lows[i] <= slPx) { barExitPx = slPx; barReason = 'SL 손절'; }
+                else if (tpPx > 0 && highs[i] >= tpPx) { barExitPx = tpPx; barReason = 'TP 익절'; }
+                if (barExitPx != null && barExitPx > 0) {
+                    const gross = (barExitPx - pos.entryPx) / pos.entryPx;
+                    const net = gross - costRound;
+                    eq *= (1 + net);
+                    trades.push({
+                        entryIdx: pos.entryIdx,
+                        entryDate: candleTimeToYmd(candles[pos.entryIdx].time),
+                        entryPx: pos.entryPx,
+                        exitIdx: i,
+                        exitDate: candleTimeToYmd(candles[i].time),
+                        exitPx: barExitPx,
+                        bars: i - pos.entryIdx,
+                        pnlPct: net * 100,
+                        reason: barReason
+                    });
+                    pos = null;
+                }
+            }
+            // (5) Close any remaining open position at final bar close BEFORE updating final equity/MDD/returns ledger
+            if (i === n - 1 && pos) {
+                const exitPx = closes[n - 1];
+                const net = ((exitPx - pos.entryPx) / pos.entryPx) - costRound;
+                eq *= (1 + net);
+                trades.push({
+                    entryIdx: pos.entryIdx,
+                    entryDate: candleTimeToYmd(candles[pos.entryIdx].time),
+                    entryPx: pos.entryPx,
+                    exitIdx: n - 1,
+                    exitDate: candleTimeToYmd(candles[n - 1].time),
+                    exitPx,
+                    bars: (n - 1) - pos.entryIdx,
+                    pnlPct: net * 100,
+                    reason: '보유 중(평가)'
+                });
+                pos = null;
             }
             const mtmEq = pos ? eq * (1 + ((closes[i] - pos.entryPx) / pos.entryPx)) : eq;
             if (mtmEq > peak) peak = mtmEq;
@@ -2353,23 +2464,40 @@
             barRets.push(prevEq > 0 ? (mtmEq - prevEq) / prevEq : 0);
             prevEq = mtmEq;
         }
-        // Close open position at last bar close for honest mark-to-market reporting
-        if (pos) {
-            const exitPx = closes[n - 1];
-            const net = ((exitPx - pos.entryPx) / pos.entryPx) - costRound;
-            eq *= (1 + net);
-            trades.push({
-                entryIdx: pos.entryIdx,
-                entryDate: candleTimeToYmd(candles[pos.entryIdx].time),
-                entryPx: pos.entryPx,
-                exitIdx: n - 1,
-                exitDate: candleTimeToYmd(candles[n - 1].time),
-                exitPx,
-                bars: (n - 1) - pos.entryIdx,
-                pnlPct: net * 100,
-                reason: '보유 중(평가)'
-            });
-        }
+
+        // Infer annualization bars/year from cfg.timeframe or median bar spacing (B04)
+        const inferBarsPerYear = () => {
+            const tfCfg = String((cfg && cfg.timeframe) || '').trim();
+            const isCr = !!(cfg && cfg.isCrypto);
+            if (tfCfg === '1M') return 12;
+            if (tfCfg === '1W') return 52;
+            if (tfCfg === '1Y') return 1;
+            if (tfCfg === '1D') return isCr ? 365 : 252;
+            const mIntra = tfCfg.match(/^(\d+)([mh])$/);
+            if (mIntra) {
+                const mins = Number(mIntra[1]) * (mIntra[2] === 'h' ? 60 : 1);
+                if (mins > 0) return isCr ? Math.max(1, Math.round((365 * 1440) / mins)) : Math.max(1, Math.round((252 * 390) / mins));
+            }
+            const gaps = [];
+            for (let i = 1; i < Math.min(n, 40); i++) {
+                const t0 = candles[i - 1].time, t1 = candles[i].time;
+                const s0 = typeof t0 === 'number' ? t0 : Date.parse(candleTimeToYmd(t0) + 'T00:00:00Z') / 1000;
+                const s1 = typeof t1 === 'number' ? t1 : Date.parse(candleTimeToYmd(t1) + 'T00:00:00Z') / 1000;
+                if (Number.isFinite(s0) && Number.isFinite(s1) && s1 > s0) gaps.push(s1 - s0);
+            }
+            if (gaps.length) {
+                gaps.sort((a, b) => a - b);
+                const medSec = gaps[Math.floor(gaps.length / 2)];
+                if (medSec >= 20 * 86400) return 12;
+                if (medSec >= 5 * 86400) return 52;
+                if (medSec < 86400) {
+                    const mins = Math.max(1, medSec / 60);
+                    return isCr ? Math.round((365 * 1440) / mins) : Math.round((252 * 390) / mins);
+                }
+            }
+            return isCr ? 365 : 252;
+        };
+        const barsPerYear = inferBarsPerYear();
 
         const wins = trades.filter(t => t.pnlPct > 0);
         const losses = trades.filter(t => t.pnlPct <= 0);
@@ -2378,7 +2506,7 @@
         const profitFactor = grossLoss > 0 ? (grossProfit / grossLoss) : (grossProfit > 0 ? 99.9 : 0);
         const meanR = barRets.reduce((s, v) => s + v, 0) / Math.max(1, barRets.length);
         const stdR = Math.sqrt(barRets.reduce((s, v) => s + (v - meanR) * (v - meanR), 0) / Math.max(1, barRets.length));
-        const sharpe = stdR > 0 ? (meanR / stdR) * Math.sqrt(252) : 0;
+        const sharpe = stdR > 0 ? (meanR / stdR) * Math.sqrt(barsPerYear) : 0;
 
         let maxWinStreak = 0, maxLossStreak = 0, curW = 0, curL = 0;
         trades.forEach(t => {
@@ -2392,6 +2520,7 @@
             winRate: trades.length ? (wins.length / trades.length) * 100 : 0,
             profitFactor,
             sharpe,
+            sharpeAnnualFactor: barsPerYear,
             maxDd,
             tradeCount: trades.length,
             maxWinStreak,
@@ -2425,6 +2554,8 @@
             slipPct: state.strategySlipPct,
             slPct: state.strategySlPct,
             tpPct: state.strategyTpPct,
+            timeframe: (st && st.activeTimeframe) || '',
+            isCrypto: String(meta.code || '').toUpperCase().startsWith('KRW-'),
         });
         if (!res) return;
 
@@ -2458,7 +2589,7 @@
                 <div class="tv2-st-kpi"><span>Buy&amp;Hold (알파)</span><strong>${res.bhReturnPct >= 0 ? '+' : ''}${res.bhReturnPct.toFixed(1)}% (${alpha >= 0 ? '+' : ''}${alpha.toFixed(1)}%p)</strong></div>
                 <div class="tv2-st-kpi"><span>승률 (총 ${res.tradeCount}건)</span><strong>${res.winRate.toFixed(1)}%</strong></div>
                 <div class="tv2-st-kpi"><span>손익비 (Profit Factor)</span><strong>${res.profitFactor >= 99 ? '∞' : res.profitFactor.toFixed(2)}</strong></div>
-                <div class="tv2-st-kpi"><span>샤프지수 (Sharpe)</span><strong>${res.sharpe.toFixed(2)}</strong></div>
+                <div class="tv2-st-kpi" title="연환산 기준: √${res.sharpeAnnualFactor || 252} (무위험수익률 0% 가정)"><span>샤프지수 (√${res.sharpeAnnualFactor || 252})</span><strong>${res.sharpe.toFixed(2)}</strong></div>
                 <div class="tv2-st-kpi"><span>최대낙폭 (MDD)</span><strong class="tv2-neg">${res.maxDd.toFixed(2)}%</strong></div>
             </div>
 
@@ -2708,9 +2839,11 @@
         });
         window.addEventListener('dajavata:replay-step', () => {
             enhanceBarReplayControls();
+            setTimeout(() => { applyBlindReplayClass(); }, 0);
             scheduleVpRender();
             if (state.cpatEnabled) renderCandlestickPatterns();
             if (state.strategyOpen) renderStrategyModalBody();
+            if (state.multiCmpOpen) renderMultiCmpBody();
         });
         window.addEventListener('dajavata:theme-changed', scheduleVpRender);
         window.addEventListener('dajavata:candle-colors-changed', scheduleVpRender);

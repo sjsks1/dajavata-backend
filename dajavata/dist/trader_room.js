@@ -2140,15 +2140,16 @@
     // -------------------------------------------------------------
     // GLOBAL MULTI-ASSET RISK CALCULATOR ENGINE
     // -------------------------------------------------------------
-    // [v176 D-02/D-05/D-06/D-07] Official Upbit KRW market order price unit table (docs.upbit.com/kr/docs/krw-market-info)
+    // [v176 D-02/D-05/D-06/D-07 / v197 T02] Official Upbit KRW market order price unit table (2025.07+ docs.upbit.com/kr/docs/krw-market-info)
     function getUpbitKrwTickUnit(px) {
         const p = Number(px);
         if (!Number.isFinite(p) || p <= 0) return 0.01;
-        if (p >= 2000000) return 1000;
-        if (p >= 1000000) return 500;
-        if (p >= 500000) return 100;
-        if (p >= 100000) return 50;
+        if (p >= 1000000) return 1000;
+        if (p >= 500000) return 500;
+        if (p >= 100000) return 100;
+        if (p >= 50000) return 50;
         if (p >= 10000) return 10;
+        if (p >= 5000) return 5;
         if (p >= 100) return 1;
         if (p >= 10) return 0.1;
         if (p >= 1) return 0.01;
@@ -2156,8 +2157,10 @@
         if (p >= 0.01) return 0.0001;
         if (p >= 0.001) return 0.00001;
         if (p >= 0.0001) return 0.000001;
+        if (p >= 0.00001) return 0.0000001;
         return 0.00000001;
     }
+    window.dajavataGetUpbitKrwTickUnit = getUpbitKrwTickUnit;
 
     function snapUpbitKrwPrice(rawPx, mode) {
         const p = Number(rawPx);

@@ -3402,10 +3402,19 @@ body.oled-black-theme:not(.light-theme) .tvp-hover-preview {
 body.tv2-replay-blind .cs-stock-title,
 body.tv2-replay-blind #cs-active-stock-name,
 body.tv2-replay-blind .cs-stock-code-badge,
-body.tv2-replay-blind .cs-rp-date {
-    filter: blur(7px);
-    user-select: none;
-    transition: filter 0.15s ease;
+body.tv2-replay-blind .cs-sh-name,
+body.tv2-replay-blind .cs-sh-code,
+body.tv2-replay-blind #cs-feed-meta-badge,
+body.tv2-replay-blind .cs-sh-meta,
+body.tv2-replay-blind .cwp-tab-chip.active,
+body.tv2-replay-blind .cs-rp-date,
+body.tv2-replay-blind #cs-split-replay-clock-chip,
+body.tv2-replay-blind .cs-briefing-meta {
+    filter: blur(8px) !important;
+    opacity: 0.18 !important;
+    user-select: none !important;
+    pointer-events: none !important;
+    transition: filter 0.15s ease, opacity 0.15s ease;
 }
 
 /* Light & OLED Overrides for v193 Wave 2 Stage 1 */
