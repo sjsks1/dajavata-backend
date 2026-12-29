@@ -328,14 +328,23 @@
             ? (formula.plots[plot.index] || formula.plots.find(p => p && p.name === baseName))
             : null;
         const codeStr = String((plot.code || (srcPlot && srcPlot.code) || ''));
-        // Duplicate-default guard across params referenced by this plot (e.g. HalfTrend Amp=2, Dev=2)
-        const refDefVals = [];
-        Object.keys(defP).forEach(k => {
+        const irNode = plot.ir || (srcPlot && srcPlot.ir) || null;
+        const irIdents = (!codeStr && Array.isArray(irNode) && window.ChartFormulaEngine && typeof window.ChartFormulaEngine.extractIdentNamesFromIr === 'function')
+            ? window.ChartFormulaEngine.extractIdentNamesFromIr(irNode)
+            : null;
+        const isParamUsed = (k) => {
             if (codeStr) {
                 const kEsc = k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
                 const refRx = new RegExp(`(?<![A-Za-z0-9_\\uAC00-\\uD7A3])${kEsc}(?![A-Za-z0-9_\\uAC00-\\uD7A3])`, 'i');
-                if (!refRx.test(codeStr)) return;
+                return refRx.test(codeStr);
             }
+            if (irIdents) return irIdents.has(String(k).toLowerCase());
+            return true;
+        };
+        // Duplicate-default guard across params referenced by this plot (e.g. HalfTrend Amp=2, Dev=2)
+        const refDefVals = [];
+        Object.keys(defP).forEach(k => {
+            if (!isParamUsed(k)) return;
             const dv = Number(defP[k]);
             if (Number.isFinite(dv)) refDefVals.push(dv);
         });
@@ -344,11 +353,7 @@
             const dv = Number(defP[k]);
             const cv = Number(curP[k]);
             if (!Number.isFinite(dv) || !Number.isFinite(cv) || dv === cv) return;
-            if (codeStr) {
-                const kEsc = k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-                const refRx = new RegExp(`(?<![A-Za-z0-9_\\uAC00-\\uD7A3])${kEsc}(?![A-Za-z0-9_\\uAC00-\\uD7A3])`, 'i');
-                if (!refRx.test(codeStr)) return;
-            }
+            if (!isParamUsed(k)) return;
             if (refDefVals.filter(v => v === dv).length > 1) return;
             changes.push({ key: k, dv, cv });
         });
@@ -593,7 +598,7 @@
         let styleHtml = '';
         if (formula.kind === 'indicator' && Array.isArray(formula.plots)) {
             const plotRows = formula.plots.map((p, idx) => {
-                if (!p || !String(p.code || '').trim()) return '';
+                if (!p || (!Array.isArray(p.ir) && !String(p.code || '').trim())) return '';
                 const st = p.style || 'line';
                 const colHex = cssColorToHex(p.color, '#38bdf8');
                 const negHex = cssColorToHex(p.negColor || '#3b82f6', '#3b82f6');
@@ -634,7 +639,7 @@
                     </div>
                 </div>
             ` : '';
-            const embSigBlock = (formula.buySignalCode || formula.sellSignalCode) ? `
+            const embSigBlock = (formula.buySignalCode || formula.sellSignalCode || formula.buySignalIr || formula.sellSignalIr) ? `
                 <div class="cfs-style-row cfs-style-fill-row">
                     <label class="cfs-style-chk-lbl">
                         <input type="checkbox" id="cfs-st-embsig-en" ${formula.showSignals !== false ? 'checked' : ''}>
@@ -693,7 +698,7 @@
             `;
         } else if (formula.kind === 'barcolor' && Array.isArray(formula.rules)) {
             const ruleRows = formula.rules.map((rl, idx) => {
-                if (!rl || !String(rl.code || '').trim()) return '';
+                if (!rl || (!Array.isArray(rl.ir) && !String(rl.code || '').trim())) return '';
                 return `
                     <div class="cfs-style-row" data-st-rule="${idx}">
                         <label class="cfs-style-chk-lbl">
@@ -739,8 +744,8 @@
                     }).join('')}
                 ` : ''}
                 ${styleHtml}
-                ${(formula.kind === 'signal' || (formula.kind === 'indicator' && (formula.buySignalCode || formula.sellSignalCode))) ? '<div id="cfs-pp-stat-bar" class="cfs-pp-stat-bar">📊 현재 차트 인과 검증 계산 중...</div>' : ''}
-                ${(keys.length >= 1 && (formula.kind === 'signal' || (formula.kind === 'indicator' && (formula.buySignalCode || formula.sellSignalCode)))) ? `
+                ${(formula.kind === 'signal' || (formula.kind === 'indicator' && (formula.buySignalCode || formula.sellSignalCode || formula.buySignalIr || formula.sellSignalIr))) ? '<div id="cfs-pp-stat-bar" class="cfs-pp-stat-bar">📊 현재 차트 인과 검증 계산 중...</div>' : ''}
+                ${(keys.length >= 1 && (formula.kind === 'signal' || (formula.kind === 'indicator' && (formula.buySignalCode || formula.sellSignalCode || formula.buySignalIr || formula.sellSignalIr)))) ? `
                     <div class="cfs-pp-grid-wrap">
                         <button type="button" class="cfs-btn" id="cfs-pp-grid-btn" style="width:100%; justify-content:center; margin-top:6px;">🗺️ 2D 파라미터 안정성 탐색 (IS/OOS 평원)</button>
                         <div id="cfs-pp-grid-slot" class="cfs-pp-grid-slot" style="display:none;"></div>
@@ -1036,8 +1041,10 @@
                 const splitIdx = Math.floor(cArr.length * 0.7);
                 const maxEval = cArr.length - 6;
                 const userFns = typeof V.getUserFunctions === 'function' ? V.getUserFunctions() : [];
-                const hasDualDir = formula.kind !== 'signal' && !!formula.buySignalCode && !!formula.sellSignalCode;
-                const defaultSellOnly = formula.kind !== 'signal' && !formula.buySignalCode && !!formula.sellSignalCode;
+                const hasBuySig = !!(formula.buySignalCode || formula.buySignalIr);
+                const hasSellSig = !!(formula.sellSignalCode || formula.sellSignalIr);
+                const hasDualDir = formula.kind !== 'signal' && hasBuySig && hasSellSig;
+                const defaultSellOnly = formula.kind !== 'signal' && !hasBuySig && hasSellSig;
                 let activeHmDir = ((formula.kind === 'signal' && formula.side === 'sell') || defaultSellOnly) ? 'sell' : 'buy';
                 const evalCell = (pObj, dirMode) => {
                     const testF = { ...formula, params: pObj };
@@ -1205,7 +1212,7 @@
         overlay.setAttribute('aria-modal', 'true');
         overlay.setAttribute('aria-labelledby', 'cfs-guide-modal-title');
         const bcHtml = (barcolorList || []).map(f => {
-            const rules = Array.isArray(f.rules) ? f.rules.filter(r => r && r.enabled !== false && String(r.code || '').trim()) : [];
+            const rules = Array.isArray(f.rules) ? f.rules.filter(r => r && r.enabled !== false && (Array.isArray(r.ir) || String(r.code || '').trim())) : [];
             return `
                 <div class="cfs-guide-section">
                     <div class="cfs-guide-sec-title">🕯️ ${esc(f.name)}</div>
@@ -1420,7 +1427,7 @@
             const rules = Array.isArray(primaryBC.rules) ? primaryBC.rules : [];
             let enabledIdx = 0;
             rules.forEach(rl => {
-                if (!rl || rl.enabled === false || !String(rl.code || '').trim()) return;
+                if (!rl || rl.enabled === false || (!Array.isArray(rl.ir) && !String(rl.code || '').trim())) return;
                 const rIdx = enabledIdx++;
                 const isHl = !!(state.highlightBarcolorRule && state.highlightBarcolorRule.formulaId === primaryBC.id && state.highlightBarcolorRule.ruleIdx === rIdx);
                 chips.push(`
@@ -1636,7 +1643,7 @@
                 ${ui.chipBarExpanded && actives.length > 8 ? `<button type="button" class="cfs-mini-btn" id="cfs-bar-collapse">접기</button>` : ''}
             </div>
             <div class="cfs-active-actions">
-                ${actives.some(f => f.kind === 'signal' || f.buySignalCode || f.sellSignalCode) ? `<button type="button" class="cfs-mini-btn ${ui.showSignalLabels !== false ? 'primary' : ''}" id="cfs-bar-toggle-labels" data-cfs-tip="신호 이름 배지 전환|차트 위 매수·매도 타점의 텍스트 이름 배지를 켜거나 끕니다">🏷️ 라벨 ${ui.showSignalLabels !== false ? 'ON' : 'OFF'}</button>` : ''}
+                ${actives.some(f => f.kind === 'signal' || f.buySignalCode || f.sellSignalCode || f.buySignalIr || f.sellSignalIr) ? `<button type="button" class="cfs-mini-btn ${ui.showSignalLabels !== false ? 'primary' : ''}" id="cfs-bar-toggle-labels" data-cfs-tip="신호 이름 배지 전환|차트 위 매수·매도 타점의 텍스트 이름 배지를 켜거나 끕니다">🏷️ 라벨 ${ui.showSignalLabels !== false ? 'ON' : 'OFF'}</button>` : ''}
                 <button type="button" class="cfs-mini-btn primary" id="cfs-bar-add" data-cfs-tip="보조지표 추가|통합 검색창을 열어 보조지표·오실레이터·신호를 추가합니다">+ 추가</button>
                 <button type="button" class="cfs-mini-btn" id="cfs-bar-clear" data-cfs-tip="보조지표 전체 끄기|활성화된 모든 커스텀 보조지표를 한 번에 해제합니다">전체 OFF</button>
             </div>
@@ -2856,7 +2863,7 @@
             if (tip) tip.style.display = 'none';
             return;
         }
-        const actives = V.getActiveFormulas().filter(f => !V.isHidden(f.id) && (f.kind === 'signal' || f.buySignalCode || f.sellSignalCode));
+        const actives = V.getActiveFormulas().filter(f => !V.isHidden(f.id) && (f.kind === 'signal' || f.buySignalCode || f.sellSignalCode || f.buySignalIr || f.sellSignalIr));
         if (!actives.length) {
             if (tip) tip.style.display = 'none';
             return;

@@ -2471,7 +2471,7 @@
                                 childEnv[String(ufParams[i]).toLowerCase()] = evalArgs[i];
                             }
                         }
-                        const ufAst = uf._ast || parse(tokenize(uf.code || ''));
+                        const ufAst = uf._ast || resolveAst(uf.code, uf.ir);
                         return evalAst(ufAst, ctx, builtins, childEnv, userFuncMap, depth + 1);
                     }
                     // 3) Kiwoom past-bar reference on variable/series: C(1), H(2), BlackLine(1), or 0-arg DayClose()
@@ -2501,6 +2501,159 @@
     }
 
     // ------------------------------------------------------------------------
+    // 6.5. [v198 F01] Pre-Compiled Compact AST/IR Codec (Zero Raw Source Text)
+    //   Node tuple tags:
+    //     0: Program [0, body[]]
+    //     1: Assign  [1, name, value]   (local temp vars anonymized to _0, _1, ...)
+    //     2: Number  [2, value]
+    //     3: Ident   [3, name]
+    //     4: Unary   [4, op, arg]
+    //     5: Binary  [5, op, left, right]
+    //     6: Call    [6, name, args[]]
+    //     7: Index   [7, target, offset]
+    // ------------------------------------------------------------------------
+    const _irDecodeCache = new WeakMap();
+
+    function encodeAstToIr(ast, keepNames) {
+        const keep = new Set();
+        if (keepNames && typeof keepNames[Symbol.iterator] === 'function') {
+            for (const k of keepNames) keep.add(String(k || '').toLowerCase());
+        }
+        const localMap = new Map();
+        let nextSlot = 0;
+        const mapLocal = (rawName) => {
+            const low = String(rawName || '').toLowerCase();
+            if (keep.has(low)) return low;
+            if (!localMap.has(low)) localMap.set(low, `_v${nextSlot++}`);
+            return localMap.get(low);
+        };
+        const enc = (node) => {
+            if (!node || typeof node !== 'object') return [2, 0];
+            switch (node.type) {
+                case 'Program':
+                    return [0, (node.body || []).map(enc)];
+                case 'Assign': {
+                    const valIr = enc(node.value);
+                    const slot = mapLocal(node.name);
+                    return [1, slot, valIr];
+                }
+                case 'Number':
+                    return [2, node.value];
+                case 'Ident': {
+                    const low = String(node.name || '').toLowerCase();
+                    return [3, localMap.has(low) ? localMap.get(low) : node.name];
+                }
+                case 'Unary':
+                    return [4, node.op, enc(node.arg)];
+                case 'Binary':
+                    return [5, node.op, enc(node.left), enc(node.right)];
+                case 'Call': {
+                    const low = String(node.name || '').toLowerCase();
+                    const fnRef = localMap.has(low) ? localMap.get(low) : node.name;
+                    return [6, fnRef, (node.args || []).map(enc)];
+                }
+                case 'Index':
+                    return [7, enc(node.target), enc(node.offset)];
+                default:
+                    return [2, 0];
+            }
+        };
+        return enc(ast);
+    }
+
+    function compileExpressionToIr(code, keepNames) {
+        const s = String(code || '').trim();
+        if (!s) return null;
+        return encodeAstToIr(parse(tokenize(s)), keepNames);
+    }
+
+    function decodeIrToAst(ir) {
+        if (!Array.isArray(ir)) return { type: 'Program', body: [] };
+        if (_irDecodeCache.has(ir)) return _irDecodeCache.get(ir);
+        const dec = (n) => {
+            if (!Array.isArray(n)) return { type: 'Number', value: 0, line: 1 };
+            switch (n[0]) {
+                case 0: return { type: 'Program', body: Array.isArray(n[1]) ? n[1].map(dec) : [] };
+                case 1: return { type: 'Assign', name: String(n[1] || '_v0'), value: dec(n[2]), line: 1 };
+                case 2: return { type: 'Number', value: Number(n[1]), line: 1 };
+                case 3: return { type: 'Ident', name: String(n[1] || ''), line: 1 };
+                case 4: return { type: 'Unary', op: String(n[1] || '+'), arg: dec(n[2]), line: 1 };
+                case 5: return { type: 'Binary', op: String(n[1] || '+'), left: dec(n[2]), right: dec(n[3]), line: 1 };
+                case 6: return { type: 'Call', name: String(n[1] || ''), args: Array.isArray(n[2]) ? n[2].map(dec) : [], line: 1 };
+                case 7: return { type: 'Index', target: dec(n[1]), offset: dec(n[2]), line: 1 };
+                default: return { type: 'Number', value: 0, line: 1 };
+            }
+        };
+        const ast = dec(ir);
+        _irDecodeCache.set(ir, ast);
+        return ast;
+    }
+
+    function resolveAst(code, ir) {
+        if (Array.isArray(ir) && ir.length >= 2) return decodeIrToAst(ir);
+        return parse(tokenize(code || ''));
+    }
+
+    function hasCompiledOrRawExpr(code, ir) {
+        return (Array.isArray(ir) && ir.length >= 2) || !!String(code || '').trim();
+    }
+
+    function extractReferencedFunctionsFromIr(ir) {
+        const names = new Set();
+        const walk = (n) => {
+            if (!Array.isArray(n)) return;
+            const tag = n[0];
+            if (tag === 0 && Array.isArray(n[1])) n[1].forEach(walk);
+            else if (tag === 1) walk(n[2]);
+            else if (tag === 4) walk(n[2]);
+            else if (tag === 5) { walk(n[2]); walk(n[3]); }
+            else if (tag === 6) {
+                if (typeof n[1] === 'string' && n[1]) names.add(n[1].toLowerCase());
+                if (Array.isArray(n[2])) n[2].forEach(walk);
+            } else if (tag === 7) { walk(n[1]); walk(n[2]); }
+        };
+        walk(ir);
+        return Array.from(names);
+    }
+
+    function extractIdentNamesFromIr(ir) {
+        const names = new Set();
+        const walk = (n) => {
+            if (!Array.isArray(n)) return;
+            const tag = n[0];
+            if (tag === 0 && Array.isArray(n[1])) n[1].forEach(walk);
+            else if (tag === 1) walk(n[2]);
+            else if (tag === 3 && typeof n[1] === 'string') names.add(n[1].toLowerCase());
+            else if (tag === 4) walk(n[2]);
+            else if (tag === 5) { walk(n[2]); walk(n[3]); }
+            else if (tag === 6 && Array.isArray(n[2])) n[2].forEach(walk);
+            else if (tag === 7) { walk(n[1]); walk(n[2]); }
+        };
+        walk(ir);
+        return names;
+    }
+
+    function extractReferencedFunctionsFromFormula(f) {
+        if (!f || typeof f !== 'object') return [];
+        const out = new Set();
+        const addCode = (c) => { if (c) extractReferencedFunctions(c).forEach(x => out.add(x)); };
+        const addIr = (ir) => { if (Array.isArray(ir)) extractReferencedFunctionsFromIr(ir).forEach(x => out.add(x)); };
+        if (f.kind === 'indicator') {
+            (f.plots || []).forEach(p => { if (p) { addCode(p.code); addIr(p.ir); } });
+            addCode(f.buySignalCode); addIr(f.buySignalIr);
+            addCode(f.sellSignalCode); addIr(f.sellSignalIr);
+        } else if (f.kind === 'barcolor') {
+            (f.rules || []).forEach(r => { if (r) { addCode(r.code); addIr(r.ir); } });
+        } else if (f.kind === 'shading') {
+            addCode(f.bullCode); addIr(f.bullIr);
+            addCode(f.bearCode); addIr(f.bearIr);
+        } else {
+            addCode(f.code); addIr(f.ir);
+        }
+        return Array.from(out);
+    }
+
+    // ------------------------------------------------------------------------
     // 7. Public Validation, Dependency Extraction & Memoized Execution API
     // ------------------------------------------------------------------------
     const evalCache = new Map();
@@ -2509,7 +2662,7 @@
         const map = Object.create(null);
         if (!Array.isArray(userFuncsList)) return map;
         userFuncsList.forEach(uf => {
-            if (!uf || !uf.name || !uf.code) return;
+            if (!uf || !uf.name || (!uf.code && !Array.isArray(uf.ir))) return;
             const key = String(uf.name).trim().toLowerCase();
             if (!key) return;
             map[key] = uf;
@@ -2727,15 +2880,19 @@
         const fp = computeCandlesFingerprint(candles);
         const fVer = formula.updatedAt || formula.id || '';
         const pStr = JSON.stringify(formula.params || {});
+        const exprSig = (c, ir) => (Array.isArray(ir) ? JSON.stringify(ir) : String(c || ''));
         const codeStr = formula.kind === 'indicator'
-            ? `${formula.scale || 'price'}|` + (formula.plots || []).map(p => (p && p.enabled !== false ? `${p.name || ''}:${p.style || ''}:${p.color || ''}:${p.negColor || ''}:${p.width || ''}:${p.code || ''}` : '')).join('|') + `|BS:${formula.buySignalCode || ''}|SS:${formula.sellSignalCode || ''}|BL:${formula.buyLabel || ''}|SL:${formula.sellLabel || ''}`
+            ? `${formula.scale || 'price'}|` + (formula.plots || []).map(p => (p && p.enabled !== false ? `${p.name || ''}:${p.style || ''}:${p.color || ''}:${p.negColor || ''}:${p.width || ''}:${exprSig(p.code, p.ir)}` : '')).join('|') + `|BS:${exprSig(formula.buySignalCode, formula.buySignalIr)}|SS:${exprSig(formula.sellSignalCode, formula.sellSignalIr)}|BL:${formula.buyLabel || ''}|SL:${formula.sellLabel || ''}`
             : (formula.kind === 'barcolor'
-                ? `${formula.alpha || 0.9}|` + (formula.rules || []).map(r => (r && r.enabled !== false ? `${r.name || ''}:${r.color || ''}:${r.tip || ''}:${r.code || ''}` : '')).join('|')
+                ? `${formula.alpha || 0.9}|` + (formula.rules || []).map(r => (r && r.enabled !== false ? `${r.name || ''}:${r.color || ''}:${r.tip || ''}:${exprSig(r.code, r.ir)}` : '')).join('|')
                 : (formula.kind === 'shading'
-                    ? `${formula.bullColor || ''}:${formula.bearColor || ''}:${formula.alpha || ''}|${formula.bullCode || ''}|${formula.bearCode || ''}`
-                    : `${formula.side || ''}:${formula.shape || ''}:${formula.color || ''}|${formula.code || ''}`));
+                    ? `${formula.bullColor || ''}:${formula.bearColor || ''}:${formula.alpha || ''}|${exprSig(formula.bullCode, formula.bullIr)}|${exprSig(formula.bearCode, formula.bearIr)}`
+                    : `${formula.side || ''}:${formula.shape || ''}:${formula.color || ''}|${exprSig(formula.code, formula.ir)}`));
         const ufSig = Array.isArray(userFuncsList) && userFuncsList.length
-            ? userFuncsList.map(u => `${u.name || ''}:${(u.argNames || []).join(',')}:${u.updatedAt || ''}:${(u.code || '').length}:${u.code || ''}`).join(';')
+            ? userFuncsList.map(u => {
+                const es = exprSig(u.code, u.ir);
+                return `${u.name || ''}:${(u.argNames || []).join(',')}:${u.updatedAt || ''}:${es.length}:${es}`;
+            }).join(';')
             : '';
         return `${datasetKey || ''}|${isOverseas ? 'US' : 'KR'}|${n}|${fp}|${first ? first.time : ''}|${last ? `${last.time}:${last.open}:${last.close}:${last.high}:${last.low}:${last.volume}` : ''}|${fVer}|${pStr}|${codeStr.length}:${codeStr}|UF:${ufSig.length}:${ufSig}`;
     }
@@ -2764,8 +2921,8 @@
                 const plots = Array.isArray(formula.plots) ? formula.plots : [];
                 for (let i = 0; i < plots.length; i++) {
                     const p = plots[i];
-                    if (!p || p.enabled === false || !String(p.code || '').trim()) continue;
-                    const ast = parse(tokenize(p.code));
+                    if (!p || p.enabled === false || !hasCompiledOrRawExpr(p.code, p.ir)) continue;
+                    const ast = resolveAst(p.code, p.ir);
                     const env = createBaseEnv(ctx, params);
                     const raw = evalAst(ast, ctx, builtins, env, ufMap, 0);
                     const values = toSeries(raw, ctx.N);
@@ -2780,16 +2937,16 @@
                     });
                 }
                 let buyIndices = null, sellIndices = null;
-                if (String(formula.buySignalCode || '').trim()) {
-                    const astBuy = parse(tokenize(formula.buySignalCode));
+                if (hasCompiledOrRawExpr(formula.buySignalCode, formula.buySignalIr)) {
+                    const astBuy = resolveAst(formula.buySignalCode, formula.buySignalIr);
                     const serBuy = toSeries(evalAst(astBuy, ctx, builtins, createBaseEnv(ctx, params), ufMap, 0), ctx.N);
                     buyIndices = [];
                     for (let i = 0; i < ctx.N; i++) {
                         if (serBuy[i] !== 0 && Number.isFinite(serBuy[i])) buyIndices.push(i);
                     }
                 }
-                if (String(formula.sellSignalCode || '').trim()) {
-                    const astSell = parse(tokenize(formula.sellSignalCode));
+                if (hasCompiledOrRawExpr(formula.sellSignalCode, formula.sellSignalIr)) {
+                    const astSell = resolveAst(formula.sellSignalCode, formula.sellSignalIr);
                     const serSell = toSeries(evalAst(astSell, ctx, builtins, createBaseEnv(ctx, params), ufMap, 0), ctx.N);
                     sellIndices = [];
                     for (let i = 0; i < ctx.N; i++) {
@@ -2808,7 +2965,7 @@
                     hasLookahead: !!ctx.hasLookahead
                 };
             } else if (formula.kind === 'signal') {
-                const ast = parse(tokenize(formula.code || ''));
+                const ast = resolveAst(formula.code, formula.ir);
                 const env = createBaseEnv(ctx, params);
                 const raw = evalAst(ast, ctx, builtins, env, ufMap, 0);
                 const series = toSeries(raw, ctx.N);
@@ -2828,12 +2985,12 @@
                 };
             } else if (formula.kind === 'shading') {
                 let bull = null, bear = null;
-                if (String(formula.bullCode || '').trim()) {
-                    const astB = parse(tokenize(formula.bullCode));
+                if (hasCompiledOrRawExpr(formula.bullCode, formula.bullIr)) {
+                    const astB = resolveAst(formula.bullCode, formula.bullIr);
                     bull = toSeries(evalAst(astB, ctx, builtins, createBaseEnv(ctx, params), ufMap, 0), ctx.N);
                 }
-                if (String(formula.bearCode || '').trim()) {
-                    const astR = parse(tokenize(formula.bearCode));
+                if (hasCompiledOrRawExpr(formula.bearCode, formula.bearIr)) {
+                    const astR = resolveAst(formula.bearCode, formula.bearIr);
                     bear = toSeries(evalAst(astR, ctx, builtins, createBaseEnv(ctx, params), ufMap, 0), ctx.N);
                 }
                 out = {
@@ -2852,8 +3009,8 @@
                 const bcPal = ['#10b981', '#86efac', '#e11d48', '#fbbf24', '#38bdf8', '#a78bfa', '#fb923c', '#22d3ee', '#e879f9', '#94a3b8'];
                 for (let i = 0; i < rules.length; i++) {
                     const rl = rules[i];
-                    if (!rl || rl.enabled === false || !String(rl.code || '').trim()) continue;
-                    const astR = parse(tokenize(rl.code));
+                    if (!rl || rl.enabled === false || !hasCompiledOrRawExpr(rl.code, rl.ir)) continue;
+                    const astR = resolveAst(rl.code, rl.ir);
                     const vals = toSeries(evalAst(astR, ctx, builtins, createBaseEnv(ctx, params), ufMap, 0), ctx.N);
                     rulesOut.push({
                         index: i,
@@ -3056,6 +3213,12 @@
         FUNCTION_DOCS,
         tokenize,
         parse,
+        encodeAstToIr,
+        compileExpressionToIr,
+        decodeIrToAst,
+        extractReferencedFunctionsFromIr,
+        extractReferencedFunctionsFromFormula,
+        extractIdentNamesFromIr,
         validateExpression,
         validateFormula,
         evaluateFormula,

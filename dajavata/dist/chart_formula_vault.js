@@ -90,15 +90,18 @@
             base.plots = [];
             for (let i = 0; i < plotCount; i++) {
                 const p = srcPlots[i] || {};
-                base.plots.push({
+                const plotRec = {
                     name: String(p.name || `수식 ${i + 1}`).slice(0, 40),
-                    code: String(p.code || ''),
                     style: ['line', 'dashed', 'dotted', 'histogram'].includes(p.style) ? p.style : 'line',
                     color: String(p.color || defCols[i % defCols.length]),
                     negColor: p.negColor ? String(p.negColor) : '',
                     width: Math.max(1, Math.min(4, Number(p.width) || 1.6)),
                     enabled: p.enabled !== false
-                });
+                };
+                if (Array.isArray(p.ir)) plotRec.ir = p.ir;
+                if (typeof p.code === 'string' && p.code.trim()) plotRec.code = p.code;
+                else if (!Array.isArray(p.ir)) plotRec.code = '';
+                base.plots.push(plotRec);
             }
             const maxFillIdx = Math.max(0, plotCount - 1);
             if (raw.fill && typeof raw.fill === 'object') {
@@ -127,20 +130,28 @@
                 })
                 : [];
             if (raw.buySignalCode) base.buySignalCode = String(raw.buySignalCode);
+            if (Array.isArray(raw.buySignalIr)) base.buySignalIr = raw.buySignalIr;
             if (raw.sellSignalCode) base.sellSignalCode = String(raw.sellSignalCode);
+            if (Array.isArray(raw.sellSignalIr)) base.sellSignalIr = raw.sellSignalIr;
             if (raw.buyLabel) base.buyLabel = String(raw.buyLabel).slice(0, 24);
             if (raw.sellLabel) base.sellLabel = String(raw.sellLabel).slice(0, 24);
             if (raw.showSignals === false) base.showSignals = false;
             if (raw.buyColor) base.buyColor = String(raw.buyColor);
             if (raw.sellColor) base.sellColor = String(raw.sellColor);
         } else if (kind === 'signal') {
-            base.code = String(raw.code || '');
+            if (Array.isArray(raw.ir)) base.ir = raw.ir;
+            if (typeof raw.code === 'string' && raw.code.trim()) base.code = raw.code;
+            else if (!Array.isArray(raw.ir)) base.code = '';
             base.side = raw.side === 'sell' ? 'sell' : 'buy';
             base.shape = ['arrow', 'diamond', 'circle', 'triangle'].includes(raw.shape) ? raw.shape : 'arrow';
             base.color = String(raw.color || (base.side === 'sell' ? '#ef4444' : '#3b82f6'));
         } else if (kind === 'shading') {
-            base.bullCode = String(raw.bullCode || '');
-            base.bearCode = String(raw.bearCode || '');
+            if (Array.isArray(raw.bullIr)) base.bullIr = raw.bullIr;
+            if (Array.isArray(raw.bearIr)) base.bearIr = raw.bearIr;
+            if (typeof raw.bullCode === 'string' && raw.bullCode.trim()) base.bullCode = raw.bullCode;
+            else if (!Array.isArray(raw.bullIr)) base.bullCode = '';
+            if (typeof raw.bearCode === 'string' && raw.bearCode.trim()) base.bearCode = raw.bearCode;
+            else if (!Array.isArray(raw.bearIr)) base.bearCode = '';
             base.bullColor = String(raw.bullColor || '#38bdf8');
             base.bearColor = String(raw.bearColor || '#f472b6');
             base.alpha = Math.max(0.04, Math.min(0.45, Number(raw.alpha) || 0.14));
@@ -152,18 +163,23 @@
             base.rules = [];
             for (let i = 0; i < rCount; i++) {
                 const r = srcRules[i] || {};
-                base.rules.push({
+                const ruleRec = {
                     name: String(r.name || `조건 ${i + 1}`).slice(0, 48),
-                    code: String(r.code || ''),
                     color: String(r.color || bcPal[i % bcPal.length]),
                     tip: String(r.tip || '').slice(0, 180),
                     enabled: r.enabled !== false
-                });
+                };
+                if (Array.isArray(r.ir)) ruleRec.ir = r.ir;
+                if (typeof r.code === 'string' && r.code.trim()) ruleRec.code = r.code;
+                else if (!Array.isArray(r.ir)) ruleRec.code = '';
+                base.rules.push(ruleRec);
             }
             base.alpha = Math.max(0.2, Math.min(1.0, Number(raw.alpha) || 0.9));
         } else if (kind === 'function') {
             base.argNames = Array.isArray(raw.argNames) ? raw.argNames.map(a => String(a).trim()).filter(Boolean) : [];
-            base.code = String(raw.code || '');
+            if (Array.isArray(raw.ir)) base.ir = raw.ir;
+            if (typeof raw.code === 'string' && raw.code.trim()) base.code = raw.code;
+            else if (!Array.isArray(raw.ir)) base.code = '';
         }
         return base;
     }
@@ -379,16 +395,24 @@
     async function loadOfficialLibrary() {
         if (mem.libraryLoaded && mem.library.length) return mem.library;
         try {
-            const res = await fetch('data/formula_library.json?v=8', { cache: 'default' });
+            const res = await fetch('data/formula_library.json?v=9', { cache: 'default' });
             if (res.ok) {
                 const data = await res.json();
                 const items = Array.isArray(data) ? data : (Array.isArray(data.items) ? data.items : []);
                 mem.library = items.map(normalizeFormula).filter(Boolean);
                 mem.libraryLoaded = true;
-                // [v133] Silently keep any installed official library indicators synced with latest curated logic/tips
+                // [v133 / v198 F01] Silently keep any installed official library indicators synced with latest compiled IR & purge legacy raw source code
                 let syncedAny = false;
+                const hasLegacyRawCode = (f) => {
+                    if (!f) return false;
+                    if (f.code || f.buySignalCode || f.sellSignalCode || f.bullCode || f.bearCode) return true;
+                    if (Array.isArray(f.plots) && f.plots.some(p => p && p.code)) return true;
+                    if (Array.isArray(f.rules) && f.rules.some(r => r && r.code)) return true;
+                    return false;
+                };
                 mem.library.forEach(libItem => {
-                    if (mem.formulas.some(f => f.id === libItem.id) && hasLibraryUpdate(libItem.id)) {
+                    const installed = mem.formulas.find(f => f.id === libItem.id);
+                    if (installed && (hasLegacyRawCode(installed) || hasLibraryUpdate(libItem.id))) {
                         updateFromLibrary(libItem.id, { preserveParams: true });
                         syncedAny = true;
                     }
@@ -590,12 +614,9 @@
             const seen = new Set([src.id]);
             while (queue.length) {
                 const cur = queue.shift();
-                const codeBlob = cur.kind === 'indicator'
-                    ? `${(cur.plots || []).map(p => p.code || '').join('\n')}\n${cur.buySignalCode || ''}\n${cur.sellSignalCode || ''}`
-                    : (cur.kind === 'barcolor'
-                        ? (cur.rules || []).map(r => r.code || '').join('\n')
-                        : (cur.kind === 'shading' ? `${cur.bullCode || ''}\n${cur.bearCode || ''}` : (cur.code || '')));
-                const refs = window.ChartFormulaEngine.extractReferencedFunctions(codeBlob);
+                const refs = typeof window.ChartFormulaEngine.extractReferencedFunctionsFromFormula === 'function'
+                    ? window.ChartFormulaEngine.extractReferencedFunctionsFromFormula(cur)
+                    : window.ChartFormulaEngine.extractReferencedFunctions(cur.code || '');
                 refs.forEach(fnLow => {
                     const libFn = mem.library.find(x => x.kind === 'function' && String(x.name || '').toLowerCase() === fnLow);
                     if (libFn && !seen.has(libFn.id)) {
@@ -633,25 +654,30 @@
             scale: f.scale || '',
             desc: f.desc || '',
             code: f.code || '',
+            ir: f.ir || null,
             bullCode: f.bullCode || '',
+            bullIr: f.bullIr || null,
             bearCode: f.bearCode || '',
+            bearIr: f.bearIr || null,
             bullColor: keepVisual ? (f.bullColor || '') : '',
             bearColor: keepVisual ? (f.bearColor || '') : '',
             fill: keepVisual ? (f.fill || null) : (f.fill ? { plotA: f.fill.plotA, plotB: f.fill.plotB } : null),
             extraFills: (f.extraFills || []).map(ef => ({ plotA: ef.plotA, plotB: ef.plotB })),
             baselines: f.baselines || [],
             buySignalCode: f.buySignalCode || '',
+            buySignalIr: f.buySignalIr || null,
             sellSignalCode: f.sellSignalCode || '',
+            sellSignalIr: f.sellSignalIr || null,
             buyLabel: f.buyLabel || '',
             sellLabel: f.sellLabel || '',
             argNames: f.argNames || [],
             paramKeys: Object.keys(f.params || {}).sort(),
             plots: (f.plots || []).map(p => keepVisual
-                ? ({ n: p.name, c: p.code, col: p.color, nc: p.negColor || '', st: p.style, w: p.width })
-                : ({ n: p.name, c: p.code })),
+                ? ({ n: p.name, c: p.code || '', ir: p.ir || null, col: p.color, nc: p.negColor || '', st: p.style, w: p.width })
+                : ({ n: p.name, c: p.code || '', ir: p.ir || null })),
             rules: (f.rules || []).map(r => keepVisual
-                ? ({ n: r.name, c: r.code, col: r.color, t: r.tip || '' })
-                : ({ n: r.name, c: r.code, t: r.tip || '' }))
+                ? ({ n: r.name, c: r.code || '', ir: r.ir || null, col: r.color, t: r.tip || '' })
+                : ({ n: r.name, c: r.code || '', ir: r.ir || null, t: r.tip || '' }))
         });
         return sig(src) !== sig(cur);
     }
@@ -665,12 +691,9 @@
             const seen = new Set([src.id]);
             while (queue.length) {
                 const cur = queue.shift();
-                const codeBlob = cur.kind === 'indicator'
-                    ? `${(cur.plots || []).map(p => p.code || '').join('\n')}\n${cur.buySignalCode || ''}\n${cur.sellSignalCode || ''}`
-                    : (cur.kind === 'barcolor'
-                        ? (cur.rules || []).map(r => r.code || '').join('\n')
-                        : (cur.kind === 'shading' ? `${cur.bullCode || ''}\n${cur.bearCode || ''}` : (cur.code || '')));
-                const refs = window.ChartFormulaEngine.extractReferencedFunctions(codeBlob);
+                const refs = typeof window.ChartFormulaEngine.extractReferencedFunctionsFromFormula === 'function'
+                    ? window.ChartFormulaEngine.extractReferencedFunctionsFromFormula(cur)
+                    : window.ChartFormulaEngine.extractReferencedFunctions(cur.code || '');
                 refs.forEach(fnLow => {
                     const libFn = mem.library.find(x => x.kind === 'function' && String(x.name || '').toLowerCase() === fnLow);
                     if (libFn && !seen.has(libFn.id)) {
@@ -794,6 +817,9 @@
                 || (typeof raw.bullCode === 'string' && raw.bullCode.trim().length > 0)
                 || (typeof raw.bearCode === 'string' && raw.bearCode.trim().length > 0)
                 || (typeof raw.code === 'string' && raw.code.trim().length > 0)
+                || Array.isArray(raw.ir)
+                || Array.isArray(raw.bullIr)
+                || Array.isArray(raw.bearIr)
                 || (typeof raw.body === 'string' && raw.body.trim().length > 0);
             return hasName || hasCode;
         };
