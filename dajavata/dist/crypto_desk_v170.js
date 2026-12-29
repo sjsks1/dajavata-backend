@@ -95,7 +95,8 @@
 
     const state = {
         active: false,
-        subTab: 'kimp', // 'kimp' | 'funding' | 'krw'
+        subTab: 'kimp', // 'kimp' | 'funding' | 'krw' | 'heatmap'
+        heatmapMetric: 'chg', // 'chg' | 'kimp'
         data: null,
         loading: false,
         sourceLabel: '스냅샷 로딩 중',
@@ -665,6 +666,51 @@
         return curDir === 'asc' ? ' ▲' : ' ▼';
     }
 
+    function renderCryptoHeatmapSubTab(d) {
+        const rows = Array.isArray(d && d.kimp_rows) ? d.kimp_rows : [];
+        const metric = state.heatmapMetric === 'kimp' ? 'kimp' : 'chg';
+        const sorted = rows.slice()
+            .filter(r => r && r.symbol)
+            .sort((a, b) => (Number(b.vol_24h_eok) || 0) - (Number(a.vol_24h_eok) || 0))
+            .slice(0, 48);
+        const items = sorted.map(r => {
+            const sym = String(r.symbol).toUpperCase();
+            const wsHit = state.wsPrices && state.wsPrices[sym];
+            const chgVal = (wsHit && Number.isFinite(Number(wsHit.chg))) ? Number(wsHit.chg) : Number(r.chg_24h);
+            const kimpVal = Number.isFinite(Number(r.kimp_pct))
+                ? (state.netKimpMode ? Number(r.kimp_pct) - state.netFeePct : Number(r.kimp_pct))
+                : 0;
+            const vol = Number(r.vol_24h_eok) || 0;
+            return {
+                code: `KRW-${sym}`,
+                name: r.name_ko || sym,
+                shortName: sym,
+                market: 'UPBIT',
+                weight: Math.max(0.8, vol > 0 ? Math.pow(vol, 0.72) : 1),
+                pct: metric === 'kimp' ? kimpVal : chgVal,
+                sub: vol >= 10 ? `${Math.round(vol).toLocaleString()}억` : (vol > 0 ? `${vol.toFixed(1)}억` : ''),
+                meta: `거래대금 ${vol.toFixed(1)}억 · 김프 ${Number.isFinite(kimpVal) ? (kimpVal >= 0 ? '+' : '') + kimpVal.toFixed(2) + '%' : '-'}`
+            };
+        });
+        const boardHtml = (window.DajavataTreemap && typeof window.DajavataTreemap.renderHtml === 'function')
+            ? window.DajavataTreemap.renderHtml(items, {
+                height: 460,
+                maxScale: metric === 'kimp' ? 4 : 8,
+                emptyMsg: '표시할 크립토 히트맵 데이터가 없습니다.'
+            })
+            : '<div class="qhp-muted" style="padding:18px;text-align:center;">트리맵 엔진을 불러오는 중입니다...</div>';
+        return `
+            <div class="qhp-crypto-toolbar">
+                <span style="font-size:12.5px;font-weight:800;">🗺️ 업비트 24h 거래대금 비중 트리맵 (상위 ${items.length}코인 · 타일 클릭 → 실시간 차트)</span>
+                <div style="display:inline-flex;gap:6px;margin-left:auto;flex-wrap:wrap;">
+                    <button type="button" class="qhp-action-btn${metric === 'chg' ? ' is-active' : ''}" data-cd-hm-metric="chg">📈 전일대비 등락률(%)</button>
+                    <button type="button" class="qhp-action-btn${metric === 'kimp' ? ' is-active' : ''}" data-cd-hm-metric="kimp">🇰🇷 김치프리미엄(%)</button>
+                </div>
+            </div>
+            <div id="qhp-crypto-heatmap-board">${boardHtml}</div>
+        `;
+    }
+
     function renderKimpSubTab(d) {
         const rows = Array.isArray(d.kimp_rows) ? d.kimp_rows : [];
         const filtered = getFilteredKimpRows(d);
@@ -824,7 +870,9 @@
 
         const bodyHtml = state.subTab === 'funding'
             ? renderFundingSubTab(d)
-            : (state.subTab === 'krw' ? renderKrwRadarSubTab(d) : renderKimpSubTab(d));
+            : (state.subTab === 'krw'
+                ? renderKrwRadarSubTab(d)
+                : (state.subTab === 'heatmap' ? renderCryptoHeatmapSubTab(d) : renderKimpSubTab(d)));
 
         const secUpd = (d && d.section_updated) || {};
         const secStale = (d && d.section_stale) || {};
@@ -900,6 +948,7 @@
                     <button type="button" class="qhp-seg-btn${state.subTab === 'kimp' ? ' active' : ''}" data-cd-tab="kimp">🇰🇷 김치 프리미엄 (${(d.counts && d.counts.kimp) || 0})</button>
                     <button type="button" class="qhp-seg-btn${state.subTab === 'funding' ? ' active' : ''}" data-cd-tab="funding">⚡ 펀딩비 차익 (${(d.counts && d.counts.funding) || 0})</button>
                     <button type="button" class="qhp-seg-btn${state.subTab === 'krw' ? ' active' : ''}" data-cd-tab="krw">🚨 원화 마켓 경보 (${(d.counts && d.counts.cautions) || 0})</button>
+                    <button type="button" class="qhp-seg-btn${state.subTab === 'heatmap' ? ' active' : ''}" data-cd-tab="heatmap">🗺️ 크립토 히트맵</button>
                 </div>
 
                 <div id="qhp-crypto-subbody">${bodyHtml}</div>
@@ -1020,6 +1069,23 @@
                 if (state.kimpSortKey === k) state.kimpSortDir = state.kimpSortDir === 'desc' ? 'asc' : 'desc';
                 else { state.kimpSortKey = k; state.kimpSortDir = 'desc'; }
                 renderCryptoDesk();
+            });
+        });
+        root.querySelectorAll('[data-cd-hm-metric]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                state.heatmapMetric = btn.getAttribute('data-cd-hm-metric') === 'kimp' ? 'kimp' : 'chg';
+                renderCryptoDesk();
+            });
+        });
+        root.querySelectorAll('#qhp-crypto-heatmap-board [data-tvtm-code]').forEach(tile => {
+            tile.addEventListener('click', () => {
+                const code = tile.getAttribute('data-tvtm-code');
+                const name = tile.getAttribute('data-tvtm-name') || code;
+                if (code && typeof window.openInDajavataScanner === 'function') {
+                    window.openInDajavataScanner(code, name);
+                } else if (code && window.ChartScanner && typeof window.ChartScanner.openStock === 'function') {
+                    window.ChartScanner.openStock(code, name);
+                }
             });
         });
         root.querySelectorAll('[data-fund-sort]').forEach(th => {

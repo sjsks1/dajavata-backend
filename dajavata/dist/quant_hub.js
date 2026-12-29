@@ -170,6 +170,7 @@
         etfCategoryKR: 'ALL',
         etfCategoryUS: 'ALL',
         etfSearch: '',
+        etfViewMode: 'table',           // 'table' | 'heatmap'
         etfCompareTickersKR: [],
         etfCompareTickersUS: [],
         calCategory: 'earnings',        // 'earnings' | 'ipo' | 'split' | 'dividend' | 'economic'
@@ -1760,6 +1761,40 @@
             </div>
         ` : '';
 
+        const etfHeatmapHtml = state.etfViewMode === 'heatmap'
+            ? (() => {
+                const hmItems = filtered.slice(0, 64).map(r => {
+                    const aum = Math.max(1, Number(r.marketCap) || Number(r.amount) || 1);
+                    return {
+                        code: String(r.ticker || '').toUpperCase(),
+                        name: r.name || r.ticker,
+                        shortName: mkt === 'US' ? String(r.ticker || '').toUpperCase() : String(r.name || r.ticker).replace(/^(KODEX|TIGER|ACE|KBSTAR|RISE|SOL|HANARO|PLUS|TIMEFOLIO|KOSEF|ARIRANG)\s+/i, '').slice(0, 14),
+                        market: mkt,
+                        weight: Math.pow(aum, 0.58),
+                        pct: Number.isFinite(Number(r.chg)) ? Number(r.chg) : 0,
+                        sub: mkt === 'KR' ? fmtKRW(r.marketCap) : fmtUSD(r.marketCap),
+                        meta: `${r.type || 'ETF'} · ${mkt === 'KR' ? 'AUM ' + fmtKRW(r.marketCap) : 'AUM ' + fmtUSD(r.marketCap)}`
+                    };
+                });
+                const board = (window.DajavataTreemap && typeof window.DajavataTreemap.renderHtml === 'function')
+                    ? window.DajavataTreemap.renderHtml(hmItems, {
+                        height: 460,
+                        maxScale: 4,
+                        emptyMsg: '표시할 ETF 히트맵 데이터가 없습니다.'
+                    })
+                    : '<div class="qh-muted" style="padding:20px;text-align:center;">트리맵 엔진 로딩 중...</div>';
+                return `
+                    <div class="qh-table-card" id="qh-etf-heatmap-card" style="padding:14px;">
+                        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+                            <strong style="font-size:13px;">🗺️ ${mkt === 'KR' ? '국내' : '미국'} ETF 순자산(AUM) × 1일 등락률 트리맵 (상위 ${hmItems.length}종 · 클릭 시 AI 차트)</strong>
+                            <span style="font-size:11.5px;color:var(--text-muted);">타일 크기 = AUM(순자산) 비중 · 색상 = 1일 등락률</span>
+                        </div>
+                        ${board}
+                    </div>
+                `;
+            })()
+            : '';
+
         return `
             <div class="qh-filter-bar">
                 <div class="qh-filter-group">
@@ -1770,12 +1805,19 @@
                         </button>
                     `).join('')}
                 </div>
-                <input type="text" class="qh-search-input" id="qh-etf-search" placeholder="ETF 이름·티커 검색 (예: 반도체, 배당, QQQ, SOXL)..." value="${esc(state.etfSearch)}">
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                    <div class="tv-view-seg" role="tablist" aria-label="ETF 보기 전환">
+                        <button type="button" class="qh-pill ${state.etfViewMode !== 'heatmap' ? 'active' : ''}" data-etf-view="table">📋 표</button>
+                        <button type="button" class="qh-pill ${state.etfViewMode === 'heatmap' ? 'active' : ''}" data-etf-view="heatmap">🗺️ ETF 히트맵</button>
+                    </div>
+                    <input type="text" class="qh-search-input" id="qh-etf-search" placeholder="ETF 이름·티커 검색 (예: 반도체, 배당, QQQ, SOXL)..." value="${esc(state.etfSearch)}">
+                </div>
             </div>
 
             ${cmpDrawerHtml}
+            ${etfHeatmapHtml}
 
-            <div class="qh-table-card">
+            <div class="qh-table-card" style="${state.etfViewMode === 'heatmap' ? 'display:none;' : ''}">
                 <div class="qh-table-scroll">
                     <table class="qh-table">
                         <thead>
@@ -4106,6 +4148,23 @@
                 if (state.market === 'KR') state.etfCategoryKR = c;
                 else state.etfCategoryUS = c;
                 render();
+            });
+        });
+        container.querySelectorAll('[data-etf-view]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                state.etfViewMode = btn.getAttribute('data-etf-view') === 'heatmap' ? 'heatmap' : 'table';
+                render();
+            });
+        });
+        container.querySelectorAll('#qh-etf-heatmap-card [data-tvtm-code]').forEach(tile => {
+            tile.addEventListener('click', () => {
+                const tk = tile.getAttribute('data-tvtm-code');
+                const nm = tile.getAttribute('data-tvtm-name') || tk;
+                if (tk && typeof window.openInDajavataScanner === 'function') {
+                    window.openInDajavataScanner(tk, nm);
+                } else if (tk && window.ChartScanner && typeof window.ChartScanner.openStock === 'function') {
+                    window.ChartScanner.openStock(tk, nm);
+                }
             });
         });
         bindImeSafeSearch('#qh-etf-search', 'etfSearch');

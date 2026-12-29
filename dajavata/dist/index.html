@@ -165,7 +165,7 @@
     <link rel="stylesheet" href="dajavata_suite.css?v=10">
     <link rel="stylesheet" href="dajavata_scorecard.css?v=6">
     <link rel="stylesheet" href="design_tokens_v154.css?v=11">
-    <link rel="stylesheet" href="chart_workspace_pro.css?v=183">
+    <link rel="stylesheet" href="chart_workspace_pro.css?v=184">
     <link rel="stylesheet" href="vendor/uPlot.min.css?v=1">
     <link rel="stylesheet" href="trader_room.css?v=24" media="print" onload="this.media='all'" data-view-css="trader">
     <link rel="stylesheet" href="chart_scanner.css?v=62" media="print" onload="this.media='all'" data-view-css="scanner">
@@ -1040,9 +1040,9 @@
                             'chart_formula_vault.js?v=20',
                             'chart_formula_studio.js?v=40',
                             'chart_multichart.js?v=26',
-                            'chart_scanner.js?v=146',
+                            'chart_scanner.js?v=147',
                             'chart_workspace_pro.js?v=182',
-                            'chart_tv_power_v187.js?v=2'
+                            'chart_tv_power_v187.js?v=3'
                         ]);
                     })
                     .then(function () {
@@ -1199,7 +1199,7 @@
             };
             window.ensureQuantHubLoaded = function () {
                 if (window.QuantHub && !window.QuantHub.__isStub && window.QuantHubProV169 && window.CryptoDeskV170) return Promise.resolve(window.QuantHub);
-                return loadModuleOnce('quant', ['quant_hub.js?v=62', 'quant_hub_pro_v169.js?v=181', 'crypto_desk_v170.js?v=181'], function () { return window.QuantHub; });
+                return loadModuleOnce('quant', ['quant_hub.js?v=63', 'quant_hub_pro_v169.js?v=181', 'crypto_desk_v170.js?v=182'], function () { return window.QuantHub; });
             };
             window.ensureMarketNoteLoaded = function () {
                 if (window.MarketNote && !window.MarketNote.__isStub) return Promise.resolve(window.MarketNote);
@@ -1353,8 +1353,9 @@
     <script defer src="dajavata_scorecard.js?v=12"></script>
     <script defer src="community_hub.js?v=82"></script>
     <script defer src="app.js?v=128"></script>
-    <script defer src="dajavata_pro.js?v=50"></script>
+    <script defer src="dajavata_pro.js?v=51"></script>
     <script defer src="workspace_global_ux.js?v=181"></script>
+    <script defer src="tv_right_dock_v190.js?v=1"></script>
     <script defer src="mobile_ux.js?v=13"></script>
 
     <!-- PWA Service Worker (정적 파일 경량 캐싱 · API/JSON은 항상 Network-First) -->

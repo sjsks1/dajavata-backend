@@ -16369,6 +16369,23 @@
         exportSummaryPng: (opts) => exportScannerSummaryPng(state.currentStock, opts),
         openShortcutsModal: openScannerShortcutsModal,
         checkPriceAlerts: (code, px, name) => checkLocalPriceAlerts(code, px, name),
+        _alertsApi: {
+            load: loadLocalPriceAlerts,
+            save: saveLocalPriceAlerts,
+            add: addLocalPriceAlert,
+            removeById(id) {
+                saveLocalPriceAlerts(loadLocalPriceAlerts().filter(x => x.id !== id));
+            },
+            updatePrice(id, newPrice, newDir) {
+                const p = Number(newPrice);
+                if (!(p > 0)) return;
+                const next = loadLocalPriceAlerts().map(x => (x.id === id
+                    ? { ...x, price: p, dir: newDir === 'below' ? 'below' : 'above', triggered: false }
+                    : x));
+                saveLocalPriceAlerts(next);
+            },
+            redraw: redrawDrawings
+        },
         __loaded: true,
         _workspaceApi: {
             persistAndRedrawDrawings() {
@@ -17029,6 +17046,7 @@
         try { localStorage.setItem(PRICE_ALERTS_KEY, JSON.stringify(list.slice(0, 40))); } catch (e) {}
         refreshAlertBadgeCount();
         redrawDrawings();
+        try { window.dispatchEvent(new CustomEvent('dajavata:alerts-changed')); } catch (e) {}
     }
     function refreshAlertBadgeCount() {
         const el = document.getElementById('cs-alert-cnt-badge');

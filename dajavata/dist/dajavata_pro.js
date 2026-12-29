@@ -412,6 +412,7 @@
         usPoolLoaded: false,
         usScreenerPool: [],
         screenerMarket: 'KR', // 'KR' | 'US'
+        screenerViewMode: 'table', // 'table' | 'heatmap' | 'cards'
         screenerOnlyDrawn: false,
         screenerOnlyWatch: false,
         activeAutoIndicators: [],
@@ -3630,14 +3631,24 @@
                 <span id="pro-scr-count-wrap" class="pro-strong-title" style="font-size:13px; font-weight:700;">
                     검색 결과: <strong style="color:#38bdf8;">${fmtNum(filtered.length)}종목</strong> ${filtered.length > 150 ? '<span style="color:#64748b; font-weight:500;">(상위 150종목 표시 · CSV는 최대 500종목)</span>' : ''}
                 </span>
-                <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;" id="pro-scr-batch-bar">
-                    <span id="pro-scr-sel-cnt" class="pro-muted" style="font-size:11.5px;">체크박스로 종목 선택(최대 8종) →</span>
-                    <button type="button" class="pro-btn sm" id="pro-scr-batch-watch" disabled>⭐ 워치리스트 일괄 추가</button>
-                    <button type="button" class="pro-btn sm primary" id="pro-scr-batch-xray" disabled>🧬 선택 종목 X-Ray 즉시 백테스트</button>
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                    <div class="pro-view-switcher" id="pro-scr-view-switcher" role="tablist" aria-label="조건검색 결과 보기 전환">
+                        <button type="button" class="pro-preset-chip ${proState.screenerViewMode === 'table' ? 'active' : ''}" data-scr-view="table">📋 표</button>
+                        <button type="button" class="pro-preset-chip ${proState.screenerViewMode === 'heatmap' ? 'active' : ''}" data-scr-view="heatmap">🟦 히트맵</button>
+                        <button type="button" class="pro-preset-chip ${proState.screenerViewMode === 'cards' ? 'active' : ''}" data-scr-view="cards">📈 미니차트 카드</button>
+                    </div>
+                    <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;" id="pro-scr-batch-bar">
+                        <span id="pro-scr-sel-cnt" class="pro-muted" style="font-size:11.5px;">체크박스로 종목 선택(최대 8종) →</span>
+                        <button type="button" class="pro-btn sm" id="pro-scr-batch-watch" disabled>⭐ 워치리스트 일괄 추가</button>
+                        <button type="button" class="pro-btn sm primary" id="pro-scr-batch-xray" disabled>🧬 선택 종목 X-Ray 즉시 백테스트</button>
+                    </div>
                 </div>
             </div>
 
-            <div class="pro-table-wrap">
+            <div id="pro-scr-heatmap-wrap" style="display:${proState.screenerViewMode === 'heatmap' ? 'block' : 'none'}; margin-top:10px;"></div>
+            <div id="pro-scr-cards-wrap" style="display:${proState.screenerViewMode === 'cards' ? 'grid' : 'none'}; margin-top:10px;" class="pro-scr-cards-grid"></div>
+
+            <div class="pro-table-wrap" id="pro-scr-table-wrap" style="display:${proState.screenerViewMode === 'table' ? 'block' : 'none'};">
                 <table class="pro-table pro-screener-table">
                     <thead>
                         <tr>
@@ -3756,6 +3767,119 @@
             });
         };
 
+        const renderScreenerAltViews = (list) => {
+            const mode = proState.screenerViewMode || 'table';
+            const hmWrap = container.querySelector('#pro-scr-heatmap-wrap');
+            const cdWrap = container.querySelector('#pro-scr-cards-wrap');
+            const tbWrap = container.querySelector('#pro-scr-table-wrap');
+            if (tbWrap) tbWrap.style.display = mode === 'table' ? 'block' : 'none';
+            if (hmWrap) hmWrap.style.display = mode === 'heatmap' ? 'block' : 'none';
+            if (cdWrap) cdWrap.style.display = mode === 'cards' ? 'grid' : 'none';
+
+            if (mode === 'heatmap' && hmWrap) {
+                const items = (list || []).slice(0, 72).map(s => {
+                    const mc = Math.max(1, Number(s.marcap) || 1);
+                    return {
+                        code: String(s.code || '').toUpperCase(),
+                        name: s.name || s.code,
+                        shortName: isUsMkt ? String(s.code || '').toUpperCase() : String(s.name || s.code).slice(0, 10),
+                        market: isUsMkt ? 'US' : 'KR',
+                        weight: Math.pow(mc, 0.58),
+                        pct: Number.isFinite(Number(s.day1)) ? Number(s.day1) : 0,
+                        sub: isUsMkt ? fmtUsdPrice(s.current_price) : `${fmtNum(s.current_price)}원`,
+                        meta: `PER ${s.PER > 0 ? Number(s.PER).toFixed(1) : '-'} · PBR ${s.PBR > 0 ? Number(s.PBR).toFixed(2) : '-'}`
+                    };
+                });
+                hmWrap.innerHTML = (window.DajavataTreemap && typeof window.DajavataTreemap.renderHtml === 'function')
+                    ? window.DajavataTreemap.renderHtml(items, {
+                        height: 480,
+                        maxScale: 6,
+                        emptyMsg: '조건에 맞는 종목이 없습니다.'
+                    })
+                    : '<div class="pro-muted" style="padding:20px;text-align:center;">히트맵 엔진 로딩 중...</div>';
+                hmWrap.querySelectorAll('[data-tvtm-code]').forEach(tile => {
+                    tile.addEventListener('click', () => {
+                        const code = tile.getAttribute('data-tvtm-code');
+                        const name = tile.getAttribute('data-tvtm-name') || code;
+                        const autoInds = proState.activeAutoIndicators.length ? [...proState.activeAutoIndicators] : [];
+                        openStockInScanner(code, name, autoInds.length ? { autoIndicators: autoInds } : {});
+                    });
+                });
+            }
+
+            if (mode === 'cards' && cdWrap) {
+                const slice = (list || []).slice(0, 48);
+                if (!slice.length) {
+                    cdWrap.innerHTML = '<div class="pro-muted" style="grid-column:1/-1;text-align:center;padding:28px;">조건에 맞는 종목이 없습니다.</div>';
+                } else {
+                    cdWrap.innerHTML = slice.map(s => {
+                        const d1 = Number(s.day1) || 0;
+                        const d3 = Number(s.day3) || 0;
+                        const off52 = Number.isFinite(Number(s.offHigh52)) ? Number(s.offHigh52) : null;
+                        // Map 52w drawdown (-60%..0%) to 0..100% progress position + synthetic 4-point trend sparkline from actual day3 & day1
+                        const pos52 = off52 == null ? 50 : Math.max(4, Math.min(98, 100 + off52 * 1.45));
+                        const y0 = 26;
+                        const y1 = Math.max(4, Math.min(34, 22 - (d3 - d1) * 1.1));
+                        const y2 = Math.max(4, Math.min(34, 20 - d3 * 0.85));
+                        const y3 = Math.max(4, Math.min(34, 18 - d1 * 1.6));
+                        const strokeCol = d1 >= 0 ? 'var(--tvp-buy, #ef4444)' : 'var(--tvp-sell, #3b82f6)';
+                        const d1Cls = d1 > 0 ? 'pro-pos' : (d1 < 0 ? 'pro-neg' : 'pro-muted');
+                        const pxTxt = isUsMkt ? fmtUsdPrice(s.current_price) : `${fmtNum(s.current_price)}원`;
+                        return `
+                            <div class="pro-scr-card" data-scr-card-code="${esc(s.code)}" data-scr-card-name="${esc(s.name)}">
+                                <div class="pro-scr-card-top">
+                                    <div>
+                                        <div class="pro-scr-card-name">${esc(s.name)}</div>
+                                        <div class="pro-scr-card-code">${esc(s.code)}</div>
+                                    </div>
+                                    <div style="text-align:right;">
+                                        <div class="pro-scr-card-px">${esc(pxTxt)}</div>
+                                        <div class="pro-scr-card-chg ${d1Cls}">${d1 > 0 ? '+' : ''}${d1.toFixed(2)}%</div>
+                                    </div>
+                                </div>
+                                <svg class="pro-scr-spark" viewBox="0 0 120 38" preserveAspectRatio="none" aria-hidden="true">
+                                    <polyline fill="none" stroke="${strokeCol}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"
+                                        points="4,${y0.toFixed(1)} 42,${y1.toFixed(1)} 80,${y2.toFixed(1)} 116,${y3.toFixed(1)}" />
+                                    <circle cx="116" cy="${y3.toFixed(1)}" r="2.8" fill="${strokeCol}" />
+                                </svg>
+                                <div class="pro-scr-52w-bar" title="52주 고점 대비 ${off52 != null ? off52.toFixed(1) + '%' : '-'}">
+                                    <div class="pro-scr-52w-fill" style="width:${pos52.toFixed(0)}%;"></div>
+                                </div>
+                                <div class="pro-scr-card-meta">
+                                    <span>${isUsMkt ? '1M' : '3일'} <b>${d3 > 0 ? '+' : ''}${d3.toFixed(1)}%</b></span>
+                                    <span>PER <b>${s.PER > 0 ? Number(s.PER).toFixed(1) : '-'}</b></span>
+                                    <span>PBR <b>${s.PBR > 0 ? Number(s.PBR).toFixed(2) : '-'}</b></span>
+                                </div>
+                                <div class="pro-scr-card-acts">
+                                    <button type="button" class="pro-btn sm primary" data-scr-card-act="chart">📈 AI 차트</button>
+                                    <button type="button" class="pro-btn sm" data-scr-card-act="watch">⭐ 관심</button>
+                                </div>
+                            </div>
+                        `;
+                    }).join('');
+                    cdWrap.querySelectorAll('.pro-scr-card').forEach(card => {
+                        const code = card.getAttribute('data-scr-card-code');
+                        const name = card.getAttribute('data-scr-card-name') || code;
+                        const stObj = slice.find(x => String(x.code) === String(code)) || { code, name };
+                        card.addEventListener('click', (e) => {
+                            const actBtn = e.target.closest('[data-scr-card-act]');
+                            if (actBtn) {
+                                e.stopPropagation();
+                                const act = actBtn.getAttribute('data-scr-card-act');
+                                if (act === 'watch') {
+                                    addToWatchlist(stObj);
+                                    showProToast(`🔔 [${name}] 실시간 워치리스트에 추가되었습니다.`);
+                                    return;
+                                }
+                            }
+                            const autoInds = proState.activeAutoIndicators.length ? [...proState.activeAutoIndicators] : [];
+                            openStockInScanner(code, name, autoInds.length ? { autoIndicators: autoInds } : {});
+                        });
+                    });
+                }
+            }
+        };
+
         const patchScreenerResultsInPlace = () => {
             const nextFiltered = filterScreenerStocks(stocks, proState.screenerMarket);
             currentFilteredRef = nextFiltered;
@@ -3768,7 +3892,21 @@
                 tbodyEl.innerHTML = buildRowsHtml(nextFiltered);
                 bindScreenerRows(nextFiltered);
             }
+            renderScreenerAltViews(nextFiltered);
         };
+
+        renderScreenerAltViews(filtered);
+
+        // 3-뷰 스위처 (표 <-> 히트맵 <-> 미니차트 카드)
+        container.querySelectorAll('[data-scr-view]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const nextV = btn.getAttribute('data-scr-view') || 'table';
+                if (proState.screenerViewMode === nextV) return;
+                proState.screenerViewMode = nextV;
+                container.querySelectorAll('[data-scr-view]').forEach(b => b.classList.toggle('active', b.getAttribute('data-scr-view') === nextV));
+                renderScreenerAltViews(currentFilteredRef);
+            });
+        });
 
         // KR / US 시장 전환 토글 (억원 <-> $M 단위 충돌 방지를 위해 시총 필터 자동 초기화)
         container.querySelectorAll('[data-scr-mkt]').forEach(btn => {

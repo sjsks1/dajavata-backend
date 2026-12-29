@@ -986,6 +986,7 @@
         try {
             st.chartInstance.timeScale().subscribeVisibleLogicalRangeChange(() => {
                 if (state.eventsEnabled) scheduleEventRender();
+                scheduleAlertHandlesRender();
             });
         } catch (e) {}
     }
@@ -1272,9 +1273,275 @@
             drawTb.addEventListener('click', () => setTimeout(syncFavBarActiveTool, 30));
         }
 
+        // 3. [v190 TV-06] Mount Y-axis '+' one-click alert button & active alert drag handles
+        bindYAxisAlertControls();
+        renderAlertDragHandles();
+
         bindChartTimeScale();
         renderFavDrawingBar();
         syncToolbarButtons();
+    }
+
+    // =========================================================================
+    // [v190] TV-06: Chart Y-Axis '+' One-Click Price Alert & Interactive Drag
+    // =========================================================================
+    function roundAlertPrice(rawPx, code) {
+        const p = Number(rawPx);
+        if (!Number.isFinite(p) || p <= 0) return 0;
+        if (typeof window.dajavataRoundAssetPrice === 'function') {
+            return window.dajavataRoundAssetPrice(p, code);
+        }
+        const upCode = String(code || '').toUpperCase();
+        const isUs = typeof window.dajavataIsUsStock === 'function'
+            ? window.dajavataIsUsStock(upCode)
+            : /^[A-Z][A-Z0-9.-]{0,6}$/.test(upCode);
+        if (isUs) return p < 1 ? Number(p.toFixed(4)) : Number(p.toFixed(2));
+        if (upCode.startsWith('KRW-') && p < 1000) {
+            return p < 10 ? Number(p.toFixed(3)) : Number(p.toFixed(1));
+        }
+        if (p >= 500000) return Math.round(p / 1000) * 1000;
+        if (p >= 200000) return Math.round(p / 500) * 500;
+        if (p >= 50000) return Math.round(p / 100) * 100;
+        if (p >= 20000) return Math.round(p / 50) * 50;
+        if (p >= 5000) return Math.round(p / 10) * 10;
+        return Math.round(p);
+    }
+
+    function fmtAlertPx(p, code) {
+        if (typeof window.dajavataFormatAssetPrice === 'function') {
+            return window.dajavataFormatAssetPrice(p, code);
+        }
+        const upCode = String(code || '').toUpperCase();
+        const isUs = typeof window.dajavataIsUsStock === 'function'
+            ? window.dajavataIsUsStock(upCode)
+            : /^[A-Z][A-Z0-9.-]{0,6}$/.test(upCode);
+        if (isUs) return `$${p < 1 ? p.toFixed(4) : p.toFixed(2)}`;
+        if (upCode.startsWith('KRW-') && p < 1000) return `${p < 10 ? p.toFixed(3) : p.toFixed(1)}원`;
+        return `${Math.round(p).toLocaleString()}원`;
+    }
+
+    function getActiveStockMeta(st) {
+        if (!st) return null;
+        const code = String((st.currentStock && st.currentStock.code) || st.selectedStockCode || '').trim().toUpperCase();
+        if (!code) return null;
+        const titleEl = document.querySelector('.cs-stock-title, #cs-active-stock-name');
+        const name = (st.currentStock && st.currentStock.name) || (titleEl ? titleEl.textContent.trim() : '') || code;
+        return { code, name };
+    }
+
+    function canUseYAxisAlerts() {
+        const st = getScannerState();
+        if (!st || !st.chartInstance || !st.candlestickSeries || !getActiveStockMeta(st)) return false;
+        if (st.replayMode) return false;
+        if (window.ChartWorkspacePro && typeof window.ChartWorkspacePro.isRatioMode === 'function' && window.ChartWorkspacePro.isRatioMode()) return false;
+        return true;
+    }
+
+    function getAlertsApi() {
+        return (window.ChartScanner && window.ChartScanner._alertsApi) || null;
+    }
+
+    function getCurrentLastClose(st) {
+        const c = (st && Array.isArray(st.currentCandles) && st.currentCandles.length)
+            ? Number(st.currentCandles[st.currentCandles.length - 1].close || 0)
+            : 0;
+        return c > 0 ? c : Number((st && st.currentStock && st.currentStock.price) || 0);
+    }
+
+    function bindYAxisAlertControls() {
+        const host = document.getElementById('cs-chart-canvas-box');
+        if (!host || host.dataset.tvpYaxisBound === '1') return;
+        host.dataset.tvpYaxisBound = '1';
+
+        const plusBtn = document.createElement('button');
+        plusBtn.type = 'button';
+        plusBtn.id = 'tvp-yaxis-plus-btn';
+        plusBtn.className = 'tvp-yaxis-plus-btn';
+        plusBtn.style.display = 'none';
+        plusBtn.title = '클릭 시 이 가격에 로컬 알림 즉시 등록';
+        plusBtn.setAttribute('aria-label', '현재 Y축 가격에 알림 즉시 등록');
+        host.appendChild(plusBtn);
+
+        let hoverPrice = 0;
+
+        plusBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (!canUseYAxisAlerts() || !(hoverPrice > 0)) return;
+            const st = getScannerState();
+            const api = getAlertsApi();
+            const meta = getActiveStockMeta(st);
+            if (!st || !api || !meta) return;
+            const code = meta.code;
+            const name = meta.name;
+            const curPx = getCurrentLastClose(st);
+            const dir = curPx > 0 && hoverPrice < curPx ? 'below' : 'above';
+            api.add({ code, name, price: hoverPrice, dir, note: 'Y축 원클릭' });
+            plusBtn.style.display = 'none';
+            renderAlertDragHandles();
+        });
+
+        host.addEventListener('mousemove', (e) => {
+            if (state._draggingAlertId || !canUseYAxisAlerts()) {
+                plusBtn.style.display = 'none';
+                return;
+            }
+            if (e.target && e.target.closest && e.target.closest('.tvp-al-handle')) {
+                plusBtn.style.display = 'none';
+                return;
+            }
+            const rect = host.getBoundingClientRect();
+            const rx = e.clientX - rect.left;
+            const ry = e.clientY - rect.top;
+            const nearHandle = Array.from(host.querySelectorAll('#tvp-alert-handles .tvp-al-handle')).some(h => {
+                const topPx = parseFloat(h.style.top || '0');
+                return Number.isFinite(topPx) && Math.abs(topPx - ry) < 18;
+            });
+            if (nearHandle) {
+                plusBtn.style.display = 'none';
+                return;
+            }
+            const inPriceGutter = rx >= rect.width - 110 && rx <= rect.width && ry >= 14 && ry <= rect.height - 32;
+            const onBtn = e.target && e.target.closest && e.target.closest('#tvp-yaxis-plus-btn');
+            if (!inPriceGutter && !onBtn) {
+                plusBtn.style.display = 'none';
+                return;
+            }
+            if (onBtn) return;
+            const st = getScannerState();
+            const meta = getActiveStockMeta(st);
+            if (!meta) return;
+            let rawPx = null;
+            try { rawPx = st.candlestickSeries.coordinateToPrice(ry); } catch (err) { rawPx = null; }
+            const code = meta.code;
+            const rounded = roundAlertPrice(rawPx, code);
+            if (!(rounded > 0)) {
+                plusBtn.style.display = 'none';
+                return;
+            }
+            hoverPrice = rounded;
+            plusBtn.textContent = `+ ${fmtAlertPx(rounded, code)}`;
+            plusBtn.style.top = `${Math.round(ry)}px`;
+            plusBtn.style.display = 'inline-flex';
+        });
+
+        host.addEventListener('mouseleave', () => {
+            plusBtn.style.display = 'none';
+        });
+    }
+
+    function renderAlertDragHandles() {
+        const host = document.getElementById('cs-chart-canvas-box');
+        if (!host) return;
+        let wrap = document.getElementById('tvp-alert-handles');
+        if (!wrap) {
+            wrap = document.createElement('div');
+            wrap.id = 'tvp-alert-handles';
+            wrap.className = 'tvp-alert-handles';
+            host.appendChild(wrap);
+        }
+        if (!canUseYAxisAlerts()) {
+            wrap.innerHTML = '';
+            return;
+        }
+        const st = getScannerState();
+        const api = getAlertsApi();
+        const meta = getActiveStockMeta(st);
+        if (!st || !api || !meta) {
+            wrap.innerHTML = '';
+            return;
+        }
+        const code = meta.code;
+        const activeAlerts = api.load().filter(a => a && !a.triggered && String(a.code || '').toUpperCase() === code && Number(a.price) > 0);
+        wrap.innerHTML = '';
+        if (!activeAlerts.length) return;
+
+        const hostH = host.clientHeight || 400;
+        const curPx = getCurrentLastClose(st);
+
+        activeAlerts.slice(0, 8).forEach(al => {
+            let ay = null;
+            try { ay = st.candlestickSeries.priceToCoordinate(Number(al.price)); } catch (e) { ay = null; }
+            if (ay == null || !Number.isFinite(ay) || ay < 12 || ay > hostH - 36) return;
+
+            const chip = document.createElement('div');
+            chip.className = 'tvp-al-handle';
+            chip.style.top = `${Math.round(ay)}px`;
+            chip.setAttribute('data-al-id', al.id);
+            chip.title = '상하 드래그로 알림 가격 조절 · ✕ 삭제';
+
+            const dragSpan = document.createElement('span');
+            dragSpan.className = 'tvp-al-drag-lbl';
+            dragSpan.textContent = `↕ ${fmtAlertPx(al.price, code)}`;
+
+            const delBtn = document.createElement('button');
+            delBtn.type = 'button';
+            delBtn.className = 'tvp-al-del-btn';
+            delBtn.setAttribute('aria-label', '알림 삭제');
+            delBtn.textContent = '✕';
+            delBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                api.removeById(al.id);
+                showPowerToast(`🔕 알림 삭제: ${fmtAlertPx(al.price, code)}`);
+            });
+
+            chip.appendChild(dragSpan);
+            chip.appendChild(delBtn);
+
+            chip.addEventListener('mousedown', (e) => {
+                if (e.target === delBtn) return;
+                e.preventDefault();
+                e.stopPropagation();
+                state._draggingAlertId = al.id;
+                chip.classList.add('is-dragging');
+                let guide = document.getElementById('tvp-alert-drag-guide');
+                if (!guide) {
+                    guide = document.createElement('div');
+                    guide.id = 'tvp-alert-drag-guide';
+                    guide.className = 'tvp-alert-drag-guide';
+                    host.appendChild(guide);
+                }
+                guide.style.display = 'block';
+                guide.style.top = `${Math.round(ay)}px`;
+
+                let nextPx = Number(al.price);
+                const onMove = (ev) => {
+                    const rect = host.getBoundingClientRect();
+                    const y = Math.max(14, Math.min(rect.height - 36, ev.clientY - rect.top));
+                    let p = null;
+                    try { p = st.candlestickSeries.coordinateToPrice(y); } catch (err) { p = null; }
+                    const r = roundAlertPrice(p, code);
+                    if (r > 0) {
+                        nextPx = r;
+                        const pctTxt = curPx > 0 ? ` (${r >= curPx ? '+' : ''}${(((r - curPx) / curPx) * 100).toFixed(1)}%)` : '';
+                        dragSpan.textContent = `↕ ${fmtAlertPx(r, code)}${pctTxt}`;
+                    }
+                    chip.style.top = `${Math.round(y)}px`;
+                    guide.style.top = `${Math.round(y)}px`;
+                };
+                const onUp = () => {
+                    document.removeEventListener('mousemove', onMove);
+                    document.removeEventListener('mouseup', onUp);
+                    state._draggingAlertId = null;
+                    chip.classList.remove('is-dragging');
+                    if (guide) guide.style.display = 'none';
+                    if (nextPx > 0 && nextPx !== Number(al.price)) {
+                        const newDir = curPx > 0 && nextPx < curPx ? 'below' : 'above';
+                        api.updatePrice(al.id, nextPx, newDir);
+                        showPowerToast(`🔔 알림 가격 이동: ${fmtAlertPx(nextPx, code)} (${newDir === 'above' ? '이상' : '이하'})`);
+                    }
+                    renderAlertDragHandles();
+                };
+                document.addEventListener('mousemove', onMove);
+                document.addEventListener('mouseup', onUp);
+            });
+
+            wrap.appendChild(chip);
+        });
+    }
+
+    function scheduleAlertHandlesRender() {
+        if (state._alRenderTimer) clearTimeout(state._alRenderTimer);
+        state._alRenderTimer = setTimeout(renderAlertDragHandles, 45);
     }
 
     function init() {
@@ -1286,10 +1553,15 @@
             mountControls();
             bindChartTimeScale();
             if (state.eventsEnabled) scheduleEventRender();
+            scheduleAlertHandlesRender();
             if (state.gaugeOpen) openOrRefreshGaugeModal(false);
+        });
+        window.addEventListener('dajavata:alerts-changed', () => {
+            scheduleAlertHandlesRender();
         });
         window.addEventListener('dajavata:replay-step', () => {
             if (state.eventsEnabled) scheduleEventRender();
+            scheduleAlertHandlesRender();
             if (state.gaugeOpen) openOrRefreshGaugeModal(false);
         });
         window.addEventListener('dajavata:candle-colors-changed', () => {
@@ -1304,6 +1576,7 @@
         });
         window.addEventListener('resize', () => {
             if (state.eventsEnabled) scheduleEventRender();
+            scheduleAlertHandlesRender();
         });
 
         // Retry mount briefly in case ChartWorkspacePro mounts #cwp-inline-ctrl right after us
@@ -1324,6 +1597,7 @@
         openGauge: () => openOrRefreshGaugeModal(true),
         closeGauge: closeGaugeModal,
         refreshEvents: renderEventMarkers,
+        refreshAlertHandles: renderAlertDragHandles,
         toggleFavBar: () => {
             state.favBarOpen = !state.favBarOpen;
             try { localStorage.setItem(FAV_DRAW_OPEN_KEY, state.favBarOpen ? '1' : '0'); } catch (e) {}

@@ -1,0 +1,877 @@
+/**
+ * DAJAVATA TradingView Stage 2 — Shared Treemap Engine & TV-01 Right 42px Collapsible Utility Dock (v190)
+ * - window.DajavataTreemap: Pure-JS squarified treemap & Global-Color-Flip/Light/Dark/OLED colorizer (used by TV-04)
+ * - window.DajavataRightDock: PC (>=1280px) fixed 42px right rail + 320px slide drawer
+ *   (5 Tabs: Watchlist · Price/Kimchi Alerts · 26-Indicator Gauge · Mini Calendar Radar · Stock Memo & Checklist)
+ * Zero-PII, Zero extra backend API load, 0% mobile impact, 0px horizontal overflow.
+ */
+(function () {
+    'use strict';
+
+    if (window.DajavataRightDock && window.DajavataRightDock.__loaded) return;
+
+    const WATCHLIST_KEY = 'dajavata_watchlist_v1';
+    const PRICE_ALERTS_KEY = 'dajavata_price_alerts_v1';
+    const KIMP_ALERTS_KEY = 'dajavata_kimp_alerts_v1';
+    const STOCK_NOTES_KEY = 'dajavata_stock_notes_v1';
+    const TRADER_DB_KEY = 'dajavata_trader_db_v1';
+    const DOCK_HIDDEN_KEY = 'dajavata_tv_dock_hidden_v1';
+
+    function esc(s) {
+        return String(s == null ? '' : s)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    // =========================================================================
+    // Shared Squarified Treemap & Colorizer (TV-04 Crypto / ETF / Screener)
+    // =========================================================================
+    function computeTreemapRects(items, x, y, w, h) {
+        const valid = (Array.isArray(items) ? items : [])
+            .map(it => ({ ...it, _w: Math.max(0.0001, Number(it.weight) || 0.0001) }))
+            .sort((a, b) => b._w - a._w);
+        if (!valid.length || w <= 1 || h <= 1) return [];
+        const out = [];
+
+        function slice(arr, rx, ry, rw, rh) {
+            if (!arr.length || rw <= 0.5 || rh <= 0.5) return;
+            if (arr.length === 1) {
+                out.push({ item: arr[0], x: rx, y: ry, w: rw, h: rh });
+                return;
+            }
+            const total = arr.reduce((s, a) => s + a._w, 0);
+            if (total <= 0) return;
+            let acc = 0;
+            let split = 1;
+            const half = total / 2;
+            for (let i = 0; i < arr.length - 1; i++) {
+                acc += arr[i]._w;
+                split = i + 1;
+                if (acc >= half) break;
+            }
+            const ratio = Math.max(0.05, Math.min(0.95, acc / total));
+            if (rw >= rh) {
+                const w1 = rw * ratio;
+                slice(arr.slice(0, split), rx, ry, w1, rh);
+                slice(arr.slice(split), rx + w1, ry, rw - w1, rh);
+            } else {
+                const h1 = rh * ratio;
+                slice(arr.slice(0, split), rx, ry, rw, h1);
+                slice(arr.slice(split), rx, ry + h1, rw, rh - h1);
+            }
+        }
+
+        slice(valid, x, y, w, h);
+        return out;
+    }
+
+    function getHeatColor(pct, maxScale) {
+        const v = Number(pct);
+        const isGlobal = document.body && document.body.classList.contains('global-colors-theme');
+        const isLight = document.body && document.body.classList.contains('light-theme');
+        if (!Number.isFinite(v) || Math.abs(v) < 0.05) {
+            return isLight
+                ? { bg: '#e2e8f0', border: '#cbd5e1', fg: '#0f172a' }
+                : { bg: '#1e293b', border: 'rgba(148,163,184,0.28)', fg: '#e2e8f0' };
+        }
+        const scale = Math.max(1, Number(maxScale) || 5);
+        const intensity = Math.min(1, Math.abs(v) / scale);
+        const isUp = v > 0;
+        // KR default: up=red, down=blue; Global flip: up=green, down=red
+        let rgb;
+        if (isGlobal) {
+            rgb = isUp ? [16, 185, 129] : [239, 68, 68];
+        } else {
+            rgb = isUp ? [239, 68, 68] : [59, 130, 246];
+        }
+        if (isLight) {
+            const alpha = (0.18 + intensity * 0.62).toFixed(2);
+            const fg = intensity > 0.45 ? '#ffffff' : '#0f172a';
+            return {
+                bg: `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha})`,
+                border: `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, 0.45)`,
+                fg
+            };
+        }
+        const alpha = (0.24 + intensity * 0.66).toFixed(2);
+        return {
+            bg: `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha})`,
+            border: `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, 0.55)`,
+            fg: '#f8fafc'
+        };
+    }
+
+    function renderTreemapHtml(items, opts) {
+        const cfg = opts || {};
+        const height = Math.max(260, Number(cfg.height) || 440);
+        const maxScale = Number(cfg.maxScale) || 5;
+        const unit = cfg.unit || '%';
+        const emptyMsg = cfg.emptyMsg || '표시할 히트맵 데이터가 없습니다.';
+        const clean = (Array.isArray(items) ? items : []).filter(it => it && it.code);
+        if (!clean.length) {
+            return `<div class="tvtm-empty">${esc(emptyMsg)}</div>`;
+        }
+        // Compute in normalized 1000 x 1000 space -> responsive percentage boxes!
+        const rects = computeTreemapRects(clean, 0, 0, 1000, 1000);
+        const tilesHtml = rects.map(r => {
+            const it = r.item;
+            const leftPct = (r.x / 10).toFixed(3);
+            const topPct = (r.y / 10).toFixed(3);
+            const wPct = (r.w / 10).toFixed(3);
+            const hPct = (r.h / 10).toFixed(3);
+            const areaPct = (r.w * r.h) / 10000;
+            const col = getHeatColor(it.pct, maxScale);
+            const pctNum = Number(it.pct);
+            const pctStr = Number.isFinite(pctNum)
+                ? `${pctNum > 0 ? '+' : ''}${pctNum.toFixed(2)}${unit}`
+                : '-';
+            const sizeCls = areaPct >= 3.5 ? 'is-lg' : (areaPct >= 1.1 ? 'is-md' : 'is-sm');
+            const showSub = areaPct >= 1.8 && it.sub;
+            const showVal = areaPct >= 0.42;
+            const showName = areaPct >= 0.22;
+            const titleAttr = `${it.name || it.code} (${it.code}) · ${pctStr}${it.meta ? ' · ' + it.meta : ''}`;
+            return `
+                <button type="button" class="tvtm-tile ${sizeCls}"
+                    data-tvtm-code="${esc(it.code)}"
+                    data-tvtm-name="${esc(it.name || it.code)}"
+                    data-tvtm-market="${esc(it.market || '')}"
+                    title="${esc(titleAttr)}"
+                    style="left:${leftPct}%;top:${topPct}%;width:${wPct}%;height:${hPct}%;background:${col.bg};border-color:${col.border};color:${col.fg};">
+                    ${showName ? `<span class="tvtm-name">${esc(it.shortName || it.name || it.code)}</span>` : ''}
+                    ${showVal ? `<span class="tvtm-pct">${esc(pctStr)}</span>` : ''}
+                    ${showSub ? `<span class="tvtm-sub">${esc(it.sub)}</span>` : ''}
+                </button>
+            `;
+        }).join('');
+        return `<div class="tvtm-board" style="height:${height}px;">${tilesHtml}</div>`;
+    }
+
+    window.DajavataTreemap = {
+        compute: computeTreemapRects,
+        getHeatColor,
+        renderHtml: renderTreemapHtml,
+    };
+
+    // =========================================================================
+    // TV-01: Right 42px Collapsible Utility Dock
+    // =========================================================================
+    const dockState = {
+        activeTab: null, // null = drawer closed; 'watch' | 'alerts' | 'gauge' | 'calendar' | 'notes'
+        railHidden: (() => {
+            try { return localStorage.getItem(DOCK_HIDDEN_KEY) === '1'; } catch (e) { return false; }
+        })(),
+        watchQuery: '',
+        calendarCache: null,
+        calendarLoading: false,
+        noteSelectedCode: '',
+    };
+
+    const TABS = [
+        { id: 'watch', icon: 'ph-star', label: '워치리스트', title: '미니 워치리스트 (실시간 시세 연동)' },
+        { id: 'alerts', icon: 'ph-bell-ringing', label: '알림', title: '가격·김프 알림 로그 & 빠른 등록' },
+        { id: 'gauge', icon: 'ph-gauge', label: '기술 합의', title: '26지표 테크니컬 속도계 게이지' },
+        { id: 'calendar', icon: 'ph-calendar-dots', label: '일정', title: '미니 일정 레이더 (FOMC·CPI·보호예수)' },
+        { id: 'notes', icon: 'ph-note-pencil', label: '메모·체크', title: '빠른 종목 메모 & 매매 체크리스트' },
+    ];
+
+    function isDesktopDockViewport() {
+        return window.innerWidth >= 1280;
+    }
+
+    function openInScanner(code, name) {
+        const clean = String(code || '').trim().toUpperCase();
+        if (!clean) return;
+        if (window.ChartScanner && typeof window.ChartScanner.openStock === 'function') {
+            window.ChartScanner.openStock(clean, name || clean);
+        } else {
+            window.location.href = `/?view=scanner&code=${encodeURIComponent(clean)}`;
+        }
+    }
+
+    function getCurrentScannerStock() {
+        try {
+            const st = window.ChartScanner && window.ChartScanner._p0TestHooks && window.ChartScanner._p0TestHooks.getState();
+            if (st && st.currentStock && st.currentStock.code) {
+                const candles = Array.isArray(st.currentCandles) ? st.currentCandles : [];
+                const lastC = candles.length ? candles[candles.length - 1] : null;
+                return {
+                    code: String(st.currentStock.code).toUpperCase(),
+                    name: st.currentStock.name || st.currentStock.code,
+                    price: lastC ? Number(lastC.close) : Number(st.currentStock.price || 0),
+                    tf: st.activeTimeframe || '1D',
+                    replayMode: !!st.replayMode,
+                    candles
+                };
+            }
+        } catch (e) {}
+        return null;
+    }
+
+    function fmtAssetPx(price, code) {
+        const n = Number(price);
+        if (!Number.isFinite(n) || n <= 0) return '-';
+        if (typeof window.dajavataFormatAssetPrice === 'function') {
+            return window.dajavataFormatAssetPrice(n, code);
+        }
+        const isUs = typeof window.dajavataIsUsStock === 'function'
+            ? window.dajavataIsUsStock(code)
+            : /^[A-Z][A-Z0-9.-]{0,6}$/.test(String(code || ''));
+        if (isUs) return `$${n < 1 ? n.toFixed(4) : n.toFixed(2)}`;
+        if (String(code || '').toUpperCase().startsWith('KRW-') && n < 1000) {
+            return `${n < 10 ? n.toFixed(3) : n.toFixed(1)}원`;
+        }
+        return `${Math.round(n).toLocaleString()}원`;
+    }
+
+    function loadWatchlist() {
+        try {
+            const arr = JSON.parse(localStorage.getItem(WATCHLIST_KEY) || '[]');
+            return Array.isArray(arr) ? arr : [];
+        } catch (e) { return []; }
+    }
+    function loadPriceAlerts() {
+        try {
+            const arr = JSON.parse(localStorage.getItem(PRICE_ALERTS_KEY) || '[]');
+            return Array.isArray(arr) ? arr : [];
+        } catch (e) { return []; }
+    }
+    function loadKimpAlerts() {
+        try {
+            const arr = JSON.parse(localStorage.getItem(KIMP_ALERTS_KEY) || '[]');
+            return Array.isArray(arr) ? arr : [];
+        } catch (e) { return []; }
+    }
+    function loadStockNotes() {
+        try {
+            const obj = JSON.parse(localStorage.getItem(STOCK_NOTES_KEY) || '{}');
+            return obj && typeof obj === 'object' ? obj : {};
+        } catch (e) { return {}; }
+    }
+    function saveStockNotes(obj) {
+        try { localStorage.setItem(STOCK_NOTES_KEY, JSON.stringify(obj || {})); } catch (e) {}
+    }
+    function loadTraderChecklist() {
+        try {
+            const db = JSON.parse(localStorage.getItem(TRADER_DB_KEY) || '{}');
+            if (db && Array.isArray(db.checklist)) return db.checklist;
+        } catch (e) {}
+        return [
+            { id: 'c1', text: '손절가 및 1R 포지션 크기 계산 완료', done: false },
+            { id: 'c2', text: '상위 타임프레임(일봉/주봉) 추세 방향 일치 확인', done: false },
+            { id: 'c3', text: '실적·FOMC·보호예수 등 주요 이벤트 일정 점검', done: false },
+        ];
+    }
+    function toggleTraderChecklistItem(id) {
+        try {
+            const raw = JSON.parse(localStorage.getItem(TRADER_DB_KEY) || '{}') || {};
+            const list = Array.isArray(raw.checklist) ? raw.checklist : loadTraderChecklist();
+            raw.checklist = list.map(it => (String(it.id) === String(id) ? { ...it, done: !it.done } : it));
+            localStorage.setItem(TRADER_DB_KEY, JSON.stringify(raw));
+        } catch (e) {}
+    }
+
+    function updateRailAlertBadge() {
+        const badge = document.getElementById('tvd-rail-alert-badge');
+        if (!badge) return;
+        const activeP = loadPriceAlerts().filter(a => a && !a.triggered).length;
+        const activeK = loadKimpAlerts().length;
+        const total = activeP + activeK;
+        badge.textContent = total > 99 ? '99+' : String(total);
+        badge.style.display = total > 0 ? 'inline-flex' : 'none';
+    }
+
+    function renderWatchTab() {
+        const list = loadWatchlist();
+        const quotes = (window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.getAllQuotes === 'function')
+            ? window.DajavataLiveQuotes.getAllQuotes()
+            : {};
+        const q = dockState.watchQuery.trim().toLowerCase();
+        const filtered = list.filter(it => {
+            if (!q) return true;
+            return String(it.name || '').toLowerCase().includes(q) || String(it.code || '').toLowerCase().includes(q);
+        });
+        const rowsHtml = filtered.length
+            ? filtered.map(it => {
+                const code = String(it.code || '').toUpperCase();
+                const live = quotes[code] || quotes[String(it.code || '')] || null;
+                const px = live && Number(live.price) > 0 ? Number(live.price) : Number(it.price || it.current_price || 0);
+                const chg = live && Number.isFinite(Number(live.changeRate))
+                    ? Number(live.changeRate)
+                    : (Number.isFinite(Number(it.day1)) ? Number(it.day1) : null);
+                const cls = chg == null ? '' : (chg > 0 ? 'is-up' : (chg < 0 ? 'is-down' : ''));
+                const chgStr = chg == null ? '-' : `${chg > 0 ? '+' : ''}${chg.toFixed(2)}%`;
+                return `
+                    <div class="tvd-watch-row" data-tvd-open="${esc(code)}" data-tvd-name="${esc(it.name || code)}">
+                        <div class="tvd-watch-left">
+                            <span class="tvd-watch-name">${esc(it.name || code)}</span>
+                            <span class="tvd-watch-code">${esc(code)}</span>
+                        </div>
+                        <div class="tvd-watch-right">
+                            <span class="tvd-watch-px">${esc(fmtAssetPx(px, code))}</span>
+                            <span class="tvd-watch-chg ${cls}">${esc(chgStr)}</span>
+                        </div>
+                        <button type="button" class="tvd-mini-x" data-tvd-rm-watch="${esc(code)}" title="워치리스트에서 제거" aria-label="제거">✕</button>
+                    </div>
+                `;
+            }).join('')
+            : `<div class="tvd-empty">
+                ${list.length ? '검색 조건에 맞는 종목이 없습니다.' : '등록된 관심종목이 없습니다.<br/>차트 스캐너에서 ⭐ 관심종목을 추가해 보세요.'}
+               </div>`;
+        return `
+            <div class="tvd-section-bar">
+                <input type="text" class="tvd-inp" id="tvd-watch-search" value="${esc(dockState.watchQuery)}" placeholder="관심종목 필터 (종목명/티커)..." aria-label="관심종목 필터">
+            </div>
+            <div class="tvd-list">${rowsHtml}</div>
+            <div class="tvd-foot-actions">
+                <button type="button" class="tvd-btn-full" id="tvd-open-full-watch">⭐ 전체 워치리스트 관리 열기</button>
+            </div>
+        `;
+    }
+
+    function renderAlertsTab() {
+        const pAlerts = loadPriceAlerts();
+        const kAlerts = loadKimpAlerts();
+        const cur = getCurrentScannerStock();
+        const quickAddHtml = cur ? `
+            <div class="tvd-quick-box">
+                <div class="tvd-quick-title">🔔 빠른 가격 알림 (${esc(cur.name)})</div>
+                <div class="tvd-quick-row">
+                    <input type="number" class="tvd-inp" id="tvd-al-px" step="any" value="${cur.price > 0 ? esc(cur.price) : ''}" placeholder="목표가">
+                    <select class="tvd-sel" id="tvd-al-dir" aria-label="돌파 방향">
+                        <option value="above">이상 돌파</option>
+                        <option value="below">이하 이탈</option>
+                    </select>
+                    <button type="button" class="tvd-btn-pri" id="tvd-al-add">등록</button>
+                </div>
+            </div>
+        ` : '';
+
+        const pHtml = pAlerts.length
+            ? pAlerts.slice(0, 20).map(a => `
+                <div class="tvd-alert-row ${a.triggered ? 'is-hit' : ''}">
+                    <div class="tvd-alert-main" data-tvd-open="${esc(a.code)}" data-tvd-name="${esc(a.name || a.code)}">
+                        <div class="tvd-alert-top">
+                            <strong>${esc(a.name || a.code)}</strong>
+                            <span class="tvd-badge ${a.triggered ? 'is-hit' : 'is-wait'}">${a.triggered ? '도달 완료' : (a.dir === 'below' ? '≤ 이하' : '≥ 이상')}</span>
+                        </div>
+                        <div class="tvd-alert-sub">${esc(fmtAssetPx(a.price, a.code))} · ${esc(a.note || '가격 도달')}</div>
+                    </div>
+                    <button type="button" class="tvd-mini-x" data-tvd-del-al="${esc(a.id)}" aria-label="알림 삭제">✕</button>
+                </div>
+            `).join('')
+            : '<div class="tvd-empty">등록된 가격 알림이 없습니다.<br/>차트 우측 가격축(Y축)의 <b>+</b> 버튼으로도 즉시 등록할 수 있습니다.</div>';
+
+        const kHtml = kAlerts.length
+            ? `<div class="tvd-sub-hdr">🪙 김치프리미엄 로컬 알림 (${kAlerts.length})</div>` + kAlerts.map((ka, idx) => `
+                <div class="tvd-alert-row">
+                    <div class="tvd-alert-main" data-tvd-open="KRW-${esc(ka.sym || 'BTC')}" data-tvd-name="${esc(ka.sym || 'BTC')}">
+                        <div class="tvd-alert-top"><strong>${esc(ka.sym)} 김프</strong><span class="tvd-badge is-wait">${esc(ka.op || '>=')} ${esc(ka.targetPct != null ? ka.targetPct : ka.val)}%</span></div>
+                    </div>
+                    <button type="button" class="tvd-mini-x" data-tvd-del-kal="${idx}" aria-label="김프 알림 삭제">✕</button>
+                </div>
+            `).join('')
+            : '';
+
+        return `${quickAddHtml}<div class="tvd-sub-hdr">📈 종목·코인 가격 알림 (${pAlerts.length})</div><div class="tvd-list">${pHtml}</div>${kHtml}`;
+    }
+
+    function renderGaugeTab() {
+        const cur = getCurrentScannerStock();
+        if (!cur || !cur.candles || cur.candles.length < 30 || !window.DajavataTvPower || typeof window.DajavataTvPower.computeTechnicals26 !== 'function') {
+            return `
+                <div class="tvd-empty">
+                    현재 열려 있는 차트 데이터가 없습니다.<br/>
+                    AI 차트 스캐너를 열면 26개 표준 지표 실시간 합의를 여기에서 바로 확인할 수 있습니다.
+                    <div style="margin-top:12px;">
+                        <button type="button" class="tvd-btn-pri" id="tvd-go-scanner-btn">📈 AI 차트 스캐너 열기</button>
+                    </div>
+                </div>
+            `;
+        }
+        const res = window.DajavataTvPower.computeTechnicals26(cur.candles);
+        if (!res) return '<div class="tvd-empty">캔들 데이터가 부족합니다(최소 30봉 필요).</div>';
+        const s = res.allSummary;
+        const osc = res.oscSummary;
+        const ma = res.maSummary;
+        const deg = Math.max(-75, Math.min(75, (s.score || 0) * 75));
+        const rad = ((deg - 90) * Math.PI) / 180;
+        const nx = (100 + 60 * Math.cos(rad)).toFixed(1);
+        const ny = (96 + 60 * Math.sin(rad)).toFixed(1);
+        return `
+            <div class="tvd-gauge-card">
+                <div class="tvd-gauge-hdr">
+                    <strong>${esc(cur.name)}</strong>
+                    <span class="tvd-badge is-wait">${esc(cur.tf)}${cur.replayMode ? ' · 리플레이' : ''}</span>
+                </div>
+                <svg class="tvd-gauge-svg" viewBox="0 0 200 116" aria-hidden="true">
+                    <path d="M 22 96 A 78 78 0 0 1 56 32" fill="none" stroke="var(--tvp-sell-strong, #3b82f6)" stroke-width="10" stroke-linecap="round"/>
+                    <path d="M 60 30 A 78 78 0 0 1 98 18" fill="none" stroke="var(--tvp-sell, #60a5fa)" stroke-width="10"/>
+                    <path d="M 102 18 A 78 78 0 0 1 140 30" fill="none" stroke="var(--tvp-buy, #fb7185)" stroke-width="10"/>
+                    <path d="M 144 32 A 78 78 0 0 1 178 96" fill="none" stroke="var(--tvp-buy-strong, #f43f5e)" stroke-width="10" stroke-linecap="round"/>
+                    <line x1="100" y1="96" x2="${nx}" y2="${ny}" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+                    <circle cx="100" cy="96" r="5.5" fill="currentColor"/>
+                </svg>
+                <div class="tvd-gauge-rating">${esc(s.ratingLabel || s.label || '')}</div>
+                <div class="tvd-gauge-counts">
+                    <span>매도 <b>${s.sell}</b></span>
+                    <span>중립 <b>${s.neutral}</b></span>
+                    <span>매수 <b>${s.buy}</b></span>
+                </div>
+            </div>
+            <div class="tvd-gauge-split">
+                <div class="tvd-gs-box">
+                    <div class="tvd-gs-t">오실레이터 (11)</div>
+                    <div class="tvd-gs-v">${esc(osc.ratingLabel || osc.label || '')}</div>
+                    <div class="tvd-gs-c">매도 ${osc.sell} · 중립 ${osc.neutral} · 매수 ${osc.buy}</div>
+                </div>
+                <div class="tvd-gs-box">
+                    <div class="tvd-gs-t">이동평균선 (15)</div>
+                    <div class="tvd-gs-v">${esc(ma.ratingLabel || ma.label || '')}</div>
+                    <div class="tvd-gs-c">매도 ${ma.sell} · 중립 ${ma.neutral} · 매수 ${ma.buy}</div>
+                </div>
+            </div>
+            <div class="tvd-foot-actions">
+                <button type="button" class="tvd-btn-full" id="tvd-open-full-gauge">🧭 26개 세부 지표 전체 표 열기</button>
+            </div>
+        `;
+    }
+
+    async function ensureCalendarCache() {
+        if (dockState.calendarCache || dockState.calendarLoading) return;
+        dockState.calendarLoading = true;
+        try {
+            const [cal, mn] = await Promise.all([
+                fetch('data/quant_hub_calendar.json').then(r => (r.ok ? r.json() : null)).catch(() => null),
+                fetch('data/market_note_cache.json').then(r => (r.ok ? r.json() : null)).catch(() => null),
+            ]);
+            const events = [];
+            const highMacroRe = /(FOMC|Fed Interest Rate|Federal Funds|CPI\b|Core CPI|PCE Price|Nonfarm Payroll|Non-Farm|GDP\b|Unemployment Rate)/i;
+            const noisyRe = /(\bn\.s\.a\b|\bs\.a\b|Cleveland\s+CPI|Index\b)/i;
+            if (cal && cal.calendar) {
+                (cal.calendar.us_economic || []).forEach(it => {
+                    if (!it || !it.t || !it.event) return;
+                    if (!highMacroRe.test(it.event) || noisyRe.test(it.event)) return;
+                    events.push({
+                        date: String(it.t).slice(0, 10),
+                        badge: '🏛️',
+                        title: it.event,
+                        sub: [it.estimate != null ? `예상 ${it.estimate}` : '', it.actual != null ? `실제 ${it.actual}` : '발표 예정'].filter(Boolean).join(' · '),
+                        code: ''
+                    });
+                });
+                (cal.calendar.us_earnings || []).slice(0, 20).forEach(it => {
+                    if (!it || !it.date || !it.symbol) return;
+                    events.push({
+                        date: String(it.date).slice(0, 10),
+                        badge: 'E',
+                        title: `${it.symbol} 실적발표`,
+                        sub: it.epsEst != null ? `예상 EPS ${Number(it.epsEst).toFixed(2)}` : '실적 예정',
+                        code: String(it.symbol).toUpperCase()
+                    });
+                });
+            }
+            if (mn && mn.lockup_schedule) {
+                (mn.lockup_schedule.upcomingEstimated || []).slice(0, 15).forEach(it => {
+                    if (!it || !it.date || !it.code) return;
+                    events.push({
+                        date: String(it.date).slice(0, 10),
+                        badge: '🔒',
+                        title: `${it.name || it.code} 보호예수(${it.milestone || '추정'})`,
+                        sub: '신규상장 보호예수 도래 추정',
+                        code: String(it.code).toUpperCase()
+                    });
+                });
+            }
+            events.sort((a, b) => b.date.localeCompare(a.date));
+            dockState.calendarCache = events.slice(0, 45);
+        } catch (e) {
+            dockState.calendarCache = [];
+        } finally {
+            dockState.calendarLoading = false;
+            if (dockState.activeTab === 'calendar') renderDrawerBody();
+        }
+    }
+
+    function renderCalendarTab() {
+        if (!dockState.calendarCache) {
+            ensureCalendarCache();
+            return '<div class="tvd-empty">일정 레이더 데이터를 불러오는 중...</div>';
+        }
+        const list = dockState.calendarCache;
+        if (!list.length) return '<div class="tvd-empty">표시할 주요 일정이 없습니다.</div>';
+        return `
+            <div class="tvd-list">
+                ${list.map(ev => `
+                    <div class="tvd-cal-row"${ev.code ? ` data-tvd-open="${esc(ev.code)}" data-tvd-name="${esc(ev.title)}" style="cursor:pointer;"` : ''}>
+                        <div class="tvd-cal-top">
+                            <span class="tvd-cal-ico">${esc(ev.badge)}</span>
+                            <strong class="tvd-cal-t">${esc(ev.title)}</strong>
+                            <span class="tvd-cal-dt">${esc(ev.date)}</span>
+                        </div>
+                        ${ev.sub ? `<div class="tvd-cal-sub">${esc(ev.sub)}</div>` : ''}
+                    </div>
+                `).join('')}
+            </div>
+            <div class="tvd-foot-actions">
+                <button type="button" class="tvd-btn-full" id="tvd-open-full-cal">📅 증시 일정 캘린더 전체 열기</button>
+            </div>
+        `;
+    }
+
+    function renderNotesTab() {
+        const cur = getCurrentScannerStock();
+        const notes = loadStockNotes();
+        const activeCode = dockState.noteSelectedCode || (cur && cur.code) || Object.keys(notes)[0] || '';
+        const activeName = (cur && cur.code === activeCode) ? cur.name : (notes[activeCode] && notes[activeCode].name) || activeCode;
+        const noteText = (notes[activeCode] && typeof notes[activeCode] === 'object')
+            ? (notes[activeCode].text || notes[activeCode].memo || '')
+            : (typeof notes[activeCode] === 'string' ? notes[activeCode] : '');
+        const checklist = loadTraderChecklist();
+        return `
+            <div class="tvd-sub-hdr">📝 빠른 종목 메모 ${activeCode ? `(${esc(activeName)})` : ''}</div>
+            ${activeCode ? `
+                <textarea class="tvd-textarea" id="tvd-memo-ta" rows="5" placeholder="${esc(activeName)} 매매 시나리오·핵심 지지/저항 메모...">${esc(noteText)}</textarea>
+                <div style="display:flex;justify-content:space-between;align-items:center;margin:6px 0 12px;">
+                    <span class="tvd-muted-sm" id="tvd-memo-status">로컬 자동 저장 (Zero-PII)</span>
+                    <button type="button" class="tvd-btn-pri" id="tvd-memo-save">저장</button>
+                </div>
+            ` : '<div class="tvd-empty" style="padding:12px;">차트에서 종목을 열면 해당 종목 메모를 바로 기록할 수 있습니다.</div>'}
+            <div class="tvd-sub-hdr">✅ 매매 전 체크리스트 (트레이더 룸 연동)</div>
+            <div class="tvd-check-list">
+                ${checklist.slice(0, 10).map(ch => `
+                    <label class="tvd-chk-row ${ch.done ? 'is-done' : ''}">
+                        <input type="checkbox" data-tvd-chk="${esc(ch.id)}"${ch.done ? ' checked' : ''}>
+                        <span>${esc(ch.text || ch.title || '')}</span>
+                    </label>
+                `).join('')}
+            </div>
+        `;
+    }
+
+    function renderDrawerBody() {
+        const body = document.getElementById('tvd-drawer-body');
+        const titleEl = document.getElementById('tvd-drawer-title');
+        if (!body || !titleEl) return;
+        const tabMeta = TABS.find(t => t.id === dockState.activeTab);
+        titleEl.textContent = tabMeta ? tabMeta.label : '';
+
+        if (dockState.activeTab === 'watch') body.innerHTML = renderWatchTab();
+        else if (dockState.activeTab === 'alerts') body.innerHTML = renderAlertsTab();
+        else if (dockState.activeTab === 'gauge') body.innerHTML = renderGaugeTab();
+        else if (dockState.activeTab === 'calendar') body.innerHTML = renderCalendarTab();
+        else if (dockState.activeTab === 'notes') body.innerHTML = renderNotesTab();
+
+        bindDrawerBodyEvents(body);
+    }
+
+    function bindDrawerBodyEvents(body) {
+        body.querySelectorAll('[data-tvd-open]').forEach(el => {
+            el.addEventListener('click', (e) => {
+                if (e.target && e.target.closest('button')) return;
+                openInScanner(el.getAttribute('data-tvd-open'), el.getAttribute('data-tvd-name'));
+            });
+        });
+        const wSearch = body.querySelector('#tvd-watch-search');
+        if (wSearch) {
+            wSearch.addEventListener('input', () => {
+                dockState.watchQuery = wSearch.value;
+                const pos = wSearch.selectionStart;
+                renderDrawerBody();
+                const next = document.getElementById('tvd-watch-search');
+                if (next) { next.focus(); try { next.setSelectionRange(pos, pos); } catch (e) {} }
+            });
+        }
+        body.querySelectorAll('[data-tvd-rm-watch]').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const rmCode = String(btn.getAttribute('data-tvd-rm-watch') || '').toUpperCase();
+                const next = loadWatchlist().filter(it => String(it.code || '').toUpperCase() !== rmCode);
+                try { localStorage.setItem(WATCHLIST_KEY, JSON.stringify(next)); } catch (err) {}
+                window.dispatchEvent(new CustomEvent('dajavata:watchlist-changed'));
+                renderDrawerBody();
+            });
+        });
+        const fullW = body.querySelector('#tvd-open-full-watch');
+        if (fullW) {
+            fullW.addEventListener('click', () => {
+                const li = document.querySelector('#sidebar li[data-action="pro-watchlist"]');
+                if (li) li.click();
+            });
+        }
+        const addAlBtn = body.querySelector('#tvd-al-add');
+        if (addAlBtn) {
+            addAlBtn.addEventListener('click', () => {
+                const cur = getCurrentScannerStock();
+                const pxInp = body.querySelector('#tvd-al-px');
+                const dirSel = body.querySelector('#tvd-al-dir');
+                const px = Number(pxInp && pxInp.value);
+                if (!cur || !(px > 0)) return;
+                if (window.ChartScanner && window.ChartScanner._alertsApi && typeof window.ChartScanner._alertsApi.add === 'function') {
+                    window.ChartScanner._alertsApi.add({
+                        code: cur.code,
+                        name: cur.name,
+                        price: px,
+                        dir: dirSel ? dirSel.value : 'above',
+                        note: '퀵 독 등록'
+                    });
+                } else {
+                    const list = loadPriceAlerts();
+                    list.unshift({
+                        id: 'al-' + Date.now(),
+                        code: cur.code,
+                        name: cur.name,
+                        price: px,
+                        dir: dirSel ? dirSel.value : 'above',
+                        note: '퀵 독 등록',
+                        triggered: false,
+                        createdAt: new Date().toISOString().slice(0, 16).replace('T', ' ')
+                    });
+                    try { localStorage.setItem(PRICE_ALERTS_KEY, JSON.stringify(list.slice(0, 40))); } catch (e) {}
+                }
+                updateRailAlertBadge();
+                renderDrawerBody();
+            });
+        }
+        body.querySelectorAll('[data-tvd-del-al]').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const id = btn.getAttribute('data-tvd-del-al');
+                if (window.ChartScanner && window.ChartScanner._alertsApi && typeof window.ChartScanner._alertsApi.removeById === 'function') {
+                    window.ChartScanner._alertsApi.removeById(id);
+                } else {
+                    const next = loadPriceAlerts().filter(x => x.id !== id);
+                    try { localStorage.setItem(PRICE_ALERTS_KEY, JSON.stringify(next)); } catch (err) {}
+                }
+                updateRailAlertBadge();
+                renderDrawerBody();
+            });
+        });
+        body.querySelectorAll('[data-tvd-del-kal]').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const idx = Number(btn.getAttribute('data-tvd-del-kal'));
+                const list = loadKimpAlerts();
+                list.splice(idx, 1);
+                try { localStorage.setItem(KIMP_ALERTS_KEY, JSON.stringify(list)); } catch (err) {}
+                updateRailAlertBadge();
+                renderDrawerBody();
+            });
+        });
+        const goSc = body.querySelector('#tvd-go-scanner-btn');
+        if (goSc) {
+            goSc.addEventListener('click', () => {
+                const li = document.querySelector('#sidebar li[data-action="chart-scanner"]');
+                if (li) li.click();
+            });
+        }
+        const fullG = body.querySelector('#tvd-open-full-gauge');
+        if (fullG) {
+            fullG.addEventListener('click', () => {
+                if (window.DajavataTvPower && typeof window.DajavataTvPower.openGauge === 'function') {
+                    window.DajavataTvPower.openGauge();
+                }
+            });
+        }
+        const fullCal = body.querySelector('#tvd-open-full-cal');
+        if (fullCal) {
+            fullCal.addEventListener('click', () => {
+                const li = document.querySelector('#sidebar li[data-action="quant-calendar"]');
+                if (li) li.click();
+            });
+        }
+        const memoSave = body.querySelector('#tvd-memo-save');
+        if (memoSave) {
+            memoSave.addEventListener('click', () => {
+                const cur = getCurrentScannerStock();
+                const ta = body.querySelector('#tvd-memo-ta');
+                const stEl = body.querySelector('#tvd-memo-status');
+                const code = dockState.noteSelectedCode || (cur && cur.code) || '';
+                if (!code || !ta) return;
+                const notes = loadStockNotes();
+                notes[code] = {
+                    ...(typeof notes[code] === 'object' ? notes[code] : {}),
+                    name: (cur && cur.code === code) ? cur.name : ((notes[code] && notes[code].name) || code),
+                    text: ta.value,
+                    updatedAt: new Date().toISOString().slice(0, 16).replace('T', ' ')
+                };
+                saveStockNotes(notes);
+                if (stEl) stEl.textContent = '✓ 저장 완료!';
+            });
+        }
+        body.querySelectorAll('[data-tvd-chk]').forEach(chk => {
+            chk.addEventListener('change', () => {
+                toggleTraderChecklistItem(chk.getAttribute('data-tvd-chk'));
+                const lbl = chk.closest('.tvd-chk-row');
+                if (lbl) lbl.classList.toggle('is-done', chk.checked);
+            });
+        });
+    }
+
+    function syncDockVisibility() {
+        const rail = document.getElementById('tvd-rail');
+        const drawer = document.getElementById('tvd-drawer');
+        const restore = document.getElementById('tvd-restore-tab');
+        if (!rail || !drawer || !restore) return;
+        const desktop = isDesktopDockViewport();
+        if (!desktop) {
+            rail.style.display = 'none';
+            drawer.style.display = 'none';
+            restore.style.display = 'none';
+            document.body.classList.remove('tvd-rail-visible');
+            return;
+        }
+        const hadRail = document.body.classList.contains('tvd-rail-visible');
+        if (dockState.railHidden) {
+            rail.style.display = 'none';
+            drawer.style.display = 'none';
+            restore.style.display = 'flex';
+            document.body.classList.remove('tvd-rail-visible');
+        } else {
+            rail.style.display = 'flex';
+            restore.style.display = 'none';
+            document.body.classList.add('tvd-rail-visible');
+            drawer.style.display = dockState.activeTab ? 'flex' : 'none';
+        }
+        const hasRail = document.body.classList.contains('tvd-rail-visible');
+        if (hadRail !== hasRail) {
+            setTimeout(() => { try { window.dispatchEvent(new Event('resize')); } catch (e) {} }, 60);
+        }
+        rail.querySelectorAll('.tvd-rail-btn[data-tvd-tab]').forEach(b => {
+            b.classList.toggle('active', b.getAttribute('data-tvd-tab') === dockState.activeTab);
+        });
+    }
+
+    function toggleTab(tabId) {
+        if (dockState.railHidden) {
+            dockState.railHidden = false;
+            try { localStorage.setItem(DOCK_HIDDEN_KEY, '0'); } catch (e) {}
+        }
+        dockState.activeTab = (dockState.activeTab === tabId) ? null : tabId;
+        if (dockState.activeTab === 'notes') {
+            const cur = getCurrentScannerStock();
+            if (cur && cur.code) dockState.noteSelectedCode = cur.code;
+        }
+        syncDockVisibility();
+        if (dockState.activeTab) renderDrawerBody();
+    }
+
+    function closeDrawer() {
+        if (!dockState.activeTab) return;
+        dockState.activeTab = null;
+        syncDockVisibility();
+    }
+
+    function mountRightDock() {
+        if (document.getElementById('tvd-rail')) return;
+        const rail = document.createElement('aside');
+        rail.id = 'tvd-rail';
+        rail.className = 'tvd-rail';
+        rail.setAttribute('aria-label', '우측 퀵 유틸리티 독');
+        rail.innerHTML = `
+            <div class="tvd-rail-top">
+                ${TABS.map(t => `
+                    <button type="button" class="tvd-rail-btn" data-tvd-tab="${t.id}" title="${esc(t.title)}" aria-label="${esc(t.label)}">
+                        <i class="ph ${t.icon}"></i>
+                        ${t.id === 'alerts' ? '<span class="tvd-rail-badge" id="tvd-rail-alert-badge" style="display:none;">0</span>' : ''}
+                    </button>
+                `).join('')}
+            </div>
+            <div class="tvd-rail-bottom">
+                <button type="button" class="tvd-rail-btn tvd-rail-hide-btn" id="tvd-rail-hide" title="우측 퀵 독 숨기기" aria-label="우측 퀵 독 숨기기">
+                    <i class="ph ph-caret-line-right"></i>
+                </button>
+            </div>
+        `;
+
+        const drawer = document.createElement('div');
+        drawer.id = 'tvd-drawer';
+        drawer.className = 'tvd-drawer';
+        drawer.setAttribute('role', 'complementary');
+        drawer.setAttribute('aria-label', '퀵 유틸리티 패널');
+        drawer.innerHTML = `
+            <div class="tvd-drawer-hdr">
+                <strong id="tvd-drawer-title"></strong>
+                <button type="button" class="tvd-drawer-close" id="tvd-drawer-close" aria-label="패널 닫기">✕</button>
+            </div>
+            <div class="tvd-drawer-body" id="tvd-drawer-body"></div>
+        `;
+
+        const restore = document.createElement('button');
+        restore.type = 'button';
+        restore.id = 'tvd-restore-tab';
+        restore.className = 'tvd-restore-tab';
+        restore.title = '우측 퀵 유틸리티 독 열기';
+        restore.setAttribute('aria-label', '우측 퀵 유틸리티 독 열기');
+        restore.innerHTML = '<i class="ph ph-caret-line-left"></i>';
+
+        document.body.appendChild(rail);
+        document.body.appendChild(drawer);
+        document.body.appendChild(restore);
+
+        rail.querySelectorAll('.tvd-rail-btn[data-tvd-tab]').forEach(btn => {
+            btn.addEventListener('click', () => toggleTab(btn.getAttribute('data-tvd-tab')));
+        });
+        rail.querySelector('#tvd-rail-hide').addEventListener('click', () => {
+            dockState.activeTab = null;
+            dockState.railHidden = true;
+            try { localStorage.setItem(DOCK_HIDDEN_KEY, '1'); } catch (e) {}
+            syncDockVisibility();
+        });
+        drawer.querySelector('#tvd-drawer-close').addEventListener('click', closeDrawer);
+        restore.addEventListener('click', () => {
+            dockState.railHidden = false;
+            try { localStorage.setItem(DOCK_HIDDEN_KEY, '0'); } catch (e) {}
+            syncDockVisibility();
+        });
+
+        window.addEventListener('resize', syncDockVisibility);
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape' && dockState.activeTab) closeDrawer();
+        });
+
+        const refreshIfOpen = (tabs) => {
+            updateRailAlertBadge();
+            if (dockState.activeTab && (!tabs || tabs.includes(dockState.activeTab))) {
+                renderDrawerBody();
+            }
+        };
+        window.addEventListener('dajavata:alerts-changed', () => refreshIfOpen(['alerts']));
+        window.addEventListener('dajavata:watchlist-changed', () => refreshIfOpen(['watch']));
+        window.addEventListener('dajavata:chart-rendered', () => refreshIfOpen(['gauge', 'alerts', 'notes']));
+        window.addEventListener('dajavata:scanner-chart-rendered', () => refreshIfOpen(['gauge', 'alerts', 'notes']));
+        window.addEventListener('dajavata:live-quotes-updated', () => {
+            if (dockState.activeTab === 'watch') renderDrawerBody();
+        });
+        window.addEventListener('storage', () => refreshIfOpen(null));
+
+        updateRailAlertBadge();
+        syncDockVisibility();
+    }
+
+    function boot() {
+        mountRightDock();
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', boot);
+    } else {
+        boot();
+    }
+
+    window.DajavataRightDock = {
+        __loaded: true,
+        openTab: (tabId) => {
+            dockState.activeTab = null;
+            toggleTab(tabId);
+        },
+        close: closeDrawer,
+        refresh: () => {
+            updateRailAlertBadge();
+            if (dockState.activeTab) renderDrawerBody();
+        },
+        getState: () => ({ ...dockState }),
+    };
+})();
