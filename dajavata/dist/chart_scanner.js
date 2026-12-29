@@ -17736,14 +17736,18 @@
     }
 
     function startBarReplay(customStartIdx) {
-        const full = state.currentCandles || [];
+        // [v202 P1-8] Preserve original full candles when re-entering replay (e.g. Random Jump) so future bars are never truncated
+        const reuseFull = state.replayMode && Array.isArray(state.replayFullCandles) && state.replayFullCandles.length >= 15;
+        const full = reuseFull ? state.replayFullCandles : (state.currentCandles || []);
         if (full.length < 15) {
             showScannerToast('바 리플레이는 최소 15봉 이상의 데이터가 로드된 뒤 실행할 수 있습니다.');
             return;
         }
         state.replayMode = true;
         state.replayPickStartMode = false;
-        state.replayFullCandles = full.slice();
+        if (!reuseFull) {
+            state.replayFullCandles = full.slice();
+        }
         const maxStart = Math.max(0, full.length - 2);
         const minCustom = Math.min(15, maxStart);
         const minDefault = Math.min(12, maxStart);

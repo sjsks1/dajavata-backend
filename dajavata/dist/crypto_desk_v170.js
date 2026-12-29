@@ -644,13 +644,12 @@
         return filtered.map(r => {
             const sym = String(r.symbol || '').toUpperCase();
             const chartAttr = r.in_krw ? ` data-qh-chart-code="KRW-${esc(sym)}" style="cursor:pointer;" title="${esc(sym)} 실시간 원화 차트 열기"` : '';
-            const venue3Cell = (r.bybit_8h != null)
-                ? fmtFundingRate(r.bybit_8h)
-                : (r.hl_8h != null ? `${fmtFundingRate(r.hl_8h)} <span class="qhp-muted" style="font-size:10px;">HL</span>` : fmtFundingRate(null));
+            // [v202 P1-5] Expose all 4 venues (Bybit, Hyperliquid, Gate, Bitget) transparently so active HL legs are never hidden
             return `
                 <tr${chartAttr}>
                     <td><strong>${esc(sym)}</strong>${r.in_krw ? ' <span class="qhp-fx-tag">KRW</span>' : ''}</td>
-                    <td>${venue3Cell}</td>
+                    <td>${fmtFundingRate(r.bybit_8h)}</td>
+                    <td>${fmtFundingRate(r.hl_8h)}</td>
                     <td>${fmtFundingRate(r.gate_8h)}</td>
                     <td>${fmtFundingRate(r.bitget_8h)}</td>
                     <td><strong class="qhp-up">+${Number(r.spread_8h_pct || 0).toFixed(4)}%</strong></td>
@@ -658,7 +657,7 @@
                     <td><span class="qhp-arb-leg">숏 ${esc(r.short_ex)} / 롱 ${esc(r.long_ex)}</span></td>
                 </tr>
             `;
-        }).join('') || '<tr><td colspan="7" style="text-align:center; padding:18px;" class="qhp-muted">조건에 맞는 펀딩비 차익 종목이 없습니다.</td></tr>';
+        }).join('') || '<tr><td colspan="8" style="text-align:center; padding:18px;" class="qhp-muted">조건에 맞는 펀딩비 차익 종목이 없습니다.</td></tr>';
     }
 
     function sortArrow(curKey, curDir, colKey) {
@@ -756,7 +755,8 @@
                     <thead>
                         <tr>
                             <th>심볼</th>
-                            <th data-fund-sort="bybit_8h" style="cursor:pointer;">Bybit / HL (8h)${sortArrow(state.fundSortKey, state.fundSortDir, 'bybit_8h')}</th>
+                            <th data-fund-sort="bybit_8h" style="cursor:pointer;">Bybit (8h)${sortArrow(state.fundSortKey, state.fundSortDir, 'bybit_8h')}</th>
+                            <th data-fund-sort="hl_8h" style="cursor:pointer;">Hyperliquid (8h)${sortArrow(state.fundSortKey, state.fundSortDir, 'hl_8h')}</th>
                             <th data-fund-sort="gate_8h" style="cursor:pointer;">Gate (8h)${sortArrow(state.fundSortKey, state.fundSortDir, 'gate_8h')}</th>
                             <th data-fund-sort="bitget_8h" style="cursor:pointer;">Bitget (8h)${sortArrow(state.fundSortKey, state.fundSortDir, 'bitget_8h')}</th>
                             <th data-fund-sort="spread_8h_pct" style="cursor:pointer;">8h 차익 스프레드${sortArrow(state.fundSortKey, state.fundSortDir, 'spread_8h_pct')}</th>

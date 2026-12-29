@@ -3497,7 +3497,8 @@
             return listNow.slice(0, 150).map(s => {
                 const d1 = Number(s.day1 || 0);
                 const d3 = Number(s.day3 || 0);
-                const off = s._offHigh52;
+                const rawOff = (s._offHigh52 !== undefined && s._offHigh52 !== null) ? Number(s._offHigh52) : calcOffHigh52(s);
+                const off = Number.isFinite(rawOff) ? rawOff : null;
                 const upC = String(s.code || '').toUpperCase();
                 const hasDraw = drawnSet.has(upC);
                 const inWatch = watchSet.has(upC);
@@ -3933,7 +3934,14 @@
             const curSet = new Set(list.map(s => String(s.code || '').trim().toUpperCase()));
             const newItems = list.filter(s => !prevSet.has(String(s.code || '').trim().toUpperCase()));
             const keptItems = list.filter(s => prevSet.has(String(s.code || '').trim().toUpperCase()));
-            const leftItems = prev.codes.filter(c => !curSet.has(c)).map(c => stockByCodeMap.get(c)).filter(Boolean);
+            const leftItems = prev.codes.filter(c => !curSet.has(c)).map(c => {
+                const raw = stockByCodeMap.get(c);
+                if (!raw) return null;
+                const live = (typeof resolveLivePriceChg === 'function') ? resolveLivePriceChg(raw) : null;
+                const merged = live ? { ...raw, current_price: live.price, day1: live.day1 } : { ...raw };
+                merged._offHigh52 = calcOffHigh52(merged);
+                return merged;
+            }).filter(Boolean);
             return { hasPrev: true, savedAt: prev.savedAt || '', newItems, keptItems, leftItems };
         };
 

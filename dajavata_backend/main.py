@@ -6368,14 +6368,36 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str, header_a
         return {"ok": False, "detail": "Unknown action"}
 
 
+async def _read_json_body_limited(req: Request, max_bytes: int, invalid_msg: str = "유효하지 않은 JSON 본문입니다."):
+    """[v202 P1-3] Stream-bounded JSON body reader to prevent pre-parse OOM on Render 512MB RAM."""
+    cl_hdr = req.headers.get("content-length")
+    if cl_hdr:
+        try:
+            if int(cl_hdr) > max_bytes:
+                raise HTTPException(status_code=413, detail=f"요청 본문 용량 한도({max_bytes // 1024}KB)를 초과했습니다.")
+        except ValueError:
+            pass
+    chunks = []
+    total = 0
+    async for chunk in req.stream():
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(status_code=413, detail=f"요청 본문 용량 한도({max_bytes // 1024}KB)를 초과했습니다.")
+        chunks.append(chunk)
+    raw = b"".join(chunks)
+    if not raw:
+        raise HTTPException(status_code=400, detail=invalid_msg)
+    try:
+        return json.loads(raw.decode("utf-8"))
+    except Exception:
+        raise HTTPException(status_code=400, detail=invalid_msg)
+
+
 @app.post("/api/community/action")
 async def post_community_action(req: Request):
     client_ip = get_client_ip(req)
     _check_rate_limit("community_action", client_ip, max_req=30, window_sec=60.0)
-    try:
-        body = await req.json()
-    except Exception:
-        raise HTTPException(status_code=400, detail="유효하지 않은 JSON 본문입니다.")
+    body = await _read_json_body_limited(req, 512 * 1024, "유효하지 않은 JSON 본문입니다.")
     hdr_secret = req.headers.get("x-owner-secret") or ""
     hdr_admin_tok = req.headers.get("x-admin-token") or ""
     if not hdr_admin_tok:
@@ -6415,8 +6437,10 @@ def _handle_trader_cloud_sync(body: dict, header_owner_secret: str, client_ip: s
             t_db = body.get("traderDb") or {}
             s_dr = body.get("scannerDrawings") or {}
             try:
-                if len(json.dumps(t_db, ensure_ascii=False)) > 260000 or len(json.dumps(s_dr, ensure_ascii=False)) > 260000:
-                    raise HTTPException(status_code=413, detail="백업 데이터 용량 한도(250KB)를 초과했습니다.")
+                t_db_bytes = len(json.dumps(t_db, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+                s_dr_bytes = len(json.dumps(s_dr, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+                if t_db_bytes > 260000 or s_dr_bytes > 260000:
+                    raise HTTPException(status_code=413, detail="백업 데이터 용량 한도(250KB UTF-8)를 초과했습니다.")
             except HTTPException:
                 raise
             except Exception:
@@ -6432,14 +6456,23 @@ def _handle_trader_cloud_sync(body: dict, header_owner_secret: str, client_ip: s
                 "traderDb": t_db,
                 "scannerDrawings": s_dr,
             }
-            # [v180 D-06] Enforce total DB ceiling on Render & persist compactly (indent=None)
+            # [v180 D-06 / v202 P1-3] Enforce total DB ceiling on Render without repeated full-DB re-serialization spikes
             max_total_bytes = 24 * 1024 * 1024 if os.getenv("RENDER") else 80 * 1024 * 1024
-            while len(users_map) > 1 and len(json.dumps(cloud_db, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) > max_total_bytes:
-                evict_candidates = [k for k in users_map.keys() if k != uid]
-                if not evict_candidates:
-                    break
-                oldest_k = min(evict_candidates, key=lambda k: str((users_map.get(k) or {}).get("updated_at") or ""))
-                users_map.pop(oldest_k, None)
+            per_user_sizes = {
+                k: len(json.dumps(v, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) + len(k.encode("utf-8")) + 12
+                for k, v in users_map.items()
+            }
+            est_total = sum(per_user_sizes.values()) + 64
+            if est_total > max_total_bytes:
+                evict_order = sorted(
+                    (k for k in users_map.keys() if k != uid),
+                    key=lambda k: str((users_map.get(k) or {}).get("updated_at") or ""),
+                )
+                for oldest_k in evict_order:
+                    if est_total <= max_total_bytes or len(users_map) <= 1:
+                        break
+                    users_map.pop(oldest_k, None)
+                    est_total -= per_user_sizes.get(oldest_k, 0)
             if not _save_json_all(TRADER_CLOUD_DB_PATHS, cloud_db, indent=None):
                 raise HTTPException(status_code=500, detail="서버 저장에 실패했습니다. 잠시 후 다시 시도해 주세요.")
             return {"ok": True, "updated_at": now_str}
@@ -6457,10 +6490,7 @@ def _handle_trader_cloud_sync(body: dict, header_owner_secret: str, client_ip: s
 async def post_trader_cloud_sync(req: Request):
     client_ip = get_client_ip(req)
     _check_rate_limit("trader_cloud_sync", client_ip, max_req=20, window_sec=60.0)
-    try:
-        body = await req.json()
-    except Exception:
-        raise HTTPException(status_code=400, detail="Invalid JSON")
+    body = await _read_json_body_limited(req, 1024 * 1024, "Invalid JSON")
     hdr_secret = req.headers.get("x-owner-secret") or ""
     return await asyncio.to_thread(_handle_trader_cloud_sync, body, hdr_secret, client_ip)
 

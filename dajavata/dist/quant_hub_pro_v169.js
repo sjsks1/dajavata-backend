@@ -766,7 +766,7 @@
             const dd = peakPx > 0 ? ((px - peakPx) / peakPx) * 100 : 0;
             if (dd < maxDd) maxDd = dd;
             const equity = shares * px;
-            curve.push({ date: bar.date, ts: barTs, equity, invested });
+            curve.push({ date: bar.date, ts: barTs, equity, invested, unitDd: dd });
         }
 
         if (!curve.length || invested <= 0) return null;
@@ -816,10 +816,11 @@
         const plotW = W - padL - padR;
         const plotH = H - padT - padB;
 
-        // Precompute underwater drawdown (%) series per ETF when needed (100% causal running peak)
+        // [v202 P1-6] Precompute pure Unit-NAV underwater drawdown (%) matching summary table MDD identically
         const ddMaps = isMddMode ? valid.map(r => {
             let pk = 0;
             return r.sim.curve.map(pt => {
+                if (Number.isFinite(pt.unitDd)) return { ts: pt.ts, date: pt.date, dd: pt.unitDd };
                 if (pt.equity > pk) pk = pt.equity;
                 const dd = pk > 0 ? ((pt.equity / pk) - 1) * 100 : 0;
                 return { ts: pt.ts, date: pt.date, dd };
@@ -1279,8 +1280,12 @@
                     for (let i = 0; i < c.length; i++) {
                         if (c[i].ts <= targetTs) {
                             best = c[i];
-                            if (c[i].equity > pk) pk = c[i].equity;
-                            bestDd = pk > 0 ? ((c[i].equity / pk) - 1) * 100 : 0;
+                            if (Number.isFinite(c[i].unitDd)) {
+                                bestDd = c[i].unitDd;
+                            } else {
+                                if (c[i].equity > pk) pk = c[i].equity;
+                                bestDd = pk > 0 ? ((c[i].equity / pk) - 1) * 100 : 0;
+                            }
                         } else break;
                     }
                     if (best) invVals.add(Math.round(best.invested));

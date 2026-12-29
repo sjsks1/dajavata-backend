@@ -962,12 +962,14 @@
         const lr = ts.getVisibleLogicalRange();
         if (!lr) return;
 
-        const fromIdx = Math.max(0, Math.floor(lr.from));
-        const toIdx = Math.min(candles.length - 1, Math.ceil(lr.to));
-        if (toIdx - fromIdx < 3) return;
-
+        // [v202 P0-1 / P1-10] Use computeHeikinAshi (fixed ReferenceError) & computeRenkoCandles for Renko H/L indexing
         const isLineLike = (ws.chartType === 'line' || ws.chartType === 'area' || ws.chartType === 'baseline');
-        const plotCandles = (ws.chartType === 'heikin') ? toHeikinAshi(candles) : candles;
+        const plotCandles = (ws.chartType === 'heikin')
+            ? computeHeikinAshi(candles)
+            : (ws.chartType === 'renko' ? computeRenkoCandles(candles) : candles);
+        const fromIdx = Math.max(0, Math.floor(lr.from));
+        const toIdx = Math.min(plotCandles.length - 1, Math.ceil(lr.to));
+        if (toIdx - fromIdx < 3) return;
         let maxBar = null;
         let minBar = null;
         for (let i = fromIdx; i <= toIdx; i++) {
@@ -1662,17 +1664,39 @@
             } catch (e) {}
         }
 
-        if (ws.altSeries && ws.chartType !== 'candle' && ws.chartType !== 'heikin') {
+        // [v202 P1-10] Safe live tick updates for OHLC Bar, ATR Renko, Heikin-Ashi, and Prev-Close bar coloring
+        const decorateLiveBar = (barObj, prevCloseVal) => {
+            if (!ws.prevCloseColor) return barObj;
+            const colors = getCandleColors();
+            const isHollow = !!(window.ChartFormulaVault && typeof window.ChartFormulaVault.getUiPrefs === 'function' && window.ChartFormulaVault.getUiPrefs().hollowCandles);
+            const isUp = Number(barObj.close) >= (Number.isFinite(prevCloseVal) ? prevCloseVal : Number(barObj.open));
+            const col = isUp ? colors.up : colors.down;
+            const brd = isUp ? (colors.upBorder || colors.up) : (colors.downBorder || colors.down);
+            return { ...barObj, color: isHollow ? 'rgba(0,0,0,0)' : col, borderColor: brd, wickColor: col };
+        };
+        const prevRawClose = candles.length >= 2 ? Number(candles[candles.length - 2].close) : Number(last.open);
+
+        if (ws.altSeries && ws.chartType === 'bar') {
+            try { ws.altSeries.update(decorateLiveBar(last, prevRawClose)); } catch (e) {}
+        } else if (ws.altSeries && ws.chartType !== 'candle' && ws.chartType !== 'heikin' && ws.chartType !== 'renko') {
             try { ws.altSeries.update({ time: last.time, value: livePrice }); } catch (e) {}
         } else if (st.candlestickSeries) {
-            if (ws.chartType === 'heikin') {
+            if (ws.chartType === 'renko') {
+                try {
+                    const colors = getCandleColors();
+                    const isHollow = !!(window.ChartFormulaVault && typeof window.ChartFormulaVault.getUiPrefs === 'function' && window.ChartFormulaVault.getUiPrefs().hollowCandles);
+                    const renkoBars = decoratePrevCloseColors(computeRenkoCandles(candles), colors, isHollow);
+                    st.candlestickSeries.setData(renkoBars);
+                } catch (e) {}
+            } else if (ws.chartType === 'heikin') {
                 const prevHa = ws._lastHaBar;
                 const hC = (Number(last.open) + Number(last.high) + Number(last.low) + Number(last.close)) / 4;
                 const hO = prevHa ? (prevHa.open + prevHa.close) / 2 : (Number(last.open) + Number(last.close)) / 2;
                 const haLast = { time: last.time, open: hO, high: Math.max(Number(last.high), hO, hC), low: Math.min(Number(last.low), hO, hC), close: hC };
-                try { st.candlestickSeries.update(haLast); } catch (e) {}
+                const prevHaClose = prevHa ? Number(prevHa.close) : Number(haLast.open);
+                try { st.candlestickSeries.update(decorateLiveBar(haLast, prevHaClose)); } catch (e) {}
             } else {
-                try { st.candlestickSeries.update(last); } catch (e) {}
+                try { st.candlestickSeries.update(decorateLiveBar(last, prevRawClose)); } catch (e) {}
             }
         }
 

@@ -4909,7 +4909,8 @@
                 out.push({ id: f.id, name: f.name || f.id, kind: f.kind, valueText: 'ON', color: '' });
                 return;
             }
-            const isOverlay = f.kind === 'overlay' || f.kind === 'band';
+            // [v202 P1-11] Match actual ChartFormulaVault / evaluateFormula schemas for overlay indicators, signals & barcolor rules
+            const isOverlay = f.kind === 'overlay' || f.kind === 'band' || (f.kind === 'indicator' && f.scale !== 'osc');
             let valTxt = 'ON';
             let col = '';
             if (Array.isArray(res.plots) && res.plots.length) {
@@ -4924,15 +4925,42 @@
                 });
                 if (parts.length) valTxt = parts.join(' / ');
             } else if (f.kind === 'signal') {
-                const isBuy = Array.isArray(res.buy) && !!res.buy[idx];
-                const isSell = Array.isArray(res.sell) && !!res.sell[idx];
+                let isBuy = Array.isArray(res.buy) && !!res.buy[idx];
+                let isSell = Array.isArray(res.sell) && !!res.sell[idx];
+                if (!isBuy && !isSell) {
+                    const fired = (Array.isArray(res.series) && !!res.series[idx])
+                        || (Array.isArray(res.indices) && res.indices.includes(idx));
+                    if (fired) {
+                        const side = String(res.side || f.side || 'buy').toLowerCase();
+                        if (side === 'sell' || side === 'short') isSell = true;
+                        else isBuy = true;
+                    }
+                }
                 valTxt = isBuy ? '▲ 매수신호' : (isSell ? '▼ 매도신호' : '대기');
                 col = isBuy ? '#10b981' : (isSell ? '#ef4444' : '');
-            } else if (f.kind === 'barcolor' && Array.isArray(res.ruleHits)) {
-                const hit = res.ruleHits[idx];
-                if (hit && hit.label) {
-                    valTxt = hit.label;
-                    col = hit.color || '';
+            } else if (f.kind === 'barcolor') {
+                if (Array.isArray(res.ruleHits)) {
+                    const hit = res.ruleHits[idx];
+                    if (hit && hit.label) {
+                        valTxt = hit.label;
+                        col = hit.color || '';
+                    } else {
+                        valTxt = '중립';
+                    }
+                } else if (Array.isArray(res.rules) && res.rules.length) {
+                    let matchedRule = null;
+                    for (let ri = 0; ri < res.rules.length; ri++) {
+                        const rule = res.rules[ri];
+                        if (rule && Array.isArray(rule.values) && idx < rule.values.length && rule.values[idx]) {
+                            matchedRule = rule;
+                        }
+                    }
+                    if (matchedRule) {
+                        valTxt = matchedRule.name || '강조';
+                        col = matchedRule.color || '';
+                    } else {
+                        valTxt = '중립';
+                    }
                 } else {
                     valTxt = '중립';
                 }

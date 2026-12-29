@@ -1680,12 +1680,14 @@
             const principal = mkt === 'KR' ? 10000000 : 10000;
             const unitTxt = mkt === 'KR' ? '1,000만원' : '$10,000';
             const grossR = 0.08;
-            const erA = Number.isFinite(Number(a.expenseRatio)) ? Number(a.expenseRatio) : null;
-            const erB = Number.isFinite(Number(b.expenseRatio)) ? Number(b.expenseRatio) : null;
-            const dyA = Number.isFinite(Number(a.dividendYield)) ? Number(a.dividendYield) : null;
-            const dyB = Number.isFinite(Number(b.dividendYield)) ? Number(b.dividendYield) : null;
-            const r3A = Number.isFinite(Number(a.return3M)) ? Number(a.return3M) : null;
-            const r3B = Number.isFinite(Number(b.return3M)) ? Number(b.return3M) : null;
+            // [v202 P1-4] Strict null/empty guard so missing US ETF expenseRatio/dividendYield never coerces to 0.00%
+            const numOrNull = (v) => (v != null && v !== '' && Number.isFinite(Number(v))) ? Number(v) : null;
+            const erA = numOrNull(a.expenseRatio);
+            const erB = numOrNull(b.expenseRatio);
+            const dyA = numOrNull(a.dividendYield);
+            const dyB = numOrNull(b.dividendYield);
+            const r3A = numOrNull(a.return3M);
+            const r3B = numOrNull(b.return3M);
             const fmtMoney = (v) => mkt === 'KR' ? `${Math.round(v).toLocaleString()}원` : `$${Math.round(v).toLocaleString()}`;
             const simCols = [];
             if (erA != null && erB != null) {
@@ -1700,6 +1702,14 @@
                         <span class="qh-etf-sim-sub">${esc(a.ticker)}(${erA.toFixed(2)}% → ${fmtMoney(fvA)}) vs ${esc(b.ticker)}(${erB.toFixed(2)}% → ${fmtMoney(fvB)})</span>
                     </div>
                 `);
+            } else {
+                simCols.push(`
+                    <div class="qh-etf-sim-box">
+                        <span class="qh-etf-sim-lbl">💸 10년 복리 보수 격차 (${unitTxt} 기준)</span>
+                        <strong class="qh-etf-sim-val" style="color:var(--text-muted);">보수율 데이터 일부 미제공</strong>
+                        <span class="qh-etf-sim-sub">${esc(a.ticker)}(${erA != null ? erA.toFixed(2) + '%' : '미제공'}) vs ${esc(b.ticker)}(${erB != null ? erB.toFixed(2) + '%' : '미제공'})</span>
+                    </div>
+                `);
             }
             if (dyA != null && dyB != null) {
                 const annA = principal * (dyA / 100);
@@ -1711,6 +1721,14 @@
                         <span class="qh-etf-sim-lbl">💰 연간 예상 분배금 차이 (${unitTxt} 기준)</span>
                         <strong class="qh-etf-sim-val">${esc(higherD.ticker)} 연 +${fmtMoney(dGap)} 우위</strong>
                         <span class="qh-etf-sim-sub">${esc(a.ticker)}(${dyA.toFixed(2)}% · ${fmtMoney(annA)}/년) vs ${esc(b.ticker)}(${dyB.toFixed(2)}% · ${fmtMoney(annB)}/년)</span>
+                    </div>
+                `);
+            } else {
+                simCols.push(`
+                    <div class="qh-etf-sim-box">
+                        <span class="qh-etf-sim-lbl">💰 연간 예상 분배금 차이 (${unitTxt} 기준)</span>
+                        <strong class="qh-etf-sim-val" style="color:var(--text-muted);">배당률 데이터 일부 미제공</strong>
+                        <span class="qh-etf-sim-sub">${esc(a.ticker)}(${dyA != null ? dyA.toFixed(2) + '%' : '미제공'}) vs ${esc(b.ticker)}(${dyB != null ? dyB.toFixed(2) + '%' : '미제공'})</span>
                     </div>
                 `);
             }
@@ -2544,6 +2562,7 @@
                         date: dtStr,
                         code: 'MACRO',
                         name: e.event || 'Economic Event',
+                        impact: e.impact || '',
                         isKey: e.impact === 'High' || e.impact === 'Medium',
                         title: `${e.event || '거시경제 지표'} ${tmStr ? '(' + tmStr + ' UTC)' : ''}`,
                         sub: `이전치: ${prevText} · 예상치: ${estText} · 실제 발표: ${actText}`,
@@ -2597,8 +2616,8 @@
                 const impStr = String(e.impact || e.badge || '').toLowerCase();
                 if (!impStr.includes('high') && !impStr.includes('높음') && !highMacroRe.test(String(e.title || ''))) return false;
             } else if (impMode === 'medhigh') {
-                const impStr = String(e.impact || e.badge || '').toLowerCase();
-                if (impStr === 'low' && !highMacroRe.test(String(e.title || ''))) return false;
+                const impStr = String(e.impact || e.badge || '').trim().toLowerCase();
+                if ((impStr === 'low' || impStr.startsWith('low ') || impStr.startsWith('low(')) && !highMacroRe.test(String(e.title || ''))) return false;
             }
             if (!term) return true;
             return String(e.code || '').toLowerCase().includes(term) || String(e.title || '').toLowerCase().includes(term);
@@ -2616,7 +2635,7 @@
         });
 
         // 검색어가 없을 때는 서버가 집계한 정확한 원본 전체 건수(예: 10월 29일 Key 74건 / All 440건)를 우선 사용
-        if (!term && !state.calMyOnly && surpMode === 'all' && Object.keys(exactDayCounts).length > 0) {
+        if (!term && !state.calMyOnly && surpMode === 'all' && impMode === 'all' && Object.keys(exactDayCounts).length > 0) {
             Object.keys(exactDayCounts).forEach(dt => {
                 if (dt.startsWith(ym)) {
                     dateCountsAll[dt] = exactDayCounts[dt].all;
@@ -3561,9 +3580,10 @@
             ? mf.spxSeries
             : ipoYears.map((y, idx) => [`${y.y}-06`, mkt === 'KR' ? (1800 + idx * 110 + (y.n || 80) * 2) : (1200 + idx * 260 + (y.n || 150))]);
 
-        // 6. 기준금리 & 국채 수익률 곡선 시계열 (월간 Fed Funds를 일간 10Y 날짜 축에 정확히 Forward-Fill 정렬)
+        // 6. 기준금리 & 국채 수익률 곡선 시계열 (treasuryYields 튜플 정식 구조: [date, 3M, 2Y, 10Y])
+        // [v202 P0-2] r[3]=10Y, r[2]=2Y, r[1]=3M 정확 매핑 및 공식 30Y 파 수익률 연동
         const rawFedAll = (mf.fedRate && mf.fedRate.length > 2) ? mf.fedRate : [['2022-01', 0.08], ['2023-07', 5.33], ['2025-12', 4.25], ['2026-09', 3.75]];
-        const ty10Pts = tyList.slice(-60).map(r => [r[0], r[2] || 4.5]);
+        const ty10Pts = tyList.slice(-60).map(r => [r[0], Number(r[3] != null ? r[3] : (r[2] != null ? r[2] : 4.5))]);
         const fedRateAlignedPts = ty10Pts.map(([dtStr]) => {
             const ymKey = String(dtStr || '').slice(0, 7);
             let matchedVal = Number(rawFedAll[0][1]) || 3.75;
@@ -3574,7 +3594,18 @@
             }
             return [dtStr, matchedVal];
         });
-        const spread10Y3M = tyList.slice(-60).map(r => [r[0], Number(((Number(r[2]) || 4.5) - (Number(r[1]) || 4.2)).toFixed(2))]);
+        const spread10Y3M = tyList.slice(-60).map(r => {
+            const y10 = Number(r[3] != null ? r[3] : r[2]);
+            const y3m = Number(r[1]);
+            const sp = (Number.isFinite(y10) && Number.isFinite(y3m)) ? Number((y10 - y3m).toFixed(2)) : 0;
+            return [r[0], sp];
+        });
+        const ycLatestVals = (mf.treasuryYieldCurve && mf.treasuryYieldCurve.latest && Array.isArray(mf.treasuryYieldCurve.latest.values))
+            ? mf.treasuryYieldCurve.latest.values : [];
+        const latest10YVal = latestTy[3] != null ? latestTy[3] : (ycLatestVals[8] != null ? ycLatestVals[8] : (latestTy[2] || '-'));
+        const latest30YVal = ycLatestVals[10] != null ? ycLatestVals[10] : '-';
+        const latestSpread10Y3M = spread10Y3M.length ? spread10Y3M[spread10Y3M.length - 1][1] : 0;
+        const latestSpread10Y3MStr = `${latestSpread10Y3M >= 0 ? '+' : ''}${Number(latestSpread10Y3M).toFixed(2)}`;
 
         return `
             <!-- 상단 요약 배너 & ETF/펀드 포함 토글 (GoodStock123 /ipo 상단 스타일) -->
@@ -3599,7 +3630,7 @@
                 <div class="qh-kpi-card">
                     <span class="qh-kpi-label">한·미 기준금리 & 국채금리</span>
                     <span class="qh-kpi-val">한국 ${esc(krMacro.bokRate || '3.25%')} / 미국 ${esc(krMacro.fedRate || '3.75%')}</span>
-                    <span class="qh-kpi-sub">${krMacro.bokRateDate ? `한은 기준일 ${esc(krMacro.bokRateDate)} · ` : ''}미국채 10Y: ${latestTy[2] || '-'}% · 30Y: ${latestTy[3] || '-'}%</span>
+                    <span class="qh-kpi-sub">${krMacro.bokRateDate ? `한은 기준일 ${esc(krMacro.bokRateDate)} · ` : ''}미국채 10Y: ${latest10YVal}% · 30Y: ${latest30YVal}%</span>
                 </div>
                 <div class="qh-kpi-card">
                     <span class="qh-kpi-label">${mkt === 'KR' ? '국내 증시 고객예탁금 (대기자금)' : '미국 머니마켓펀드 (Retail MMF 자산)'}</span>
@@ -3833,7 +3864,7 @@
                         <div class="qh-table-card" style="padding:16px 18px;">
                             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:6px;">
                                 <strong style="font-size:14px;">📈 미국채 10Y vs 연준 기준금리 (10Y–3M)</strong>
-                                <span style="font-size:11px; color:#a78bfa; font-weight:700;">● 10Y · <span style="color:#f59e0b;">-- 기준금리</span> · 10Y-3M: ${spread10Y3M.length ? spread10Y3M[spread10Y3M.length - 1][1] : '+0.49'}%p</span>
+                                <span style="font-size:11px; color:#a78bfa; font-weight:700;">● 10Y · <span style="color:#f59e0b;">-- 기준금리</span> · 10Y-3M: ${latestSpread10Y3MStr}%p</span>
                             </div>
                             ${buildSvgAreaChart(ty10Pts, { color: '#a78bfa', color2: '#f59e0b', points2: fedRateAlignedPts, unit: '%', height: 165 })}
                         </div>

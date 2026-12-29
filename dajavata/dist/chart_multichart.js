@@ -4282,9 +4282,18 @@
                     const bTime = computeMcBarTime(tsMs, slotTf, last.time);
                     let rolled = false;
                     if (bTime != null) {
+                        const advanceMcHaPrev = (prevBar) => {
+                            if (state.chartType === 'heikin' && prevBar) {
+                                const pHa = inst._lastHaBar;
+                                const hC = (Number(prevBar.open) + Number(prevBar.high) + Number(prevBar.low) + Number(prevBar.close)) / 4;
+                                const hO = pHa ? (pHa.open + pHa.close) / 2 : (Number(prevBar.open) + Number(prevBar.close)) / 2;
+                                inst._lastHaBar = { time: prevBar.time, open: hO, high: Math.max(Number(prevBar.high), hO, hC), low: Math.min(Number(prevBar.low), hO, hC), close: hC };
+                            }
+                        };
                         if (typeof bTime === 'number' && typeof last.time === 'number') {
                             if (bTime < last.time) return;
                             if (bTime > last.time) {
+                                advanceMcHaPrev(last);
                                 last = { time: bTime, open: px, high: px, low: px, close: px, volume: tradeVol };
                                 inst.candles.push(last);
                                 if (inst.candleByTime) inst.candleByTime.set(String(last.time), last);
@@ -4294,8 +4303,11 @@
                             const curK = normalizeMcDayKey(last.time);
                             const newK = normalizeMcDayKey(bTime);
                             if (newK && curK && newK < curK) return;
-                            if (newK && curK && newK > curK) {
-                                last = { time: bTime, open: px, high: px, low: px, close: px, volume: tradeVol };
+                            // [v202 P1-9] Only roll over daily bars on dayCandle (never append fake daily bars onto 1W/1M/1Y tiles)
+                            if (slotTf === 'dayCandle' && newK && curK && newK > curK) {
+                                advanceMcHaPrev(last);
+                                const nextDayTime = formatMcDayLike(bTime, last.time);
+                                last = { time: nextDayTime, open: px, high: px, low: px, close: px, volume: tradeVol };
                                 inst.candles.push(last);
                                 if (inst.candleByTime) inst.candleByTime.set(String(last.time), last);
                                 rolled = true;
