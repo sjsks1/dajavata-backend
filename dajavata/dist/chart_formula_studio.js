@@ -444,7 +444,9 @@
                 ser.applyOptions({
                     upColor: uxColors.up,
                     downColor: uxColors.down,
-                    borderVisible: false,
+                    borderVisible: true,
+                    borderUpColor: uxColors.upBorder || uxColors.up,
+                    borderDownColor: uxColors.downBorder || uxColors.down,
                     wickUpColor: uxColors.up,
                     wickDownColor: uxColors.down
                 });

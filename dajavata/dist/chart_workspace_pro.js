@@ -529,9 +529,9 @@
                     priceFormat: pf,
                     upColor: isHollow ? 'rgba(0,0,0,0)' : colors.up,
                     downColor: isHollow ? 'rgba(0,0,0,0)' : colors.down,
-                    borderVisible: isHollow,
-                    borderUpColor: colors.upBorder,
-                    borderDownColor: colors.downBorder,
+                    borderVisible: true,
+                    borderUpColor: colors.upBorder || colors.up,
+                    borderDownColor: colors.downBorder || colors.down,
                     wickUpColor: colors.up,
                     wickDownColor: colors.down
                 });
@@ -600,9 +600,9 @@
                     priceFormat: pf,
                     upColor: isHollow ? 'rgba(0,0,0,0)' : colors.up,
                     downColor: isHollow ? 'rgba(0,0,0,0)' : colors.down,
-                    borderVisible: isHollow,
-                    borderUpColor: colors.upBorder,
-                    borderDownColor: colors.downBorder,
+                    borderVisible: true,
+                    borderUpColor: colors.upBorder || colors.up,
+                    borderDownColor: colors.downBorder || colors.down,
                     wickUpColor: colors.up,
                     wickDownColor: colors.down
                 });

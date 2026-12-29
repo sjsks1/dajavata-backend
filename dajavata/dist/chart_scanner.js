@@ -15643,12 +15643,17 @@
 
             const lastMainPx = (dataset.candles && dataset.candles.length) ? Number(dataset.candles[dataset.candles.length - 1].close || 0) : 0;
             const isMainUs = Boolean((dataset && dataset.isOverseas) || (stock && isOverseasStock(stock.code, stock.market)));
+            const _mainInitC = (window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.getCandleColors === 'function')
+                ? window.DajavataWorkspaceUX.getCandleColors()
+                : { up: '#ef4444', down: '#3b82f6', upBorder: '#ef4444', downBorder: '#3b82f6' };
             const candlestickSeries = chart.addCandlestickSeries({
-                upColor: '#ef4444',
-                downColor: '#3b82f6',
-                borderVisible: false,
-                wickUpColor: '#ef4444',
-                wickDownColor: '#3b82f6',
+                upColor: _mainInitC.up,
+                downColor: _mainInitC.down,
+                borderVisible: true,
+                borderUpColor: _mainInitC.upBorder || _mainInitC.up,
+                borderDownColor: _mainInitC.downBorder || _mainInitC.down,
+                wickUpColor: _mainInitC.up,
+                wickDownColor: _mainInitC.down,
                 priceFormat: isMainUs
                     ? (lastMainPx > 0 && lastMainPx < 1 ? { type: 'price', precision: 4, minMove: 0.0001 } : { type: 'price', precision: 2, minMove: 0.01 })
                     : ((stock && String(stock.code || '').toUpperCase().startsWith('KRW-') && lastMainPx > 0 && lastMainPx < 1000)
@@ -18856,7 +18861,7 @@
                     cs.applyOptions({
                         upColor: useHollowSp ? 'rgba(0,0,0,0)' : _spUxC.up,
                         downColor: hasSplitBC ? 'rgba(0,0,0,0)' : _spUxC.down,
-                        borderVisible: useHollowSp,
+                        borderVisible: true,
                         borderUpColor: _spUxC.upBorder || _spUxC.up,
                         borderDownColor: _spUxC.downBorder || _spUxC.down,
                         wickUpColor: _spUxC.up,
@@ -18924,7 +18929,7 @@
                 const _spUxC2 = (window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.getCandleColors === 'function')
                     ? window.DajavataWorkspaceUX.getCandleColors()
                     : { up: '#ef4444', down: '#3b82f6' };
-                cs.applyOptions({ upColor: _spUxC2.up, downColor: _spUxC2.down, borderVisible: false, wickUpColor: _spUxC2.up, wickDownColor: _spUxC2.down });
+                cs.applyOptions({ upColor: _spUxC2.up, downColor: _spUxC2.down, borderVisible: true, borderUpColor: _spUxC2.upBorder || _spUxC2.up, borderDownColor: _spUxC2.downBorder || _spUxC2.down, wickUpColor: _spUxC2.up, wickDownColor: _spUxC2.down });
                 state._splitMtfHollowApplied = false;
             } catch (e) {}
         }
@@ -20130,7 +20135,9 @@
         const cs = ch.addCandlestickSeries({
             upColor: _spInitC.up,
             downColor: _spInitC.down,
-            borderVisible: false,
+            borderVisible: true,
+            borderUpColor: _spInitC.upBorder || _spInitC.up,
+            borderDownColor: _spInitC.downBorder || _spInitC.down,
             wickUpColor: _spInitC.up,
             wickDownColor: _spInitC.down,
             priceFormat: isSplitUs

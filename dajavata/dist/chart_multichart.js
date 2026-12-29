@@ -1742,7 +1742,7 @@
             cs.applyOptions({
                 upColor: isHollowTile ? 'rgba(0,0,0,0)' : uxColors.up,
                 downColor: isHollowTile ? 'rgba(0,0,0,0)' : uxColors.down,
-                borderVisible: isHollowTile,
+                borderVisible: true,
                 borderUpColor: uxColors.upBorder || uxColors.up,
                 borderDownColor: uxColors.downBorder || uxColors.down,
                 wickUpColor: uxColors.up,
@@ -3626,8 +3626,8 @@
                 visible: !isLineLikeMc,
                 upColor: isHollowMc ? 'rgba(0,0,0,0)' : uxColors.up,
                 downColor: isHollowMc ? 'rgba(0,0,0,0)' : uxColors.down,
-                borderVisible: isHollowMc,
-                borderUpColor: uxColors.upBorder, borderDownColor: uxColors.downBorder,
+                borderVisible: true,
+                borderUpColor: uxColors.upBorder || uxColors.up, borderDownColor: uxColors.downBorder || uxColors.down,
                 wickUpColor: uxColors.up, wickDownColor: uxColors.down,
                 priceFormat: mcPf
             });
