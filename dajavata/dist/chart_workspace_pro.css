@@ -3270,3 +3270,156 @@ body.oled-black-theme:not(.light-theme) .tvp-hover-preview {
     .tvp-sea-win-grid { grid-template-columns: repeat(3, 1fr); }
     .qh-tv09-hub-bar { grid-template-columns: repeat(2, 1fr); }
 }
+
+/* ==========================================================================
+   [v193] TradingView Wave 2 Stage 1 (TV2-01 Context Menu, TV2-02 FRVP/AVP, TV2-04 Go-to-Date & Blind Replay)
+   ========================================================================== */
+.tv2-vp-canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 9;
+}
+.tv2-vp-chips {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 26;
+}
+.tv2-vp-chip {
+    position: absolute;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 7px;
+    border-radius: 6px;
+    background: rgba(15, 23, 42, 0.9);
+    border: 1px solid rgba(56, 189, 248, 0.55);
+    color: #e0f2fe;
+    font-size: 10.5px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    pointer-events: auto;
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45);
+    white-space: nowrap;
+}
+.tv2-vp-chip b { color: #fde68a; }
+.tv2-vp-x {
+    border: none;
+    background: transparent;
+    color: #94a3b8;
+    font-size: 10.5px;
+    font-weight: 900;
+    cursor: pointer;
+    padding: 0 2px;
+    line-height: 1;
+}
+.tv2-vp-x:hover { color: #f87171; }
+#cs-chart-canvas-box.tv2-picking-vp { cursor: crosshair !important; }
+
+/* TV2-01 Supercharts Right-Click Context Menu */
+.tv2-ctx-menu {
+    display: none;
+    position: fixed;
+    z-index: 9600;
+    min-width: 248px;
+    max-width: 310px;
+    padding: 6px;
+    border-radius: 12px;
+    background: rgba(11, 17, 32, 0.98);
+    backdrop-filter: blur(12px);
+    border: 1px solid rgba(96, 165, 250, 0.46);
+    box-shadow: 0 18px 44px rgba(0, 0, 0, 0.72);
+    color: #f1f5f9;
+    font-size: 12px;
+}
+.tv2-ctx-hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 8px;
+    margin-bottom: 4px;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.22);
+    font-size: 11.5px;
+}
+.tv2-ctx-hdr span { color: #93c5fd; font-variant-numeric: tabular-nums; font-weight: 700; }
+.tv2-ctx-item {
+    width: 100%;
+    text-align: left;
+    padding: 7px 9px;
+    border-radius: 7px;
+    border: none;
+    background: transparent;
+    color: #e2e8f0;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+.tv2-ctx-item:hover { background: rgba(59, 130, 246, 0.22); color: #ffffff; }
+.tv2-ctx-item.is-danger:hover { background: rgba(239, 68, 68, 0.22); color: #fecaca; }
+.tv2-ctx-sep {
+    height: 1px;
+    background: rgba(148, 163, 184, 0.18);
+    margin: 4px 2px;
+}
+.tv2-ctx-scale-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 5px 6px;
+}
+.tv2-ctx-scale-lbl { font-size: 11px; color: #94a3b8; font-weight: 700; margin-right: 2px; }
+.tv2-ctx-chip {
+    padding: 3px 7px;
+    border-radius: 6px;
+    border: 1px solid rgba(148, 163, 184, 0.3);
+    background: rgba(30, 41, 59, 0.7);
+    color: #cbd5e1;
+    font-size: 11px;
+    font-weight: 800;
+    cursor: pointer;
+}
+.tv2-ctx-chip.active,
+.tv2-ctx-chip:hover {
+    background: rgba(37, 99, 235, 0.38);
+    border-color: #60a5fa;
+    color: #ffffff;
+}
+
+/* TV2-04 Go to Date Modal & Blind Replay Mask */
+.tv2-goto-card { width: min(460px, 94vw); }
+.tv2-goto-range { font-size: 12px; color: #94a3b8; margin-bottom: 10px; font-variant-numeric: tabular-nums; }
+.tv2-goto-form { display: grid; grid-template-columns: 1fr auto; gap: 8px; margin-bottom: 12px; }
+.tv2-goto-presets { display: flex; flex-wrap: wrap; gap: 6px; }
+
+body.tv2-replay-blind .cs-stock-title,
+body.tv2-replay-blind #cs-active-stock-name,
+body.tv2-replay-blind .cs-stock-code-badge,
+body.tv2-replay-blind .cs-rp-date {
+    filter: blur(7px);
+    user-select: none;
+    transition: filter 0.15s ease;
+}
+
+/* Light & OLED Overrides for v193 Wave 2 Stage 1 */
+body.light-theme .tv2-ctx-menu {
+    background: rgba(255, 255, 255, 0.98);
+    border-color: #94a3b8;
+    box-shadow: 0 14px 36px rgba(15, 23, 42, 0.22);
+    color: #0f172a;
+}
+body.light-theme .tv2-ctx-hdr span { color: #1d4ed8; }
+body.light-theme .tv2-ctx-item { color: #1e293b; }
+body.light-theme .tv2-ctx-item:hover { background: #dbeafe; color: #1e3a8a; }
+body.light-theme .tv2-ctx-chip { background: #f1f5f9; border-color: #cbd5e1; color: #334155; }
+body.light-theme .tv2-ctx-chip.active { background: #2563eb; border-color: #1d4ed8; color: #ffffff; }
+body.light-theme .tv2-vp-chip { background: rgba(255, 255, 255, 0.95); border-color: #0284c7; color: #0f172a; }
+body.light-theme .tv2-vp-chip b { color: #b45309; }
+body.oled-black-theme:not(.light-theme) .tv2-ctx-menu { background: #050507 !important; }

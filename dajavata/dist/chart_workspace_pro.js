@@ -40,7 +40,11 @@
         drawerOpen: false,
         drawerTab: 'data', // 'data' | 'objects'
         lastHoverBar: null,
-        chartType: 'candle', // 'candle' | 'hollow' | 'heikin' | 'line' | 'area' | 'baseline'
+        chartType: 'candle', // 'candle' | 'hollow' | 'heikin' | 'bar' | 'renko' | 'line' | 'area' | 'baseline'
+        prevCloseColor: (() => {
+            try { return localStorage.getItem('dajavata_tv2_prevclose_v1') === '1'; } catch (e) { return false; }
+        })(),
+        priceScaleMode: 0, // 0=Normal, 1=Log, 2=Percentage, 3=IndexedTo100
         altSeries: null,
         altSeriesChart: null,
         splitAltSeries: null,
@@ -505,6 +509,75 @@
         return { type: 'price', precision: 0, minMove: 1 };
     }
 
+    // [v193 TV2-03] Causal ATR-14 Renko brick builder (strictly ascending unique timestamps)
+    function computeRenkoCandles(candles) {
+        if (!Array.isArray(candles) || candles.length < 15) return candles || [];
+        let trSum = 0;
+        const atrLen = Math.min(14, candles.length - 1);
+        for (let i = 1; i <= atrLen; i++) {
+            const h = Number(candles[i].high), l = Number(candles[i].low), pc = Number(candles[i - 1].close);
+            const tr = Math.max(h - l, Math.abs(h - pc), Math.abs(l - pc));
+            if (Number.isFinite(tr) && tr > 0) trSum += tr;
+        }
+        const firstClose = Number(candles[0].close) || 1;
+        const brick = Math.max(trSum / Math.max(1, atrLen), firstClose * 0.008);
+        if (!(brick > 0)) return candles;
+        const out = [];
+        let base = firstClose;
+        for (let i = 1; i < candles.length; i++) {
+            const c = Number(candles[i].close);
+            if (!Number.isFinite(c)) continue;
+            const diff = c - base;
+            if (Math.abs(diff) >= brick) {
+                const steps = Math.floor(Math.abs(diff) / brick) * (diff > 0 ? 1 : -1);
+                const nextBase = base + steps * brick;
+                out.push({
+                    time: candles[i].time,
+                    open: base,
+                    high: Math.max(base, nextBase),
+                    low: Math.min(base, nextBase),
+                    close: nextBase
+                });
+                base = nextBase;
+            }
+        }
+        return out.length >= 4 ? out : candles;
+    }
+
+    // [v193 TV2-03] Color Bars Based on Previous Close (optional toggle)
+    function decoratePrevCloseColors(bars, colors, isHollow) {
+        if (!ws.prevCloseColor || !Array.isArray(bars) || !bars.length) return bars;
+        return bars.map((b, i) => {
+            const prevC = i > 0 ? Number(bars[i - 1].close) : Number(b.open);
+            const isUp = Number(b.close) >= prevC;
+            const col = isUp ? colors.up : colors.down;
+            const brd = isUp ? (colors.upBorder || colors.up) : (colors.downBorder || colors.down);
+            return {
+                ...b,
+                color: isHollow ? 'rgba(0,0,0,0)' : col,
+                borderColor: brd,
+                wickColor: col
+            };
+        });
+    }
+
+    function applyPriceScaleMode(modeVal, opts) {
+        const m = [0, 1, 2, 3].includes(Number(modeVal)) ? Number(modeVal) : 0;
+        ws.priceScaleMode = m;
+        const st = getScannerState();
+        if (st && st.chartInstance) {
+            try { st.chartInstance.priceScale('right').applyOptions({ mode: m }); } catch (e) {}
+            if (m === 1) st.logScale = true;
+            else if (opts && opts.syncLogChk !== false) st.logScale = false;
+        }
+        const lChk = document.getElementById('cs-chk-log-scale');
+        if (lChk && (!opts || opts.syncLogChk !== false)) {
+            lChk.checked = (m === 1);
+        }
+        const sel = document.getElementById('cwp-scale-mode-sel');
+        if (sel && String(sel.value) !== String(m)) sel.value = String(m);
+    }
+
     function applyChartTypeToSplitMtf() {
         const st = getScannerState();
         if (!st || !st.splitMtfChart || !st.splitMtfSeries || !Array.isArray(st.splitMtfCandles) || !st.splitMtfCandles.length) return;
@@ -521,8 +594,11 @@
         const hollowBtn = document.getElementById('cfs-btn-hollow-candles');
         const isHollow = !!(hollowBtn && hollowBtn.classList.contains('active'));
 
-        if (t === 'candle' || t === 'heikin') {
-            const plotData = (t === 'heikin') ? computeHeikinAshi(baseCandles) : baseCandles;
+        if (t === 'candle' || t === 'heikin' || t === 'renko') {
+            const rawPlot = (t === 'heikin')
+                ? computeHeikinAshi(baseCandles)
+                : (t === 'renko' ? computeRenkoCandles(baseCandles) : baseCandles);
+            const plotData = decoratePrevCloseColors(rawPlot, colors, isHollow);
             try {
                 cSer.applyOptions({
                     visible: true,
@@ -536,6 +612,25 @@
                     wickDownColor: colors.down
                 });
                 cSer.setData(plotData);
+            } catch (e) {}
+        } else if (t === 'bar') {
+            try { cSer.applyOptions({ visible: false }); } catch (e) {}
+            try {
+                ws.splitAltSeries = chart.addBarSeries({
+                    upColor: colors.up,
+                    downColor: colors.down,
+                    openVisible: true,
+                    thinBars: false,
+                    priceFormat: pf
+                });
+                const barData = ws.prevCloseColor
+                    ? baseCandles.map((b, i) => ({
+                        time: b.time, open: b.open, high: b.high, low: b.low, close: b.close,
+                        color: Number(b.close) >= (i > 0 ? Number(baseCandles[i - 1].close) : Number(b.open)) ? colors.up : colors.down
+                    }))
+                    : baseCandles;
+                ws.splitAltSeries.setData(barData);
+                ws.splitAltChart = chart;
             } catch (e) {}
         } else {
             try { cSer.applyOptions({ visible: false }); } catch (e) {}
@@ -591,9 +686,12 @@
         const hollowBtn = document.getElementById('cfs-btn-hollow-candles');
         const isHollow = !!(hollowBtn && hollowBtn.classList.contains('active'));
 
-        if (t === 'candle' || t === 'heikin') {
-            const dataToPlot = (t === 'heikin') ? computeHeikinAshi(baseCandles) : baseCandles;
-            ws._lastHaBar = (t === 'heikin' && dataToPlot.length >= 2) ? dataToPlot[dataToPlot.length - 2] : null;
+        if (t === 'candle' || t === 'heikin' || t === 'renko') {
+            const rawPlot = (t === 'heikin')
+                ? computeHeikinAshi(baseCandles)
+                : (t === 'renko' ? computeRenkoCandles(baseCandles) : baseCandles);
+            const dataToPlot = decoratePrevCloseColors(rawPlot, colors, isHollow);
+            ws._lastHaBar = (t === 'heikin' && rawPlot.length >= 2) ? rawPlot[rawPlot.length - 2] : null;
             try {
                 cSer.applyOptions({
                     visible: true,
@@ -607,6 +705,25 @@
                     wickDownColor: colors.down
                 });
                 cSer.setData(dataToPlot);
+            } catch (e) {}
+        } else if (t === 'bar') {
+            try { cSer.applyOptions({ visible: false }); } catch (e) {}
+            try {
+                ws.altSeries = chart.addBarSeries({
+                    upColor: colors.up,
+                    downColor: colors.down,
+                    openVisible: true,
+                    thinBars: false,
+                    priceFormat: pf
+                });
+                const barData = ws.prevCloseColor
+                    ? baseCandles.map((b, i) => ({
+                        time: b.time, open: b.open, high: b.high, low: b.low, close: b.close,
+                        color: Number(b.close) >= (i > 0 ? Number(baseCandles[i - 1].close) : Number(b.open)) ? colors.up : colors.down
+                    }))
+                    : baseCandles;
+                ws.altSeries.setData(barData);
+                ws.altSeriesChart = chart;
             } catch (e) {}
         } else {
             try { cSer.applyOptions({ visible: false }); } catch (e) {}
@@ -653,6 +770,9 @@
         }
         scheduleVisibleHLDraw();
         applyChartTypeToSplitMtf();
+        if (ws.priceScaleMode !== 0) {
+            applyPriceScaleMode(ws.priceScaleMode, { syncLogChk: false });
+        }
     }
 
     // Ratio Expression Candles (A / B)
@@ -2218,13 +2338,22 @@
         wrap.id = 'cwp-inline-ctrl';
         wrap.className = 'cwp-inline-ctrl';
         wrap.innerHTML = `
-            <select id="cwp-chart-type-sel" class="cwp-type-select" aria-label="차트 유형 선택" title="차트 유형 전환 (표준 캔들 · 하이킨아시 · 라인 · 영역 · 베이스라인 — 속빈 캔들은 좌측 버튼과 연동)">
+            <select id="cwp-chart-type-sel" class="cwp-type-select" aria-label="차트 유형 선택" title="차트 유형 전환 (표준 캔들 · 하이킨아시 · OHLC 바 · 렌코 ATR · 라인 · 영역 · 베이스라인)">
                 <option value="candle">📊 표준 캔들</option>
                 <option value="heikin">📈 하이킨아시</option>
+                <option value="bar">▮ OHLC 바</option>
+                <option value="renko">🧱 렌코 (ATR)</option>
                 <option value="line">〰️ 라인 차트</option>
                 <option value="area">🏔️ 영역 차트</option>
                 <option value="baseline">⚖️ 베이스라인</option>
             </select>
+            <select id="cwp-scale-mode-sel" class="cwp-type-select" aria-label="Y축 스케일 모드" title="가격축 스케일 모드 (일반 · 로그 · % 변화율 · 100 기준선)">
+                <option value="0">축: 일반</option>
+                <option value="1">축: 로그</option>
+                <option value="2">축: %</option>
+                <option value="3">축: 100</option>
+            </select>
+            <button type="button" id="cwp-btn-prevclose" class="cwp-mini-pill-btn${ws.prevCloseColor ? ' active' : ''}" title="직전 종가 기준 봉 색상 (시가 갭상승 음봉 착시 제거)">🎨 전일기준색</button>
             <button type="button" id="cwp-btn-hl" class="cwp-mini-pill-btn${ws.showVisibleHL ? ' active' : ''}" title="화면 가시 구간 최고가·최저가 깃발 표시">📍 고저가</button>
             <button type="button" id="cwp-btn-drawer" class="cwp-mini-pill-btn${ws.drawerOpen ? ' active' : ''}" title="커서 데이터 창 · 그림/지표 오브젝트 트리 열기 (Alt+Shift+D)">🎛️ 데이터·트리</button>
         `;
@@ -2277,6 +2406,33 @@
                 hlBtn.classList.toggle('active', ws.showVisibleHL);
                 if (ux) ux.setPrefs({ showVisibleHL: ws.showVisibleHL });
                 scheduleVisibleHLDraw();
+            });
+        }
+        const scaleSel = document.getElementById('cwp-scale-mode-sel');
+        if (scaleSel) {
+            const stCur = getScannerState();
+            if (stCur && stCur.logScale && ws.priceScaleMode === 0) ws.priceScaleMode = 1;
+            scaleSel.value = String(ws.priceScaleMode);
+            scaleSel.addEventListener('change', () => {
+                applyPriceScaleMode(Number(scaleSel.value));
+            });
+        }
+        const logChkEl = document.getElementById('cs-chk-log-scale');
+        if (logChkEl && !logChkEl.dataset.cwpScaleSync) {
+            logChkEl.dataset.cwpScaleSync = '1';
+            logChkEl.addEventListener('change', () => {
+                ws.priceScaleMode = logChkEl.checked ? 1 : (ws.priceScaleMode === 1 ? 0 : ws.priceScaleMode);
+                const sEl = document.getElementById('cwp-scale-mode-sel');
+                if (sEl) sEl.value = String(ws.priceScaleMode);
+            });
+        }
+        const prevBtn = document.getElementById('cwp-btn-prevclose');
+        if (prevBtn) {
+            prevBtn.addEventListener('click', () => {
+                ws.prevCloseColor = !ws.prevCloseColor;
+                prevBtn.classList.toggle('active', ws.prevCloseColor);
+                try { localStorage.setItem('dajavata_tv2_prevclose_v1', ws.prevCloseColor ? '1' : '0'); } catch (e) {}
+                applyChartTypeAndColors();
             });
         }
 
@@ -2559,6 +2715,19 @@
             if (sel) sel.value = ws.chartType;
             applyChartTypeAndColors();
         },
+        setPriceScaleMode(m) {
+            applyPriceScaleMode(m);
+        },
+        togglePrevCloseColor() {
+            const btn = document.getElementById('cwp-btn-prevclose');
+            if (btn) btn.click();
+            else {
+                ws.prevCloseColor = !ws.prevCloseColor;
+                applyChartTypeAndColors();
+            }
+        },
+        isRatioMode: () => !!ws.ratioActive,
+        computeRenkoCandles,
         toggleLaser() {
             if (ws.laserActive) stopLaserMode();
             else startLaserMode();
