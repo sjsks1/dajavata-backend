@@ -3423,3 +3423,171 @@ body.light-theme .tv2-ctx-chip.active { background: #2563eb; border-color: #1d4e
 body.light-theme .tv2-vp-chip { background: rgba(255, 255, 255, 0.95); border-color: #0284c7; color: #0f172a; }
 body.light-theme .tv2-vp-chip b { color: #b45309; }
 body.oled-black-theme:not(.light-theme) .tv2-ctx-menu { background: #050507 !important; }
+
+/* ==========================================================================
+   [v194] TradingView Wave 2 Stage 2 (TV2-05 WL Sections, TV2-06 14 Patterns, TV2-07 4-Compare, TV2-08 Strategy Tester)
+   ========================================================================== */
+.pro-wl-tv2-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 10px 0 8px;
+    padding: 8px 12px;
+    border-radius: 10px;
+    background: rgba(15, 23, 42, 0.55);
+    border: 1px solid rgba(148, 163, 184, 0.22);
+}
+.pro-wl-sec-chips,
+.pro-wl-view-tabs {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+}
+.pro-wl-sec-sel {
+    margin-left: 6px;
+    padding: 1px 5px;
+    border-radius: 5px;
+    border: 1px solid rgba(148, 163, 184, 0.3);
+    background: rgba(15, 23, 42, 0.75);
+    color: #93c5fd;
+    font-size: 10.5px;
+    font-weight: 700;
+}
+.pro-wl-sec-tag {
+    display: inline-block;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: rgba(56, 189, 248, 0.16);
+    color: #7dd3fc;
+    font-size: 10.5px;
+    font-weight: 800;
+    margin-left: 4px;
+}
+.tvd-sec-hdr {
+    font-size: 11px;
+    font-weight: 800;
+    color: #93c5fd;
+    padding: 6px 4px 2px;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+    margin-top: 4px;
+}
+.tvd-sec-hdr span { color: #94a3b8; font-weight: 700; }
+
+/* TV2-06 14 Candlestick Pattern Badges */
+.tv2-cpat-layer {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 24;
+}
+.tv2-cpat-badge {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    min-width: 22px;
+    height: 17px;
+    padding: 0 4px;
+    border-radius: 4px;
+    border: 1px solid rgba(148, 163, 184, 0.45);
+    font-size: 9.5px;
+    font-weight: 900;
+    line-height: 15px;
+    cursor: pointer;
+    pointer-events: auto;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+}
+.tv2-cpat-badge.is-bull { background: rgba(190, 18, 60, 0.92); border-color: #fb7185; color: #fff1f2; }
+.tv2-cpat-badge.is-bear { background: rgba(29, 78, 216, 0.92); border-color: #60a5fa; color: #eff6ff; }
+body.global-colors-theme .tv2-cpat-badge.is-bull { background: rgba(4, 120, 87, 0.92); border-color: #34d399; color: #ecfdf5; }
+body.global-colors-theme .tv2-cpat-badge.is-bear { background: rgba(185, 28, 28, 0.92); border-color: #f87171; color: #fef2f2; }
+.tv2-cpat-tip {
+    display: none;
+    position: absolute;
+    z-index: 50;
+    width: 270px;
+    padding: 9px 11px;
+    border-radius: 10px;
+    background: rgba(11, 17, 32, 0.97);
+    border: 1px solid rgba(96, 165, 250, 0.55);
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.65);
+    color: #f1f5f9;
+    font-size: 11.5px;
+    line-height: 1.48;
+    pointer-events: none;
+}
+.tv2-cpat-tip-hdr { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; margin-bottom: 4px; }
+.tv2-cpat-tip-hdr span:last-child { margin-left: auto; color: #94a3b8; font-size: 10.5px; }
+.tv2-cpat-pill { padding: 1px 5px; border-radius: 4px; font-size: 10px; font-weight: 900; }
+.tv2-cpat-pill.is-bull { background: rgba(244, 63, 94, 0.22); color: var(--tvp-buy); }
+.tv2-cpat-pill.is-bear { background: rgba(59, 130, 246, 0.22); color: var(--tvp-sell); }
+.tv2-cpat-tip-desc { color: #cbd5e1; margin-bottom: 5px; }
+.tv2-cpat-tip-stat { padding-top: 5px; border-top: 1px solid rgba(148, 163, 184, 0.2); color: #93c5fd; font-size: 11px; }
+
+/* TV2-07 Multi-Symbol 4-Asset Compare */
+.tv2-mc-toolbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.tv2-mc-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.tv2-mc-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    border: 1.5px solid #38bdf8;
+    background: rgba(15, 23, 42, 0.72);
+    font-size: 12px;
+}
+.tv2-mc-chip i,
+.tv2-mc-dot { width: 8px; height: 8px; border-radius: 999px; display: inline-block; }
+.tv2-mc-chip button { border: none; background: transparent; color: #94a3b8; cursor: pointer; font-weight: 900; padding: 0 2px; }
+.tv2-mc-add-row { display: inline-flex; gap: 6px; align-items: center; }
+.tv2-mc-presets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.tv2-mc-svg,
+.tv2-st-svg { width: 100%; height: auto; display: block; }
+.tv2-pos { color: var(--tvp-buy) !important; }
+.tv2-neg { color: var(--tvp-sell) !important; }
+
+/* TV2-08 Strategy Tester Pro */
+.tv2-st-controls {
+    display: grid;
+    grid-template-columns: 2fr repeat(4, 1fr) auto;
+    gap: 8px;
+    margin-bottom: 12px;
+}
+.tv2-st-field { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: #94a3b8; font-weight: 700; }
+.tv2-st-kpis {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    gap: 8px;
+    margin-bottom: 12px;
+}
+.tv2-st-kpi {
+    padding: 8px 9px;
+    border-radius: 9px;
+    background: rgba(30, 41, 59, 0.58);
+    border: 1px solid rgba(148, 163, 184, 0.2);
+    text-align: center;
+}
+.tv2-st-kpi span { display: block; font-size: 10.5px; color: #94a3b8; margin-bottom: 3px; }
+.tv2-st-kpi strong { font-size: 13.5px; font-weight: 900; font-variant-numeric: tabular-nums; }
+.tv2-st-trow:hover { background: rgba(59, 130, 246, 0.16); }
+
+/* Light overrides for v194 */
+body.light-theme .pro-wl-tv2-bar,
+body.light-theme .tv2-st-kpi,
+body.light-theme .tv2-mc-chip {
+    background: #f8fafc;
+    border-color: #cbd5e1;
+    color: #0f172a;
+}
+body.light-theme .pro-wl-sec-sel { background: #ffffff; border-color: #cbd5e1; color: #1d4ed8; }
+body.light-theme .pro-wl-sec-tag { background: #dbeafe; color: #1d4ed8; }
+body.light-theme .tv2-cpat-tip { background: rgba(255, 255, 255, 0.98); border-color: #94a3b8; color: #0f172a; }
+body.light-theme .tv2-cpat-tip-desc { color: #334155; }
+body.light-theme .tv2-cpat-tip-stat { color: #1d4ed8; }
+
+@media (max-width: 768px) {
+    .tv2-st-controls { grid-template-columns: repeat(2, 1fr); }
+    .tv2-st-kpis { grid-template-columns: repeat(2, 1fr); }
+}

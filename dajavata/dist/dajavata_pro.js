@@ -12,6 +12,7 @@
         : 'https://dajavata-backend.onrender.com';
 
     const WATCHLIST_KEY = 'dajavata_watchlist_v1';
+    const WL_SECTIONS_KEY = 'dajavata_wl_sections_v1';
     const SCREENER_PRESETS_KEY = 'dajavata_custom_screeners_v1';
     const RECENT_STOCKS_KEY = 'dajavata_recent_stocks_v1';
     const THESIS_CHECKS_KEY = 'dajavata_thesis_checks_v1';
@@ -413,6 +414,8 @@
         usScreenerPool: [],
         screenerMarket: 'KR', // 'KR' | 'US'
         screenerViewMode: 'table', // 'table' | 'heatmap' | 'cards'
+        wlActiveSection: 'ALL', // [v194 TV2-05] 'ALL' | section name
+        wlViewTab: 'overview',  // [v194 TV2-05] 'overview' | 'perf' | 'val'
         screenerOnlyDrawn: false,
         screenerOnlyWatch: false,
         activeAutoIndicators: [],
@@ -4054,6 +4057,23 @@
         }
     }
 
+    function loadWlSections() {
+        try {
+            const raw = JSON.parse(localStorage.getItem(WL_SECTIONS_KEY) || '{}');
+            return {
+                sections: Array.isArray(raw.sections) ? raw.sections.filter(Boolean) : [],
+                map: (raw.map && typeof raw.map === 'object') ? raw.map : {},
+                collapsed: (raw.collapsed && typeof raw.collapsed === 'object') ? raw.collapsed : {}
+            };
+        } catch (e) {
+            return { sections: [], map: {}, collapsed: {} };
+        }
+    }
+    function saveWlSections(secObj) {
+        try { localStorage.setItem(WL_SECTIONS_KEY, JSON.stringify(secObj)); } catch (e) {}
+        try { window.dispatchEvent(new CustomEvent('dajavata:watchlist-changed')); } catch (e) {}
+    }
+
     function saveWatchlist(list) {
         try {
             localStorage.setItem(WATCHLIST_KEY, JSON.stringify(list));
@@ -4733,13 +4753,23 @@
                 : (thEval.results.length > 0 ? `0-LLM 논리 규칙 ${thEval.results.length}건 정상 감시 중` : '투자 논리 및 0-LLM 킬스위치 등록');
             const memoHtml = it.memo ? renderWikiNoteHtml(it.memo) : '-';
 
+            const secCfg = loadWlSections();
+            const curSecName = secCfg.map[String(it.code || '').toUpperCase()] || '';
+            const secSelectHtml = secCfg.sections.length
+                ? `<select class="pro-wl-sec-sel" data-wl-sec-code="${esc(it.code)}" aria-label="워치리스트 섹션 지정" title="종목 섹션 분류">
+                        <option value="">미분류</option>
+                        ${secCfg.sections.map(sn => `<option value="${esc(sn)}" ${curSecName === sn ? 'selected' : ''}>${esc(sn)}</option>`).join('')}
+                   </select>`
+                : '';
+
             return `
-                <tr>
+                <tr data-wl-sec="${esc(curSecName)}">
                     <td>
                         <div>
                             <strong class="pro-strong-title" style="cursor:pointer;" data-wl-brief="${esc(it.code)}">${esc(it.name)}</strong>
                             <span style="font-size:11px; color:#64748b; margin-left:4px; font-family:monospace;">${esc(it.code)}</span>
                             ${isShort ? `<span class="pro-inline-tag short">SHORT</span>` : ''}
+                            ${secSelectHtml}
                         </div>
                         ${evBadges.length ? `<div style="display:flex; gap:4px; flex-wrap:wrap; margin-top:3px;">${evBadges.join('')}</div>` : ''}
                     </td>
@@ -4775,6 +4805,17 @@
     }
 
     function bindWatchlistRowActions(container, list) {
+        container.querySelectorAll('[data-wl-sec-code]').forEach(sel => {
+            sel.addEventListener('change', () => {
+                const cd = String(sel.getAttribute('data-wl-sec-code') || '').toUpperCase();
+                const cfg = loadWlSections();
+                if (sel.value) cfg.map[cd] = sel.value;
+                else delete cfg.map[cd];
+                saveWlSections(cfg);
+                renderWatchlistView(container, false);
+            });
+        });
+
         container.querySelectorAll('[data-wl-brief]').forEach(el => {
             el.addEventListener('click', () => {
                 const cd = el.getAttribute('data-wl-brief');
@@ -5526,7 +5567,100 @@
                 </div>
             </div>
 
-            <div class="pro-table-wrap">
+            ${(() => {
+            const secState = loadWlSections();
+            const activeSec = proState.wlActiveSection || 'ALL';
+            const activeTab = proState.wlViewTab || 'overview';
+            const visibleList = activeSec === 'ALL'
+                ? list
+                : list.filter(it => (secState.map[String(it.code || '').toUpperCase()] || '') === (activeSec === '__UNASSIGNED__' ? '' : activeSec));
+            const advRowsHtml = (() => {
+                const allArr = Array.isArray(window.allStocks) ? window.allStocks : [];
+                const byCode = new Map(allArr.map(s => [String(s.code || '').toUpperCase(), s]));
+                if (!visibleList.length) return '<tr><td colspan="7" class="center" style="padding:24px;">선택한 섹션에 종목이 없습니다.</td></tr>';
+                return visibleList.map(it => {
+                    const cd = String(it.code || '').toUpperCase();
+                    const st = byCode.get(cd) || {};
+                    const px = Number(it.lastPrice || st.current_price || 0);
+                    const d1 = it.lastDay1 != null ? Number(it.lastDay1) : Number(st.day1 || 0);
+                    const d3 = Number.isFinite(Number(st.day3)) ? Number(st.day3) : null;
+                    const off52 = Number.isFinite(Number(st.offHigh52)) ? Number(st.offHigh52) : null;
+                    const neg52 = Number.isFinite(Number(st.neglect52)) ? Number(st.neglect52) : null;
+                    const per = Number(st.PER) > 0 ? `${Number(st.PER).toFixed(1)}x` : '-';
+                    const pbr = Number(st.PBR) > 0 ? `${Number(st.PBR).toFixed(2)}x` : '-';
+                    const mc = Number(st.marcap) > 0 ? (st.marcap >= 1e12 ? `${(st.marcap / 1e12).toFixed(1)}조` : `${Math.round(st.marcap / 1e8).toLocaleString()}억`) : '-';
+                    const secTag = secState.map[cd] ? `<span class="pro-wl-sec-tag">${esc(secState.map[cd])}</span>` : '';
+                    if (activeTab === 'perf') {
+                        return `
+                            <tr>
+                                <td><strong class="pro-strong-title" style="cursor:pointer;" data-wl-chart="${esc(cd)}">${esc(it.name)}</strong> <span class="pro-muted" style="font-size:11px;font-family:monospace;">${esc(cd)}</span> ${secTag}</td>
+                                <td class="right"><b>${px > 0 ? fmtNum(px) : '-'}</b></td>
+                                <td class="right ${d1 >= 0 ? 'pro-pos' : 'pro-neg'}"><b>${d1 >= 0 ? '+' : ''}${d1.toFixed(2)}%</b></td>
+                                <td class="right ${d3 != null ? (d3 >= 0 ? 'pro-pos' : 'pro-neg') : ''}">${d3 != null ? `${d3 >= 0 ? '+' : ''}${d3.toFixed(2)}%` : '-'}</td>
+                                <td class="right">${off52 != null ? `${off52.toFixed(1)}%` : '-'}</td>
+                                <td class="right">${neg52 != null ? `${Math.round(neg52)}점` : '-'}</td>
+                                <td class="center"><button type="button" class="pro-btn sm" data-wl-chart="${esc(cd)}">차트</button></td>
+                            </tr>
+                        `;
+                    }
+                    return `
+                        <tr>
+                            <td><strong class="pro-strong-title" style="cursor:pointer;" data-wl-chart="${esc(cd)}">${esc(it.name)}</strong> <span class="pro-muted" style="font-size:11px;font-family:monospace;">${esc(cd)}</span> ${secTag}</td>
+                            <td class="right"><b>${px > 0 ? fmtNum(px) : '-'}</b></td>
+                            <td class="right">${esc(mc)}</td>
+                            <td class="right">${esc(per)}</td>
+                            <td class="right">${esc(pbr)}</td>
+                            <td class="right">${it.targetPrice > 0 ? fmtNum(it.targetPrice) : '-'}</td>
+                            <td class="center"><button type="button" class="pro-btn sm" data-wl-chart="${esc(cd)}">차트</button></td>
+                        </tr>
+                    `;
+                }).join('');
+            })();
+
+            const tv2BarHtml = `
+                <div class="pro-wl-tv2-bar" id="pro-wl-tv2-bar">
+                    <div class="pro-wl-sec-chips" role="tablist" aria-label="워치리스트 섹션 필터">
+                        <span class="pro-muted" style="font-size:11.5px;font-weight:800;">📂 섹션:</span>
+                        <button type="button" class="pro-preset-chip ${activeSec === 'ALL' ? 'active' : ''}" data-wl-sec-filter="ALL">전체 (${list.length})</button>
+                        ${secState.sections.map(sn => {
+                            const cnt = list.filter(x => secState.map[String(x.code || '').toUpperCase()] === sn).length;
+                            return `<span class="pro-preset-chip ${activeSec === sn ? 'active' : ''}" data-wl-sec-filter="${esc(sn)}">${esc(sn)} (${cnt}) <i class="ph ph-x" data-wl-sec-del="${esc(sn)}" title="섹션 삭제" style="margin-left:3px;opacity:0.75;"></i></span>`;
+                        }).join('')}
+                        <button type="button" class="pro-preset-chip" id="pro-wl-add-sec-btn">+ 섹션 추가</button>
+                        <span id="pro-wl-add-sec-form" style="display:none; align-items:center; gap:4px;">
+                            <input type="text" id="pro-wl-new-sec-inp" class="pro-input" placeholder="예: 반도체, 미국AI" style="width:120px; height:26px; font-size:11.5px; padding:2px 7px;" aria-label="새 섹션 이름">
+                            <button type="button" class="pro-btn sm primary" id="pro-wl-new-sec-ok">확인</button>
+                        </span>
+                    </div>
+                    <div class="pro-wl-view-tabs" role="tablist" aria-label="워치리스트 어드밴스드 탭">
+                        <button type="button" class="pro-preset-chip ${activeTab === 'overview' ? 'active' : ''}" data-wl-viewtab="overview">📋 기본 시세·손익</button>
+                        <button type="button" class="pro-preset-chip ${activeTab === 'perf' ? 'active' : ''}" data-wl-viewtab="perf">📈 성과·52주</button>
+                        <button type="button" class="pro-preset-chip ${activeTab === 'val' ? 'active' : ''}" data-wl-viewtab="val">💎 밸류에이션</button>
+                    </div>
+                </div>
+            `;
+
+            const advTableWrapHtml = activeTab !== 'overview' ? `
+                <div class="pro-table-wrap" id="pro-wl-adv-wrap">
+                    <table class="pro-table">
+                        <thead>
+                            <tr>
+                                <th>종목명 / 코드</th>
+                                <th class="right">현재가</th>
+                                ${activeTab === 'perf'
+                                    ? '<th class="right">1일 등락</th><th class="right">3일/1M</th><th class="right">52주고점대비</th><th class="right">소외지수</th>'
+                                    : '<th class="right">시가총액</th><th class="right">PER</th><th class="right">PBR</th><th class="right">목표가(TP)</th>'}
+                                <th class="center">차트</th>
+                            </tr>
+                        </thead>
+                        <tbody>${advRowsHtml}</tbody>
+                    </table>
+                </div>
+            ` : '';
+
+            return tv2BarHtml + advTableWrapHtml;
+        })()}
+            <div class="pro-table-wrap" id="pro-wl-overview-wrap" style="display:${(proState.wlViewTab || 'overview') === 'overview' ? 'block' : 'none'};">
                 <table class="pro-table">
                     <thead>
                         <tr>
@@ -5555,6 +5689,68 @@
                 renderWatchlistView(container, false);
             });
         }
+
+        // [v194 TV2-05] Watchlist Section Filter, Inline Add/Delete & Advanced Multi-Tab View
+        const activeSecFilter = proState.wlActiveSection || 'ALL';
+        if (activeSecFilter !== 'ALL') {
+            container.querySelectorAll('#pro-wl-tbody tr[data-wl-sec]').forEach(tr => {
+                tr.style.display = (tr.getAttribute('data-wl-sec') === activeSecFilter) ? '' : 'none';
+            });
+        }
+        container.querySelectorAll('[data-wl-sec-del]').forEach(xEl => {
+            xEl.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const delName = xEl.getAttribute('data-wl-sec-del');
+                const cfg = loadWlSections();
+                cfg.sections = cfg.sections.filter(s => s !== delName);
+                Object.keys(cfg.map).forEach(k => { if (cfg.map[k] === delName) delete cfg.map[k]; });
+                if (proState.wlActiveSection === delName) proState.wlActiveSection = 'ALL';
+                saveWlSections(cfg);
+                renderWatchlistView(container, false);
+            });
+        });
+        container.querySelectorAll('[data-wl-sec-filter]').forEach(chip => {
+            chip.addEventListener('click', (e) => {
+                if (e.target && e.target.hasAttribute && e.target.hasAttribute('data-wl-sec-del')) return;
+                proState.wlActiveSection = chip.getAttribute('data-wl-sec-filter') || 'ALL';
+                renderWatchlistView(container, false);
+            });
+        });
+        const addSecBtn = container.querySelector('#pro-wl-add-sec-btn');
+        const addSecForm = container.querySelector('#pro-wl-add-sec-form');
+        const newSecInp = container.querySelector('#pro-wl-new-sec-inp');
+        const newSecOk = container.querySelector('#pro-wl-new-sec-ok');
+        const commitNewSection = () => {
+            const nm = String((newSecInp && newSecInp.value) || '').trim().slice(0, 18);
+            if (!nm) return;
+            const cfg = loadWlSections();
+            if (!cfg.sections.includes(nm)) cfg.sections.push(nm);
+            saveWlSections(cfg);
+            proState.wlActiveSection = nm;
+            renderWatchlistView(container, false);
+        };
+        if (addSecBtn && addSecForm) {
+            addSecBtn.addEventListener('click', () => {
+                addSecForm.style.display = 'inline-flex';
+                if (newSecInp) newSecInp.focus();
+            });
+        }
+        if (newSecOk) newSecOk.addEventListener('click', commitNewSection);
+        if (newSecInp) newSecInp.addEventListener('keydown', (e) => { if (e.key === 'Enter') commitNewSection(); });
+
+        container.querySelectorAll('[data-wl-viewtab]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                proState.wlViewTab = btn.getAttribute('data-wl-viewtab') || 'overview';
+                renderWatchlistView(container, false);
+            });
+        });
+        container.querySelectorAll('#pro-wl-adv-wrap [data-wl-chart]').forEach(el => {
+            el.addEventListener('click', () => {
+                const cd = el.getAttribute('data-wl-chart');
+                const hit = list.find(x => String(x.code || '').toUpperCase() === String(cd || '').toUpperCase());
+                openStockInScanner(cd, (hit && hit.name) || cd);
+            });
+        });
 
         // Autocomplete for adding stock
         const sInp = container.querySelector('#pro-wl-search');

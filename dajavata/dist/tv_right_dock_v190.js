@@ -285,6 +285,17 @@
 
     function renderWatchTab() {
         const list = loadWatchlist();
+        let secCfg = { sections: [], map: {}, collapsed: {} };
+        try {
+            const raw = JSON.parse(localStorage.getItem('dajavata_wl_sections_v1') || '{}');
+            if (raw && typeof raw === 'object') {
+                secCfg = {
+                    sections: Array.isArray(raw.sections) ? raw.sections.filter(Boolean) : [],
+                    map: raw.map && typeof raw.map === 'object' ? raw.map : {},
+                    collapsed: raw.collapsed && typeof raw.collapsed === 'object' ? raw.collapsed : {},
+                };
+            }
+        } catch (e) {}
         const quotes = (window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.getAllQuotes === 'function')
             ? window.DajavataLiveQuotes.getAllQuotes()
             : {};
@@ -293,33 +304,49 @@
             if (!q) return true;
             return String(it.name || '').toLowerCase().includes(q) || String(it.code || '').toLowerCase().includes(q);
         });
-        const rowsHtml = filtered.length
-            ? filtered.map(it => {
-                const code = String(it.code || '').toUpperCase();
-                const live = quotes[code] || quotes[String(it.code || '')] || null;
-                const px = live && Number(live.price) > 0 ? Number(live.price) : Number(it.price || it.current_price || 0);
-                const chg = live && Number.isFinite(Number(live.changeRate))
-                    ? Number(live.changeRate)
-                    : (Number.isFinite(Number(it.day1)) ? Number(it.day1) : null);
-                const cls = chg == null ? '' : (chg > 0 ? 'is-up' : (chg < 0 ? 'is-down' : ''));
-                const chgStr = chg == null ? '-' : `${chg > 0 ? '+' : ''}${chg.toFixed(2)}%`;
-                return `
-                    <div class="tvd-watch-row" data-tvd-open="${esc(code)}" data-tvd-name="${esc(it.name || code)}">
-                        <div class="tvd-watch-left">
-                            <span class="tvd-watch-name">${esc(it.name || code)}</span>
-                            <span class="tvd-watch-code">${esc(code)}</span>
-                        </div>
-                        <div class="tvd-watch-right">
-                            <span class="tvd-watch-px">${esc(fmtAssetPx(px, code))}</span>
-                            <span class="tvd-watch-chg ${cls}">${esc(chgStr)}</span>
-                        </div>
-                        <button type="button" class="tvd-mini-x" data-tvd-rm-watch="${esc(code)}" title="워치리스트에서 제거" aria-label="제거">✕</button>
+        const renderRow = (it) => {
+            const code = String(it.code || '').toUpperCase();
+            const live = quotes[code] || quotes[String(it.code || '')] || null;
+            const px = live && Number(live.price) > 0 ? Number(live.price) : Number(it.price || it.current_price || 0);
+            const chg = live && Number.isFinite(Number(live.changeRate))
+                ? Number(live.changeRate)
+                : (Number.isFinite(Number(it.day1)) ? Number(it.day1) : null);
+            const cls = chg == null ? '' : (chg > 0 ? 'is-up' : (chg < 0 ? 'is-down' : ''));
+            const chgStr = chg == null ? '-' : `${chg > 0 ? '+' : ''}${chg.toFixed(2)}%`;
+            return `
+                <div class="tvd-watch-row" data-tvd-open="${esc(code)}" data-tvd-name="${esc(it.name || code)}">
+                    <div class="tvd-watch-left">
+                        <span class="tvd-watch-name">${esc(it.name || code)}</span>
+                        <span class="tvd-watch-code">${esc(code)}</span>
                     </div>
-                `;
-            }).join('')
-            : `<div class="tvd-empty">
+                    <div class="tvd-watch-right">
+                        <span class="tvd-watch-px">${esc(fmtAssetPx(px, code))}</span>
+                        <span class="tvd-watch-chg ${cls}">${esc(chgStr)}</span>
+                    </div>
+                    <button type="button" class="tvd-mini-x" data-tvd-rm-watch="${esc(code)}" title="워치리스트에서 제거" aria-label="제거">✕</button>
+                </div>
+            `;
+        };
+        let rowsHtml = '';
+        if (!filtered.length) {
+            rowsHtml = `<div class="tvd-empty">
                 ${list.length ? '검색 조건에 맞는 종목이 없습니다.' : '등록된 관심종목이 없습니다.<br/>차트 스캐너에서 ⭐ 관심종목을 추가해 보세요.'}
                </div>`;
+        } else if (secCfg.sections.length && !q) {
+            const groups = [];
+            secCfg.sections.forEach(sn => {
+                const items = filtered.filter(it => secCfg.map[String(it.code || '').toUpperCase()] === sn);
+                if (items.length) groups.push({ title: sn, items });
+            });
+            const unassigned = filtered.filter(it => !secCfg.map[String(it.code || '').toUpperCase()] || !secCfg.sections.includes(secCfg.map[String(it.code || '').toUpperCase()]));
+            if (unassigned.length) groups.push({ title: '기타 종목', items: unassigned });
+            rowsHtml = groups.map(g => `
+                <div class="tvd-sec-hdr">📂 ${esc(g.title)} <span>(${g.items.length})</span></div>
+                ${g.items.map(renderRow).join('')}
+            `).join('');
+        } else {
+            rowsHtml = filtered.map(renderRow).join('');
+        }
         return `
             <div class="tvd-section-bar">
                 <input type="text" class="tvd-inp" id="tvd-watch-search" value="${esc(dockState.watchQuery)}" placeholder="관심종목 필터 (종목명/티커)..." aria-label="관심종목 필터">

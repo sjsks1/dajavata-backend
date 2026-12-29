@@ -22,6 +22,16 @@
         blindReplay: false,
         flashTime: null,
         flashUntil: 0,
+        cpatEnabled: false,
+        multiCmpOpen: false,
+        multiCmpCodes: [],
+        multiCmpCache: {},
+        strategyOpen: false,
+        strategyId: 'ema_cross',
+        strategyFeePct: 0.15,
+        strategySlipPct: 0.05,
+        strategySlPct: 0,
+        strategyTpPct: 0,
     };
 
     function esc(s) {
@@ -854,6 +864,819 @@
     }
 
     // =========================================================================
+    // [v194] TV2-06: 14 Candlestick Patterns Auto-Recognition + Causal 5-Bar Stats
+    // =========================================================================
+    const CPAT_META = {
+        BE: { name: '상승 장악형 (Bullish Engulfing)', dir: 'bull', desc: '전일 음봉 몸통을 당일 장대 양봉이 완전히 감싸는 강한 바닥 반전 신호' },
+        SE: { name: '하락 장악형 (Bearish Engulfing)', dir: 'bear', desc: '전일 양봉 몸통을 당일 장대 음봉이 완전히 덮는 고점 반전 신호' },
+        HM: { name: '망치형 (Hammer)', dir: 'bull', desc: '하락 추세 말미에 긴 아래꼬리(몸통 2배+)가 출현해 저가 매수 유입 시사' },
+        HG: { name: '교수형 (Hanging Man)', dir: 'bear', desc: '상승 추세 고점에서 긴 아래꼬리 출현 — 추세 피로 및 차익 매물 주의' },
+        SS: { name: '유성형 (Shooting Star)', dir: 'bear', desc: '상승 추세 고점에서 긴 위꼬리 출현 — 고점 저항 매도 압력 신호' },
+        IH: { name: '역망치형 (Inverted Hammer)', dir: 'bull', desc: '하락 구간 말미에 긴 위꼬리 출현 — 매수세 탐색 및 반등 가능성' },
+        MS: { name: '샛별형 (Morning Star)', dir: 'bull', desc: '장대 음봉 → 소형 별봉 → 장대 양봉의 정통 3봉 강세 반전 패턴' },
+        ES: { name: '석별형 (Evening Star)', dir: 'bear', desc: '장대 양봉 → 소형 별봉 → 장대 음봉의 정통 3봉 약세 반전 패턴' },
+        BH: { name: '상승 잉태형 (Bullish Harami)', dir: 'bull', desc: '장대 음봉 몸통 안에 작은 양봉이 품어지며 하락 모멘텀 둔화 시사' },
+        SH: { name: '하락 잉태형 (Bearish Harami)', dir: 'bear', desc: '장대 양봉 몸통 안에 작은 음봉이 품어지며 상승 탄력 약화 시사' },
+        '3W': { name: '적삼병 (Three White Soldiers)', dir: 'bull', desc: '3연속 견조한 양봉이 전일 종가 위에서 마감하는 강한 상승 추세 지속' },
+        '3B': { name: '흑삼병 (Three Black Crows)', dir: 'bear', desc: '3연속 견조한 음봉이 전일 종가 아래로 밀리는 강한 하락 압력' },
+        DD: { name: '잠자리 도지 (Dragonfly Doji)', dir: 'bull', desc: '시가≈종가≈고가에 긴 아래꼬리 — 장중 급락 후 강한 반발 매수' },
+        GD: { name: '비석 도지 (Gravestone Doji)', dir: 'bear', desc: '시가≈종가≈저가에 긴 위꼬리 — 장중 급등 후 매도세 완전 압도' },
+    };
+
+    function detectCandlestickPatterns14(candles) {
+        if (!Array.isArray(candles) || candles.length < 10) return { hits: [], stats: {} };
+        const hits = [];
+        const n = candles.length;
+        for (let i = 5; i < n; i++) {
+            const c = candles[i], p1 = candles[i - 1], p2 = candles[i - 2];
+            const o = Number(c.open), h = Number(c.high), l = Number(c.low), cl = Number(c.close);
+            const rng = h - l;
+            if (!(rng > 0) || !Number.isFinite(o) || !Number.isFinite(cl)) continue;
+            const body = Math.abs(cl - o);
+            const upWick = h - Math.max(o, cl);
+            const dnWick = Math.min(o, cl) - l;
+            const isBull = cl > o;
+            const isBear = cl < o;
+            const prevRef = Number(candles[i - 5].close) || cl;
+            const inDown = cl < prevRef * 0.99;
+            const inUp = cl > prevRef * 1.01;
+
+            const p1o = Number(p1.open), p1c = Number(p1.close), p1b = Math.abs(p1c - p1o), p1r = Math.max(1e-9, Number(p1.high) - Number(p1.low));
+            const p2o = Number(p2.open), p2c = Number(p2.close), p2b = Math.abs(p2c - p2o), p2r = Math.max(1e-9, Number(p2.high) - Number(p2.low));
+
+            let code = null;
+            // 3-bar patterns first
+            if (p2c < p2o && p2b / p2r > 0.5 && p1b / p1r < 0.3 && isBull && body / rng > 0.45 && cl > (p2o + p2c) / 2) {
+                code = 'MS';
+            } else if (p2c > p2o && p2b / p2r > 0.5 && p1b / p1r < 0.3 && isBear && body / rng > 0.45 && cl < (p2o + p2c) / 2) {
+                code = 'ES';
+            } else if (p2c > p2o && p1c > p1o && isBull && p2b / p2r > 0.5 && p1b / p1r > 0.5 && body / rng > 0.5 && p1c > p2c && cl > p1c) {
+                code = '3W';
+            } else if (p2c < p2o && p1c < p1o && isBear && p2b / p2r > 0.5 && p1b / p1r > 0.5 && body / rng > 0.5 && p1c < p2c && cl < p1c) {
+                code = '3B';
+            } else if (p1c < p1o && isBull && o <= p1c && cl >= p1o && body > p1b * 1.05 && body / rng > 0.45) {
+                code = 'BE';
+            } else if (p1c > p1o && isBear && o >= p1c && cl <= p1o && body > p1b * 1.05 && body / rng > 0.45) {
+                code = 'SE';
+            } else if (p1c < p1o && p1b / p1r > 0.55 && isBull && body < p1b * 0.45 && o >= p1c && cl <= p1o) {
+                code = 'BH';
+            } else if (p1c > p1o && p1b / p1r > 0.55 && isBear && body < p1b * 0.45 && o <= p1c && cl >= p1o) {
+                code = 'SH';
+            } else if (body / rng <= 0.12 && dnWick / rng >= 0.62 && upWick / rng <= 0.15) {
+                code = 'DD';
+            } else if (body / rng <= 0.12 && upWick / rng >= 0.62 && dnWick / rng <= 0.15) {
+                code = 'GD';
+            } else if (body / rng <= 0.34 && dnWick >= body * 2.1 && upWick <= rng * 0.18) {
+                code = inDown ? 'HM' : (inUp ? 'HG' : null);
+            } else if (body / rng <= 0.34 && upWick >= body * 2.1 && dnWick <= rng * 0.18) {
+                code = inUp ? 'SS' : (inDown ? 'IH' : null);
+            }
+
+            if (code) {
+                hits.push({ idx: i, time: c.time, code, high: h, low: l, close: cl });
+            }
+        }
+
+        // Strictly causal historical 5-bar forward return stats (ONLY bars where i + 5 < n!)
+        const stats = {};
+        hits.forEach(ht => {
+            if (!stats[ht.code]) stats[ht.code] = { count: 0, evalCount: 0, wins: 0, sumRet: 0 };
+            stats[ht.code].count += 1;
+            if (ht.idx + 5 < n && ht.close > 0) {
+                const fwd = ((Number(candles[ht.idx + 5].close) - ht.close) / ht.close) * 100;
+                const dir = CPAT_META[ht.code].dir;
+                const isWin = dir === 'bull' ? fwd > 0 : fwd < 0;
+                stats[ht.code].evalCount += 1;
+                if (isWin) stats[ht.code].wins += 1;
+                stats[ht.code].sumRet += fwd;
+            }
+        });
+        return { hits, stats };
+    }
+
+    function hideCpatTip() {
+        const el = document.getElementById('tv2-cpat-tip');
+        if (el) el.style.display = 'none';
+    }
+
+    function renderCandlestickPatterns() {
+        const host = document.getElementById('cs-chart-canvas-box');
+        if (!host) return 0;
+        let layer = document.getElementById('tv2-cpat-layer');
+        if (!layer) {
+            layer = document.createElement('div');
+            layer.id = 'tv2-cpat-layer';
+            layer.className = 'tv2-cpat-layer';
+            host.appendChild(layer);
+        }
+        layer.innerHTML = '';
+        hideCpatTip();
+        if (!state.cpatEnabled) return 0;
+
+        const st = getScannerState();
+        const candles = getActiveCausalCandles();
+        if (!st || !st.chartInstance || !st.candlestickSeries || candles.length < 12) return 0;
+
+        const { hits, stats } = detectCandlestickPatterns14(candles);
+        const ts = st.chartInstance.timeScale();
+        const ser = st.candlestickSeries;
+        const w = host.clientWidth || 0;
+        const h = host.clientHeight || 0;
+        const plotRight = Math.max(80, w - 76);
+        const plotBottom = Math.max(40, h - 32);
+
+        const visible = [];
+        for (let i = 0; i < hits.length; i++) {
+            const ht = hits[i];
+            let x = null;
+            try { x = ts.timeToCoordinate(ht.time); } catch (e) {}
+            if (x == null || !Number.isFinite(x) || x < 16 || x > plotRight) continue;
+            const meta = CPAT_META[ht.code];
+            const yRef = meta.dir === 'bull' ? ser.priceToCoordinate(ht.low) : ser.priceToCoordinate(ht.high);
+            if (yRef == null || !Number.isFinite(yRef)) continue;
+            const y = meta.dir === 'bull' ? Math.min(plotBottom - 16, yRef + 14) : Math.max(18, yRef - 16);
+            if (visible.length && Math.abs(x - visible[visible.length - 1].x) < 22) continue;
+            visible.push({ ...ht, x, y, meta });
+        }
+
+        visible.slice(-40).forEach(item => {
+            const badge = document.createElement('button');
+            badge.type = 'button';
+            badge.className = `tv2-cpat-badge is-${item.meta.dir}`;
+            badge.style.left = `${Math.round(item.x)}px`;
+            badge.style.top = `${Math.round(item.y)}px`;
+            badge.textContent = item.code;
+            badge.setAttribute('aria-label', `${item.meta.name} ${candleTimeToYmd(item.time)}`);
+            const openTip = () => {
+                let tip = document.getElementById('tv2-cpat-tip');
+                if (!tip) {
+                    tip = document.createElement('div');
+                    tip.id = 'tv2-cpat-tip';
+                    tip.className = 'tv2-cpat-tip';
+                    host.appendChild(tip);
+                }
+                const s = stats[item.code] || { count: 1, evalCount: 0, wins: 0, sumRet: 0 };
+                const wr = s.evalCount > 0 ? Math.round((s.wins / s.evalCount) * 100) : null;
+                const avgR = s.evalCount > 0 ? (s.sumRet / s.evalCount) : null;
+                tip.innerHTML = `
+                    <div class="tv2-cpat-tip-hdr">
+                        <span class="tv2-cpat-pill is-${item.meta.dir}">${item.meta.dir === 'bull' ? '강세' : '약세'}</span>
+                        <strong>${esc(item.meta.name)}</strong>
+                        <span>${esc(candleTimeToYmd(item.time))}</span>
+                    </div>
+                    <div class="tv2-cpat-tip-desc">${esc(item.meta.desc)}</div>
+                    <div class="tv2-cpat-tip-stat">
+                        이 종목 총 <b>${s.count}회</b> 출현 · 5봉 방향 적중률 <b>${wr != null ? wr + '%' : '표본 부족'}</b> · 5봉 평균 수익률 <b>${avgR != null ? (avgR >= 0 ? '+' : '') + avgR.toFixed(2) + '%' : '-'}</b>
+                    </div>
+                `;
+                tip.style.display = 'block';
+                const left = Math.max(10, Math.min(plotRight - 270, item.x - 130));
+                const top = item.y > 120 ? item.y - 98 : item.y + 20;
+                tip.style.left = `${Math.round(left)}px`;
+                tip.style.top = `${Math.round(Math.max(8, top))}px`;
+            };
+            badge.addEventListener('mouseenter', openTip);
+            badge.addEventListener('click', (e) => { e.stopPropagation(); openTip(); });
+            badge.addEventListener('mouseleave', hideCpatTip);
+            layer.appendChild(badge);
+        });
+        return visible.length;
+    }
+
+    // =========================================================================
+    // [v194] TV2-07: Multi-Symbol 4-Asset Compare + Correlation (r) & Beta (β)
+    // =========================================================================
+    function getApiBase() {
+        return (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+            ? 'https://dajavata-backend.onrender.com'
+            : 'https://dajavata-backend.onrender.com';
+    }
+
+    async function fetchDailyCandlesForCompare(code) {
+        const up = String(code || '').trim().toUpperCase();
+        if (!up) return [];
+        const st = getScannerState();
+        const curMeta = getActiveStockMeta(st);
+        if (curMeta && curMeta.code === up) {
+            const c = getActiveCausalCandles();
+            if (c.length) return c;
+        }
+        if (state.multiCmpCache[up] && state.multiCmpCache[up].length) {
+            return state.multiCmpCache[up];
+        }
+        try {
+            const url = `${getApiBase()}/api/chart/${encodeURIComponent(up)}?periodType=dayCandle`;
+            const res = await fetch(url);
+            if (!res.ok) return [];
+            const data = await res.json();
+            const raw = Array.isArray(data) ? data : (data.candles || data.priceInfos || data.data || []);
+            const norm = raw.map(r => {
+                const dt = r.time || r.localDate || r.date || '';
+                const ymd = /^\d{8}$/.test(String(dt))
+                    ? `${String(dt).slice(0, 4)}-${String(dt).slice(4, 6)}-${String(dt).slice(6, 8)}`
+                    : candleTimeToYmd(dt);
+                const cl = Number(r.close ?? r.closePrice ?? 0);
+                return (ymd && cl > 0) ? { time: ymd, close: cl } : null;
+            }).filter(Boolean);
+            norm.sort((a, b) => a.time.localeCompare(b.time));
+            state.multiCmpCache[up] = norm;
+            return norm;
+        } catch (e) {
+            return [];
+        }
+    }
+
+    function computeMultiCompareStats(seriesList, maxYmd) {
+        // seriesList: [{ code, name, candles: [{time, close}] }] (index 0 = base)
+        if (!Array.isArray(seriesList) || !seriesList.length) return null;
+        const maps = seriesList.map(s => {
+            const m = new Map();
+            (s.candles || []).forEach(c => {
+                const ymd = candleTimeToYmd(c.time);
+                const cl = Number(c.close);
+                if (ymd && (!maxYmd || ymd <= maxYmd) && cl > 0) m.set(ymd, cl);
+            });
+            return m;
+        });
+        const baseDates = Array.from(maps[0].keys()).sort();
+        const commonDates = baseDates.filter(dt => maps.every(m => m.has(dt))).slice(-180);
+        if (commonDates.length < 10) return null;
+
+        const baseSeries = commonDates.map(dt => maps[0].get(dt));
+        const baseRets = [];
+        for (let i = 1; i < baseSeries.length; i++) baseRets.push((baseSeries[i] - baseSeries[i - 1]) / baseSeries[i - 1]);
+        const mean = (arr) => arr.reduce((s, v) => s + v, 0) / Math.max(1, arr.length);
+        const baseMean = mean(baseRets);
+        const baseVar = baseRets.reduce((s, v) => s + (v - baseMean) * (v - baseMean), 0);
+
+        const outSeries = seriesList.map((s, idx) => {
+            const vals = commonDates.map(dt => maps[idx].get(dt));
+            const v0 = vals[0];
+            const pcts = vals.map(v => ((v - v0) / v0) * 100);
+            const totalPct = pcts[pcts.length - 1];
+            if (idx === 0) {
+                return { code: s.code, name: s.name || s.code, pcts, totalPct, corr: 1, beta: 1, alpha: 0 };
+            }
+            const rets = [];
+            for (let i = 1; i < vals.length; i++) rets.push((vals[i] - vals[i - 1]) / vals[i - 1]);
+            const mR = mean(rets);
+            let cov = 0, vR = 0;
+            for (let i = 0; i < rets.length; i++) {
+                cov += (rets[i] - mR) * (baseRets[i] - baseMean);
+                vR += (rets[i] - mR) * (rets[i] - mR);
+            }
+            const corr = (baseVar > 0 && vR > 0) ? (cov / Math.sqrt(baseVar * vR)) : 0;
+            const beta = baseVar > 0 ? (cov / baseVar) : 0;
+            const alpha = totalPct - outSeriesBasePct(baseSeries);
+            return { code: s.code, name: s.name || s.code, pcts, totalPct, corr, beta, alpha };
+        });
+        return { dates: commonDates, series: outSeries };
+    }
+
+    function outSeriesBasePct(vals) {
+        return vals.length >= 2 && vals[0] > 0 ? ((vals[vals.length - 1] - vals[0]) / vals[0]) * 100 : 0;
+    }
+
+    function closeMultiCmpModal() {
+        state.multiCmpOpen = false;
+        const ov = document.getElementById('tv2-multicmp-modal');
+        if (ov) ov.remove();
+    }
+
+    async function renderMultiCmpBody() {
+        const body = document.getElementById('tv2-multicmp-body');
+        if (!body) return;
+        const st = getScannerState();
+        const curMeta = getActiveStockMeta(st);
+        const curCandles = getActiveCausalCandles();
+        if (!curMeta || !curCandles.length) {
+            body.innerHTML = '<div class="tvp-empty">비교할 기준 종목 차트가 로드되지 않았습니다.</div>';
+            return;
+        }
+        const maxYmd = candleTimeToYmd(curCandles[curCandles.length - 1].time);
+        const codes = [curMeta.code].concat(state.multiCmpCodes.filter(c => c !== curMeta.code)).slice(0, 4);
+        const colors = ['#38bdf8', '#f59e0b', '#a855f7', '#10b981'];
+
+        body.innerHTML = `
+            <div class="tv2-mc-toolbar">
+                <div class="tv2-mc-chips">
+                    ${codes.map((c, idx) => `
+                        <span class="tv2-mc-chip" style="border-color:${colors[idx]};">
+                            <i style="background:${colors[idx]};"></i>
+                            <b>${esc(c)}</b>${idx === 0 ? ' (기준)' : ` <button type="button" data-mc-rm="${esc(c)}" aria-label="제거">✕</button>`}
+                        </span>
+                    `).join('')}
+                </div>
+                ${codes.length < 4 ? `
+                    <div class="tv2-mc-add-row">
+                        <input type="text" id="tv2-mc-inp" class="tvd-inp" placeholder="티커/코드 추가 (예: 005930, NVDA, KRW-BTC)" style="width:230px;" aria-label="비교 종목 코드">
+                        <button type="button" class="tvd-btn-pri" id="tv2-mc-add-btn">+ 추가</button>
+                    </div>
+                ` : '<span class="tvd-muted-sm">최대 4종 비교 중</span>'}
+            </div>
+            <div class="tv2-mc-presets">
+                <button type="button" class="cwp-mini-pill-btn" data-mc-preset="005930,NVDA,SOXX">반도체 4대장</button>
+                <button type="button" class="cwp-mini-pill-btn" data-mc-preset="AAPL,MSFT,NVDA">미국 빅테크</button>
+                <button type="button" class="cwp-mini-pill-btn" data-mc-preset="KRW-BTC,KRW-ETH,KRW-SOL">크립토 메이저</button>
+                <button type="button" class="cwp-mini-pill-btn" data-mc-preset="SPY,QQQ,GLD">글로벌 매크로</button>
+            </div>
+            <div id="tv2-mc-result"><div class="tvp-empty">비교 종목 실측 데이터를 동기화 중입니다...</div></div>
+        `;
+
+        body.querySelectorAll('[data-mc-rm]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const rm = btn.getAttribute('data-mc-rm');
+                state.multiCmpCodes = state.multiCmpCodes.filter(x => x !== rm);
+                renderMultiCmpBody();
+            });
+        });
+        const addBtn = body.querySelector('#tv2-mc-add-btn');
+        const addInp = body.querySelector('#tv2-mc-inp');
+        const doAdd = () => {
+            const v = String((addInp && addInp.value) || '').trim().toUpperCase();
+            if (!v || codes.includes(v)) return;
+            state.multiCmpCodes = state.multiCmpCodes.concat([v]).slice(0, 3);
+            renderMultiCmpBody();
+        };
+        if (addBtn) addBtn.addEventListener('click', doAdd);
+        if (addInp) addInp.addEventListener('keydown', (e) => { if (e.key === 'Enter') doAdd(); });
+        body.querySelectorAll('[data-mc-preset]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                state.multiCmpCodes = String(btn.getAttribute('data-mc-preset') || '').split(',').filter(c => c && c !== curMeta.code).slice(0, 3);
+                renderMultiCmpBody();
+            });
+        });
+
+        const fetched = await Promise.all(codes.map(async c => ({ code: c, name: c === curMeta.code ? curMeta.name : c, candles: await fetchDailyCandlesForCompare(c) })));
+        const valid = fetched.filter(x => x.candles && x.candles.length >= 10);
+        const resEl = document.getElementById('tv2-mc-result');
+        if (!resEl) return;
+        const cmp = computeMultiCompareStats(valid, maxYmd);
+        if (!cmp) {
+            resEl.innerHTML = '<div class="tvp-empty">공통 거래일(10일 이상)이 충분한 비교 종목을 추가해 주세요.</div>';
+            return;
+        }
+
+        const W = 780, H = 250, padL = 52, padR = 24, padT = 18, padB = 28;
+        const allP = [0];
+        cmp.series.forEach(s => s.pcts.forEach(v => { if (Number.isFinite(v)) allP.push(v); }));
+        let minP = Math.min(...allP), maxP = Math.max(...allP);
+        if (maxP - minP < 6) { maxP += 3; minP -= 3; }
+        const span = maxP - minP;
+        const xFor = (i) => padL + ((W - padL - padR) * i) / Math.max(1, cmp.dates.length - 1);
+        const yFor = (v) => padT + ((maxP - v) / span) * (H - padT - padB);
+
+        const yGrid = [maxP, (maxP + minP) / 2, 0, minP].map(v => {
+            const yy = yFor(v).toFixed(1);
+            return `<line x1="${padL}" y1="${yy}" x2="${W - padR}" y2="${yy}" stroke="${Math.abs(v) < 1e-6 ? 'rgba(148,163,184,0.6)' : 'rgba(148,163,184,0.16)'}" stroke-dasharray="${Math.abs(v) < 1e-6 ? '4 3' : ''}"/>
+                    <text x="${padL - 6}" y="${(Number(yy) + 3.5).toFixed(1)}" text-anchor="end" font-size="10.5" fill="#94a3b8">${v > 0 ? '+' : ''}${v.toFixed(0)}%</text>`;
+        }).join('');
+        const linesSvg = cmp.series.map((s, idx) => {
+            const pts = s.pcts.map((v, i) => `${xFor(i).toFixed(1)},${yFor(v).toFixed(1)}`).join(' ');
+            return `<polyline fill="none" stroke="${colors[idx % colors.length]}" stroke-width="${idx === 0 ? 2.8 : 2}" stroke-linecap="round" stroke-linejoin="round" points="${pts}" />`;
+        }).join('');
+
+        resEl.innerHTML = `
+            <div class="tvp-sea-chart-box">
+                <svg class="tv2-mc-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="최대 4종 멀티 비교 수익률 차트">
+                    ${yGrid}
+                    ${linesSvg}
+                    <text x="${padL}" y="${H - 8}" font-size="10.5" fill="#94a3b8">${esc(cmp.dates[0])}</text>
+                    <text x="${W - padR}" y="${H - 8}" text-anchor="end" font-size="10.5" fill="#94a3b8">${esc(cmp.dates[cmp.dates.length - 1])} (공통 ${cmp.dates.length}거래일)</text>
+                </svg>
+            </div>
+            <div class="tvp-sea-table-wrap" style="margin-top:10px;">
+                <table class="tvp-sea-table">
+                    <thead>
+                        <tr><th>종목</th><th>기간 수익률 (%)</th><th>기준 대비 알파</th><th>상관계수 (r)</th><th>베타 (β)</th></tr>
+                    </thead>
+                    <tbody>
+                        ${cmp.series.map((s, idx) => `
+                            <tr>
+                                <th style="text-align:left;padding-left:10px;"><span class="tv2-mc-dot" style="background:${colors[idx]};"></span> ${esc(s.name)} (${esc(s.code)})</th>
+                                <td class="${s.totalPct >= 0 ? 'tv2-pos' : 'tv2-neg'}"><b>${s.totalPct >= 0 ? '+' : ''}${s.totalPct.toFixed(2)}%</b></td>
+                                <td class="${s.alpha >= 0 ? 'tv2-pos' : 'tv2-neg'}">${idx === 0 ? '기준' : `${s.alpha >= 0 ? '+' : ''}${s.alpha.toFixed(2)}%p`}</td>
+                                <td><b>${s.corr.toFixed(2)}</b></td>
+                                <td>${s.beta.toFixed(2)}</td>
+                            </tr>
+                        `).join('')}
+                    </tbody>
+                </table>
+            </div>
+        `;
+    }
+
+    function openMultiCmpModal() {
+        state.multiCmpOpen = true;
+        if (!state.multiCmpCodes.length) {
+            const st = getScannerState();
+            const meta = getActiveStockMeta(st);
+            const cur = meta ? meta.code : '';
+            state.multiCmpCodes = cur.startsWith('KRW-')
+                ? ['KRW-BTC', 'KRW-ETH'].filter(c => c !== cur)
+                : (cur === '005930' ? ['000660', 'NVDA'] : ['005930', 'NVDA']).filter(c => c !== cur);
+        }
+        let ov = document.getElementById('tv2-multicmp-modal');
+        if (!ov) {
+            ov = document.createElement('div');
+            ov.id = 'tv2-multicmp-modal';
+            ov.className = 'tvp-modal-overlay';
+            ov.setAttribute('role', 'dialog');
+            ov.setAttribute('aria-modal', 'true');
+            ov.setAttribute('aria-label', '멀티 종목 4종 수익률·상관·베타 비교');
+            ov.innerHTML = `
+                <div class="tvp-modal-card tvp-modal-wide">
+                    <div class="tvp-modal-hdr">
+                        <div class="tvp-modal-title">⚖️ 멀티 종목 수익률 비교 (최대 4종) <span class="tvp-modal-sub">공통 거래일 정규화 · 실측 상관계수(r) · 베타(β)</span></div>
+                        <button type="button" class="tvp-modal-close" id="tv2-multicmp-close" aria-label="닫기">✕</button>
+                    </div>
+                    <div class="tvp-modal-body" id="tv2-multicmp-body"></div>
+                </div>
+            `;
+            ov.addEventListener('click', (e) => { if (e.target === ov) closeMultiCmpModal(); });
+            document.body.appendChild(ov);
+            ov.querySelector('#tv2-multicmp-close').addEventListener('click', closeMultiCmpModal);
+        }
+        renderMultiCmpBody();
+    }
+
+    // =========================================================================
+    // [v194] TV2-08: Strategy Tester Pro (Equity Curve · Profit Factor · Sharpe · MDD · Trade Log)
+    // =========================================================================
+    const STRATEGY_CATALOG = [
+        { id: 'ema_cross', label: 'EMA 골든·데드크로스 (20 / 60)' },
+        { id: 'rsi_rebound', label: 'Wilder RSI(14) 과매도 반등 (30 / 70)' },
+        { id: 'bb_meanrev', label: '볼린저밴드(20, 2σ) 하단 반등 → 상단 청산' },
+        { id: 'macd_cross', label: 'MACD(12, 26, 9) 시그널 교차' },
+        { id: 'donchian', label: 'Donchian(20 / 10) 터틀 추세 돌파' },
+        { id: 'supertrend', label: '슈퍼트렌드(ATR 10, 3x) 추세 추종' },
+    ];
+
+    function calcEmaArr(vals, period) {
+        const out = new Array(vals.length).fill(null);
+        if (vals.length < period) return out;
+        let sum = 0;
+        for (let i = 0; i < period; i++) sum += vals[i];
+        let prev = sum / period;
+        out[period - 1] = prev;
+        const k = 2 / (period + 1);
+        for (let i = period; i < vals.length; i++) {
+            prev = vals[i] * k + prev * (1 - k);
+            out[i] = prev;
+        }
+        return out;
+    }
+
+    function computeStrategyBacktest(candles, cfg) {
+        if (!Array.isArray(candles) || candles.length < 40) return null;
+        const stratId = (cfg && cfg.strategyId) || 'ema_cross';
+        const feePct = Math.max(0, Number(cfg && cfg.feePct) || 0);
+        const slipPct = Math.max(0, Number(cfg && cfg.slipPct) || 0);
+        const slPct = Math.max(0, Number(cfg && cfg.slPct) || 0);
+        const tpPct = Math.max(0, Number(cfg && cfg.tpPct) || 0);
+        const costRound = (feePct + slipPct) / 100;
+
+        const n = candles.length;
+        const closes = candles.map(c => Number(c.close));
+        const highs = candles.map(c => Number(c.high));
+        const lows = candles.map(c => Number(c.low));
+        const opens = candles.map(c => Number(c.open));
+
+        // Precompute strictly causal signal arrays (buySig[i], sellSig[i]) evaluated at close of bar i, executed at open of bar i+1
+        const buySig = new Uint8Array(n);
+        const sellSig = new Uint8Array(n);
+
+        if (stratId === 'ema_cross') {
+            const e20 = calcEmaArr(closes, 20);
+            const e60 = calcEmaArr(closes, 60);
+            for (let i = 60; i < n; i++) {
+                if (e20[i - 1] != null && e60[i - 1] != null) {
+                    if (e20[i - 1] <= e60[i - 1] && e20[i] > e60[i]) buySig[i] = 1;
+                    if (e20[i - 1] >= e60[i - 1] && e20[i] < e60[i]) sellSig[i] = 1;
+                }
+            }
+        } else if (stratId === 'rsi_rebound') {
+            let avgG = 0, avgL = 0;
+            const rsi = new Array(n).fill(null);
+            for (let i = 1; i < n; i++) {
+                const d = closes[i] - closes[i - 1];
+                const g = d > 0 ? d : 0, l = d < 0 ? -d : 0;
+                if (i <= 14) { avgG += g / 14; avgL += l / 14; if (i === 14) rsi[i] = avgL === 0 ? 100 : 100 - 100 / (1 + avgG / avgL); }
+                else { avgG = (avgG * 13 + g) / 14; avgL = (avgL * 13 + l) / 14; rsi[i] = avgL === 0 ? 100 : 100 - 100 / (1 + avgG / avgL); }
+                if (i > 15 && rsi[i - 1] != null && rsi[i] != null) {
+                    if (rsi[i - 1] < 30 && rsi[i] >= 30) buySig[i] = 1;
+                    if (rsi[i - 1] > 70 && rsi[i] <= 70) sellSig[i] = 1;
+                }
+            }
+        } else if (stratId === 'bb_meanrev') {
+            for (let i = 20; i < n; i++) {
+                let s = 0;
+                for (let j = i - 19; j <= i; j++) s += closes[j];
+                const ma = s / 20;
+                let v = 0;
+                for (let j = i - 19; j <= i; j++) v += (closes[j] - ma) * (closes[j] - ma);
+                const sd = Math.sqrt(v / 20);
+                if (closes[i] <= ma - 2 * sd) buySig[i] = 1;
+                else if (closes[i] >= ma + 1.8 * sd) sellSig[i] = 1;
+            }
+        } else if (stratId === 'macd_cross') {
+            const e12 = calcEmaArr(closes, 12);
+            const e26 = calcEmaArr(closes, 26);
+            const macd = closes.map((_, i) => (e12[i] != null && e26[i] != null) ? e12[i] - e26[i] : 0);
+            const sig = calcEmaArr(macd.slice(25), 9);
+            for (let i = 35; i < n; i++) {
+                const m0 = macd[i - 1], m1 = macd[i];
+                const s0 = sig[i - 26], s1 = sig[i - 25];
+                if (s0 != null && s1 != null) {
+                    if (m0 <= s0 && m1 > s1) buySig[i] = 1;
+                    if (m0 >= s0 && m1 < s1) sellSig[i] = 1;
+                }
+            }
+        } else if (stratId === 'donchian') {
+            for (let i = 20; i < n; i++) {
+                let hi20 = -Infinity, lo10 = Infinity;
+                for (let j = i - 20; j < i; j++) if (highs[j] > hi20) hi20 = highs[j];
+                for (let j = i - 10; j < i; j++) if (lows[j] < lo10) lo10 = lows[j];
+                if (closes[i] > hi20) buySig[i] = 1;
+                if (closes[i] < lo10) sellSig[i] = 1;
+            }
+        } else if (stratId === 'supertrend') {
+            let atr = 0;
+            let upper = 0, lower = 0, dir = 1;
+            for (let i = 1; i < n; i++) {
+                const tr = Math.max(highs[i] - lows[i], Math.abs(highs[i] - closes[i - 1]), Math.abs(lows[i] - closes[i - 1]));
+                atr = i <= 10 ? atr + tr / 10 : (atr * 9 + tr) / 10;
+                if (i < 10) continue;
+                const hl2 = (highs[i] + lows[i]) / 2;
+                const bUp = hl2 + 3 * atr, bDn = hl2 - 3 * atr;
+                upper = (i === 10 || bUp < upper || closes[i - 1] > upper) ? bUp : upper;
+                lower = (i === 10 || bDn > lower || closes[i - 1] < lower) ? bDn : lower;
+                const prevDir = dir;
+                if (dir === -1 && closes[i] > upper) dir = 1;
+                else if (dir === 1 && closes[i] < lower) dir = -1;
+                if (prevDir === -1 && dir === 1) buySig[i] = 1;
+                if (prevDir === 1 && dir === -1) sellSig[i] = 1;
+            }
+        }
+
+        // Strict causal simulation: signal at bar i -> enter/exit at bar i+1 open (or intra-bar SL/TP gap-first)
+        let eq = 100;
+        let peak = 100;
+        let maxDd = 0;
+        let pos = null;
+        const trades = [];
+        const eqCurve = [];
+        const bhCurve = [];
+        const ddCurve = [];
+        const startC = closes[0] || 1;
+        const barRets = [];
+        let prevEq = 100;
+
+        for (let i = 0; i < n; i++) {
+            // Check intra-bar SL/TP if in position (Open-Gap-First!)
+            if (pos && i > pos.entryIdx) {
+                let exitPx = null, reason = '';
+                const slPx = slPct > 0 ? pos.entryPx * (1 - slPct / 100) : 0;
+                const tpPx = tpPct > 0 ? pos.entryPx * (1 + tpPct / 100) : 0;
+                if (slPx > 0 && opens[i] <= slPx) { exitPx = opens[i]; reason = 'SL 갭손절'; }
+                else if (tpPx > 0 && opens[i] >= tpPx) { exitPx = opens[i]; reason = 'TP 갭익절'; }
+                else if (slPx > 0 && lows[i] <= slPx) { exitPx = slPx; reason = 'SL 손절'; }
+                else if (tpPx > 0 && highs[i] >= tpPx) { exitPx = tpPx; reason = 'TP 익절'; }
+                else if (sellSig[i - 1]) { exitPx = opens[i] > 0 ? opens[i] : closes[i]; reason = '전략 청산'; }
+                if (exitPx != null && exitPx > 0) {
+                    const gross = (exitPx - pos.entryPx) / pos.entryPx;
+                    const net = gross - costRound;
+                    eq *= (1 + net);
+                    trades.push({
+                        entryIdx: pos.entryIdx,
+                        entryDate: candleTimeToYmd(candles[pos.entryIdx].time),
+                        entryPx: pos.entryPx,
+                        exitIdx: i,
+                        exitDate: candleTimeToYmd(candles[i].time),
+                        exitPx,
+                        bars: i - pos.entryIdx,
+                        pnlPct: net * 100,
+                        reason
+                    });
+                    pos = null;
+                }
+            }
+            if (!pos && i > 0 && buySig[i - 1]) {
+                const ep = opens[i] > 0 ? opens[i] : closes[i];
+                if (ep > 0) pos = { entryIdx: i, entryPx: ep };
+            }
+            const mtmEq = pos ? eq * (1 + ((closes[i] - pos.entryPx) / pos.entryPx)) : eq;
+            if (mtmEq > peak) peak = mtmEq;
+            const dd = peak > 0 ? ((mtmEq - peak) / peak) * 100 : 0;
+            if (dd < maxDd) maxDd = dd;
+            eqCurve.push(mtmEq);
+            ddCurve.push(dd);
+            bhCurve.push((closes[i] / startC) * 100);
+            barRets.push(prevEq > 0 ? (mtmEq - prevEq) / prevEq : 0);
+            prevEq = mtmEq;
+        }
+        // Close open position at last bar close for honest mark-to-market reporting
+        if (pos) {
+            const exitPx = closes[n - 1];
+            const net = ((exitPx - pos.entryPx) / pos.entryPx) - costRound;
+            eq *= (1 + net);
+            trades.push({
+                entryIdx: pos.entryIdx,
+                entryDate: candleTimeToYmd(candles[pos.entryIdx].time),
+                entryPx: pos.entryPx,
+                exitIdx: n - 1,
+                exitDate: candleTimeToYmd(candles[n - 1].time),
+                exitPx,
+                bars: (n - 1) - pos.entryIdx,
+                pnlPct: net * 100,
+                reason: '보유 중(평가)'
+            });
+        }
+
+        const wins = trades.filter(t => t.pnlPct > 0);
+        const losses = trades.filter(t => t.pnlPct <= 0);
+        const grossProfit = wins.reduce((s, t) => s + t.pnlPct, 0);
+        const grossLoss = Math.abs(losses.reduce((s, t) => s + t.pnlPct, 0));
+        const profitFactor = grossLoss > 0 ? (grossProfit / grossLoss) : (grossProfit > 0 ? 99.9 : 0);
+        const meanR = barRets.reduce((s, v) => s + v, 0) / Math.max(1, barRets.length);
+        const stdR = Math.sqrt(barRets.reduce((s, v) => s + (v - meanR) * (v - meanR), 0) / Math.max(1, barRets.length));
+        const sharpe = stdR > 0 ? (meanR / stdR) * Math.sqrt(252) : 0;
+
+        let maxWinStreak = 0, maxLossStreak = 0, curW = 0, curL = 0;
+        trades.forEach(t => {
+            if (t.pnlPct > 0) { curW += 1; curL = 0; if (curW > maxWinStreak) maxWinStreak = curW; }
+            else { curL += 1; curW = 0; if (curL > maxLossStreak) maxLossStreak = curL; }
+        });
+
+        return {
+            totalReturnPct: eq - 100,
+            bhReturnPct: bhCurve[bhCurve.length - 1] - 100,
+            winRate: trades.length ? (wins.length / trades.length) * 100 : 0,
+            profitFactor,
+            sharpe,
+            maxDd,
+            tradeCount: trades.length,
+            maxWinStreak,
+            maxLossStreak,
+            eqCurve,
+            bhCurve,
+            ddCurve,
+            trades,
+        };
+    }
+
+    function closeStrategyModal() {
+        state.strategyOpen = false;
+        const ov = document.getElementById('tv2-strategy-modal');
+        if (ov) ov.remove();
+    }
+
+    function renderStrategyModalBody() {
+        const body = document.getElementById('tv2-strategy-body');
+        if (!body) return;
+        const st = getScannerState();
+        const meta = getActiveStockMeta(st);
+        const candles = getActiveCausalCandles();
+        if (!meta || candles.length < 40) {
+            body.innerHTML = '<div class="tvp-empty">전략 백테스트를 위해 최소 40봉 이상의 캔들이 필요합니다.</div>';
+            return;
+        }
+        const res = computeStrategyBacktest(candles, {
+            strategyId: state.strategyId,
+            feePct: state.strategyFeePct,
+            slipPct: state.strategySlipPct,
+            slPct: state.strategySlPct,
+            tpPct: state.strategyTpPct,
+        });
+        if (!res) return;
+
+        const W = 780, H = 200, padL = 48, padR = 16, padT = 14, padB = 24;
+        const allEq = res.eqCurve.concat(res.bhCurve);
+        const minE = Math.min(...allEq, 95), maxE = Math.max(...allEq, 105);
+        const span = Math.max(5, maxE - minE);
+        const xFor = (i) => padL + ((W - padL - padR) * i) / Math.max(1, res.eqCurve.length - 1);
+        const yFor = (v) => padT + ((maxE - v) / span) * (H - padT - padB);
+        const eqPts = res.eqCurve.map((v, i) => `${xFor(i).toFixed(1)},${yFor(v).toFixed(1)}`).join(' ');
+        const bhPts = res.bhCurve.map((v, i) => `${xFor(i).toFixed(1)},${yFor(v).toFixed(1)}`).join(' ');
+        const alpha = res.totalReturnPct - res.bhReturnPct;
+
+        body.innerHTML = `
+            <div class="tv2-st-controls">
+                <label class="tv2-st-field">
+                    <span>전략 선택</span>
+                    <select id="tv2-st-sel" class="tvd-sel">
+                        ${STRATEGY_CATALOG.map(s => `<option value="${s.id}" ${s.id === state.strategyId ? 'selected' : ''}>${esc(s.label)}</option>`).join('')}
+                    </select>
+                </label>
+                <label class="tv2-st-field"><span>수수료(%)</span><input type="number" id="tv2-st-fee" class="tvd-inp" step="0.05" min="0" max="3" value="${esc(state.strategyFeePct)}"></label>
+                <label class="tv2-st-field"><span>슬리피지(%)</span><input type="number" id="tv2-st-slip" class="tvd-inp" step="0.05" min="0" max="3" value="${esc(state.strategySlipPct)}"></label>
+                <label class="tv2-st-field"><span>손절 SL(%)</span><input type="number" id="tv2-st-sl" class="tvd-inp" step="1" min="0" max="50" value="${esc(state.strategySlPct)}"></label>
+                <label class="tv2-st-field"><span>익절 TP(%)</span><input type="number" id="tv2-st-tp" class="tvd-inp" step="1" min="0" max="200" value="${esc(state.strategyTpPct)}"></label>
+                <button type="button" class="tvd-btn-pri" id="tv2-st-run" style="align-self:end;">▶ 시뮬레이션</button>
+            </div>
+
+            <div class="tv2-st-kpis">
+                <div class="tv2-st-kpi"><span>전략 순수익률</span><strong class="${res.totalReturnPct >= 0 ? 'tv2-pos' : 'tv2-neg'}">${res.totalReturnPct >= 0 ? '+' : ''}${res.totalReturnPct.toFixed(2)}%</strong></div>
+                <div class="tv2-st-kpi"><span>Buy&amp;Hold (알파)</span><strong>${res.bhReturnPct >= 0 ? '+' : ''}${res.bhReturnPct.toFixed(1)}% (${alpha >= 0 ? '+' : ''}${alpha.toFixed(1)}%p)</strong></div>
+                <div class="tv2-st-kpi"><span>승률 (총 ${res.tradeCount}건)</span><strong>${res.winRate.toFixed(1)}%</strong></div>
+                <div class="tv2-st-kpi"><span>손익비 (Profit Factor)</span><strong>${res.profitFactor >= 99 ? '∞' : res.profitFactor.toFixed(2)}</strong></div>
+                <div class="tv2-st-kpi"><span>샤프지수 (Sharpe)</span><strong>${res.sharpe.toFixed(2)}</strong></div>
+                <div class="tv2-st-kpi"><span>최대낙폭 (MDD)</span><strong class="tv2-neg">${res.maxDd.toFixed(2)}%</strong></div>
+            </div>
+
+            <div class="tvp-sea-chart-box">
+                <svg class="tv2-st-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="전략 에쿼티 커브">
+                    <line x1="${padL}" y1="${yFor(100).toFixed(1)}" x2="${W - padR}" y2="${yFor(100).toFixed(1)}" stroke="rgba(148,163,184,0.45)" stroke-dasharray="4 3"/>
+                    <polyline fill="none" stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="5 3" points="${bhPts}" />
+                    <polyline fill="none" stroke="#38bdf8" stroke-width="2.6" points="${eqPts}" />
+                    <text x="${padL - 5}" y="${(yFor(maxE) + 4).toFixed(1)}" text-anchor="end" font-size="10" fill="#94a3b8">${maxE.toFixed(0)}</text>
+                    <text x="${padL - 5}" y="${(yFor(100) + 4).toFixed(1)}" text-anchor="end" font-size="10" fill="#94a3b8">100</text>
+                    <text x="${padL - 5}" y="${(yFor(minE) + 4).toFixed(1)}" text-anchor="end" font-size="10" fill="#94a3b8">${minE.toFixed(0)}</text>
+                </svg>
+                <div class="tvp-sea-legend">
+                    <span class="tvp-sea-leg-item"><i style="background:#38bdf8;"></i>전략 누적 자산 (시작=100)</span>
+                    <span class="tvp-sea-leg-item"><i style="background:#94a3b8;"></i>단순 보유 (Buy &amp; Hold)</span>
+                    <span class="tvp-sea-leg-item">최대 연승 ${res.maxWinStreak}회 · 최대 연패 ${res.maxLossStreak}회</span>
+                </div>
+            </div>
+
+            <div class="tvp-sea-table-wrap" style="max-height:220px;overflow-y:auto;">
+                <table class="tvp-sea-table">
+                    <thead>
+                        <tr><th>#</th><th>진입일 (클릭→이동)</th><th>진입가</th><th>청산일</th><th>청산가</th><th>보유봉</th><th>순수익률</th><th>청산 사유</th></tr>
+                    </thead>
+                    <tbody>
+                        ${res.trades.slice().reverse().map((tr, idx) => `
+                            <tr class="tv2-st-trow" data-st-jump="${esc(tr.entryDate)}" style="cursor:pointer;">
+                                <td>${res.trades.length - idx}</td>
+                                <td><b>${esc(tr.entryDate)}</b></td>
+                                <td>${esc(fmtPx(tr.entryPx, meta.code))}</td>
+                                <td>${esc(tr.exitDate)}</td>
+                                <td>${esc(fmtPx(tr.exitPx, meta.code))}</td>
+                                <td>${tr.bars}봉</td>
+                                <td class="${tr.pnlPct >= 0 ? 'tv2-pos' : 'tv2-neg'}"><b>${tr.pnlPct >= 0 ? '+' : ''}${tr.pnlPct.toFixed(2)}%</b></td>
+                                <td>${esc(tr.reason)}</td>
+                            </tr>
+                        `).join('') || '<tr><td colspan="8" style="padding:18px;">해당 조건으로 발생한 매매 체결이 없습니다.</td></tr>'}
+                    </tbody>
+                </table>
+            </div>
+            <div class="tvp-disclaimer">※ 신호 발생 다음 봉 시가 체결 · SL/TP 갭 우선 판정(미래참조 0%) 시뮬레이션이며 투자 권유가 아닙니다.</div>
+        `;
+
+        const rerun = () => {
+            const sEl = body.querySelector('#tv2-st-sel');
+            const fEl = body.querySelector('#tv2-st-fee');
+            const slpEl = body.querySelector('#tv2-st-slip');
+            const slEl = body.querySelector('#tv2-st-sl');
+            const tpEl = body.querySelector('#tv2-st-tp');
+            if (sEl) state.strategyId = sEl.value;
+            if (fEl) state.strategyFeePct = Math.max(0, Number(fEl.value) || 0);
+            if (slpEl) state.strategySlipPct = Math.max(0, Number(slpEl.value) || 0);
+            if (slEl) state.strategySlPct = Math.max(0, Number(slEl.value) || 0);
+            if (tpEl) state.strategyTpPct = Math.max(0, Number(tpEl.value) || 0);
+            renderStrategyModalBody();
+        };
+        const runBtn = body.querySelector('#tv2-st-run');
+        if (runBtn) runBtn.addEventListener('click', rerun);
+        const selEl = body.querySelector('#tv2-st-sel');
+        if (selEl) selEl.addEventListener('change', rerun);
+        body.querySelectorAll('[data-st-jump]').forEach(tr => {
+            tr.addEventListener('click', () => {
+                const dt = tr.getAttribute('data-st-jump');
+                closeStrategyModal();
+                jumpChartToDate(dt);
+            });
+        });
+    }
+
+    function openStrategyModal() {
+        state.strategyOpen = true;
+        let ov = document.getElementById('tv2-strategy-modal');
+        if (!ov) {
+            ov = document.createElement('div');
+            ov.id = 'tv2-strategy-modal';
+            ov.className = 'tvp-modal-overlay';
+            ov.setAttribute('role', 'dialog');
+            ov.setAttribute('aria-modal', 'true');
+            ov.setAttribute('aria-label', '통합 전략 테스터 Pro');
+            ov.innerHTML = `
+                <div class="tvp-modal-card tvp-modal-wide">
+                    <div class="tvp-modal-hdr">
+                        <div class="tvp-modal-title">🧪 통합 전략 테스터 Pro <span class="tvp-modal-sub">0-API 인과 백테스트 · 에쿼티 커브 · Profit Factor · Sharpe · MDD</span></div>
+                        <button type="button" class="tvp-modal-close" id="tv2-strategy-close" aria-label="닫기">✕</button>
+                    </div>
+                    <div class="tvp-modal-body" id="tv2-strategy-body"></div>
+                </div>
+            `;
+            ov.addEventListener('click', (e) => { if (e.target === ov) closeStrategyModal(); });
+            document.body.appendChild(ov);
+            ov.querySelector('#tv2-strategy-close').addEventListener('click', closeStrategyModal);
+        }
+        renderStrategyModalBody();
+    }
+
+    // =========================================================================
     // Mounting & Event Wiring
     // =========================================================================
     function bindCanvasListeners() {
@@ -875,6 +1698,7 @@
             try {
                 st.chartInstance.timeScale().subscribeVisibleLogicalRangeChange(() => {
                     scheduleVpRender();
+                    if (state.cpatEnabled) renderCandlestickPatterns();
                 });
             } catch (e) {}
         }
@@ -909,8 +1733,40 @@
             gotoBtn.textContent = '📅 날짜이동';
             gotoBtn.addEventListener('click', openGoToDateModal);
 
+            const cpatBtn = document.createElement('button');
+            cpatBtn.type = 'button';
+            cpatBtn.id = 'tv2-btn-cpat';
+            cpatBtn.className = `cwp-mini-pill-btn${state.cpatEnabled ? ' active' : ''}`;
+            cpatBtn.title = '14종 정통 캔들 패턴 자동 인식 배지 & 5봉 승률 통계 (기본 OFF)';
+            cpatBtn.textContent = '🕯️ 캔들패턴';
+            cpatBtn.addEventListener('click', () => {
+                state.cpatEnabled = !state.cpatEnabled;
+                cpatBtn.classList.toggle('active', state.cpatEnabled);
+                const cnt = renderCandlestickPatterns();
+                showToast(state.cpatEnabled ? `🕯️ 14종 캔들 패턴 ON (현재 화면 ${cnt}건 탐지)` : '🕯️ 캔들 패턴 OFF');
+            });
+
+            const mcmpBtn = document.createElement('button');
+            mcmpBtn.type = 'button';
+            mcmpBtn.id = 'tv2-btn-multicmp';
+            mcmpBtn.className = 'cwp-mini-pill-btn';
+            mcmpBtn.title = '최대 4종목 동시 수익률 비교 + 상관계수(r)·베타(β) 매트릭스';
+            mcmpBtn.textContent = '⚖️ 4종비교';
+            mcmpBtn.addEventListener('click', openMultiCmpModal);
+
+            const stratBtn = document.createElement('button');
+            stratBtn.type = 'button';
+            stratBtn.id = 'tv2-btn-strategy';
+            stratBtn.className = 'cwp-mini-pill-btn';
+            stratBtn.title = '통합 전략 테스터 Pro (에쿼티 커브 · Profit Factor · Sharpe · MDD · 체결 로그)';
+            stratBtn.textContent = '🧪 전략테스터';
+            stratBtn.addEventListener('click', openStrategyModal);
+
             inlineCtrl.appendChild(frvpBtn);
             inlineCtrl.appendChild(gotoBtn);
+            inlineCtrl.appendChild(cpatBtn);
+            inlineCtrl.appendChild(mcmpBtn);
+            inlineCtrl.appendChild(stratBtn);
         }
         bindCanvasListeners();
         enhanceBarReplayControls();
@@ -927,7 +1783,10 @@
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape') {
                 hideContextMenu();
+                hideCpatTip();
                 if (state.gotoOpen) closeGoToDateModal();
+                if (state.multiCmpOpen) closeMultiCmpModal();
+                if (state.strategyOpen) closeStrategyModal();
                 if (state.vpPickingMode) setFrvpPickMode(false);
                 return;
             }
@@ -943,10 +1802,14 @@
         window.addEventListener('dajavata:chart-rendered', () => {
             mountControls();
             scheduleVpRender();
+            if (state.cpatEnabled) renderCandlestickPatterns();
+            if (state.strategyOpen) renderStrategyModalBody();
         });
         window.addEventListener('dajavata:replay-step', () => {
             enhanceBarReplayControls();
             scheduleVpRender();
+            if (state.cpatEnabled) renderCandlestickPatterns();
+            if (state.strategyOpen) renderStrategyModalBody();
         });
         window.addEventListener('dajavata:theme-changed', scheduleVpRender);
         window.addEventListener('dajavata:candle-colors-changed', scheduleVpRender);
@@ -956,7 +1819,10 @@
         });
         window.addEventListener('dajavata:scanner-hidden', () => {
             hideContextMenu();
+            hideCpatTip();
             closeGoToDateModal();
+            closeMultiCmpModal();
+            closeStrategyModal();
             setFrvpPickMode(false);
             state.blindReplay = false;
             applyBlindReplayClass();
@@ -983,6 +1849,14 @@
         closeGoToDateModal,
         setFrvpPickMode,
         enhanceBarReplayControls,
+        detectCandlestickPatterns14,
+        renderCandlestickPatterns,
+        computeMultiCompareStats,
+        openMultiCmpModal,
+        closeMultiCmpModal,
+        computeStrategyBacktest,
+        openStrategyModal,
+        closeStrategyModal,
         getState: () => ({ ...state }),
     };
 
