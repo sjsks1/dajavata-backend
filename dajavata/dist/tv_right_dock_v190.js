@@ -827,6 +827,71 @@
             syncDockVisibility();
         });
 
+        // [v190.1] Forward mouse wheel on the right 42px rail (and restore tab) to the active page/scanner scroll container
+        // so rolling the wheel at the right screen edge scrolls the whole page instead of being blocked by the fixed rail.
+        const findActiveWheelTarget = (dy) => {
+            const isScrollable = (el) => {
+                if (!el || el.nodeType !== 1) return false;
+                if (el !== document.documentElement && el !== document.body && el.offsetParent === null) return false;
+                const st = getComputedStyle(el);
+                const oy = st.overflowY;
+                if (oy !== 'auto' && oy !== 'scroll' && oy !== 'overlay' && el !== document.scrollingElement) return false;
+                return el.scrollHeight > el.clientHeight + 2;
+            };
+            const canMove = (el) => {
+                if (!isScrollable(el)) return false;
+                if (dy > 0) return el.scrollTop + el.clientHeight < el.scrollHeight - 1;
+                if (dy < 0) return el.scrollTop > 0;
+                return true;
+            };
+            const candidates = [];
+            const scannerEl = document.getElementById('chart-scanner-container');
+            if (scannerEl && getComputedStyle(scannerEl).display !== 'none') {
+                const csPanel = scannerEl.querySelector('.cs-chart-panel');
+                if (csPanel) candidates.push(csPanel);
+            }
+            const nwEl = document.getElementById('news-wire-container');
+            if (nwEl && getComputedStyle(nwEl).display !== 'none') {
+                const nwFeed = nwEl.querySelector('.nw-feed-list, .nw-main-col');
+                if (nwFeed) candidates.push(nwFeed);
+                candidates.push(nwEl);
+            }
+            [
+                '#community-hub-container',
+                '#quant-hub-container',
+                '#trader-workspace-container',
+                '#pro-workspace-container',
+                '#market-note-container',
+                '#formula-vault-container',
+                '#default-view-container .table-container',
+                '#default-view-container',
+                '.main-content'
+            ].forEach(sel => {
+                const el = document.querySelector(sel);
+                if (el && getComputedStyle(el).display !== 'none') candidates.push(el);
+            });
+            if (document.scrollingElement) candidates.push(document.scrollingElement);
+
+            const movable = candidates.find(canMove);
+            if (movable) return movable;
+            return candidates.find(isScrollable) || document.scrollingElement || document.documentElement;
+        };
+
+        const forwardRailWheel = (e) => {
+            if (!e || e.ctrlKey) return;
+            const rawY = Number(e.deltaY) || 0;
+            if (rawY === 0) return;
+            const target = findActiveWheelTarget(rawY);
+            if (!target) return;
+            const dy = e.deltaMode === 1
+                ? rawY * 40
+                : (e.deltaMode === 2 ? rawY * (target.clientHeight || window.innerHeight) : rawY);
+            e.preventDefault();
+            target.scrollTop += dy;
+        };
+        rail.addEventListener('wheel', forwardRailWheel, { passive: false });
+        restore.addEventListener('wheel', forwardRailWheel, { passive: false });
+
         window.addEventListener('resize', syncDockVisibility);
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape' && dockState.activeTab) closeDrawer();

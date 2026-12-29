@@ -102,6 +102,19 @@ def main():
             )
             record("TV-01 Right 42px Utility Rail mounts on PC (>=1280px) with 5 tabs", rail_info["visible"] and rail_info["tabs"] == 5, str(rail_info))
 
+            # TV-01B: Mouse wheel on Right 42px Rail forwards cleanly to active Chart Scanner panel
+            rail_bb = page.locator("#tvd-rail").bounding_box()
+            assert rail_bb is not None
+            before_st = page.evaluate("() => { const p = document.querySelector('#chart-scanner-container .cs-chart-panel'); return p ? p.scrollTop : -1; }")
+            page.mouse.move(rail_bb["x"] + rail_bb["width"] / 2, rail_bb["y"] + rail_bb["height"] * 0.65)
+            page.mouse.wheel(0, 420)
+            page.wait_for_timeout(150)
+            after_down_st = page.evaluate("() => { const p = document.querySelector('#chart-scanner-container .cs-chart-panel'); return p ? p.scrollTop : -1; }")
+            page.mouse.wheel(0, -420)
+            page.wait_for_timeout(150)
+            after_up_st = page.evaluate("() => { const p = document.querySelector('#chart-scanner-container .cs-chart-panel'); return p ? p.scrollTop : -1; }")
+            record("TV-01 Mouse wheel on Right 42px Rail scrolls Chart Scanner panel up & down cleanly", before_st >= 0 and after_down_st > before_st + 50 and after_up_st < after_down_st, f"before={before_st} down={after_down_st} up={after_up_st}")
+
             page.click('#tvd-rail .tvd-rail-btn[data-tvd-tab="gauge"]')
             page.wait_for_timeout(300)
             gauge_dock = page.evaluate(
