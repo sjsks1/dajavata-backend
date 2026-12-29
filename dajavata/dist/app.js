@@ -8586,6 +8586,8 @@ document.addEventListener('DOMContentLoaded', () => {
         function scheduleCloseDropdowns(delayMs = 320) {
             if (globalCloseTimer) clearTimeout(globalCloseTimer);
             globalCloseTimer = setTimeout(() => {
+                // [v186] Ironclad guard: NEVER close while pointer is still hovering inside active item or its mega panel!
+                if (activeOpenItem && activeOpenItem.matches(':hover')) return;
                 closeAllDropdowns();
             }, delayMs);
         }
@@ -8636,31 +8638,38 @@ document.addEventListener('DOMContentLoaded', () => {
                 megaEl.addEventListener('mouseenter', () => {
                     clearNavTimers();
                 });
+                megaEl.addEventListener('mousemove', () => {
+                    if (globalCloseTimer) { clearTimeout(globalCloseTimer); globalCloseTimer = null; }
+                    if (switchIntentTimer) { clearTimeout(switchIntentTimer); switchIntentTimer = null; }
+                }, { passive: true });
                 megaEl.addEventListener('mouseleave', () => {
-                    scheduleCloseDropdowns(320);
+                    if (activeOpenItem === item) scheduleCloseDropdowns(320);
                 });
             }
 
             item.addEventListener('mouseenter', (e) => {
-                if (globalCloseTimer) { clearTimeout(globalCloseTimer); globalCloseTimer = null; }
                 if (activeOpenItem === item) {
-                    if (switchIntentTimer) { clearTimeout(switchIntentTimer); switchIntentTimer = null; }
+                    clearNavTimers();
                     return;
                 }
-                // If another mega-menu is open and cursor is moving diagonally toward its 2nd column, delay switching
+                // If another mega-menu is open and cursor is moving diagonally toward its columns, hold off switching
                 if (activeOpenItem && isMovingTowardOpenMega(e.clientX, e.clientY)) {
                     if (switchIntentTimer) clearTimeout(switchIntentTimer);
                     switchIntentTimer = setTimeout(() => {
+                        const activeMega = activeOpenItem ? activeOpenItem.querySelector('.dj-tn-mega') : null;
+                        if (activeMega && activeMega.matches(':hover')) return;
                         if (item.matches(':hover')) openDropdown(item);
-                    }, 280);
+                    }, 300);
                     return;
                 }
-                // Smooth short switch delay (90ms) when gliding across topbar, instant (0ms) on first open
+                // Smooth short switch delay (100ms) when gliding horizontally across topbar, instant (0ms) on first open
                 if (activeOpenItem) {
                     if (switchIntentTimer) clearTimeout(switchIntentTimer);
                     switchIntentTimer = setTimeout(() => {
+                        const activeMega = activeOpenItem ? activeOpenItem.querySelector('.dj-tn-mega') : null;
+                        if (activeMega && activeMega.matches(':hover')) return;
                         if (item.matches(':hover')) openDropdown(item);
-                    }, 90);
+                    }, 100);
                 } else {
                     openDropdown(item);
                 }
@@ -8668,7 +8677,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
             item.addEventListener('mouseleave', () => {
                 if (switchIntentTimer) { clearTimeout(switchIntentTimer); switchIntentTimer = null; }
-                scheduleCloseDropdowns(320);
+                // [v186] CRITICAL FIX: ONLY schedule close when leaving the CURRENTLY OPEN item —
+                // leaving a brushed-over sibling item (e.g., passing over Quant Hub while moving diagonally
+                // from Trader Room into Trader Room's dropdown) must NEVER schedule a close!
+                if (activeOpenItem === item) {
+                    scheduleCloseDropdowns(320);
+                }
             });
 
             const trig = item.querySelector('.dj-tn-trigger');
