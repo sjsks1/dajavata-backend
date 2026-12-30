@@ -3360,23 +3360,63 @@
         }
     }
 
-    function buildIndexSparklineSvg(series, isUp) {
+    function formatKstHm(sec) {
+        const d = new Date(Number(sec) * 1000);
+        if (!Number.isFinite(d.getTime())) return '';
+        try {
+            const parts = new Intl.DateTimeFormat('en-GB', {
+                timeZone: 'Asia/Seoul',
+                hour: '2-digit',
+                minute: '2-digit',
+                hour12: false,
+            }).formatToParts(d);
+            const h = (parts.find(p => p.type === 'hour')?.value || '00').replace(/^24$/, '00');
+            const m = parts.find(p => p.type === 'minute')?.value || '00';
+            return `${h}:${m}`;
+        } catch (e) {
+            const k = new Date(d.getTime() + 9 * 3600000);
+            return `${String(k.getUTCHours()).padStart(2, '0')}:${String(k.getUTCMinutes()).padStart(2, '0')}`;
+        }
+    }
+
+    function buildSessionKstTicks(sessionStart, sessionEnd, fallbackTicks) {
+        const s0 = Number(sessionStart);
+        const s1 = Number(sessionEnd);
+        if (Number.isFinite(s0) && Number.isFinite(s1) && s1 > s0 + 1800) {
+            const span = s1 - s0;
+            return [0, 1 / 3, 2 / 3, 1].map(f => formatKstHm(Math.round((s0 + span * f) / 60) * 60));
+        }
+        return Array.isArray(fallbackTicks) ? fallbackTicks : [];
+    }
+
+    function buildIndexSparklineSvg(series, isUp, seriesTs, sessionStart, sessionEnd) {
         const pts = (Array.isArray(series) && series.length >= 2) ? series : [100, 101, 102];
+        const s0 = Number(sessionStart);
+        const s1 = Number(sessionEnd);
+        const hasSessionTs = Array.isArray(seriesTs) && seriesTs.length === pts.length
+            && Number.isFinite(s0) && Number.isFinite(s1) && s1 > s0;
         const minV = Math.min(...pts);
         const maxV = Math.max(...pts);
         const span = Math.max(0.0001, maxV - minV);
         const W = 200;
         const H = 52;
-        const coords = pts.map((v, i) => {
-            const px = Math.round((i / (pts.length - 1)) * (W - 4)) + 2;
+        const xyPts = pts.map((v, i) => {
+            const frac = hasSessionTs
+                ? Math.max(0, Math.min(1, (Number(seriesTs[i]) - s0) / (s1 - s0)))
+                : (i / (pts.length - 1));
+            const px = Math.round(frac * (W - 4)) + 2;
             const py = Math.round(H - 6 - ((v - minV) / span) * (H - 14));
-            return `${px},${py}`;
+            return { px, py, frac };
         });
+        const coords = xyPts.map(p => `${p.px},${p.py}`);
+        const firstPx = xyPts[0].px;
+        const lastP = xyPts[xyPts.length - 1];
         const isGlSpark = document.body.classList.contains('global-colors-theme');
         const strokeColor = isUp ? (isGlSpark ? '#10b981' : '#f43f5e') : (isGlSpark ? '#ef4444' : '#3b82f6');
         const gradId = 'idxGrad_' + Math.random().toString(36).slice(2, 8);
-        const areaPath = `M 2,${H} L ${coords.join(' L ')} L ${W - 2},${H} Z`;
+        const areaPath = `M ${firstPx},${H} L ${coords.join(' L ')} L ${lastP.px},${H} Z`;
         const linePath = `M ${coords.join(' L ')}`;
+        const showLiveTip = hasSessionTs && lastP.frac < 0.96;
 
         return `
             <svg viewBox="0 0 ${W} ${H}" width="100%" height="52" preserveAspectRatio="none" style="display:block;">
@@ -3387,8 +3427,10 @@
                     </linearGradient>
                 </defs>
                 <line x1="0" y1="${Math.round(H / 2)}" x2="${W}" y2="${Math.round(H / 2)}" stroke="rgba(148,163,184,0.16)" stroke-dasharray="2 2"/>
+                ${showLiveTip ? `<line x1="${lastP.px}" y1="4" x2="${lastP.px}" y2="${H}" stroke="rgba(148,163,184,0.22)" stroke-dasharray="2 2"/>` : ''}
                 <path d="${areaPath}" fill="url(#${gradId})"/>
                 <path d="${linePath}" fill="none" stroke="${strokeColor}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                ${showLiveTip ? `<circle cx="${lastP.px}" cy="${lastP.py}" r="3" fill="${strokeColor}" stroke="#ffffff" stroke-width="1.2"/>` : ''}
             </svg>
         `;
     }
@@ -3446,10 +3488,10 @@
                 </div>
 
                 <div class="mh-idx-chart-row">
-                    <div class="mh-idx-svg-wrap" data-uplot-series="${series.map(v => Number(v).toFixed(2)).join(',')}" data-uplot-up="${isUp ? '1' : '0'}" data-uplot-name="${esc(item.name)}">
-                        ${buildIndexSparklineSvg(series, isUp)}
+                    <div class="mh-idx-svg-wrap" data-uplot-series="${series.map(v => Number(v).toFixed(2)).join(',')}" data-uplot-ts="${(Array.isArray(item.seriesTs) && item.seriesTs.length === series.length) ? item.seriesTs.join(',') : ''}" data-uplot-sstart="${Number.isFinite(Number(item.sessionStart)) ? Number(item.sessionStart) : ''}" data-uplot-send="${Number.isFinite(Number(item.sessionEnd)) ? Number(item.sessionEnd) : ''}" data-uplot-up="${isUp ? '1' : '0'}" data-uplot-name="${esc(item.name)}">
+                        ${buildIndexSparklineSvg(series, isUp, item.seriesTs, item.sessionStart, item.sessionEnd)}
                         <div class="mh-idx-time-ticks">
-                            ${(item.ticks || []).map(t => `<span>${esc(t)}</span>`).join('')}
+                            ${buildSessionKstTicks(item.sessionStart, item.sessionEnd, item.ticks).map(t => `<span>${esc(t)}</span>`).join('')}
                         </div>
                     </div>
                     <div class="mh-idx-yaxis">
@@ -3520,11 +3562,19 @@
 
             if (live.high52) item.high52 = fmtN(live.high52);
             if (live.low52) item.low52 = fmtN(live.low52);
-            // [v227] Never downgrade a multi-point intraday curve (>=4 pts) to a 2-point straight diagonal line
-            if (Array.isArray(live.series) && live.series.length >= 3) {
-                item.series = live.series;
-            } else if (Array.isArray(live.series) && live.series.length >= 2) {
-                if (Array.isArray(item.series) && item.series.length >= 4) {
+            // [v227/v228 Plan A] Preserve rich curve & sync real session timestamps/bounds for honest proportional X-axis
+            const hasLiveTs = Array.isArray(live.seriesTs) && Array.isArray(live.series) && live.seriesTs.length === live.series.length;
+            const liveS0 = Number(live.sessionStart);
+            const liveS1 = Number(live.sessionEnd);
+            if (Array.isArray(live.series) && live.series.length >= 2) {
+                if (live.series.length >= 3 || (hasLiveTs && Number.isFinite(liveS0) && Number.isFinite(liveS1) && liveS1 > liveS0)) {
+                    item.series = live.series;
+                    item.seriesTs = hasLiveTs ? live.seriesTs : null;
+                    if (Number.isFinite(liveS0) && Number.isFinite(liveS1) && liveS1 > liveS0) {
+                        item.sessionStart = liveS0;
+                        item.sessionEnd = liveS1;
+                    }
+                } else if (Array.isArray(item.series) && item.series.length >= 4) {
                     item.series = item.series.slice(-11).concat([price]);
                 } else {
                     item.series = live.series;

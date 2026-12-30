@@ -152,7 +152,12 @@
             wrap.querySelectorAll('.mh-uplot-host').forEach(el => el.remove());
             const rawSeries = wrap.getAttribute('data-uplot-series') || '';
             const pts = rawSeries.split(',').map(Number).filter(v => Number.isFinite(v));
-            if (pts.length < 3) return;
+            const rawTs = wrap.getAttribute('data-uplot-ts') || '';
+            const tsPts = rawTs ? rawTs.split(',').map(Number).filter(v => Number.isFinite(v) && v > 0) : [];
+            const sStart = Number(wrap.getAttribute('data-uplot-sstart') || '');
+            const sEnd = Number(wrap.getAttribute('data-uplot-send') || '');
+            const hasSessionScale = tsPts.length === pts.length && Number.isFinite(sStart) && Number.isFinite(sEnd) && sEnd > sStart;
+            if (pts.length < (hasSessionScale ? 2 : 3)) return;
             const isUp = wrap.getAttribute('data-uplot-up') === '1';
             const strokeColor = isGl
                 ? (isUp ? (light ? '#047857' : '#10b981') : (light ? '#b91c1c' : '#ef4444'))
@@ -175,13 +180,30 @@
 
             const svgFallback = wrap.querySelector('svg');
             const rectW = Math.max(140, Math.floor((wrap.getBoundingClientRect().width || 190)));
-            const xs = pts.map((_, idx) => idx);
+            const xs = hasSessionScale ? tsPts : pts.map((_, idx) => idx);
             const firstV = pts[0];
+            const isLiveProgress = hasSessionScale && (tsPts[tsPts.length - 1] < sEnd - 300);
+
+            const fmtKstTip = (sec) => {
+                try {
+                    const parts = new Intl.DateTimeFormat('en-GB', {
+                        timeZone: 'Asia/Seoul',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        hour12: false,
+                    }).formatToParts(new Date(sec * 1000));
+                    const hh = (parts.find(p => p.type === 'hour')?.value || '00').replace(/^24$/, '00');
+                    const mm = parts.find(p => p.type === 'minute')?.value || '00';
+                    return `${hh}:${mm} KST`;
+                } catch (e) {
+                    return '';
+                }
+            };
 
             const opts = {
                 width: rectW,
                 height: 54,
-                padding: [6, 2, 4, 2],
+                padding: [6, 4, 4, 2],
                 legend: { show: false },
                 cursor: {
                     drag: { x: false, y: false },
@@ -193,7 +215,7 @@
                     }
                 },
                 scales: {
-                    x: { time: false },
+                    x: hasSessionScale ? { time: false, min: sStart, max: sEnd } : { time: false },
                     y: { auto: true }
                 },
                 axes: [
@@ -214,6 +236,38 @@
                     }
                 ],
                 hooks: {
+                    draw: [(u) => {
+                        if (!isLiveProgress || !u || !u.ctx) return;
+                        const lastX = u.valToPos(xs[xs.length - 1], 'x', true);
+                        const lastY = u.valToPos(pts[pts.length - 1], 'y', true);
+                        if (!Number.isFinite(lastX) || !Number.isFinite(lastY)) return;
+                        const ctx = u.ctx;
+                        const dpr = window.devicePixelRatio || 1;
+                        ctx.save();
+                        // Subtle vertical hairline separating elapsed live session from upcoming session
+                        ctx.strokeStyle = light ? 'rgba(100,116,139,0.28)' : 'rgba(148,163,184,0.26)';
+                        ctx.lineWidth = 1 * dpr;
+                        ctx.setLineDash([2 * dpr, 2 * dpr]);
+                        ctx.beginPath();
+                        ctx.moveTo(lastX, u.bbox.top);
+                        ctx.lineTo(lastX, u.bbox.top + u.bbox.height);
+                        ctx.stroke();
+                        ctx.setLineDash([]);
+                        // Outer halo + crisp live terminal dot
+                        ctx.fillStyle = strokeColor;
+                        ctx.globalAlpha = 0.25;
+                        ctx.beginPath();
+                        ctx.arc(lastX, lastY, 6 * dpr, 0, Math.PI * 2);
+                        ctx.fill();
+                        ctx.globalAlpha = 1;
+                        ctx.beginPath();
+                        ctx.arc(lastX, lastY, 3 * dpr, 0, Math.PI * 2);
+                        ctx.fill();
+                        ctx.lineWidth = 1.4 * dpr;
+                        ctx.strokeStyle = light ? '#ffffff' : '#0f172a';
+                        ctx.stroke();
+                        ctx.restore();
+                    }],
                     setCursor: [(u) => {
                         const idx = u.cursor.idx;
                         if (idx == null || idx < 0 || idx >= pts.length) {
@@ -225,7 +279,8 @@
                         const fmtV = v >= 1000
                             ? v.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
                             : v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-                        tip.textContent = `${fmtV} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)`;
+                        const tsLabel = hasSessionScale ? fmtKstTip(tsPts[idx]) : '';
+                        tip.textContent = `${tsLabel ? tsLabel + ' · ' : ''}${fmtV} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)`;
                         tip.style.display = 'block';
                         const cx = Number(u.cursor.left) || 0;
                         const curW = (u && u.width) || rectW;
