@@ -26,6 +26,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 10
       
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -149,6 +151,12 @@ jobs:
                   assert len(c_ser) >= 2, f"Short series on {ck}: {len(c_ser)}"
                   if c_ts:
                       assert len(c_ts) == len(c_ser), f"series/seriesTs mismatch on {ck}"
+                  s0 = mi_idx[ck].get("sessionStart")
+                  s1 = mi_idx[ck].get("sessionEnd")
+                  if ck != "USDKRW":
+                      assert s0 is not None and s1 is not None and int(s1) > int(s0), f"Invalid session bounds on {ck}: {s0}..{s1}"
+                      if c_ts:
+                          assert int(c_ts[0]) >= int(s0) - 900 and int(c_ts[-1]) <= int(s1) + 900, f"seriesTs outside session on {ck}"
               for fk in ("GOLD", "WTI"):
                   if fk in mi_idx:
                       assert len(mi_idx[fk].get("series") or []) >= 4, f"Futures {fk} series too short"
