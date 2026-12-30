@@ -138,12 +138,26 @@ jobs:
                   if u.startswith("https://dajavata.com/themes/theme-"):
                       tid = u.rsplit("/theme-", 1)[-1]
                       assert (dist / "themes" / f"theme-{tid}.html").is_file(), f"Broken sitemap theme: {u}"
-          # [v153] Core indices & market_note integrity checks
+          # [v153 / v230 UP-10] Core indices Plan A series/seriesTs/session bounds & GOLD/WTI parity
           mi_p = dist / "data" / "market_indices_cache.json"
           if mi_p.exists():
               mi_idx = (json.loads(mi_p.read_text(encoding="utf-8")).get("indices") or {})
-              for ck in ("KOSPI", "KOSDAQ", "USDKRW"):
+              for ck in ("KOSPI", "KOSDAQ", "NASDAQ", "SP500", "USDKRW"):
                   assert ck in mi_idx, f"Missing core index {ck}"
+                  c_ser = mi_idx[ck].get("series") or []
+                  c_ts = mi_idx[ck].get("seriesTs") or []
+                  assert len(c_ser) >= 2, f"Short series on {ck}: {len(c_ser)}"
+                  if c_ts:
+                      assert len(c_ts) == len(c_ser), f"series/seriesTs mismatch on {ck}"
+              for fk in ("GOLD", "WTI"):
+                  if fk in mi_idx:
+                      assert len(mi_idx[fk].get("series") or []) >= 4, f"Futures {fk} series too short"
+          # [v230 UP-10] Zero noindex+AdSense collision & zero www.dajavata.com leak across generated pages
+          _noindex_re = re.compile(r'<meta[^>]+name=["\']robots["\'][^>]+noindex', re.IGNORECASE)
+          for hp in list(dist.glob("*.html")) + list((dist / "themes").glob("*.html")) + list((dist / "briefing").glob("*.html")):
+              htxt = hp.read_text(encoding="utf-8", errors="ignore")
+              assert not (_noindex_re.search(htxt) and "adsbygoogle" in htxt.lower()), f"noindex+AdSense collision in {hp.name}"
+              assert "www.dajavata.com" not in htxt.lower(), f"www.dajavata.com leak in {hp.name}"
           mn_p = dist / "data" / "market_note_cache.json"
           if mn_p.exists():
               mn_obj = json.loads(mn_p.read_text(encoding="utf-8"))
