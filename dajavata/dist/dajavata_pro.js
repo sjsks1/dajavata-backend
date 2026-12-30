@@ -3820,6 +3820,7 @@
 
         // 현재 필터 결과를 DOM <input> 파괴 없이 결과 행과 카운트만 즉시 부분 갱신 (한글 IME 조합 완벽 보존)
         let currentFilteredRef = filtered;
+        let currentViewListRef = filtered;
         const selectedScrCodes = new Map();
         const updateBatchBar = () => {
             const cnt = selectedScrCodes.size;
