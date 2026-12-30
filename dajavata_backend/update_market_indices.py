@@ -577,6 +577,12 @@ def save_snapshot(payload):
         print("[MarketIndices] Payload failed quality guard, skipping overwrite.")
         return False
 
+    # [v221 Lossless Speed] Preserve compact macro_next_events & macro_snapshot written by update_quant_hub.py
+    if isinstance(prev_payload, dict):
+        for _mk in ("macro_next_events", "macro_snapshot"):
+            if _mk not in safe_payload and prev_payload.get(_mk):
+                safe_payload[_mk] = prev_payload[_mk]
+
     briefing_payload = None if safe_payload.get("stale") else build_daily_briefing(safe_payload, base_dir)
     for t_dir in target_dirs:
         os.makedirs(t_dir, exist_ok=True)

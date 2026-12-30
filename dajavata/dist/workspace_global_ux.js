@@ -212,39 +212,77 @@
         return HIGH_EVENT_KO.some(([re]) => re.test(title));
     }
 
+    function getSharedMarketIndicesCache(forceRefresh) {
+        if (!forceRefresh && window._dajavataMarketIndicesCache && typeof window._dajavataMarketIndicesCache === 'object') {
+            return Promise.resolve(window._dajavataMarketIndicesCache);
+        }
+        if (!forceRefresh && window._dajavataMarketIndicesPromise) {
+            return window._dajavataMarketIndicesPromise.then(d => {
+                if (d && typeof d === 'object') window._dajavataMarketIndicesCache = d;
+                return d;
+            }).catch(() => null);
+        }
+        const p = fetch('data/market_indices_cache.json', { cache: forceRefresh ? 'no-cache' : 'default' })
+            .then(r => (r.ok ? r.json() : null))
+            .then(d => {
+                if (d && typeof d === 'object') window._dajavataMarketIndicesCache = d;
+                return d;
+            })
+            .catch(() => null);
+        if (!forceRefresh) window._dajavataMarketIndicesPromise = p;
+        return p;
+    }
+
+    function parseCompactMacroEvents(rawList) {
+        const seen = new Set();
+        return (Array.isArray(rawList) ? rawList : [])
+            .filter(ev => ev && ev.t && isHighImpactEvent(ev))
+            .map(ev => ({
+                ts: Date.parse(ev.t),
+                dateStr: String(ev.t).slice(0, 10),
+                rawTitle: String(ev.event || ''),
+                koTitle: translateMacroTitle(ev.event)
+            }))
+            .filter(x => {
+                if (!Number.isFinite(x.ts)) return false;
+                const k = `${x.ts}|${x.rawTitle}`;
+                if (seen.has(k)) return false;
+                seen.add(k);
+                return true;
+            })
+            .sort((a, b) => a.ts - b.ts);
+    }
+
     function fetchMacroCalendarOnce() {
         if (_macroEventsCache && _macroEventsCache.length) return Promise.resolve(_macroEventsCache);
         if (_macroFetchPromise) return _macroFetchPromise;
-        _macroFetchPromise = fetch('data/quant_hub_calendar.json', { cache: 'default' })
-            .then(r => (r.ok ? r.json() : null))
-            .then(data => {
-                const cal = (data && data.calendar) || {};
-                const rawList = [];
-                if (Array.isArray(cal.us_economic)) rawList.push(...cal.us_economic);
-                if (cal.months && typeof cal.months === 'object') {
-                    Object.values(cal.months).forEach(mObj => {
-                        if (mObj && Array.isArray(mObj.economic)) rawList.push(...mObj.economic);
-                    });
+        // [v221 Lossless Speed] Use compact macro_next_events embedded in market_indices_cache.json (0KB extra vs 976KB quant_hub_calendar.json); seamless fallback if absent/expired
+        _macroFetchPromise = getSharedMarketIndicesCache(false)
+            .then(mi => {
+                const compactRaw = mi && Array.isArray(mi.macro_next_events) ? mi.macro_next_events : null;
+                if (compactRaw && compactRaw.length) {
+                    const parsedCompact = parseCompactMacroEvents(compactRaw);
+                    const nowMs = Date.now();
+                    if (parsedCompact.some(x => x.ts > nowMs - 3600000)) {
+                        _macroEventsCache = parsedCompact;
+                        return _macroEventsCache;
+                    }
                 }
-                const seen = new Set();
-                _macroEventsCache = rawList
-                    .filter(ev => ev && ev.t && isHighImpactEvent(ev))
-                    .map(ev => ({
-                        ts: Date.parse(ev.t),
-                        dateStr: String(ev.t).slice(0, 10),
-                        rawTitle: String(ev.event || ''),
-                        koTitle: translateMacroTitle(ev.event)
-                    }))
-                    .filter(x => {
-                        if (!Number.isFinite(x.ts)) return false;
-                        const k = `${x.ts}|${x.rawTitle}`;
-                        if (seen.has(k)) return false;
-                        seen.add(k);
-                        return true;
-                    })
-                    .sort((a, b) => a.ts - b.ts);
-                if (!_macroEventsCache.length) _macroFetchPromise = null;
-                return _macroEventsCache;
+                return fetch('data/quant_hub_calendar.json', { cache: 'default' })
+                    .then(r => (r.ok ? r.json() : null))
+                    .then(data => {
+                        const cal = (data && data.calendar) || {};
+                        const rawList = [];
+                        if (Array.isArray(cal.us_economic)) rawList.push(...cal.us_economic);
+                        if (cal.months && typeof cal.months === 'object') {
+                            Object.values(cal.months).forEach(mObj => {
+                                if (mObj && Array.isArray(mObj.economic)) rawList.push(...mObj.economic);
+                            });
+                        }
+                        _macroEventsCache = parseCompactMacroEvents(rawList);
+                        if (!_macroEventsCache.length) _macroFetchPromise = null;
+                        return _macroEventsCache;
+                    });
             })
             .catch(() => {
                 _macroFetchPromise = null;
@@ -682,29 +720,51 @@
         if (!forceRefresh && _homeKimpOk && _homeYcOk) return;
         if (_homeXAssetLoading) return;
         if (!forceRefresh && _homeXAssetRetryAfterTs && Date.now() < _homeXAssetRetryAfterTs) return;
+        // [v221 Lossless Speed] Skip home-only cross-asset strip fetches while Main Home is hidden (e.g. ?view=scanner deep link)
+        const _defWrap = document.getElementById('default-view-container');
+        const _mhWrap = document.getElementById('main-home-dashboard');
+        if (!forceRefresh && ((_defWrap && _defWrap.style.display === 'none') || (_mhWrap && _mhWrap.style.display === 'none'))) return;
         _homeXAssetLoading = true;
         const pKimp = (!forceRefresh && _homeKimpOk)
             ? Promise.resolve(null)
             : fetch('data/crypto_desk_cache.json', { cache: forceRefresh ? 'no-cache' : 'default' }).then(r => (r.ok ? r.json() : null)).catch(() => null);
+        // [v221 Lossless Speed] Read spread_10y_2y & vix from already-loaded market_indices_cache.json macro_snapshot (0KB extra vs 1.17MB quant_hub_kr.json); fallback to quant_hub_kr.json if absent
         const pYc = (!forceRefresh && _homeYcOk)
             ? Promise.resolve(null)
-            : fetch('data/quant_hub_kr.json', { cache: forceRefresh ? 'no-cache' : 'default' }).then(r => (r.ok ? r.json() : null)).catch(() => null);
+            : getSharedMarketIndicesCache(forceRefresh).then(mi => {
+                const ms = mi && mi.macro_snapshot;
+                if (ms && ms.spread_10y_2y != null && Number.isFinite(Number(ms.spread_10y_2y))) {
+                    return { __macroSnapshot: ms };
+                }
+                return fetch('data/quant_hub_kr.json', { cache: forceRefresh ? 'no-cache' : 'default' }).then(r => (r.ok ? r.json() : null)).catch(() => null);
+            });
         Promise.all([pKimp, pYc]).then(([cd, qh]) => {
             _homeXAssetLoading = false;
             if (cd && cd.btc_kimp != null && Number.isFinite(Number(cd.btc_kimp))) {
                 _homeXAssetCache.btcKimp = Number(cd.btc_kimp);
                 _homeKimpOk = true;
             }
-            const yc = qh && qh.money_flow && qh.money_flow.treasuryYieldCurve;
-            if (yc && yc.spread_10y_2y != null && Number.isFinite(Number(yc.spread_10y_2y))) {
-                _homeXAssetCache.spread10_2 = Number(yc.spread_10y_2y);
-                _homeYcOk = true;
-            }
-            const vixArr = qh && qh.money_flow && Array.isArray(qh.money_flow.vixSeries) ? qh.money_flow.vixSeries : null;
-            if (vixArr && vixArr.length) {
-                const lastVix = vixArr[vixArr.length - 1];
-                const vVal = Number(lastVix && (lastVix.value ?? lastVix.close ?? lastVix.vix));
-                if (Number.isFinite(vVal) && vVal > 0) _homeXAssetCache.vix = vVal;
+            if (qh && qh.__macroSnapshot) {
+                const ms = qh.__macroSnapshot;
+                if (ms.spread_10y_2y != null && Number.isFinite(Number(ms.spread_10y_2y))) {
+                    _homeXAssetCache.spread10_2 = Number(ms.spread_10y_2y);
+                    _homeYcOk = true;
+                }
+                if (ms.vix != null && Number.isFinite(Number(ms.vix)) && Number(ms.vix) > 0) {
+                    _homeXAssetCache.vix = Number(ms.vix);
+                }
+            } else {
+                const yc = qh && qh.money_flow && qh.money_flow.treasuryYieldCurve;
+                if (yc && yc.spread_10y_2y != null && Number.isFinite(Number(yc.spread_10y_2y))) {
+                    _homeXAssetCache.spread10_2 = Number(yc.spread_10y_2y);
+                    _homeYcOk = true;
+                }
+                const vixArr = qh && qh.money_flow && Array.isArray(qh.money_flow.vixSeries) ? qh.money_flow.vixSeries : null;
+                if (vixArr && vixArr.length) {
+                    const lastVix = vixArr[vixArr.length - 1];
+                    const vVal = Number(lastVix && (lastVix.value ?? lastVix.close ?? lastVix.vix));
+                    if (Number.isFinite(vVal) && vVal > 0) _homeXAssetCache.vix = vVal;
+                }
             }
             if (_homeKimpOk && _homeYcOk) {
                 _homeXAssetCache.ts = Date.now();

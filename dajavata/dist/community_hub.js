@@ -3674,10 +3674,15 @@
                 const ts = Date.parse(String(snap.updated_at).replace(' ', 'T') + '+09:00');
                 return Number.isFinite(ts) && (Date.now() - ts) < (90 * 60 * 1000);
             };
-            fetch(`data/market_indices_cache.json?t=${cbIdx}`, { cache: 'no-cache' })
-                .then(r => r.ok ? r.json() : null)
-                .catch(() => null)
+            const localFetchP = (!forceFetch && window._dajavataMarketIndicesPromise)
+                ? window._dajavataMarketIndicesPromise
+                : fetch(`data/market_indices_cache.json?t=${cbIdx}`, { cache: 'no-cache' })
+                    .then(r => r.ok ? r.json() : null)
+                    .catch(() => null);
+            if (!forceFetch && !window._dajavataMarketIndicesPromise) window._dajavataMarketIndicesPromise = localFetchP;
+            localFetchP
                 .then(async (localSnap) => {
+                    if (localSnap && localSnap.indices) window._dajavataMarketIndicesCache = localSnap;
                     let bestSnap = (localSnap && localSnap.indices) ? localSnap : null;
                     if (!isLocalHost && (!bestSnap || !isSnapFresh(bestSnap))) {
                         const rawSnap = await fetch(`https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/market_indices_cache.json?t=${cbIdx}`, { cache: 'no-cache' })
@@ -5632,7 +5637,14 @@
                 };
                 // Same-Origin Fresh-First: 동일 출처 JSON 우선 조회, 실패 시에만 GitHub Raw/API 폴백
                 dailyBriefingInFlight = (async () => {
-                    const localRes = await fetchOne(`data/daily_briefing.json?t=${cb}`);
+                    let localRes = null;
+                    if (!forceRefresh && window._dajavataEarlyBriefingPromise) {
+                        const earlyP = window._dajavataEarlyBriefingPromise;
+                        window._dajavataEarlyBriefingPromise = null;
+                        const earlyD = await earlyP.catch(() => null);
+                        if (earlyD && (earlyD.summary || earlyD.headline) && earlyD.available !== false) localRes = earlyD;
+                    }
+                    if (!localRes) localRes = await fetchOne(`data/daily_briefing.json?t=${cb}`);
                     if (localRes) return [localRes];
                     return Promise.all([
                         fetchOne(`https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/daily_briefing.json?t=${cb}`),
@@ -6527,10 +6539,25 @@
         } catch (e) {}
         if (!hasDeepLink) {
             renderMainHomeDashboard();
+            ensureCommunityDataLoaded().then(() => {
+                syncHeaderAuthWidget();
+            });
+        } else {
+            // [v221 Lossless Speed] On non-community deep links (?view=scanner etc.), defer /api/community/data (1.1s Render API) until after load idle so chart/target view renders immediately
+            const _vDeep = (new URLSearchParams(window.location.search).get('view') || '').toLowerCase();
+            if (_vDeep === 'community' || _vDeep === 'community-hub') {
+                ensureCommunityDataLoaded().then(() => { syncHeaderAuthWidget(); });
+            } else {
+                const _deferComm = () => {
+                    const ric = window.requestIdleCallback || ((cb) => setTimeout(cb, 1500));
+                    ric(() => {
+                        ensureCommunityDataLoaded().then(() => { syncHeaderAuthWidget(); });
+                    }, { timeout: 3500 });
+                };
+                if (document.readyState === 'complete') _deferComm();
+                else window.addEventListener('load', _deferComm, { once: true });
+            }
         }
-        ensureCommunityDataLoaded().then(() => {
-            syncHeaderAuthWidget();
-        });
 
         trackVisitorActivity('홈페이지 메인 진입', true);
 

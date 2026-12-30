@@ -1250,10 +1250,22 @@
                             clearTimeout(tid);
                         }
                     };
-                    // [v217 Payload Diet] 경량 분할 JSON(kr + us) 우선 병합 로드 (캘린더 933KB 생략)
+                    // [v217 Payload Diet / v221 Lossless Speed] 공용 single-flight promise로 quant_hub_kr/us 중복 다운로드 완전 차단
+                    if (!window._dajavataQuantHubKrPromise) {
+                        window._dajavataQuantHubKrPromise = fetchQ(`data/quant_hub_kr.json?t=${cb}`).then(d => {
+                            if (!d) window._dajavataQuantHubKrPromise = null;
+                            return d;
+                        });
+                    }
+                    if (!window._dajavataQuantHubUsPromise) {
+                        window._dajavataQuantHubUsPromise = fetchQ(`data/quant_hub_us.json?t=${cb}`).then(d => {
+                            if (!d) window._dajavataQuantHubUsPromise = null;
+                            return d;
+                        });
+                    }
                     const [krPart, usPart] = await Promise.all([
-                        fetchQ(`data/quant_hub_kr.json?t=${cb}`),
-                        fetchQ(`data/quant_hub_us.json?t=${cb}`)
+                        window._dajavataQuantHubKrPromise,
+                        window._dajavataQuantHubUsPromise
                     ]);
                     if (krPart || usPart) {
                         const merged = Object.assign({}, krPart || {}, usPart || {});
@@ -1818,6 +1830,34 @@
 
         // 1차 엔드포인트: 백엔드 멀티 소스 실시간 차트 API (Render 워밍업/해외→한국 왕복 지연 대응 18초 타임아웃 + 실패 시 1회 자동 재시도)
         const rangeQ = (periodType === 'dayCandle' && rangeExt === '10y') ? '&range=10y' : '';
+        // [v221 Lossless Speed] Consume <head> early parallel /api/chart prefetch if matching code/tf/range (0ms candle wait on cold ?view=scanner)
+        try {
+            const epref = window._dajavataEarlyChartPrefetch;
+            if (
+                epref &&
+                epref.promise &&
+                String(epref.code || '').toUpperCase() === String(stock.code || '').trim().toUpperCase() &&
+                epref.periodType === periodType &&
+                String(epref.rangeQ || '') === rangeQ &&
+                (Date.now() - Number(epref.ts || 0)) < 35000
+            ) {
+                window._dajavataEarlyChartPrefetch = null;
+                const earlyData = await epref.promise;
+                if (earlyData && earlyData.priceInfos && earlyData.priceInfos.length > 0) {
+                    if (isOverseas && earlyData.shortName && (stock.name === stock.code || stock.name === `${stock.code} (${stock.code})`)) {
+                        stock.name = `${earlyData.shortName} (${stock.code})`;
+                    }
+                    if (isOverseas && earlyData.exchangeName && !stock.market) {
+                        stock.market = earlyData.exchangeName === 'NMS' ? 'NASDAQ' : (earlyData.exchangeName === 'NYQ' ? 'NYSE' : earlyData.exchangeName);
+                    }
+                    return saveAndReturn(parseLivePriceInfos(earlyData.priceInfos, tf, stock, isOverseas, {
+                        requestedTf: tf,
+                        actualGranularity: (earlyData && earlyData.actualGranularity) ? String(earlyData.actualGranularity) : '',
+                        provider: (earlyData && earlyData.provider) ? earlyData.provider : (isOverseas ? 'Yahoo/Naver US API' : 'Naver/KRX 실시간 API')
+                    }));
+                }
+            }
+        } catch (e) {}
         const endpoints = [];
         if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
             endpoints.push(`http://localhost:8001/api/chart/${stock.code}?periodType=${periodType}${rangeQ}`);
@@ -9580,13 +9620,20 @@
         if (window.globalThemeDetailsStore && Object.keys(window.globalThemeDetailsStore).length > 10) {
             return window.globalThemeDetailsStore;
         }
+        // [v221 Lossless Speed] Reuse shared Cloudflare-first theme_details store (eliminates 2.56MB duplicate GitHub Raw fetch!)
+        if (typeof window.dajavataGetThemeDetailsStore === 'function') {
+            try {
+                const shared = await window.dajavataGetThemeDetailsStore();
+                if (shared && Object.keys(shared).length > 10) return shared;
+            } catch (e) {}
+        }
         if (!_compareThemeDetailsPromise) {
             _compareThemeDetailsPromise = (async () => {
                 const cb = Math.floor(Date.now() / 300000);
                 const urls = [
-                    `https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/theme_details.json?t=${cb}`,
                     `data/theme_details.json?t=${cb}`,
-                    `/data/theme_details.json?t=${cb}`
+                    `/data/theme_details.json?t=${cb}`,
+                    `https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/theme_details.json?t=${cb}`
                 ];
                 for (const u of urls) {
                     const ctrl = new AbortController();

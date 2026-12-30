@@ -2331,6 +2331,108 @@ def main():
             size_kb = os.path.getsize(out_file) / 1024
             print(f"Saved: {out_file} ({size_kb:.1f} KB)")
 
+    # [v221 Lossless Speed] Embed compact (~2KB) macro_next_events + macro_snapshot into market_indices_cache.json
+    # Eliminates 976KB quant_hub_calendar.json + 1.17MB quant_hub_kr.json downloads on Main Home & Scanner cold boot
+    try:
+        import re as _re_macro
+        from datetime import datetime as _dt_macro, timedelta as _td_macro, timezone as _tz_macro
+        _high_re = _re_macro.compile(
+            r"FOMC|Federal Funds|Interest Rate|CPI|Consumer Price|Core PCE|PCE Price|Nonfarm|NFP|Payrolls|"
+            r"Unemployment|GDP|ISM Manufacturing|ISM Services|Retail Sales|PPI|Producer Price|Initial Jobless|"
+            r"Powell|Fed Chair|BOK|한국은행|금통위|PMI",
+            _re_macro.I,
+        )
+        _cal = payload.get("calendar") or {}
+        _raw_ev = []
+        if isinstance(_cal.get("us_economic"), list):
+            _raw_ev.extend(_cal["us_economic"])
+        _months_obj = _cal.get("months")
+        if isinstance(_months_obj, dict):
+            for _m in _months_obj.values():
+                if isinstance(_m, dict) and isinstance(_m.get("economic"), list):
+                    _raw_ev.extend(_m["economic"])
+        _now_utc = _dt_macro.now(_tz_macro.utc)
+        _lo_dt = _now_utc - _td_macro(days=7)
+        _hi_dt = _now_utc + _td_macro(days=120)
+        _seen_ev = set()
+        _compact_events = []
+        for _ev in _raw_ev:
+            if not isinstance(_ev, dict) or not _ev.get("t"):
+                continue
+            _imp = str(_ev.get("impact") or "").lower()
+            _title = str(_ev.get("event") or "").strip()
+            if not (_imp in ("high", "3") or _high_re.search(_title)):
+                continue
+            _t_str = str(_ev["t"]).strip()
+            try:
+                _t_iso = _t_str.replace("Z", "+00:00")
+                _parsed_dt = _dt_macro.fromisoformat(_t_iso)
+                if _parsed_dt.tzinfo is None:
+                    _parsed_dt = _parsed_dt.replace(tzinfo=_tz_macro.utc)
+            except Exception:
+                continue
+            if _parsed_dt < _lo_dt or _parsed_dt > _hi_dt:
+                continue
+            _ek = f"{_t_str}|{_title}"
+            if _ek in _seen_ev:
+                continue
+            _seen_ev.add(_ek)
+            _compact_events.append({"t": _t_str, "event": _title, "impact": "high"})
+        _compact_events.sort(key=lambda x: x["t"])
+        _compact_events = _compact_events[:40]
+
+        _mf = payload.get("money_flow") or {}
+        _yc = _mf.get("treasuryYieldCurve") or {}
+        _vix_list = _mf.get("vixSeries") if isinstance(_mf.get("vixSeries"), list) else []
+        _vix_val = None
+        if _vix_list:
+            _lv = _vix_list[-1]
+            _raw_v = None
+            if isinstance(_lv, (list, tuple)) and len(_lv) >= 2:
+                _raw_v = _lv[1]
+            elif isinstance(_lv, dict):
+                _raw_v = _lv.get("value", _lv.get("close", _lv.get("vix")))
+            if _raw_v is not None:
+                try:
+                    _fv = float(_raw_v)
+                    if _fv > 0:
+                        _vix_val = round(_fv, 2)
+                except Exception:
+                    pass
+        _spread_val = None
+        if _yc.get("spread_10y_2y") is not None:
+            try:
+                _spread_val = round(float(_yc["spread_10y_2y"]), 3)
+            except Exception:
+                pass
+        _macro_snap = {
+            "spread_10y_2y": _spread_val,
+            "vix": _vix_val,
+            "updated": payload.get("updated") or payload.get("updated_at") or "",
+        }
+        if _compact_events or _spread_val is not None or _vix_val is not None:
+            for d in target_dirs:
+                mi_path = os.path.join(d, "market_indices_cache.json")
+                if not os.path.exists(mi_path):
+                    continue
+                try:
+                    with open(mi_path, "r", encoding="utf-8") as f:
+                        mi_obj = json.load(f)
+                    if isinstance(mi_obj, dict) and mi_obj.get("indices"):
+                        if _compact_events:
+                            mi_obj["macro_next_events"] = _compact_events
+                        if _spread_val is not None or _vix_val is not None:
+                            mi_obj["macro_snapshot"] = _macro_snap
+                        mi_tmp = mi_path + ".tmp"
+                        with open(mi_tmp, "w", encoding="utf-8") as f:
+                            json.dump(mi_obj, f, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+                        os.replace(mi_tmp, mi_path)
+                except Exception as _mi_e:
+                    print(f"[MacroEmbed] skipped {mi_path}: {_mi_e}")
+            print(f"[MacroEmbed] Embedded {len(_compact_events)} macro_next_events + macro_snapshot into market_indices_cache.json")
+    except Exception as _me_err:
+        print(f"[MacroEmbed] warning: {_me_err}")
+
     print("=== Quant Hub Cache Update Complete! ===")
 
     # CI에서는 update-data.yml이 각 스크립트를 1회씩 순차 실행하므로 SKIP_SUB_HOOKS=1 시 중복 실행 방지

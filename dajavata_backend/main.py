@@ -4162,8 +4162,66 @@ def _fetch_upbit_candles_sync(code: str, periodType: str = "dayCandle") -> dict:
     pt = pt_alias.get(pt_raw, pt_raw)
     hdrs = {"User-Agent": "Mozilla/5.0"}
 
-    def _fetch_pages(ep: str, pages: int = 2):
+    def _fetch_one_upbit_page(ep: str, to_param: Optional[str] = None):
         global _UPBIT_COOLDOWN_UNTIL
+        if time.time() < _UPBIT_COOLDOWN_UNTIL:
+            return [], 429, True
+        url = f"https://api.upbit.com/v1/candles/{ep}?market={clean}&count=200"
+        if to_param:
+            url += f"&to={to_param}"
+        try:
+            r = _FAST_HTTP_SESSION.get(url, headers=hdrs, timeout=8)
+        except Exception:
+            return [], 0, True
+        status = int(r.status_code)
+        if status == 429:
+            _UPBIT_COOLDOWN_UNTIL = time.time() + 10.0
+            return [], status, True
+        if status >= 500:
+            return [], status, True
+        if status != 200:
+            return [], status, False
+        try:
+            chunk = r.json()
+        except Exception:
+            return [], status, True
+        if not isinstance(chunk, list):
+            return [], status, False
+        return chunk, status, False
+
+    def _fetch_pages(ep: str, pages: int = 2):
+        # [v221 Lossless Speed] For daily candles (pages>=3), fetch page 0 first then fetch remaining fixed-offset 199d chunks with bounded max_workers=2 (cuts 5 RTTs -> 3 RTTs, zero gaps, respects 429 cooldown)
+        if ep == "days" and pages >= 3:
+            first_chunk, last_status, had_transient_err = _fetch_one_upbit_page(ep, None)
+            if not first_chunk:
+                return [], last_status, had_transient_err
+            all_rows = list(first_chunk)
+            oldest_utc = first_chunk[-1].get("candle_date_time_utc") if isinstance(first_chunk[-1], dict) else None
+            if len(first_chunk) < 200 or not oldest_utc:
+                return all_rows, last_status, had_transient_err
+            try:
+                from concurrent.futures import ThreadPoolExecutor as _UpbitTPE
+                from datetime import datetime as _dt_upbit, timedelta as _td_upbit
+                oldest_dt = _dt_upbit.fromisoformat(str(oldest_utc).replace("Z", "+00:00"))
+                cursors = [
+                    (oldest_dt - _td_upbit(days=199 * k)).strftime("%Y-%m-%dT%H:%M:%S")
+                    for k in range(pages - 1)
+                ]
+                with _UpbitTPE(max_workers=2) as pool:
+                    futs = [pool.submit(_fetch_one_upbit_page, ep, cur) for cur in cursors]
+                    for fut in futs:
+                        ch, st_code, tr_err = fut.result()
+                        if st_code:
+                            last_status = st_code
+                        if tr_err:
+                            had_transient_err = True
+                        if ch:
+                            all_rows.extend(ch)
+                return all_rows, last_status, had_transient_err
+            except Exception:
+                # Seamless fallback to sequential pagination below if cursor parse fails
+                pass
+
         all_rows = []
         to_param = None
         last_status = 0
@@ -4171,29 +4229,14 @@ def _fetch_upbit_candles_sync(code: str, periodType: str = "dayCandle") -> dict:
         for p_idx in range(pages):
             if p_idx > 0:
                 time.sleep(0.04)
-            url = f"https://api.upbit.com/v1/candles/{ep}?market={clean}&count=200"
-            if to_param:
-                url += f"&to={to_param}"
-            try:
-                r = _FAST_HTTP_SESSION.get(url, headers=hdrs, timeout=8)
-            except Exception:
+            chunk, last_status, tr_err = _fetch_one_upbit_page(ep, to_param)
+            if tr_err:
                 had_transient_err = True
                 break
-            last_status = int(r.status_code)
-            if r.status_code == 429:
-                _UPBIT_COOLDOWN_UNTIL = time.time() + 10.0
-                had_transient_err = True
-                break
-            if r.status_code >= 500:
-                had_transient_err = True
-                break
-            if r.status_code != 200:
-                break
-            chunk = r.json()
-            if not isinstance(chunk, list) or not chunk:
+            if not chunk:
                 break
             all_rows.extend(chunk)
-            oldest_utc = chunk[-1].get("candle_date_time_utc")
+            oldest_utc = chunk[-1].get("candle_date_time_utc") if isinstance(chunk[-1], dict) else None
             if not oldest_utc or len(chunk) < 200:
                 break
             to_param = oldest_utc
@@ -4276,6 +4319,8 @@ def _fetch_upbit_candles_sync(code: str, periodType: str = "dayCandle") -> dict:
             asc.append({"kst": kst, "o": o, "h": h, "l": l, "c": c, "v": v})
         except Exception:
             continue
+    # [v221] Guarantee strict chronological ascending order across parallel daily chunks
+    asc.sort(key=lambda x: x["kst"])
 
     # Wall-clock KST bucket resampling for 2m / 45m / 90m / 2h / 8h (zero historical repainting)
     if is_intra and target_bucket_min > 0 and asc:

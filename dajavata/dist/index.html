@@ -164,11 +164,11 @@
     <link rel="stylesheet" href="community_hub.css?v=30">
     <link rel="stylesheet" href="dajavata_pro.css?v=13">
     <link rel="stylesheet" href="mobile.css?v=21">
-    <link rel="stylesheet" href="dajavata_suite.css?v=11">
-    <link rel="stylesheet" href="dajavata_scorecard.css?v=6">
     <link rel="stylesheet" href="design_tokens_v154.css?v=11">
     <link rel="stylesheet" href="chart_workspace_pro.css?v=197">
-    <link rel="stylesheet" href="vendor/uPlot.min.css?v=1">
+    <link rel="stylesheet" href="dajavata_suite.css?v=11" media="print" onload="this.media='all'">
+    <link rel="stylesheet" href="dajavata_scorecard.css?v=6" media="print" onload="this.media='all'">
+    <link rel="stylesheet" href="vendor/uPlot.min.css?v=1" media="print" onload="this.media='all'">
     <link rel="stylesheet" href="trader_room.css?v=26" media="print" onload="this.media='all'" data-view-css="trader">
     <link rel="stylesheet" href="chart_scanner.css?v=64" media="print" onload="this.media='all'" data-view-css="scanner">
     <link rel="stylesheet" href="chart_formula_studio.css?v=17" media="print" onload="this.media='all'" data-view-css="scanner-cfs">
@@ -204,10 +204,60 @@
                         if (lnkMc) lnkMc.media = 'all';
                     }
                 }
+                // [v221 Lossless Speed] Kick off critical data fetches in parallel with CSS/JS download (0ms waterfall, 100% same fresh URLs)
+                var pNow = String(window.location.pathname || '/');
+                var isRootPath = (pNow === '/' || pNow === '/index.html');
+                if (isRootPath && !externalView && !v && !sp.get('action')) {
+                    var cb60 = Math.floor(Date.now() / 60000);
+                    var cb180 = Math.floor(Date.now() / 180000);
+                    window._dajavataMarketIndicesPromise = fetch('data/market_indices_cache.json?t=' + cb60, { cache: 'no-cache' })
+                        .then(function (r) { return r.ok ? r.json() : null; })
+                        .then(function (d) { if (d && d.indices) window._dajavataMarketIndicesCache = d; return d; })
+                        .catch(function () { return null; });
+                    window._dajavataEarlyBriefingPromise = fetch('data/daily_briefing.json?t=' + cb60, { cache: 'no-cache' })
+                        .then(function (r) { return r.ok ? r.json() : null; })
+                        .catch(function () { return null; });
+                    window._dajavataEarlyThemesPromise = fetch('data/theme_cache.json?t=' + cb180, { cache: 'no-cache' })
+                        .catch(function () { return null; });
+                } else if (v === 'scanner' || sp.get('preset') || sp.get('ql')) {
+                    var rawCode = String(sp.get('code') || '').trim().toUpperCase();
+                    var targetCode = (rawCode && /^[A-Z0-9._^-]{1,18}$/.test(rawCode)) ? rawCode : '000660';
+                    var rawTf = String(sp.get('tf') || '').trim();
+                    if (!rawTf) {
+                        try {
+                            var wsRaw = localStorage.getItem('dajavata_chart_workspace_v1');
+                            if (wsRaw) {
+                                var wsObj = JSON.parse(wsRaw);
+                                var savedItem = wsObj && wsObj.items && wsObj.items[targetCode];
+                                if (savedItem && savedItem.tf) rawTf = String(savedItem.tf).trim();
+                            }
+                        } catch (e) {}
+                    }
+                    var tfClean = rawTf || '1D';
+                    var periodType = 'dayCandle';
+                    if (tfClean === '1W' || tfClean === 'week' || tfClean === 'weekCandle') periodType = 'weekCandle';
+                    else if (tfClean === '1M' || tfClean === 'month' || tfClean === 'monthCandle') periodType = 'monthCandle';
+                    else if (tfClean === '1Y' || tfClean === 'year' || tfClean === 'yearCandle') periodType = 'yearCandle';
+                    else if (/^\d+[mh]$/.test(tfClean)) periodType = tfClean;
+                    var apiHostEarly = (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+                        ? 'http://localhost:8001'
+                        : 'https://dajavata-backend.onrender.com';
+                    var earlyUrl = apiHostEarly + '/api/chart/' + encodeURIComponent(targetCode) + '?periodType=' + encodeURIComponent(periodType);
+                    window._dajavataEarlyChartPrefetch = {
+                        code: targetCode,
+                        periodType: periodType,
+                        rangeQ: '',
+                        ts: Date.now(),
+                        promise: fetch(earlyUrl).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; })
+                    };
+                }
             } catch (e) {}
         })();
     </script>
     <noscript>
+        <link rel="stylesheet" href="dajavata_suite.css?v=11">
+        <link rel="stylesheet" href="dajavata_scorecard.css?v=6">
+        <link rel="stylesheet" href="vendor/uPlot.min.css?v=1">
         <link rel="stylesheet" href="trader_room.css?v=26">
         <link rel="stylesheet" href="chart_scanner.css?v=64">
         <link rel="stylesheet" href="chart_formula_studio.css?v=17">
@@ -1036,25 +1086,29 @@
             window.ensureChartScannerLoaded = function () {
                 if (window.ChartScanner && window.ChartScanner.__loaded) return Promise.resolve(window.ChartScanner);
                 if (_chartLoadPromise) return _chartLoadPromise;
-                _chartLoadPromise = (window.LightweightCharts ? Promise.resolve() : loadScriptSeq([
-                    'https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js',
-                    'https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js'
-                ]))
-                    .then(function () {
-                        return loadScriptsOrderedParallel([
-                            'chart_tv_legends.js?v=11',
-                            'chart_quant_lab.js?v=73',
-                            'chart_quant_lab_v2.js?v=24',
-                            'chart_quant_lab_v3.js?v=8',
-                            'chart_formula_engine.js?v=21',
-                            'chart_formula_vault.js?v=22',
-                            'chart_formula_studio.js?v=44',
-                            'chart_multichart.js?v=32',
-                            'chart_scanner.js?v=156',
-                            'chart_workspace_pro.js?v=191',
-                            'chart_tv_power_v187.js?v=8',
-                            'chart_tv_wave2_v193.js?v=18'
-                        ]);
+                // [v221 Lossless Speed] Download lightweight-charts + all 12 scanner scripts in ONE parallel ordered queue (async=false preserves strict execution order while eliminating 1.14s sequential waterfall)
+                var scannerScripts = [
+                    'chart_tv_legends.js?v=11',
+                    'chart_quant_lab.js?v=73',
+                    'chart_quant_lab_v2.js?v=24',
+                    'chart_quant_lab_v3.js?v=8',
+                    'chart_formula_engine.js?v=21',
+                    'chart_formula_vault.js?v=22',
+                    'chart_formula_studio.js?v=44',
+                    'chart_multichart.js?v=32',
+                    'chart_scanner.js?v=157',
+                    'chart_workspace_pro.js?v=191',
+                    'chart_tv_power_v187.js?v=8',
+                    'chart_tv_wave2_v193.js?v=18'
+                ];
+                var lwcPrimary = 'https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js';
+                var lwcFallback = 'https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js';
+                var orderedBatch = window.LightweightCharts ? scannerScripts : [lwcPrimary].concat(scannerScripts);
+                _chartLoadPromise = loadScriptsOrderedParallel(orderedBatch)
+                    .catch(function () {
+                        // Fallback to unpkg if jsDelivr primary CDN failed
+                        return (window.LightweightCharts ? Promise.resolve() : loadScriptSeq([lwcFallback, lwcPrimary]))
+                            .then(function () { return loadScriptsOrderedParallel(scannerScripts); });
                     })
                     .then(function () {
                         // [v135 U-01] Verify required scanner/quant globals actually registered (guards against silent parse truncation)
@@ -1304,7 +1358,7 @@
                 var sp = new URLSearchParams(window.location.search || '');
                 var viewNow = (sp.get('view') || '').toLowerCase();
                 if (viewNow === 'scanner' || viewNow === 'formula-vault' || sp.get('preset') || sp.get('ql')) {
-                    window.ensureTraderRoomLoaded().catch(function () {});
+                    // [v221 Lossless Speed] Prioritize Chart Scanner first (removed eager 948KB trader_room preload before chart; still loads on click/idle)
                     window.ensureChartScannerLoaded();
                 } else if (viewNow === 'trader' || viewNow === 'trader-room' || viewNow.indexOf('trader-') === 0) {
                     window.ensureTraderRoomLoaded();
@@ -1367,10 +1421,10 @@
     <script defer src="vendor/uPlot.iife.min.js?v=1"></script>
     <script defer src="dajavata_visual_v157.js?v=7"></script>
     <script defer src="dajavata_scorecard.js?v=13"></script>
-    <script defer src="community_hub.js?v=92"></script>
-    <script defer src="app.js?v=135"></script>
+    <script defer src="community_hub.js?v=93"></script>
+    <script defer src="app.js?v=136"></script>
     <script defer src="dajavata_pro.js?v=64"></script>
-    <script defer src="workspace_global_ux.js?v=190"></script>
+    <script defer src="workspace_global_ux.js?v=191"></script>
     <script defer src="tv_right_dock_v190.js?v=13"></script>
     <script defer src="mobile_ux.js?v=14"></script>
 

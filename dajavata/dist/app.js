@@ -1392,7 +1392,9 @@ document.addEventListener('DOMContentLoaded', () => {
         return themeDetailsStorePromise;
     }
     window.dajavataGetThemeDetailsStore = getThemeDetailsStore;
-    // 초기 메인 홈 대역폭 보호: 4.5초 유휴 시 백그라운드 프리페치 (테마/브리핑 클릭 시에는 즉시 로드)
+    // 초기 메인 홈/차트 대역폭 보호: 4.5초(비테마 딥링크는 9초) 유휴 시 백그라운드 프리페치 (테마/브리핑/피어 클릭 시에는 즉시 로드)
+    const _tdInitView = (() => { try { return (new URLSearchParams(window.location.search || '').get('view') || '').toLowerCase(); } catch (e) { return ''; } })();
+    const _tdPrefetchDelay = (_tdInitView && _tdInitView !== 'themes' && _tdInitView !== 'home' && _tdInitView !== 'main-home') ? 9000 : 4500;
     setTimeout(() => {
         if (!window.globalThemeDetailsStore) {
             if (typeof window.requestIdleCallback === 'function') {
@@ -1401,7 +1403,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 getThemeDetailsStore();
             }
         }
-    }, 4500);
+    }, _tdPrefetchDelay);
 
     // Pagination State
     let currentDataList = [];
@@ -1995,9 +1997,16 @@ document.addEventListener('DOMContentLoaded', () => {
         };
 
         // 1. 로컬 정적 캐시(50ms)와 백엔드 API(2.2초)를 우선 조회 (중복 GitHub Raw 요청은 1차가 실패하거나 90분 이상 오래된 경우에만 폴백)
+        // [v221 Lossless Speed] Reuse <head> preloaded theme_cache.json promise on initial load (0ms wait, zero duplicate fetch)
+        let earlyThemeP = null;
+        if (!isBackgroundRefresh && window._dajavataEarlyThemesPromise) {
+            earlyThemeP = window._dajavataEarlyThemesPromise;
+            window._dajavataEarlyThemesPromise = null;
+        }
         const [apiRes, localRes] = await Promise.all([
             fetchWithAbort(API_URL, 2200),
-            fetchWithAbort(`data/theme_cache.json?t=${cacheBuster}`, 2000)
+            earlyThemeP ? earlyThemeP.then(r => (r && r.ok) ? r : fetchWithAbort(`data/theme_cache.json?t=${cacheBuster}`, 2000)).catch(() => fetchWithAbort(`data/theme_cache.json?t=${cacheBuster}`, 2000))
+                        : fetchWithAbort(`data/theme_cache.json?t=${cacheBuster}`, 2000)
         ]);
 
         let apiThemesSucceeded = false;
