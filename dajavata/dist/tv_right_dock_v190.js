@@ -280,6 +280,39 @@
         } catch (e) {}
     }
 
+    // [v226 U2] Highlight Calendar rail icon when Watchlist/Plan stock has an earnings/lockup event within D-3 (0 extra API)
+    function updateRailCalBadge() {
+        const badge = document.getElementById('tvd-rail-cal-badge');
+        const pool = Array.isArray(dockState.calendarFullCache) ? dockState.calendarFullCache : dockState.calendarCache;
+        if (!badge || !Array.isArray(pool)) return;
+        const myCodes = new Set();
+        try {
+            if (window.DajavataUserUniverse && typeof window.DajavataUserUniverse.getCodes === 'function') {
+                window.DajavataUserUniverse.getCodes().forEach(c => myCodes.add(String(c || '').toUpperCase()));
+            }
+            const wl = JSON.parse(localStorage.getItem(WATCHLIST_KEY) || '[]');
+            if (Array.isArray(wl)) wl.forEach(x => { if (x && x.code) myCodes.add(String(x.code).toUpperCase()); });
+        } catch (e) {}
+        if (!myCodes.size) { badge.style.display = 'none'; return; }
+        const todayMs = Date.parse(new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10) + 'T00:00:00Z');
+        const hits = [];
+        pool.forEach(ev => {
+            if (!ev || !ev.code || !ev.date) return;
+            const c = String(ev.code).toUpperCase();
+            if (!myCodes.has(c)) return;
+            const evMs = Date.parse(String(ev.date).slice(0, 10) + 'T00:00:00Z');
+            const diffD = Math.round((evMs - todayMs) / 86400000);
+            if (diffD >= 0 && diffD <= 3) hits.push(`${c}(D-${diffD})`);
+        });
+        if (hits.length > 0) {
+            badge.textContent = String(Math.min(9, hits.length));
+            badge.title = `D-3 내 종목 임박 일정: ${hits.slice(0, 4).join(', ')}`;
+            badge.style.display = 'inline-flex';
+        } else {
+            badge.style.display = 'none';
+        }
+    }
+
     function updateRailAlertBadge() {
         const badge = document.getElementById('tvd-rail-alert-badge');
         if (!badge) return;
@@ -605,6 +638,7 @@
             dockState.calendarCache = finalEvs.slice(0, 45);
             const fullUp = dedup((dockState.calendarAllEvents || events).filter(ev => ev.date && ev.date >= todayIso)).sort((a, b) => a.date.localeCompare(b.date));
             dockState.calendarFullCache = fullUp.length ? fullUp : finalEvs;
+            updateRailCalBadge();
         } catch (e) {
             dockState.calendarCache = [];
         } finally {
@@ -1029,7 +1063,7 @@
                 ${TABS.map(t => `
                     <button type="button" class="tvd-rail-btn" data-tvd-tab="${t.id}" title="${esc(t.title)}" aria-label="${esc(t.label)}">
                         <i class="ph ${t.icon}"></i>
-                        ${t.id === 'alerts' ? '<span class="tvd-rail-badge" id="tvd-rail-alert-badge" style="display:none;">0</span>' : ''}
+                        ${t.id === 'alerts' ? '<span class="tvd-rail-badge" id="tvd-rail-alert-badge" style="display:none;">0</span>' : ''}${t.id === 'calendar' ? '<span class="tvd-rail-badge" id="tvd-rail-cal-badge" style="display:none;background:#f59e0b;color:#0f172a;" title="D-3 내 보유·관심종목 실적/의무보유 일정">0</span>' : ''}
                     </button>
                 `).join('')}
             </div>

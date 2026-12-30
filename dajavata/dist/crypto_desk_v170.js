@@ -734,8 +734,14 @@
                 beHtml = `<span class="${beCls}" title="왕복 수수료 ${rtFee.toFixed(2)}% ÷ 8h 스프레드 ${sp8.toFixed(4)}% = ${intervals}회 정산">${intervals}회 (${dayTxt})</span>`;
             }
             const net7d = (21 * sp8) - rtFee;
+            const net30d = (90 * sp8) - rtFee;
+            const capMan = (state.fundCapMan != null && Number(state.fundCapMan) > 0) ? Number(state.fundCapMan) : 1000;
+            const krw7d = Math.round(capMan * 10000 * (net7d / 100));
+            const krw30d = Math.round(capMan * 10000 * (net30d / 100));
             const net7dTxt = `${net7d >= 0 ? '+' : ''}${net7d.toFixed(2)}%`;
-            const beSub = `<span class="${net7d > 0 ? 'qhp-up' : 'qhp-muted'}" style="font-size:10.5px;display:block;" title="7일(21회 정산) 누적 스프레드 - 왕복수수료">7일 ${net7dTxt}</span>`;
+            const krw7dStr = `${krw7d >= 0 ? '+' : '-'}${Math.abs(krw7d).toLocaleString()}원`;
+            const krw30dStr = `${krw30d >= 0 ? '+' : '-'}${Math.abs(krw30d).toLocaleString()}원`;
+            const beSub = `<span class="${net7d > 0 ? 'qhp-up' : 'qhp-muted'}" style="font-size:10.5px;display:block;" title="투입 ${capMan.toLocaleString()}만 원 기준 · 7일 ${krw7dStr} / 30일 ${krw30dStr}">7일 ${net7dTxt} (${krw7dStr})</span>`;
             const spCls = sp8 > 0 ? 'qhp-up' : (sp8 < 0 ? 'qhp-down' : 'qhp-muted');
             const spSign = sp8 > 0 ? '+' : '';
             return `
@@ -847,6 +853,7 @@
                 <label class="qhp-chk"><input type="checkbox" id="qhp-fund-krw"${state.onlyInKrw ? ' checked' : ''}>🇰🇷 업비트 원화 상장 코인만</label>
                 <label class="qhp-chk" title="업비트 역프(<0%)와 선물 펀딩비 양(+) 스프레드가 동시에 포착된 코인만 필터링"><input type="checkbox" id="qhp-fund-rev-combo"${state.onlyRevFundCombo ? ' checked' : ''}>⚡ 역프+펀딩 동시</label>
                 <label class="qhp-chk" title="양쪽 거래소 진입+청산 왕복 수수료 합계(%) — 손익분기 정산 횟수·7일 순캐리 계산 기준">왕복 수수료 <input type="number" id="qhp-fund-fee-inp" class="qhp-inp" step="0.02" min="0" max="5" value="${((state.fundFeeRtPct != null && Number.isFinite(Number(state.fundFeeRtPct))) ? Number(state.fundFeeRtPct) : 0.2).toFixed(2)}" style="width:66px;padding:3px 6px;font-size:12px;">%</label>
+                <label class="qhp-chk" title="펀딩비 차익 투입 자본금(만 원) — 행별 7일·30일 예상 원화 순수익 계산">투입금 <input type="number" id="qhp-fund-cap-inp" class="qhp-inp" step="100" min="10" max="1000000" value="${(state.fundCapMan != null && Number(state.fundCapMan) > 0) ? Number(state.fundCapMan) : 1000}" style="width:74px;padding:3px 6px;font-size:12px;">만원</label>
                 <span style="display:inline-flex;gap:4px;align-items:center;" aria-label="왕복 수수료 프리셋">
                     ${[
                         { v: 0.04, lbl: 'Maker 0.04%' },
@@ -1074,7 +1081,7 @@
                         <span class="qhp-pill-badge is-info" id="qhp-ws-status">연결 준비 중...</span>
                         <span class="qhp-pill-badge is-ok" id="qhp-pill-usdt">업비트 USDT: ${fmtKrw(d.usdt_krw)}</span>
                         <span class="qhp-pill-badge is-info" id="qhp-pill-btc-kimp">BTC 김프: ${d.btc_kimp != null ? (d.btc_kimp >= 0 ? '+' : '') + d.btc_kimp.toFixed(2) + '%' : '-'}</span>
-                        <span class="qhp-pill-badge is-info">TOP20 평균 김프: ${d.avg_kimp_top20 != null ? (d.avg_kimp_top20 >= 0 ? '+' : '') + d.avg_kimp_top20.toFixed(2) + '%' : '-'}</span>
+                        <span class="qhp-pill-badge is-info" id="qhp-pill-top20-kimp">TOP20 평균 김프: ${d.avg_kimp_top20 != null ? (d.avg_kimp_top20 >= 0 ? '+' : '') + d.avg_kimp_top20.toFixed(2) + '%' : '-'}</span>
                         <span class="qhp-pill-badge is-info" id="qhp-funding-countdown" title="글로벌 선물 거래소 8시간 펀딩비 정산 시각(UTC 00/08/16h · KST 09/17/01h)">${esc(formatNextFundingCountdown())}</span>
                     </div>
                     <div class="qhp-ws-grid">${wsChipsHtml}</div>
@@ -1240,6 +1247,18 @@
             };
             fFee.addEventListener('change', onFeeUpdate);
             fFee.addEventListener('input', onFeeUpdate);
+        }
+        const fCap = root.querySelector('#qhp-fund-cap-inp');
+        if (fCap) {
+            const onCapUpdate = () => {
+                const v = Number(fCap.value);
+                if (Number.isFinite(v) && v >= 10 && v <= 1000000) {
+                    state.fundCapMan = v;
+                    patchSubTabBodyOnly();
+                }
+            };
+            fCap.addEventListener('change', onCapUpdate);
+            fCap.addEventListener('input', onCapUpdate);
         }
 
         root.querySelectorAll('[data-kimp-sort]').forEach(th => {

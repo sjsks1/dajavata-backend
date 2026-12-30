@@ -542,6 +542,9 @@
                 <button type="button" id="dj-topnav-theme-btn" class="dj-tn-util-btn" title="다크 / 라이트 테마 전환" aria-label="테마 전환">
                     <i class="ph ph-sun" id="dj-topnav-theme-icon" aria-hidden="true"></i>
                 </button>
+                <button type="button" id="dj-topnav-ux-btn" class="dj-tn-util-btn" title="화면 설정 (OLED 순수 블랙 · 글로벌 색상반전)" aria-label="화면 설정" aria-haspopup="true" aria-expanded="false">
+                    <i class="ph ph-sliders-horizontal" aria-hidden="true"></i>
+                </button>
             </div>
         </header>
 
@@ -1089,8 +1092,8 @@
                 // [v221 Lossless Speed] Download lightweight-charts + all 12 scanner scripts in ONE parallel ordered queue (async=false preserves strict execution order while eliminating 1.14s sequential waterfall)
                 var scannerScripts = [
                     'chart_tv_legends.js?v=12',
-                    'chart_quant_lab.js?v=74',
-                    'chart_quant_lab_v2.js?v=25',
+                    'chart_quant_lab.js?v=75',
+                    'chart_quant_lab_v2.js?v=26',
                     'chart_quant_lab_v3.js?v=8',
                     'chart_formula_engine.js?v=22',
                     'chart_formula_vault.js?v=24',
@@ -1099,7 +1102,7 @@
                     'chart_scanner.js?v=159',
                     'chart_workspace_pro.js?v=193',
                     'chart_tv_power_v187.js?v=9',
-                    'chart_tv_wave2_v193.js?v=20'
+                    'chart_tv_wave2_v193.js?v=21'
                 ];
                 var lwcPrimary = 'https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js';
                 var lwcFallback = 'https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js';
@@ -1264,15 +1267,15 @@
             };
             window.ensureQuantHubLoaded = function () {
                 if (window.QuantHub && !window.QuantHub.__isStub && window.QuantHubProV169 && window.CryptoDeskV170) return Promise.resolve(window.QuantHub);
-                return loadModuleOnce('quant', ['quant_hub.js?v=72', 'quant_hub_pro_v169.js?v=195', 'crypto_desk_v170.js?v=192'], function () { return window.QuantHub; });
+                return loadModuleOnce('quant', ['quant_hub.js?v=72', 'quant_hub_pro_v169.js?v=195', 'crypto_desk_v170.js?v=193'], function () { return window.QuantHub; });
             };
             window.ensureMarketNoteLoaded = function () {
                 if (window.MarketNote && !window.MarketNote.__isStub) return Promise.resolve(window.MarketNote);
-                return loadModuleOnce('marketNote', ['market_note.js?v=49'], function () { return window.MarketNote; });
+                return loadModuleOnce('marketNote', ['market_note.js?v=50'], function () { return window.MarketNote; });
             };
             window.ensureNewsWireLoaded = function () {
                 if (window.NewsWire && !window.NewsWire.__isStub) return Promise.resolve(window.NewsWire);
-                return loadModuleOnce('newsWire', ['news_wire.js?v=46'], function () { return window.NewsWire; });
+                return loadModuleOnce('newsWire', ['news_wire.js?v=47'], function () { return window.NewsWire; });
             };
             if (!window.TraderRoom) {
                 window.TraderRoom = {
@@ -1421,11 +1424,11 @@
     <script defer src="vendor/uPlot.iife.min.js?v=1"></script>
     <script defer src="dajavata_visual_v157.js?v=7"></script>
     <script defer src="dajavata_scorecard.js?v=14"></script>
-    <script defer src="community_hub.js?v=96"></script>
-    <script defer src="app.js?v=138"></script>
+    <script defer src="community_hub.js?v=97"></script>
+    <script defer src="app.js?v=139"></script>
     <script defer src="dajavata_pro.js?v=67"></script>
     <script defer src="workspace_global_ux.js?v=191"></script>
-    <script defer src="tv_right_dock_v190.js?v=15"></script>
+    <script defer src="tv_right_dock_v190.js?v=16"></script>
     <script defer src="mobile_ux.js?v=15"></script>
 
     <!-- PWA Service Worker (정적 파일 경량 캐싱 · API/JSON은 항상 Network-First + 비침해형 새 버전 토스트) -->

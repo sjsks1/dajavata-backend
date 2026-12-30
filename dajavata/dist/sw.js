@@ -1,7 +1,14 @@
 /* DAJAVATA Lightweight PWA Service Worker (Cache-First for ?v= Static Assets, Network-First + Bounded Runtime Cache for HTML/Pages) */
-const SW_CACHE = 'dajavata-static-v227';
+const SW_CACHE = 'dajavata-static-v228';
 const SW_RUNTIME_CACHE = 'dajavata-runtime-v1';
+const SW_DATA_OFFLINE_CACHE = 'dajavata-data-offline-v1';
 const SW_RUNTIME_MAX = 80;
+const HOME_OFFLINE_DATA_PATHS = new Set([
+    '/data/market_indices_cache.json',
+    '/data/daily_briefing.json',
+    '/data/news_ticker.json',
+    '/data/theme_cache.json'
+]);
 
 function trimRuntimeCache(cache) {
     return cache.keys().then((keys) => {
@@ -45,7 +52,7 @@ a,button{padding:10px 16px;border-radius:10px;font-weight:700;font-size:13.5px;c
   <h1>네트워크 연결이 끊겼습니다</h1>
   <p>현재 오프라인 상태이며 이 페이지는 로컬 캐시에 저장되어 있지 않습니다. 인터넷 연결을 확인한 뒤 다시 시도해 주세요.</p>
   <div class="btns">
-    <button type="button" class="pri" onclick="location.reload()">↻ 다시 시도</button>
+    <a class="pri" href="/">↻ 다시 시도</a>
     <a class="sec" href="/">🏠 다자바타 홈으로</a>
   </div>
 </main>
@@ -71,7 +78,7 @@ self.addEventListener('activate', (event) => {
     event.waitUntil(
         caches.keys().then((keys) =>
             // [P2-09] dajavata-static- 접두사 구버전 캐시만 정리하여 런타임 캐시 보존
-            Promise.all(keys.filter((k) => (k.startsWith('dajavata-static-') && k !== SW_CACHE) || (k.startsWith('dajavata-runtime-') && k !== SW_RUNTIME_CACHE)).map((k) => caches.delete(k)))
+            Promise.all(keys.filter((k) => (k.startsWith('dajavata-static-') && k !== SW_CACHE) || (k.startsWith('dajavata-runtime-') && k !== SW_RUNTIME_CACHE) || (k.startsWith('dajavata-data-offline-') && k !== SW_DATA_OFFLINE_CACHE)).map((k) => caches.delete(k)))
         ).then(() => self.clients.claim())
     );
 });
@@ -81,7 +88,26 @@ self.addEventListener('fetch', (event) => {
     if (req.method !== 'GET') return;
 
     const url = new URL(req.url);
-    // API, 실시간 JSON 데이터, 외부 도메인은 절대 가로채지 않고 항상 최신 네트워크 응답 사용
+    // [v226 U10] Core Home 4 JSONs: Network-First (100% live when online) with last-good offline fallback
+    if (url.origin === self.location.origin && HOME_OFFLINE_DATA_PATHS.has(url.pathname)) {
+        const cleanKey = new Request(url.origin + url.pathname, { method: 'GET' });
+        event.respondWith(
+            fetch(req)
+                .then((res) => {
+                    if (res && res.ok && !res.redirected && res.type === 'basic') {
+                        const clone = res.clone();
+                        event.waitUntil(
+                            caches.open(SW_DATA_OFFLINE_CACHE).then((c) => c.put(cleanKey, clone)).catch(() => { })
+                        );
+                    }
+                    return res;
+                })
+                .catch(() => caches.match(cleanKey).then((hit) => hit || buildOfflineResponse(false)))
+        );
+        return;
+    }
+
+    // API, 기타 JSON 데이터, 외부 도메인은 절대 가로채지 않고 항상 최신 네트워크 응답 사용
     if (
         url.origin !== self.location.origin ||
         url.pathname === '/ads.txt' ||

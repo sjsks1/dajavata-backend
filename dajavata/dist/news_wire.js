@@ -1370,15 +1370,28 @@
                     </div>
                 </section>
 
+                ${(() => {
+                    // [v226 U4] Real-time materiality tag counts for active tab
+                    const matCounts = { earnings: 0, dilution: 0, shareholder: 0, insider: 0 };
+                    (state.items || []).forEach(it => {
+                        if (!it) return;
+                        if (state.activeTab === 'kr' && it.market !== 'KR') return;
+                        if (state.activeTab === 'us' && it.market !== 'US') return;
+                        if (state.activeTab === 'disc' && it.kind === 'news') return;
+                        if (state.activeTab === 'saved' && !state.savedIdSet.has(it.id)) return;
+                        classifyMaterialityTags(it).forEach(tk => { if (tk in matCounts) matCounts[tk]++; });
+                    });
+                    return `
                 <section class="nw-mat-filter-bar" id="nw-mat-filter-bar">
                     <span class="nw-mat-filter-label">🏷️ 핵심 공시·재료 필터:</span>
                     <button type="button" class="nw-preset-chip${state.materialityFilter === 'all' ? ' active' : ''}" data-nw-mat="all">전체</button>
-                    <button type="button" class="nw-preset-chip${state.materialityFilter === 'earnings' ? ' active' : ''}" data-nw-mat="earnings">💰 실적·수주</button>
-                    <button type="button" class="nw-preset-chip${state.materialityFilter === 'dilution' ? ' active' : ''}" data-nw-mat="dilution">⚠️ 유증·CB·감자</button>
-                    <button type="button" class="nw-preset-chip${state.materialityFilter === 'shareholder' ? ' active' : ''}" data-nw-mat="shareholder">🏛️ 자사주·배당</button>
-                    <button type="button" class="nw-preset-chip${state.materialityFilter === 'insider' ? ' active' : ''}" data-nw-mat="insider">👤 내부자 Form 4</button>
+                    <button type="button" class="nw-preset-chip${state.materialityFilter === 'earnings' ? ' active' : ''}" data-nw-mat="earnings">💰 실적·수주 (${matCounts.earnings})</button>
+                    <button type="button" class="nw-preset-chip${state.materialityFilter === 'dilution' ? ' active' : ''}" data-nw-mat="dilution">⚠️ 유증·CB·감자 (${matCounts.dilution})</button>
+                    <button type="button" class="nw-preset-chip${state.materialityFilter === 'shareholder' ? ' active' : ''}" data-nw-mat="shareholder">🏛️ 자사주·배당 (${matCounts.shareholder})</button>
+                    <button type="button" class="nw-preset-chip${state.materialityFilter === 'insider' ? ' active' : ''}" data-nw-mat="insider">👤 내부자 Form 4 (${matCounts.insider})</button>
                     <span class="nw-kbd-hint" style="margin-left:auto; font-size:11px; color:var(--text-muted); opacity:0.85;" title="키보드 트리아지 단축키">⌨️ J/K 이동 · M 읽음 · S 저장 · A AI요약 · O 원문 · / 검색</span>
-                </section>
+                </section>`;
+                })()}
 
                 ${state.activeTab === 'disc' ? `
                     <div class="nw-subfilters">

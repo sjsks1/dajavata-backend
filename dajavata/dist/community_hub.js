@@ -6498,7 +6498,31 @@
                     : (window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.getAllQuotes === 'function' ? window.DajavataLiveQuotes.getAllQuotes() : null);
                 const changed = applyBusQuotesToSectorTrees(qMap);
                 if (changed && isMainHomeVisible(box)) {
-                    renderMainHomeDashboardSafe(true);
+                    // [v226 U5] Differential in-place treemap tile patch (preserves scroll, focus & 5 uPlot canvases without innerHTML teardown)
+                    const tiles = box.querySelectorAll('.mh-tm-tile[data-code]');
+                    if (tiles.length > 0 && qMap) {
+                        const isGl = document.body && document.body.classList.contains('global-colors-theme');
+                        tiles.forEach(tile => {
+                            const cd = String(tile.getAttribute('data-code') || '').trim().toUpperCase();
+                            const q = qMap[cd] || qMap[cd.replace('.', '-')];
+                            if (!q || q.chg == null || !Number.isFinite(Number(q.chg))) return;
+                            const chgNum = Number(q.chg);
+                            const chgEl = tile.querySelector('.mh-tm-chg');
+                            if (chgEl) chgEl.textContent = `${chgNum >= 0 ? '+' : ''}${chgNum.toFixed(2)}%`;
+                            const pxEl = tile.querySelector('.mh-tm-px');
+                            if (pxEl && Number(q.price) > 0) {
+                                pxEl.textContent = homeState.heatmapTab === 'US'
+                                    ? `$${Number(q.price).toFixed(2)}`
+                                    : `${Math.round(Number(q.price)).toLocaleString()}원`;
+                            }
+                            const absC = Math.min(5, Math.abs(chgNum));
+                            const alpha = (0.18 + (absC / 5) * 0.42).toFixed(2);
+                            const rgb = chgNum >= 0 ? (isGl ? '16,185,129' : '239,68,68') : (isGl ? '239,68,68' : '59,130,246');
+                            tile.style.background = `rgba(${rgb},${alpha})`;
+                        });
+                    } else {
+                        renderMainHomeDashboardSafe(true);
+                    }
                 }
             } catch (e) {}
         });

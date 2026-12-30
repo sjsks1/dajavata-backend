@@ -8865,6 +8865,71 @@ document.addEventListener('DOMContentLoaded', () => {
         syncThemeIcon();
         new MutationObserver(syncThemeIcon).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 
+        // [v226 U1] PC Topbar Quick Display Popover (Light/Dark · OLED Pure Black · Global Color Flip)
+        const tnUxBtn = document.getElementById('dj-topnav-ux-btn');
+        if (tnUxBtn && !tnUxBtn.dataset.uxPopBound) {
+            tnUxBtn.dataset.uxPopBound = '1';
+            const closeUxPop = () => {
+                const p = document.getElementById('dj-topnav-ux-pop');
+                if (p) p.remove();
+                tnUxBtn.setAttribute('aria-expanded', 'false');
+            };
+            tnUxBtn.addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                if (document.getElementById('dj-topnav-ux-pop')) { closeUxPop(); return; }
+                const isLight = document.body.classList.contains('light-theme');
+                const isOled = document.body.classList.contains('oled-black-theme');
+                const isGlobal = document.body.classList.contains('global-colors-theme');
+                const pop = document.createElement('div');
+                pop.id = 'dj-topnav-ux-pop';
+                pop.setAttribute('role', 'dialog');
+                pop.setAttribute('aria-label', '화면 테마·색상 빠른 설정');
+                pop.style.cssText = `position:fixed;top:56px;right:14px;z-index:1200;width:252px;padding:12px;border-radius:12px;background:${isLight ? '#ffffff' : '#0f172a'};color:${isLight ? '#0f172a' : '#f1f5f9'};border:1px solid ${isLight ? '#cbd5e1' : 'rgba(56,189,248,0.34)'};box-shadow:0 14px 36px rgba(0,0,0,0.35);font-size:12.5px;`;
+                const rowStyle = `display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;padding:8px 10px;border-radius:8px;border:1px solid ${isLight ? '#e2e8f0' : 'rgba(148,163,184,0.2)'};background:${isLight ? '#f8fafc' : 'rgba(30,41,59,0.55)'};color:inherit;cursor:pointer;font-size:12px;font-weight:700;margin-top:6px;text-align:left;`;
+                pop.innerHTML = `
+                    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
+                        <strong style="font-size:12.5px;">🎨 화면 빠른 설정</strong>
+                        <button type="button" id="dj-ux-pop-x" style="background:none;border:none;color:inherit;opacity:0.7;cursor:pointer;font-size:13px;" aria-label="닫기">✕</button>
+                    </div>
+                    <button type="button" id="dj-ux-pop-theme" style="${rowStyle}"><span>${isLight ? '🌙 다크 모드' : '☀️ 라이트 모드'}</span><span style="opacity:0.75;font-size:11px;">${isLight ? '라이트 중' : '다크 중'}</span></button>
+                    <button type="button" id="dj-ux-pop-oled" style="${rowStyle}"><span>🖤 OLED 순수 블랙</span><span style="font-size:11px;color:${isOled ? '#34d399' : '#94a3b8'};">${isOled ? 'ON' : 'OFF'}</span></button>
+                    <button type="button" id="dj-ux-pop-flip" style="${rowStyle}"><span>🌐 글로벌 색상반전 (녹↑적↓)</span><span style="font-size:11px;color:${isGlobal ? '#34d399' : '#94a3b8'};">${isGlobal ? 'ON' : 'OFF'}</span></button>
+                `;
+                document.body.appendChild(pop);
+                tnUxBtn.setAttribute('aria-expanded', 'true');
+                pop.querySelector('#dj-ux-pop-x').addEventListener('click', closeUxPop);
+                pop.querySelector('#dj-ux-pop-theme').addEventListener('click', () => {
+                    const orig = document.getElementById('footer-theme-toggle');
+                    if (orig) orig.click();
+                    closeUxPop();
+                });
+                pop.querySelector('#dj-ux-pop-oled').addEventListener('click', () => {
+                    if (window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.toggleOledBlack === 'function') {
+                        window.DajavataWorkspaceUX.toggleOledBlack();
+                    } else {
+                        document.body.classList.toggle('oled-black-theme');
+                    }
+                    closeUxPop();
+                });
+                pop.querySelector('#dj-ux-pop-flip').addEventListener('click', () => {
+                    if (window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.toggleGlobalColors === 'function') {
+                        window.DajavataWorkspaceUX.toggleGlobalColors();
+                    } else {
+                        document.body.classList.toggle('global-colors-theme');
+                    }
+                    closeUxPop();
+                });
+                const onOut = (e2) => {
+                    if (!pop.isConnected) { document.removeEventListener('click', onOut); return; }
+                    if (!pop.contains(e2.target) && !tnUxBtn.contains(e2.target)) {
+                        closeUxPop();
+                        document.removeEventListener('click', onOut);
+                    }
+                };
+                setTimeout(() => document.addEventListener('click', onOut), 0);
+            });
+        }
+
         // Render context sub-tab pill bar & sync inline filter bidirectionally with sidebar searchInput
         let lastSubGroup = '';
         function renderSubnav(activeAction) {

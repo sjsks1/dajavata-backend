@@ -1056,7 +1056,10 @@
                     const yh = ser.priceToCoordinate(gb.high);
                     const yl = ser.priceToCoordinate(gb.low);
                     if (yo == null || yc == null || yh == null || yl == null) return;
-                    if (firstX == null) { firstX = gx; firstY = Math.min(yh, yo, yc); }
+                    if (firstX == null) {
+                        firstX = gx; firstY = Math.min(yh, yo, yc);
+                        state._dragHandles.push({ kind: 'bar_pattern', id: dr.id, code: meta.code, handle: 'target', x: gx, y: Math.max(12, Math.min(plotBottom - 12, (yo + yc) * 0.5)) });
+                    }
                     ctx.strokeStyle = gb.isUp ? upColor : dnColor;
                     ctx.fillStyle = gb.isUp ? upFill : dnFill;
                     ctx.lineWidth = 1.1;
@@ -1133,6 +1136,16 @@
                 const yU21 = ptY(0, 2), yU22 = ptY(endK, 2);
                 const yD21 = ptY(0, -2), yD22 = ptY(endK, -2);
                 if ([yM1, yM2, yU21, yU22, yD21, yD22].some(v => v == null)) return;
+                // [v226 U6] Record draggable start/end handles for OLS Regression Channel
+                const xEndReg = ts.logicalToCoordinate(reg.endIdx);
+                const yEndReg = ptY(reg.barCount - 1, 0);
+                if (xEndReg != null && yEndReg != null) {
+                    const regSwapped = sIdx > eIdx;
+                    state._dragHandles.push(
+                        { kind: 'reg_channel', id: dr.id, code: meta.code, handle: regSwapped ? 'end' : 'start', x: x1, y: yM1 },
+                        { kind: 'reg_channel', id: dr.id, code: meta.code, handle: regSwapped ? 'start' : 'end', x: xEndReg, y: yEndReg }
+                    );
+                }
 
                 ctx.save();
                 ctx.beginPath();
@@ -2230,11 +2243,53 @@
                     <div style="font-size:12px; opacity:0.85; padding:8px 10px; border-radius:8px; background:rgba(148,163,184,0.12);">
                         🏆 누적 블라인드 훈련 <b>${stats.drills}회</b> · B&amp;H 초과 승률 <b>${Math.round((stats.alphaWins / stats.drills) * 100)}%</b> (체결 ${hist.length}건)
                     </div>
+                    <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:2px;">
+                        <button type="button" class="tvd-btn-pri" id="tv2-br-next-drill" style="flex:1;">🎲 다음 블라인드 드릴</button>
+                        <button type="button" class="cwp-mini-pill-btn" id="tv2-br-save-journal" style="flex:1; padding:8px 10px;">📓 복기 저널 저장</button>
+                    </div>
                 </div>
             </div>
         `;
         modal.addEventListener('click', (e) => { if (e.target === modal) modal.remove(); });
         modal.querySelector('#tv2-br-close').addEventListener('click', () => modal.remove());
+        const nextBtn = modal.querySelector('#tv2-br-next-drill');
+        if (nextBtn) {
+            nextBtn.addEventListener('click', () => {
+                modal.remove();
+                const dBtn = document.getElementById('tv2-btn-blind-drill');
+                if (dBtn) dBtn.click();
+            });
+        }
+        const jBtn = modal.querySelector('#tv2-br-save-journal');
+        if (jBtn) {
+            jBtn.addEventListener('click', () => {
+                try {
+                    const raw = JSON.parse(localStorage.getItem('dajavata_trader_db_v1') || '{}');
+                    const db = (raw && typeof raw === 'object') ? raw : {};
+                    if (!Array.isArray(db.journal)) db.journal = [];
+                    db.journal.unshift({
+                        id: `blind_${Date.now()}`,
+                        date: new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10),
+                        ticker: `${meta.name} (${meta.code})`,
+                        code: meta.code,
+                        direction: 'Long',
+                        isReplay: true,
+                        rMultiple: 0,
+                        pnl: 0,
+                        pnlPct: Number(myRet.toFixed(2)),
+                        tags: ['블라인드드릴', alpha >= 0 ? '알파승' : '알파패'],
+                        memo: `[블라인드 훈련 복기] 구간 ${dStart}~${dEnd} (${drillBars}봉) · 모의 ${myRet >= 0 ? '+' : ''}${myRet.toFixed(2)}% vs B&H ${bhRet >= 0 ? '+' : ''}${bhRet.toFixed(2)}% (알파 ${alpha >= 0 ? '+' : ''}${alpha.toFixed(2)}%p · 체결 ${hist.length}건)`
+                    });
+                    localStorage.setItem('dajavata_trader_db_v1', JSON.stringify(db));
+                    window.dispatchEvent(new CustomEvent('dajavata:trader-db-updated', { detail: { source: 'blind-drill' } }));
+                    jBtn.textContent = '✅ 저널 저장 완료';
+                    jBtn.disabled = true;
+                    showToast('📓 블라인드 훈련 결과가 트레이더 룸 복기 저널(실매매 손익 격리)에 저장되었습니다.');
+                } catch (e) {
+                    showToast('⚠️ 저널 저장 중 오류가 발생했습니다.');
+                }
+            });
+        }
         document.body.appendChild(modal);
     }
 
@@ -3528,6 +3583,13 @@
                     const patch = {};
                     patch[activeDrag.handle] = { time: bar.time, price: roundPx(px, activeDrag.code) };
                     updateProDrawing(activeDrag.code, activeDrag.id, patch);
+                } else if (activeDrag.kind === 'reg_channel') {
+                    const patch = {};
+                    if (activeDrag.handle === 'start') patch.startTime = bar.time;
+                    else patch.endTime = bar.time;
+                    updateProDrawing(activeDrag.code, activeDrag.id, patch);
+                } else if (activeDrag.kind === 'bar_pattern') {
+                    updateProDrawing(activeDrag.code, activeDrag.id, { targetTime: bar.time, shiftBars: 0 });
                 }
             }, true);
             const endDrag = (ev) => {

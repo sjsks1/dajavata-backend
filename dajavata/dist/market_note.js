@@ -1170,11 +1170,31 @@
 
         const maxYoyAbs = Math.max(50, ...allHs.map(x => Math.abs(Number(x.yoyPct) || 0)));
 
+        // [v226 U3] Aggregate up to 6 distinct leader stocks from top accelerating / high-YoY K-Export HS items
+        const _accelBatchPairs = (() => {
+            const seen = new Set();
+            const out = [];
+            const sorted = allHs.slice().sort((a, b) => (Number(b.yoyPct) || 0) - (Number(a.yoyPct) || 0));
+            sorted.forEach(h => {
+                if (!h || !h.related || Number(h.yoyPct) < 0) return;
+                String(h.related).split('·').map(s => s.trim()).forEach(nm => {
+                    const cd = RELATED_STOCK_CODES[nm];
+                    if (cd && !seen.has(cd) && out.length < 6) {
+                        seen.add(cd);
+                        out.push(`${cd}|${nm}`);
+                    }
+                });
+            });
+            return out;
+        })();
         const hsSection = allHs.length ? `
             <div class="mn-panel">
                 <h3>
                     <span>📦 K-수출 10대 주도 품목 12개월 모멘텀 (관세청 공식 API)</span>
-                    <span style="font-size:11.5px; color:var(--text-muted);">에메랄드 에어리어: 월간 추이 · 점선: 12M 평균 · 대표주 클릭 시 차트 스캐너 직행</span>
+                    <span style="display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:11.5px; color:var(--text-muted);">
+                        <span>에메랄드 에어리어: 월간 추이 · 점선: 12M 평균</span>
+                        ${_accelBatchPairs.length >= 2 ? `<button type="button" class="mn-chart-btn" id="mn-kexp-accel-mc-btn" data-mn-hs-mc="${esc(_accelBatchPairs.join(','))}" title="수출 가속 상위 품목 대표 수혜주 ${_accelBatchPairs.length}종목 멀티차트로 한눈에 보기">⚡ 가속 대표주 ${_accelBatchPairs.length}종 멀티차트</button>` : ''}
+                    </span>
                 </h3>
                 <div class="mn-toolbar mn-toolbar-split">
                     <div class="mn-toolbar-cats">
@@ -1445,11 +1465,17 @@
         const tier = state.lockupRiskTier || (state.lockupRiskOnly ? '5' : 'all');
         const mktF = state.lockupMarket || 'all';
         const sortBy = state.lockupSort || 'date';
+        const ddayF = state.lockupDdayFilter || 'all';
         return (lock.items || []).filter(it => {
             const ratio = Number(it.ratioPct) || 0;
             if (state.lockupMineOnly && !isUserLockupStock(it, userSet)) return false;
             if (tier === '5' && ratio < 5.0) return false;
             if (tier === '10' && ratio < 10.0) return false;
+            if (ddayF === 'd7' || ddayF === 'd30') {
+                const dd = diffDaysFromToday(it.date);
+                const maxD = ddayF === 'd7' ? 7 : 30;
+                if (dd == null || dd < 0 || dd > maxD) return false;
+            }
             if (mktF === '코스피' && !String(it.market || '').includes('유가') && !String(it.market || '').includes('코스피')) return false;
             if (mktF === '코스닥' && !String(it.market || '').includes('코스닥')) return false;
             if (mktF === '기타' && (String(it.market || '').includes('유가') || String(it.market || '').includes('코스피') || String(it.market || '').includes('코스닥'))) return false;
@@ -1883,6 +1909,8 @@
                         <button type="button" class="mn-pill-btn ${curTier === 'all' ? 'active' : ''}" data-lockup-tier="all">전체 (${fmtNum(lock.count)})</button>
                         <button type="button" class="mn-pill-btn ${curTier === '5' ? 'active' : ''}" data-lockup-tier="5">⚠️ 5%↑ 고위험 (${r5Cnt})</button>
                         <button type="button" class="mn-pill-btn ${curTier === '10' ? 'active' : ''}" data-lockup-tier="10">🚨 10%↑ 초고위험 (${r10Cnt})</button>
+                        <button type="button" class="mn-pill-btn ${(state.lockupDdayFilter || 'all') === 'd7' ? 'active' : ''}" data-lockup-dday="d7" title="오늘~7일 이내 해제 임박 물량만 필터">🔥 D-7 임박</button>
+                        <button type="button" class="mn-pill-btn ${(state.lockupDdayFilter || 'all') === 'd30' ? 'active' : ''}" data-lockup-dday="d30" title="오늘~30일 이내 해제 예정 물량만 필터">📅 D-30 이내</button>
                         <span style="width:1px; height:18px; background:var(--border); margin:0 2px;"></span>
                         ${[{ id: 'date', lbl: '📅 해제일순' }, { id: 'ratio', lbl: '🔥 비중 높은순' }, { id: 'qty', lbl: '📦 주식수순' }].map(s => `
                             <button type="button" class="mn-pill-btn ${state.lockupSort === s.id ? 'active' : ''}" data-lockup-sort="${s.id}">${s.lbl}</button>
@@ -2554,6 +2582,13 @@
                 if (tierBtn) {
                     state.lockupRiskTier = tierBtn.getAttribute('data-lockup-tier') || 'all';
                     state.lockupRiskOnly = state.lockupRiskTier !== 'all';
+                    renderActiveDeskBody();
+                    return;
+                }
+                const ddayBtn = ev.target.closest('[data-lockup-dday]');
+                if (ddayBtn) {
+                    const nextD = ddayBtn.getAttribute('data-lockup-dday') || 'all';
+                    state.lockupDdayFilter = (state.lockupDdayFilter === nextD) ? 'all' : nextD;
                     renderActiveDeskBody();
                     return;
                 }

@@ -10605,6 +10605,7 @@
     function runBootstrapSimulation(candles, entry, stop, target, horizonDays, paths, opts = {}) {
         const dir = opts.direction === 'short' ? 'short' : 'long';
         const useGapSlip = opts.useGapSlippage !== false;
+        const useGarch = !!opts.useGarch;
         const isShort = dir === 'short';
         const recent = candles.slice(Math.max(0, candles.length - 250));
         const dailyRets = [];
@@ -10657,16 +10658,44 @@
             };
         }
 
+        // [v226 U10] Variance-Targeted GARCH(1,1) conditional volatility forecast (1D/5D/20D annualized vol cone)
+        const garchInfo = (() => {
+            const rArr = dailyRets.map(x => x.cRet);
+            const m = rArr.reduce((a, x) => a + x, 0) / Math.max(1, rArr.length);
+            const uncondVar = Math.max(1e-8, rArr.reduce((a, x) => a + (x - m) * (x - m), 0) / Math.max(1, rArr.length - 1));
+            const alpha = 0.08, beta = 0.88;
+            const omega = Math.max(1e-10, uncondVar * (1 - alpha - beta));
+            let h = uncondVar;
+            for (let i = 0; i < rArr.length; i++) {
+                const eps = rArr[i] - m;
+                h = omega + alpha * eps * eps + beta * h;
+            }
+            const ab = alpha + beta;
+            const h1 = h;
+            const h5 = uncondVar + Math.pow(ab, 4) * (h - uncondVar);
+            const h20 = uncondVar + Math.pow(ab, 19) * (h - uncondVar);
+            return {
+                alpha, beta, omega, uncondVar, uncondStd: Math.sqrt(uncondVar), curVar: h,
+                vol1dAnn: Math.sqrt(Math.max(1e-8, h1) * 252) * 100,
+                vol5dAnn: Math.sqrt(Math.max(1e-8, h5) * 252) * 100,
+                vol20dAnn: Math.sqrt(Math.max(1e-8, h20) * 252) * 100
+            };
+        })();
+
         for (let p = 0; p < paths; p++) {
             let px = entry;
             let outcome = 0; // 1 target, -1 stop, 0 neither
             let exitPx = entry;
+            let simVar = garchInfo.curVar;
             const recPath = p < 30 ? [entry] : null;
             for (let d = 0; d < horizonDays; d++) {
                 const sample = dailyRets[Math.floor(rngFn() * retLen)];
-                const barOpen = Math.max(0.0001, px * (1 + sample.oRet));
-                const barLow = Math.max(0.0001, px * (1 + sample.lRet));
-                const barHigh = Math.max(0.0001, px * (1 + sample.hRet));
+                const volScale = useGarch
+                    ? Math.max(0.45, Math.min(2.4, Math.sqrt(Math.max(1e-8, simVar)) / Math.max(1e-5, garchInfo.uncondStd)))
+                    : 1.0;
+                const barOpen = Math.max(0.0001, px * (1 + sample.oRet * volScale));
+                const barLow = Math.max(0.0001, px * (1 + sample.lRet * volScale));
+                const barHigh = Math.max(0.0001, px * (1 + sample.hRet * volScale));
 
                 if (!isShort) {
                     if (useGapSlip && barOpen <= stop) {
@@ -10721,7 +10750,11 @@
                         break;
                     }
                 }
-                px = Math.max(0.0001, px * (1 + sample.cRet));
+                const effCRet = sample.cRet * volScale;
+                px = Math.max(0.0001, px * (1 + effCRet));
+                if (useGarch) {
+                    simVar = garchInfo.omega + garchInfo.alpha * effCRet * effCRet + garchInfo.beta * simVar;
+                }
                 exitPx = px;
                 if (recPath) recPath.push(px);
             }
@@ -10754,6 +10787,8 @@
             p25: Number(p25.toFixed(1)),
             p50: Number(p50.toFixed(1)),
             p75: Number(p75.toFixed(1)),
+            garch: garchInfo,
+            useGarch,
             samplePaths,
         };
     }
@@ -11019,6 +11054,10 @@
                             <input type="checkbox" id="cql-tm-gap-slip" checked>
                             <span>시가 갭 슬리피지 반영</span>
                         </label>
+                        <label style="display:inline-flex; align-items:center; gap:6px; font-size:12px; color:#94a3b8; cursor:pointer;" title="GARCH(1,1) 조건부 변동성 군집 모델로 최근 급등락 국면의 테일 리스크 반영">
+                            <input type="checkbox" id="cql-tm-garch-chk" checked>
+                            <span>GARCH(1,1) 변동성 군집</span>
+                        </label>
                     </div>
                 </div>
                 <div class="cql-tm-form">
@@ -11056,6 +11095,7 @@
             const target = Number(document.getElementById('cql-in-target').value);
             const days = Number(document.getElementById('cql-in-days').value) || 40;
             const useGapSlippage = !!(document.getElementById('cql-tm-gap-slip') && document.getElementById('cql-tm-gap-slip').checked);
+            const useGarch = !!(document.getElementById('cql-tm-garch-chk') && document.getElementById('cql-tm-garch-chk').checked);
             const seedVal = (document.getElementById('cql-tm-seed-input') && document.getElementById('cql-tm-seed-input').value || '').trim();
             const resEl = document.getElementById('cql-tm-result');
             if (!resEl) return;
@@ -11067,7 +11107,7 @@
                 resEl.innerHTML = `<div class="cql-tm-err">${tmDir === 'short' ? '숏 모드에서는 목표가 &lt; 진입가 &lt; 손절가 순서로 양수 가격을 입력해 주세요.' : '손절가 &lt; 진입가 &lt; 목표가 순서로 양수 가격을 입력해 주세요.'}</div>`;
                 return;
             }
-            const res = runBootstrapSimulation(state.candles, entry, stop, target, days, 3000, { direction: tmDir, useGapSlippage, seed: seedVal });
+            const res = runBootstrapSimulation(state.candles, entry, stop, target, days, 3000, { direction: tmDir, useGapSlippage, useGarch, seed: seedVal });
             if (!res) {
                 resEl.innerHTML = `<div class="cql-tm-err">캔들 표본이 부족해 시뮬레이션을 실행할 수 없습니다.</div>`;
                 return;
@@ -11090,7 +11130,7 @@
                     <canvas id="cql-tm-fan-canvas" style="width:100%; height:148px; display:block;" aria-label="몬테카를로 30경로 팬 차트"></canvas>
                 </div>
                 <div class="cql-tm-meta">
-                    엔진: <b>MC-v2</b>${seedVal ? ` (재현 시드: <b>${esc(seedVal)}</b>)` : ' (무작위)'} · 표본: 최근 <b>${res.sampleDays}${esc(tfBarUnit)}</b> 실제 ${esc(tfVolText)} 변동성 × <b>${res.paths.toLocaleString()}회</b> 반복 ·
+                    엔진: <b>${res.useGarch ? 'MC-v2 + GARCH(1,1)' : 'MC-v2'}</b>${seedVal ? ` (시드: <b>${esc(seedVal)}</b>)` : ''} · ${res.garch ? `GARCH 연환산 변동성 콘: 1D <b>${res.garch.vol1dAnn.toFixed(1)}%</b> → 5D <b>${res.garch.vol5dAnn.toFixed(1)}%</b> → 20D <b>${res.garch.vol20dAnn.toFixed(1)}%</b> · ` : ''}표본 <b>${res.sampleDays}${esc(tfBarUnit)}</b> × <b>${res.paths.toLocaleString()}회</b> ·
                     종료 시점 수익률 사분위: 하위 25% <b>${res.p25 > 0 ? '+' : ''}${res.p25}%</b> | 중앙값 <b>${res.p50 > 0 ? '+' : ''}${res.p50}%</b> | 상위 25% <b>${res.p75 > 0 ? '+' : ''}${res.p75}%</b>
                 </div>
             `;
@@ -13159,15 +13199,40 @@
                         const bRatio = avgL > 0 ? (avgW / avgL) : (avgW > 0 ? 2.0 : 0);
                         const fullKelly = bRatio > 0 ? (p - (1 - p) / bRatio) : 0;
                         const halfKellyPct = Math.max(0, Math.min(25, fullKelly * 50));
+                        // [v226 U9] Sortino, Calmar, Max DD %, Max Underwater Duration (trades) + 1-click CSV export
+                        let peakEq = 100, maxDdPct = 0, curUw = 0, maxUw = 0, eqRun = 100;
+                        let sumRAll = 0, downSqSum = 0;
+                        trsS.forEach(t => {
+                            const r = Number(t.r10 || 0);
+                            sumRAll += r;
+                            if (r < 0) downSqSum += r * r;
+                            eqRun *= (1 + Math.max(-99, r) / 100);
+                            if (eqRun >= peakEq) { peakEq = eqRun; curUw = 0; }
+                            else {
+                                curUw++;
+                                if (curUw > maxUw) maxUw = curUw;
+                                const dd = ((peakEq - eqRun) / peakEq) * 100;
+                                if (dd > maxDdPct) maxDdPct = dd;
+                            }
+                        });
+                        const meanR = sumRAll / nS;
+                        const downDev = Math.sqrt(downSqSum / nS);
+                        const sortino = downDev > 1e-6 ? (meanR / downDev) * Math.sqrt(Math.min(25, nS)) : (meanR > 0 ? 9.9 : 0);
+                        const totalRetPct = eqRun - 100;
+                        const calmar = maxDdPct > 0.1 ? (totalRetPct / maxDdPct) : (totalRetPct > 0 ? 9.9 : 0);
                         const sampleTag = nS < 20
-                            ? `<span style="padding:1px 6px;border-radius:999px;font-size:10.5px;font-weight:800;background:${isLight ? '#fef3c7' : 'rgba(245,158,11,0.2)'};color:${isLight ? '#b45309' : '#fbbf24'};">⚠️ 소표본 (${nS}건&lt;20) · 다중검정 주의</span>`
-                            : `<span style="padding:1px 6px;border-radius:999px;font-size:10.5px;font-weight:800;background:${isLight ? '#e0f2fe' : 'rgba(56,189,248,0.16)'};color:${isLight ? '#0369a1' : '#7dd3fc'};">🔬 다중엔진(${results.length}종) 동시검정 · OOS 병행 권장</span>`;
+                            ? `<span style="padding:1px 6px;border-radius:999px;font-size:10.5px;font-weight:800;background:${isLight ? '#fef3c7' : 'rgba(245,158,11,0.2)'};color:${isLight ? '#b45309' : '#fbbf24'};">⚠️ 소표본 (${nS}건&lt;20)</span>`
+                            : `<span style="padding:1px 6px;border-radius:999px;font-size:10.5px;font-weight:800;background:${isLight ? '#e0f2fe' : 'rgba(56,189,248,0.16)'};color:${isLight ? '#0369a1' : '#7dd3fc'};">🔬 다중엔진(${results.length}종)</span>`;
                         return `
-                            <div id="cql-bt-stat-conf-strip" style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:7px 11px;margin-bottom:10px;border-radius:8px;border:1px solid ${isLight ? '#cbd5e1' : 'rgba(148,163,184,0.24)'};background:${isLight ? '#f8fafc' : 'rgba(15,23,42,0.52)'};font-size:11.5px;">
-                                <span>📊 <b>Wilson 95% 승률 CI:</b> ${ciLo.toFixed(1)}% ~ ${ciHi.toFixed(1)}%</span>
-                                <span>📉 <b>최대 연패:</b> ${maxLossRun}연패</span>
-                                <span>⚖️ <b>Half-Kelly 권장비중:</b> ${halfKellyPct.toFixed(1)}%</span>
-                                <span style="margin-left:auto;">${sampleTag}</span>
+                            <div id="cql-bt-stat-conf-strip" style="display:flex;flex-wrap:wrap;align-items:center;gap:9px;padding:7px 11px;margin-bottom:10px;border-radius:8px;border:1px solid ${isLight ? '#cbd5e1' : 'rgba(148,163,184,0.24)'};background:${isLight ? '#f8fafc' : 'rgba(15,23,42,0.52)'};font-size:11.5px;">
+                                <span>📊 <b>Wilson CI:</b> ${ciLo.toFixed(1)}~${ciHi.toFixed(1)}%</span>
+                                <span>📉 <b>MDD:</b> -${maxDdPct.toFixed(1)}% (수중 ${maxUw}거래 · ${maxLossRun}연패)</span>
+                                <span>📐 <b>Sortino:</b> ${sortino.toFixed(2)} · <b>Calmar:</b> ${calmar.toFixed(2)}</span>
+                                <span>⚖️ <b>Half-Kelly:</b> ${halfKellyPct.toFixed(1)}%</span>
+                                <span style="margin-left:auto;display:inline-flex;align-items:center;gap:6px;">
+                                    ${sampleTag}
+                                    <button type="button" id="cql-bt-csv-btn" class="cql-mini-btn" style="padding:2px 8px;font-size:11px;" title="현재 전략 거래내역 CSV 파일 다운로드">📥 CSV</button>
+                                </span>
                             </div>
                         `;
                     })()}
@@ -13669,6 +13734,31 @@
                 });
             }
             requestAnimationFrame(() => {
+                const csvBtn = overlay.querySelector('#cql-bt-csv-btn');
+                if (csvBtn && cur && Array.isArray(cur.trades)) {
+                    csvBtn.addEventListener('click', () => {
+                        const hdr = ['No', 'EntryDate', 'ExitDate', 'EntryPx', 'ExitPx', 'ReturnPct', 'MFE_Pct', 'MAE_Pct', 'ExitReason'];
+                        const rows = cur.trades.map((t, i) => [
+                            i + 1,
+                            `"${String(t.dateStr || '').replace(/"/g, '""')}"`,
+                            `"${String(t.exitDateStr || '').replace(/"/g, '""')}"`,
+                            Number(t.entry || 0),
+                            Number(t.exitPrice || 0),
+                            Number(t.r10 || 0).toFixed(2),
+                            Number(t.mfe || 0).toFixed(2),
+                            Number(t.mae || 0).toFixed(2),
+                            `"${String(t.exitReason || '').replace(/"/g, '""')}"`
+                        ].join(','));
+                        const blob = new Blob(['\uFEFF' + hdr.join(',') + '\n' + rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+                        const a = document.createElement('a');
+                        a.href = URL.createObjectURL(blob);
+                        a.download = `dajavata_backtest_${(state.stock && state.stock.code) || 'chart'}_${cur.id || 'strategy'}.csv`;
+                        document.body.appendChild(a);
+                        a.click();
+                        a.remove();
+                        setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+                    });
+                }
                 const cvEl = overlay.querySelector('#cql-bt-eq-canvas');
                 drawEq(cvEl, cur);
                 // [v166 U-05] Interactive equity-curve hover tooltip (trade #, cumulative %, drawdown %)

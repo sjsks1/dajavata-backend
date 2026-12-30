@@ -813,15 +813,47 @@
         const maTxt = ma150DiffPct !== null
             ? ` · ${maLabel} ${ma150DiffPct >= 0 ? '+' : ''}${ma150DiffPct.toFixed(1)}%`
             : ` · ${maLabel} 준비중(${n}/${longP}봉)`;
+        // [v226 U9] 60-bar Rolling Beta (β) & Annualized Jensen Alpha (α) vs active benchmark
+        let beta60 = null, alphaAnnPct = null;
+        if (benchEntry && benchEntry.size >= minBenchSize && !isIntradayTf && !isBtcSelf && n >= 25) {
+            const winBA = Math.min(60, n - 1);
+            const rS = [], rB = [];
+            for (let i = n - winBA; i < n; i++) {
+                const c0 = closes[i - 1], c1 = closes[i];
+                const b0 = lookupPriorBenchmark(benchEntry, dateKey(candles[i - 1].time, isOverseas));
+                const b1 = lookupPriorBenchmark(benchEntry, dateKey(candles[i].time, isOverseas));
+                if (c0 > 0 && c1 > 0 && b0 > 0 && b1 > 0) {
+                    rS.push((c1 / c0) - 1);
+                    rB.push((b1 / b0) - 1);
+                }
+            }
+            if (rS.length >= 20) {
+                const mS = rS.reduce((a, x) => a + x, 0) / rS.length;
+                const mB = rB.reduce((a, x) => a + x, 0) / rB.length;
+                let cov = 0, varB = 0;
+                for (let k = 0; k < rS.length; k++) {
+                    cov += (rS[k] - mS) * (rB[k] - mB);
+                    varB += (rB[k] - mB) * (rB[k] - mB);
+                }
+                if (varB > 1e-10) {
+                    beta60 = Math.max(-3, Math.min(5, cov / varB));
+                    const annFactor = isMonthlyTf ? 12 : (isWeeklyTf ? 52 : (isCryptoAlt ? 365 : 252));
+                    alphaAnnPct = Math.max(-99, Math.min(200, (mS - beta60 * mB) * annFactor * 100));
+                }
+            }
+        }
+        const baTxt = (beta60 !== null && alphaAnnPct !== null)
+            ? ` · β${beta60.toFixed(2)} α${alphaAnnPct >= 0 ? '+' : ''}${alphaAnnPct.toFixed(1)}%`
+            : '';
         const rsTxt = isIntradayTf
             ? ' · RS(일/주봉 전용)'
             : (isBtcSelf
                 ? ' · BTC 기준자산'
-                : (curMrs !== null ? ` · RS(${benchLabel}) ${curMrs >= 0 ? '+' : ''}${curMrs.toFixed(1)}%` : (hasBench ? '' : ' · RS 대기')));
+                : (curMrs !== null ? ` · RS(${benchLabel}) ${curMrs >= 0 ? '+' : ''}${curMrs.toFixed(1)}%${baTxt}` : (hasBench ? '' : ' · RS 대기')));
         const streakLabel = curStage > 0 ? `${stageStreak}봉째` : `${n}/${longP}봉`;
         const detailText = `${stgInfo.name} (${streakLabel}${maTxt}${rsTxt}) — ${stgInfo.guide}`;
         return {
-            ma150, ma50, mrs, stages, signals, hasBench, rsAvailable: hasBench, curStage, curMrs,
+            ma150, ma50, mrs, stages, signals, hasBench, rsAvailable: hasBench, curStage, curMrs, beta60, alphaAnnPct,
             stageStreak, ma150DiffPct, ma50DiffPct, stageMeta, detailText,
             benchLabel: isCryptoAlt ? 'BTC(KRW-BTC)' : (isBtcSelf ? 'BTC 기준' : (isOverseas ? 'SPY' : 'KOSPI(200)')),
             summary: `${stgInfo.name} (${curStage > 0 ? `${stageStreak}봉` : `${n}/${longP}봉`}${maTxt}${rsTxt})`,
@@ -1056,12 +1088,51 @@
         for (let b = 1; b < bins - 1; b++) {
             if (counts[b] === 1) singlePrints.push(lo + (b + 0.5) * step);
         }
+        // [v226 U10] Multi-Session Causal Untested Naked POC (nPOC) magnet rays (auto-terminated on later bar touch)
+        const nakedPocs = [];
+        const sessLen = 20;
+        if (n >= sessLen * 2 + 5) {
+            const maxScanStart = Math.max(0, n - sessLen * 12);
+            for (let s0 = maxScanStart; s0 + sessLen < n - 3; s0 += sessLen) {
+                const sEnd = s0 + sessLen - 1;
+                let sLo = Infinity, sHi = -Infinity;
+                for (let k = s0; k <= sEnd; k++) {
+                    const l = num(candles[k].low), h = num(candles[k].high);
+                    if (l < sLo) sLo = l;
+                    if (h > sHi) sHi = h;
+                }
+                if (!(sHi > sLo)) continue;
+                const sBins = 16;
+                const sStep = (sHi - sLo) / sBins;
+                const sCnt = new Int32Array(sBins);
+                for (let k = s0; k <= sEnd; k++) {
+                    const b0 = Math.max(0, Math.min(sBins - 1, Math.floor((num(candles[k].low) - sLo) / sStep)));
+                    const b1 = Math.max(0, Math.min(sBins - 1, Math.floor((num(candles[k].high) - sLo) / sStep)));
+                    for (let b = b0; b <= b1; b++) sCnt[b]++;
+                }
+                let bestB = 0;
+                for (let b = 1; b < sBins; b++) if (sCnt[b] > sCnt[bestB]) bestB = b;
+                const sPoc = sLo + (bestB + 0.5) * sStep;
+                // Strictly causal mitigation check: touched by any bar strictly after session closes?
+                let mitigated = false;
+                for (let k = sEnd + 1; k < n; k++) {
+                    if (num(candles[k].low) <= sPoc && num(candles[k].high) >= sPoc) {
+                        mitigated = true;
+                        break;
+                    }
+                }
+                if (!mitigated) {
+                    nakedPocs.push({ price: sPoc, startIdx: sEnd, time: candles[sEnd].time });
+                }
+            }
+        }
+        const activeNakedPocs = nakedPocs.slice(-4);
         const curC = num(candles[n - 1].close);
         const pos = curC > vah ? 'VA 상단 돌파' : (curC < val ? 'VA 하단 이탈' : '가치영역(VA) 내부');
         return {
             lo, hi, step, bins, counts, maxCount: counts[pocBin] || 1,
-            tPoc, vah, val, singlePrints,
-            summary: `tPOC ${fmtPx(tPoc)} · ${pos}`,
+            tPoc, vah, val, singlePrints, nakedPocs: activeNakedPocs,
+            summary: `tPOC ${fmtPx(tPoc)} · ${pos}${activeNakedPocs.length ? ` · nPOC ${activeNakedPocs.length}개` : ''}`,
             bias: curC > vah ? 1 : (curC < val ? -1 : 0)
         };
     }
@@ -1726,6 +1797,23 @@
             drawTpoLine(tpo.tPoc, 'tPOC', '#fbbf24');
             drawTpoLine(tpo.vah, 'TPO VAH', '#38bdf8');
             drawTpoLine(tpo.val, 'TPO VAL', '#38bdf8');
+            if (Array.isArray(tpo.nakedPocs) && tpo.nakedPocs.length) {
+                tpo.nakedPocs.forEach(np => {
+                    const ny = candleSeries.priceToCoordinate(np.price);
+                    if (ny == null) return;
+                    const nx = ts.timeToCoordinate(np.time);
+                    const startX = nx != null ? Math.max(4, Math.min(rightX - 30, nx)) : Math.max(4, W * 0.2);
+                    ctx.save();
+                    ctx.strokeStyle = light ? 'rgba(217,119,6,0.85)' : 'rgba(250,204,21,0.82)';
+                    ctx.lineWidth = 1.4;
+                    ctx.setLineDash([6, 4]);
+                    ctx.beginPath(); ctx.moveTo(startX, ny); ctx.lineTo(rightX, ny); ctx.stroke();
+                    ctx.fillStyle = light ? '#b45309' : '#fde047';
+                    ctx.font = 'bold 10px Pretendard, sans-serif';
+                    ctx.fillText(`nPOC ${fmtPx(np.price)}`, rightX - 108, ny - 3);
+                    ctx.restore();
+                });
+            }
         }
 
         // 9) #7 Wyckoff Trading Range & SC/Spring/SOS/UTAD labels
