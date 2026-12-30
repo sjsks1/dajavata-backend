@@ -1119,23 +1119,24 @@
             { id: 'default', label: '기본 순서' },
         ];
 
+        const calcHs3mAccelPct = (h) => {
+            const sArr = Array.isArray(h && h.series) ? h.series : [];
+            if (sArr.length < 6) return 0;
+            const vals = sArr.map(pt => Number(pt && (pt.expMusd ?? pt.value ?? pt.val ?? pt.musd ?? 0))).filter(v => v > 0);
+            if (vals.length < 6) return 0;
+            const rec3 = vals.slice(-3).reduce((a, b) => a + b, 0) / 3;
+            const prev3 = vals.slice(-6, -3).reduce((a, b) => a + b, 0) / 3;
+            return prev3 > 0 ? ((rec3 - prev3) / prev3) * 100 : 0;
+        };
         const hsCardsHtml = filteredHs.map((h, idx) => {
             const eokUsd = (Number(h.latestMusd) || 0) / 100.0;
             const yoyVal = Number(h.yoyPct);
             const yoyCls = yoyVal >= 50 ? 'mn-badge-low' : (yoyVal >= 0 ? 'mn-badge-blue' : 'mn-badge-high');
-            // [v162 U-11] 0-API K-Export 3M Acceleration / Deceleration inflection badge
+            // [v162 U-11 / v232 P2-15] 0-API K-Export 3M Acceleration / Deceleration inflection badge
             let accelBadgeHtml = '';
-            const sArr = Array.isArray(h.series) ? h.series : [];
-            if (sArr.length >= 6) {
-                const vals = sArr.map(pt => Number(pt && (pt.expMusd ?? pt.value ?? pt.val ?? pt.musd ?? 0))).filter(v => v > 0);
-                if (vals.length >= 6) {
-                    const rec3 = vals.slice(-3).reduce((a, b) => a + b, 0) / 3;
-                    const prev3 = vals.slice(-6, -3).reduce((a, b) => a + b, 0) / 3;
-                    const deltaPct = prev3 > 0 ? ((rec3 - prev3) / prev3) * 100 : 0;
-                    if (deltaPct >= 4) accelBadgeHtml = `<span class="mn-badge-risk mn-badge-low" title="최근 3개월 평균 수출액이 직전 3개월 대비 +${deltaPct.toFixed(1)}% 가속">⚡ 가속</span>`;
-                    else if (deltaPct <= -4) accelBadgeHtml = `<span class="mn-badge-risk mn-badge-high" title="최근 3개월 평균 수출액이 직전 3개월 대비 ${deltaPct.toFixed(1)}% 둔화">📉 둔화</span>`;
-                }
-            }
+            const deltaPct = calcHs3mAccelPct(h);
+            if (deltaPct >= 4) accelBadgeHtml = `<span class="mn-badge-risk mn-badge-low" title="최근 3개월 평균 수출액이 직전 3개월 대비 +${deltaPct.toFixed(1)}% 가속">⚡ 가속</span>`;
+            else if (deltaPct <= -4) accelBadgeHtml = `<span class="mn-badge-risk mn-badge-high" title="최근 3개월 평균 수출액이 직전 3개월 대비 ${deltaPct.toFixed(1)}% 둔화">📉 둔화</span>`;
             return `
                 <div class="mn-hs-card">
                     <div class="mn-hs-head">
@@ -1176,8 +1177,8 @@
             const out = [];
             const scoreHs = (h) => {
                 const yoy = (h && h.yoyPct != null && Number.isFinite(Number(h.yoyPct))) ? Number(h.yoyPct) : -999;
-                const mom3 = (h && h.accel3mPct != null && Number.isFinite(Number(h.accel3mPct))) ? Number(h.accel3mPct) : 0;
-                return (mom3 > 0 ? 1000 + mom3 : 0) + yoy;
+                const mom3 = calcHs3mAccelPct(h);
+                return (mom3 >= 4 ? 1000 + mom3 : 0) + yoy;
             };
             const primary = (state.hsCategory && state.hsCategory !== 'all' && Array.isArray(filteredHs) && filteredHs.length)
                 ? filteredHs.slice().sort((a, b) => scoreHs(b) - scoreHs(a))

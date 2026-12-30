@@ -793,8 +793,14 @@ def generate_briefing_pages(today_ymd: str, themes_raw: list, details_map: dict,
         item = idx_map.get(k_id) if isinstance(idx_map, dict) else None
         if not isinstance(item, dict):
             continue
-        val = item.get("value") or item.get("price") or "-"
-        chg = item.get("changeRate")
+        raw_px = item.get("value") if item.get("value") is not None else item.get("price")
+        px_num = safe_float(raw_px, 0.0)
+        val = f"{px_num:,.2f}" if px_num > 0 else (str(raw_px) if raw_px not in (None, "") else "-")
+        chg = item.get("chgPct")
+        if chg is None:
+            chg = item.get("changePct")
+        if chg is None:
+            chg = item.get("changeRate")
         chg_str = f"{float(chg):+.2f}%" if chg is not None else ""
         chg_col = "#f87171" if (chg is not None and float(chg) > 0) else ("#60a5fa" if (chg is not None and float(chg) < 0) else "#94a3b8")
         kpi_cards.append(

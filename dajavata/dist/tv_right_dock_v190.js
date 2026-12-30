@@ -669,17 +669,29 @@
         const myCodes = new Set();
         const myNames = new Set();
         if (calFilter === 'mine') {
-            loadWatchlist().forEach(w => {
-                if (w && w.code) myCodes.add(String(w.code).toUpperCase());
-                if (w && w.name) myNames.add(String(w.name).trim().toUpperCase());
-            });
-            try {
-                const tdb = JSON.parse(localStorage.getItem(TRADER_DB_KEY) || '{}');
-                (Array.isArray(tdb && tdb.plans) ? tdb.plans : []).forEach(p => {
-                    if (p && p.stockCode) myCodes.add(String(p.stockCode).toUpperCase());
-                    if (p && p.stockName) myNames.add(String(p.stockName).trim().toUpperCase());
+            if (window.DajavataUserUniverse && typeof window.DajavataUserUniverse.getUniverse === 'function') {
+                try {
+                    const uni = window.DajavataUserUniverse.getUniverse() || [];
+                    uni.forEach(u => {
+                        if (u && u.code) myCodes.add(String(u.code).toUpperCase());
+                        if (u && u.name) myNames.add(String(u.name).trim().toUpperCase());
+                    });
+                } catch (e) {}
+            } else {
+                loadWatchlist().forEach(w => {
+                    if (w && w.code) myCodes.add(String(w.code).toUpperCase());
+                    if (w && w.name) myNames.add(String(w.name).trim().toUpperCase());
                 });
-            } catch (e) {}
+                try {
+                    const tdb = JSON.parse(localStorage.getItem(TRADER_DB_KEY) || '{}');
+                    (Array.isArray(tdb && tdb.plans) ? tdb.plans : []).forEach(p => {
+                        if (!p || p.isSample === true || p.id === 'plan-sample-1') return;
+                        if (p.status && p.status !== '진행중' && p.status !== '초안') return;
+                        if (p.stockCode) myCodes.add(String(p.stockCode).toUpperCase());
+                        if (p.stockName) myNames.add(String(p.stockName).trim().toUpperCase());
+                    });
+                } catch (e) {}
+            }
         }
         const list = sourcePool.filter(ev => {
             if (calFilter === 'macro') return ev.badge === '🏛️' || !ev.code;
@@ -1036,7 +1048,9 @@
             setTimeout(() => { try { window.dispatchEvent(new Event('resize')); } catch (e) {} }, 60);
         }
         rail.querySelectorAll('.tvd-rail-btn[data-tvd-tab]').forEach(b => {
-            b.classList.toggle('active', b.getAttribute('data-tvd-tab') === dockState.activeTab);
+            const isAct = b.getAttribute('data-tvd-tab') === dockState.activeTab;
+            b.classList.toggle('active', isAct);
+            b.setAttribute('aria-pressed', isAct ? 'true' : 'false');
         });
     }
 
@@ -1047,7 +1061,7 @@
         }
         dockState.activeTab = (dockState.activeTab === tabId) ? null : tabId;
         if (dockState.activeTab === 'calendar' && dockState.calD3Hits > 0) {
-            dockState.calendarFilter = 'mine';
+            dockState.calFilter = 'mine';
         }
         if (dockState.activeTab === 'notes') {
             const cur = getCurrentScannerStock();
@@ -1246,7 +1260,10 @@
 
         window.addEventListener('resize', syncDockVisibility);
         document.addEventListener('keydown', (e) => {
-            if (e.key === 'Escape' && dockState.activeTab) closeDrawer();
+            if (e.key === 'Escape' && dockState.activeTab) {
+                if (hasOpenBlockingModal() || document.getElementById('al-dynamic-modal')) return;
+                closeDrawer();
+            }
         });
 
         const isEditingInDock = () => {
@@ -1256,6 +1273,10 @@
         };
         const refreshIfOpen = (tabs) => {
             updateRailAlertBadge();
+            updateRailCalBadge();
+            if (isDesktopDockViewport() && collectUserUniverseCodes().size > 0 && !dockState.calendarCache && !dockState.calendarLoading) {
+                ensureCalendarCache();
+            }
             if (!dockState.activeTab || (tabs && !tabs.includes(dockState.activeTab))) return;
             if (isEditingInDock()) return; // [v212 P1-15] Never wipe unsaved memo/search/alert input
             const body = document.getElementById('tvd-drawer-body');
@@ -1329,6 +1350,7 @@
     // =========================================================================
     let _hoverAllStocksMap = null;
     let _hoverLoadingStocks = false;
+    let _hoverOnStocksReady = null;
     function ensureHoverStockLookup() {
         if (_hoverAllStocksMap || _hoverLoadingStocks) return;
         _hoverLoadingStocks = true;
@@ -1357,6 +1379,9 @@
                 });
             });
             _hoverAllStocksMap = map;
+            if (typeof _hoverOnStocksReady === 'function') {
+                try { _hoverOnStocksReady(); } catch (e) {}
+            }
         }).finally(() => { _hoverLoadingStocks = false; });
     }
 
@@ -1372,11 +1397,13 @@
         let showTimer = null;
         let hideTimer = null;
         let activeAnchor = null;
+        let activeMeta = null;
 
         const hidePreview = () => {
             clearTimeout(showTimer);
             clearTimeout(hideTimer);
             activeAnchor = null;
+            activeMeta = null;
             card.style.display = 'none';
         };
         const scheduleHide = () => {
@@ -1415,6 +1442,12 @@
 
         const showForAnchor = (anchorEl, code, fallbackName) => {
             if (!anchorEl || !code) return;
+            activeMeta = { anchorEl, code, fallbackName };
+            _hoverOnStocksReady = () => {
+                if (activeMeta && card.style.display !== 'none' && activeMeta.anchorEl && activeMeta.anchorEl.isConnected) {
+                    showForAnchor(activeMeta.anchorEl, activeMeta.code, activeMeta.fallbackName);
+                }
+            };
             ensureHoverStockLookup();
             const quotes = (window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.getAllQuotes === 'function')
                 ? window.DajavataLiveQuotes.getAllQuotes()

@@ -150,10 +150,13 @@ def main() -> int:
                     errors.append(f"MI_SHORT_SERIES_{k}:{len(ser)}")
                 if sts and len(sts) != len(ser):
                     errors.append(f"MI_SERIES_TS_LEN_MISMATCH_{k}:{len(ser)}!={len(sts)}")
-                s0 = rec.get("sessionStartTs")
-                s1 = rec.get("sessionEndTs")
-                if s0 is not None and s1 is not None and not (int(s1) > int(s0)):
-                    errors.append(f"MI_BAD_SESSION_BOUNDS_{k}:{s0}>={s1}")
+                s0 = rec.get("sessionStart")
+                s1 = rec.get("sessionEnd")
+                if k != "USDKRW":
+                    if s0 is None or s1 is None or not (int(s1) > int(s0)):
+                        errors.append(f"MI_BAD_SESSION_BOUNDS_{k}:{s0}>={s1}")
+                    elif sts and (int(sts[0]) < int(s0) - 900 or int(sts[-1]) > int(s1) + 900):
+                        errors.append(f"MI_SERIES_OUTSIDE_SESSION_{k}:{sts[0]}..{sts[-1]} vs {s0}..{s1}")
             for fut_k in ("GOLD", "WTI"):
                 f_rec = mi_idx.get(fut_k)
                 if isinstance(f_rec, dict):
@@ -162,6 +165,39 @@ def main() -> int:
                         errors.append(f"MI_FUTURES_SERIES_TOO_SHORT_{fut_k}:{len(f_ser)}<4")
     except Exception as exc:
         errors.append(f"MI_PLAN_A_ERR: {exc}")
+
+    # 5b. [v232 UP-1] 3-directory JSON SHA-256 parity + root<->backend Python mirror parity + /briefing/ KPI % check
+    import hashlib as _hl
+    import re
+    checks += 1
+    for mir in ("update_quant_hub.py", "update_market_note.py", "update_news_wire.py"):
+        p_root = ROOT / mir
+        p_be = ROOT / "dajavata_backend" / mir
+        if p_root.exists() and p_be.exists():
+            if _hl.sha256(p_root.read_bytes()).hexdigest() != _hl.sha256(p_be.read_bytes()).hexdigest():
+                errors.append(f"MIRROR_DRIFT:{mir}")
+    checks += 1
+    for pub_fn in (
+        "theme_cache.json", "all_stocks.json", "market_indices_cache.json",
+        "daily_briefing.json", "quant_hub_kr.json", "quant_hub_us.json",
+        "quant_hub_calendar.json", "crypto_desk_cache.json",
+        "market_note_cache.json", "news_wire_cache.json", "formula_library.json",
+    ):
+        d_hashes = set()
+        for d_dir in (ROOT / "data", ROOT / "dajavata_backend" / "data", dist_data):
+            fp = d_dir / pub_fn
+            if fp.exists():
+                d_hashes.add(_hl.sha256(fp.read_bytes()).hexdigest())
+            else:
+                d_hashes.add(f"MISSING:{d_dir}")
+        if len(d_hashes) != 1:
+            errors.append(f"THREE_DIR_DRIFT:{pub_fn}")
+    br_idx = ROOT / "dajavata" / "dist" / "briefing" / "index.html"
+    if br_idx.exists():
+        checks += 1
+        br_html = br_idx.read_text(encoding="utf-8", errors="ignore")
+        if not re.search(r'[+-]\d+\.\d{2}%', br_html):
+            errors.append("BRIEFING_INDEX_EMPTY_KPI_PCT")
 
     # 6. [v230 UP-10] Zero noindex+AdSense collision & zero www.dajavata.com canonical leaks
     import re

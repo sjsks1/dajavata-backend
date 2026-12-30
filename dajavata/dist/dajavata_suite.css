@@ -859,6 +859,8 @@ body.light-theme .dj-theme-chip-row > span {
 .dj-neg { color: #38bdf8 !important; }
 body.global-colors-theme .dj-pos { color: #34d399 !important; }
 body.global-colors-theme .dj-neg { color: #f87171 !important; }
+.dj-danger { color: #f87171 !important; }
+body.light-theme .dj-danger { color: #be123c !important; }
 .dj-em  { color: #34d399 !important; }
 .dj-amb { color: #fbbf24 !important; }
 

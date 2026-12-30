@@ -337,6 +337,7 @@
         const bt = document.getElementById('cql-backtest-modal');
         if (bt) bt.remove();
         window._cqlRedrawBacktestModal = null;
+        window._cqlRedrawTmFan = null;
         const cons = document.getElementById('cql-consensus-modal');
         if (cons) cons.remove();
         if (typeof activeModalGuardCleanup === 'function') {
@@ -1835,8 +1836,29 @@
         swing:    { key: 'swing',    label: 'Swing Wide', minScore: 44, minSrc: 2, wickMin: 0.38, bodyMin: 0.55, volMult: 0.95, slMult: 1.50, tpScale: 1.50, timeExit: 80, swingLen: 14 },
     };
 
+    // [v232 P1-12] Precision-preserving axis/crosshair formatter for sub-$1 US & sub-1000 KRW crypto
+    function fmtAxisPrice(v, isOv) {
+        if (!Number.isFinite(v)) return '-';
+        const a = Math.abs(v);
+        if (isOv) {
+            if (a > 0 && a < 0.1) return v.toFixed(5);
+            if (a > 0 && a < 1) return v.toFixed(4);
+            return v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        }
+        const isCryp = String((state.stock && state.stock.code) || '').toUpperCase().startsWith('KRW-');
+        if ((isCryp || a < 100) && a > 0 && a < 1000) {
+            if (a < 0.1) return v.toFixed(5);
+            if (a < 10) return v.toFixed(4);
+            return v.toFixed(2);
+        }
+        return Math.round(v).toLocaleString('ko-KR');
+    }
+
     function getAdaptiveRoundStep(price, isOverseas) {
         if (isOverseas) {
+            if (price < 0.1) return 0.01;
+            if (price < 1) return 0.1;
+            if (price < 5) return 0.5;
             if (price < 20) return 1;
             if (price < 100) return 5;
             if (price < 300) return 10;
@@ -6755,7 +6777,7 @@
                 yMin = lo - sp * 0.06; yMax = hi + sp * 0.06;
                 const toY = (v) => padT + (1 - (v - yMin) / (yMax - yMin)) * plotH;
                 const gridVals = [0.1, 0.3, 0.5, 0.7, 0.9].map((f) => yMax - f * (yMax - yMin));
-                drawHGrid(gridVals, (v) => state.isOverseas ? v.toFixed(2) : Math.round(v).toLocaleString('ko-KR'));
+                drawHGrid(gridVals, (v) => fmtAxisPrice(v, state.isOverseas));
 
                 const bw = Math.max(2, Math.min(14, (plotW / winSize) * 0.68));
                 for (let i = start; i < endIdx; i++) {
@@ -7021,7 +7043,7 @@
                 if (hoverY != null && hoverY >= padT && hoverY <= h - padB) {
                     ctx.beginPath(); ctx.moveTo(padL, hoverY); ctx.lineTo(w - padR, hoverY); ctx.stroke();
                     const yVal = yMin + (1 - (hoverY - padT) / plotH) * (yMax - yMin);
-                    const yTxt = isPriceAxis ? (state.isOverseas ? yVal.toFixed(2) : Math.round(yVal).toLocaleString('ko-KR')) : yVal.toFixed(1);
+                    const yTxt = isPriceAxis ? fmtAxisPrice(yVal, state.isOverseas) : yVal.toFixed(1);
                     ctx.setLineDash([]);
                     ctx.fillStyle = '#0284c7';
                     ctx.fillRect(w - padR + 2, hoverY - 9, padR - 4, 18);
@@ -7265,7 +7287,7 @@
                 const pv = hi - f * (hi - lo);
                 const py = toY(pv);
                 ctx.beginPath(); ctx.moveTo(padL, py); ctx.lineTo(w - padR, py); ctx.stroke();
-                const shortPx = state.isOverseas ? pv.toFixed(1) : fmtMiniCompactNum(pv, false);
+                const shortPx = (Math.abs(pv) > 0 && Math.abs(pv) < 10) ? fmtAxisPrice(pv, state.isOverseas) : (state.isOverseas ? pv.toFixed(1) : fmtMiniCompactNum(pv, false));
                 ctx.fillText(shortPx, w - padR + 4, py);
             });
 
@@ -10525,12 +10547,21 @@
             ? Math.floor(Number(btCtx.oosSplitIdx))
             : null;
         pushSet('smc', isShort ? '🏛️ SMC 고점 스윕(BSL)' : '🏛️ SMC 유동성 스윕', state.showSmc, () => {
-            const sw = computeSmcSweepReversal(candles, { fullHistory: true, autoTrainEndIdx: oosSplitIdx });
-            const list = (sw && sw.selected && (sw.selected.allSignals || sw.selected.signals)) || [];
-            return list.filter(s => {
+            const sw = computeSmcSweepReversal(candles, { fullHistory: true, autoTrainEndIdx: oosSplitIdx, dirMode: 'both' });
+            let list = (sw && sw.selected && (sw.selected.allSignals || sw.selected.signals)) || [];
+            let filtered = list.filter(s => {
                 const sh = s.dir === 'short' || s.dir === 'bear';
                 return isShort ? sh : !sh;
-            }).map(toIdx);
+            });
+            if (filtered.length < 2 && sw && sw.byMode && sw.byMode.aggressive) {
+                const aggList = sw.byMode.aggressive.allSignals || sw.byMode.aggressive.signals || [];
+                const aggFilt = aggList.filter(s => {
+                    const sh = s.dir === 'short' || s.dir === 'bear';
+                    return isShort ? sh : !sh;
+                });
+                if (aggFilt.length > filtered.length) filtered = aggFilt;
+            }
+            return filtered.map(toIdx);
         });
         pushSet('klc', isShort ? '🎯 키레벨 합류존 저항' : '🎯 키레벨 합류존 지지', state.showKlc, () => {
             const kl = computeKeyLevelConfluence(candles, tfMeta, state.isOverseas, { fullHistory: true, autoTrainEndIdx: oosSplitIdx || 0 });
@@ -10666,14 +10697,15 @@
             const isYearly = /^(?:1Y|year|yearCandle)$/i.test(tfRaw);
             const isMonthly = /^(?:1M|month|monthCandle)$/.test(tfRaw);
             const isWeekly = /^(?:1W|week|weekCandle)$/i.test(tfRaw);
-            const intraM = tfRaw.match(/^(\d+)([mh])$/);
+            const intraM = tfRaw.match(/^(\d+)([mh])$/i) || tfRaw.match(/^minute(\d+)$/i);
             let barsPerYear = isCrypto ? 365 : 252;
             let coneUnit = 'D';
             if (isYearly) { barsPerYear = 1; coneUnit = 'Y'; }
             else if (isMonthly) { barsPerYear = 12; coneUnit = 'M'; }
             else if (isWeekly) { barsPerYear = 52; coneUnit = 'W'; }
             else if (intraM) {
-                const mins = Number(intraM[1]) * (intraM[2] === 'h' ? 60 : 1);
+                const unitCh = String(intraM[2] || 'm').toLowerCase();
+                const mins = Number(intraM[1]) * (unitCh === 'h' ? 60 : 1);
                 const sessMins = isCrypto ? 1440 : 390;
                 barsPerYear = Math.max(252, Math.round((isCrypto ? 365 : 252) * (sessMins / Math.max(1, mins))));
                 coneUnit = '봉';
@@ -10720,23 +10752,38 @@
             };
         })();
 
+        let ruinHits = 0;
+        const floorPx = Math.max(1e-8, entry * 1e-6);
+        const qTrackN = Math.min(paths, 300);
+        const dayQuant = Array.from({ length: horizonDays + 1 }, () => new Float64Array(qTrackN));
+        for (let qi = 0; qi < qTrackN; qi++) dayQuant[0][qi] = entry;
+
         for (let p = 0; p < paths; p++) {
             let px = entry;
             let outcome = 0; // 1 target, -1 stop, 0 neither
             let exitPx = entry;
             let simVar = garchInfo.curVar;
             const recPath = p < 30 ? [entry] : null;
+            const trackQ = p < qTrackN;
+            let maxAdversePct = 0;
             for (let d = 0; d < horizonDays; d++) {
                 const sIdx = Math.floor(rngFn() * retLen);
                 const sample = dailyRets[sIdx];
-                // Filtered Historical Simulation (FHS): standardize historical bar by its own GARCH sigma, then re-scale by current simSigma
+                // [v232 P1-7] Consistent mean-centered FHS scaling across O/H/L/C + asset-aware floor
                 const histSig = (garchInfo.histSigmas && garchInfo.histSigmas[sIdx] > 1e-6) ? garchInfo.histSigmas[sIdx] : garchInfo.uncondStd;
                 const volScale = useGarch
                     ? Math.max(0.4, Math.min(2.5, Math.sqrt(Math.max(1e-8, simVar)) / Math.max(1e-5, histSig)))
                     : 1.0;
-                const barOpen = Math.max(0.0001, px * (1 + sample.oRet * volScale));
-                const barLow = Math.max(0.0001, px * (1 + sample.lRet * volScale));
-                const barHigh = Math.max(0.0001, px * (1 + sample.hRet * volScale));
+                const effORet = useGarch ? (garchInfo.mean + (sample.oRet - garchInfo.mean) * volScale) : sample.oRet;
+                const effCRet = useGarch ? (garchInfo.mean + (sample.cRet - garchInfo.mean) * volScale) : sample.cRet;
+                const effLRet = useGarch ? (effORet + (sample.lRet - sample.oRet) * volScale) : sample.lRet;
+                const effHRet = useGarch ? (effORet + (sample.hRet - sample.oRet) * volScale) : sample.hRet;
+                const barOpen = Math.max(floorPx, px * (1 + effORet));
+                const nextPx = Math.max(floorPx, px * (1 + effCRet));
+                const barLow = Math.min(barOpen, nextPx, Math.max(floorPx, px * (1 + effLRet)));
+                const barHigh = Math.max(barOpen, nextPx, Math.max(floorPx, px * (1 + effHRet)));
+                const advPct = isShort ? ((barHigh - entry) / entry) * 100 : ((entry - barLow) / entry) * 100;
+                if (advPct > maxAdversePct) maxAdversePct = advPct;
 
                 if (!isShort) {
                     if (useGapSlip && barOpen <= stop) {
@@ -10791,17 +10838,21 @@
                         break;
                     }
                 }
-                const effCRet = useGarch
-                    ? (garchInfo.mean + (sample.cRet - garchInfo.mean) * volScale)
-                    : sample.cRet;
-                px = Math.max(0.0001, px * (1 + effCRet));
+                px = nextPx;
                 if (useGarch) {
                     const epsSim = effCRet - garchInfo.mean;
                     simVar = garchInfo.omega + garchInfo.alpha * epsSim * epsSim + garchInfo.beta * simVar;
                 }
                 exitPx = px;
                 if (recPath) recPath.push(px);
+                if (trackQ) dayQuant[d + 1][p] = px;
             }
+            if (trackQ) {
+                for (let dFill = 1; dFill <= horizonDays; dFill++) {
+                    if (!(dayQuant[dFill][p] > 0)) dayQuant[dFill][p] = exitPx;
+                }
+            }
+            if (maxAdversePct >= 20) ruinHits++;
             if (recPath) samplePaths.push({ outcome, pts: recPath });
             const signedDiff = isShort ? (entry - exitPx) : (exitPx - entry);
             const rVal = signedDiff / riskUnit;
@@ -10831,6 +10882,23 @@
             p25: Number(p25.toFixed(1)),
             p50: Number(p50.toFixed(1)),
             p75: Number(p75.toFixed(1)),
+            quantileBand: (() => {
+                const q10 = [], q50 = [], q90 = [];
+                for (let d = 0; d <= horizonDays; d++) {
+                    const arr = Array.from(dayQuant[d]).sort((a, b) => a - b);
+                    q10.push(arr[Math.floor((arr.length - 1) * 0.10)] || entry);
+                    q50.push(arr[Math.floor((arr.length - 1) * 0.50)] || entry);
+                    q90.push(arr[Math.floor((arr.length - 1) * 0.90)] || entry);
+                }
+                return { p10: q10, p50: q50, p90: q90 };
+            })(),
+            ruinProbPct: Number(((ruinHits / Math.max(1, paths)) * 100).toFixed(1)),
+            quarterKellyPct: (() => {
+                const pWin = hitTarget / Math.max(1, paths);
+                const rewardR = Math.max(0.01, Math.abs(target - entry) / Math.max(1e-9, Math.abs(entry - stop)));
+                const fullK = pWin - ((1 - pWin) / rewardR);
+                return Number(Math.max(0, Math.min(25, fullK * 25)).toFixed(1));
+            })(),
             garch: garchInfo,
             useGarch,
             samplePaths,
@@ -10889,18 +10957,24 @@
         drawRef(entry, isLight ? '#475569' : '#94a3b8', 'IN');
         drawRef(stop, '#ef4444', 'SL');
 
-        // [v230 UP-7] Subtle ±1σ GARCH(1,1) Volatility Cone Envelope
+        // [v232 P1-8 / UP-5] Clip plot area so GARCH lognormal cone & P10/P50/P90 quantile fan never bleed over margins/captions
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(padL, padT, plotW, plotH);
+        ctx.clip();
+
+        // Subtle ±1σ GARCH(1,1) Lognormal Volatility Cone Envelope
         if (res.useGarch && res.garch && Array.isArray(res.garch.envSigma) && res.garch.envSigma.length > 1) {
             const env = res.garch.envSigma;
             ctx.save();
             ctx.fillStyle = isLight ? 'rgba(56, 189, 248, 0.10)' : 'rgba(56, 189, 248, 0.12)';
             ctx.beginPath();
             for (let d = 0; d < env.length; d++) {
-                const ux = xOf(d), uy = yOf(entry * (1 + env[d]));
+                const ux = xOf(d), uy = yOf(entry * Math.exp(env[d]));
                 if (d === 0) ctx.moveTo(ux, uy); else ctx.lineTo(ux, uy);
             }
             for (let d = env.length - 1; d >= 0; d--) {
-                const lx = xOf(d), ly = yOf(Math.max(0.0001, entry * (1 - env[d])));
+                const lx = xOf(d), ly = yOf(entry * Math.exp(-env[d]));
                 ctx.lineTo(lx, ly);
             }
             ctx.closePath();
@@ -10910,17 +10984,43 @@
             ctx.setLineDash([3, 3]);
             ctx.beginPath();
             for (let d = 0; d < env.length; d++) {
-                const ux = xOf(d), uy = yOf(entry * (1 + env[d]));
+                const ux = xOf(d), uy = yOf(entry * Math.exp(env[d]));
                 if (d === 0) ctx.moveTo(ux, uy); else ctx.lineTo(ux, uy);
             }
             ctx.stroke();
             ctx.beginPath();
             for (let d = 0; d < env.length; d++) {
-                const lx = xOf(d), ly = yOf(Math.max(0.0001, entry * (1 - env[d])));
+                const lx = xOf(d), ly = yOf(entry * Math.exp(-env[d]));
                 if (d === 0) ctx.moveTo(lx, ly); else ctx.lineTo(lx, ly);
             }
             ctx.stroke();
             ctx.setLineDash([]);
+            ctx.restore();
+        }
+
+        // [v232 UP-5] Empirical P10-P90 quantile ribbon + P50 median curve
+        if (res.quantileBand && Array.isArray(res.quantileBand.p10) && res.quantileBand.p10.length > 1) {
+            const { p10, p50, p90 } = res.quantileBand;
+            ctx.save();
+            ctx.fillStyle = isLight ? 'rgba(99, 102, 241, 0.11)' : 'rgba(129, 140, 248, 0.14)';
+            ctx.beginPath();
+            for (let d = 0; d < p90.length; d++) {
+                const x = xOf(d), y = yOf(p90[d]);
+                if (d === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+            }
+            for (let d = p10.length - 1; d >= 0; d--) {
+                ctx.lineTo(xOf(d), yOf(p10[d]));
+            }
+            ctx.closePath();
+            ctx.fill();
+            ctx.strokeStyle = isLight ? '#4f46e5' : '#a5b4fc';
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            for (let d = 0; d < p50.length; d++) {
+                const x = xOf(d), y = yOf(p50[d]);
+                if (d === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+            }
+            ctx.stroke();
             ctx.restore();
         }
 
@@ -10940,6 +11040,7 @@
             ctx.stroke();
             ctx.restore();
         });
+        ctx.restore();
 
         ctx.fillStyle = isLight ? '#475569' : '#94a3b8';
         ctx.font = '600 9.5px Pretendard, sans-serif';
@@ -11168,6 +11269,8 @@
 
         let tmDir = 'long';
 
+        let lastTmSimSnap = null;
+        const tmFloorOf = (refPx) => Math.max(1e-6, refPx < 1 ? 0.00001 : (refPx < 100 ? 0.0001 : (state.isOverseas ? 0.01 : 1)));
         const renderSim = () => {
             const entry = Number(document.getElementById('cql-in-entry').value);
             const stop = Number(document.getElementById('cql-in-stop').value);
@@ -11211,8 +11314,10 @@
                 <div class="cql-tm-meta">
                     엔진: <b>${res.useGarch ? 'MC-v2 FHS-GARCH(1,1)' : 'MC-v2'}</b>${seedVal ? ` (시드: <b>${esc(seedVal)}</b>)` : ''} · ${res.garch ? `GARCH 연환산 콘(±1σ): 1${esc(res.garch.coneUnit || 'D')} <b>${res.garch.vol1dAnn.toFixed(1)}%</b> → 5${esc(res.garch.coneUnit || 'D')} <b>${res.garch.vol5dAnn.toFixed(1)}%</b> → 20${esc(res.garch.coneUnit || 'D')} <b>${res.garch.vol20dAnn.toFixed(1)}%</b> · ` : ''}표본 <b>${res.sampleDays}${esc(tfBarUnit)}</b> × <b>${res.paths.toLocaleString()}회</b> ·
                     종료 시점 수익률 사분위: 하위 25% <b>${res.p25 > 0 ? '+' : ''}${res.p25}%</b> | 중앙값 <b>${res.p50 > 0 ? '+' : ''}${res.p50}%</b> | 상위 25% <b>${res.p75 > 0 ? '+' : ''}${res.p75}%</b>
+                    · <span title="보유 기간 내 진입가 대비 -20% 이상 역행 경험 확률">파산위험(-20%DD): <b>${res.ruinProbPct ?? 0}%</b></span> · <span title="실측 승률과 손익비 기반 1/4 켈리 권장 비중">1/4 켈리 권장비중: <b>${res.quarterKellyPct ?? 0}%</b></span>
                 </div>
             `;
+            lastTmSimSnap = { res, entry, stop, target };
             requestAnimationFrame(() => drawTimeMachineFanChart(resEl.querySelector('#cql-tm-fan-canvas'), res, entry, stop, target));
         };
 
@@ -11245,9 +11350,9 @@
                 const entry = Number(document.getElementById('cql-in-entry').value) || defEntry;
                 if (tmDir === 'short') {
                     document.getElementById('cql-in-stop').value = roundPx(entry + atr * 1.5);
-                    document.getElementById('cql-in-target').value = roundPx(Math.max(state.isOverseas ? 0.01 : 1, entry - atr * 3.0));
+                    document.getElementById('cql-in-target').value = roundPx(Math.max(tmFloorOf(entry), entry - atr * 3.0));
                 } else {
-                    document.getElementById('cql-in-stop').value = roundPx(Math.max(state.isOverseas ? 0.01 : 1, entry - atr * 1.5));
+                    document.getElementById('cql-in-stop').value = roundPx(Math.max(tmFloorOf(entry), entry - atr * 1.5));
                     document.getElementById('cql-in-target').value = roundPx(entry + atr * 3.0);
                 }
                 updateRrPreview();
@@ -11256,6 +11361,10 @@
         });
         const gapChk = overlay.querySelector('#cql-tm-gap-slip');
         if (gapChk) gapChk.addEventListener('change', renderSim);
+        const garchChk = overlay.querySelector('#cql-tm-garch-chk');
+        if (garchChk) garchChk.addEventListener('change', renderSim);
+        const daysIn = overlay.querySelector('#cql-in-days');
+        if (daysIn) daysIn.addEventListener('change', renderSim);
 
         ['#cql-in-entry', '#cql-in-stop', '#cql-in-target'].forEach((id) => {
             const el = overlay.querySelector(id);
@@ -11270,7 +11379,7 @@
         overlay.querySelector('#cql-preset-atr').addEventListener('click', () => {
             document.getElementById('cql-in-entry').value = defEntry;
             document.getElementById('cql-in-stop').value = tmDir === 'short' ? roundPx(defEntry + atr * 1.5) : defStop;
-            document.getElementById('cql-in-target').value = tmDir === 'short' ? roundPx(Math.max(state.isOverseas ? 0.01 : 1, defEntry - atr * 3.0)) : defTarget;
+            document.getElementById('cql-in-target').value = tmDir === 'short' ? roundPx(Math.max(tmFloorOf(defEntry), defEntry - atr * 3.0)) : defTarget;
             updateRrPreview();
             renderSim();
         });
@@ -11284,7 +11393,7 @@
                     overlay.querySelector('#cql-tm-dir-short').classList.toggle('primary', false);
                 }
                 document.getElementById('cql-in-entry').value = piv;
-                document.getElementById('cql-in-stop').value = roundPx(Math.max(state.isOverseas ? 0.01 : 1, piv * 0.93));
+                document.getElementById('cql-in-stop').value = roundPx(Math.max(tmFloorOf(piv), piv * 0.93));
                 document.getElementById('cql-in-target').value = roundPx(piv * 1.18);
                 updateRrPreview();
                 renderSim();
@@ -11304,7 +11413,11 @@
             sendToRiskCalculator(entry, stop, target, '타임머신 시뮬레이터', dirStr);
         });
 
-        window._cqlRedrawTmFan = renderSim;
+        window._cqlRedrawTmFan = () => {
+            if (!lastTmSimSnap) return;
+            const cv = overlay.querySelector('#cql-tm-fan-canvas');
+            if (cv) drawTimeMachineFanChart(cv, lastTmSimSnap.res, lastTmSimSnap.entry, lastTmSimSnap.stop, lastTmSimSnap.target);
+        };
         renderSim();
     }
 
@@ -13308,18 +13421,55 @@
                         };
                         const cSpan0 = candles.length ? parseTsSec(candles[0].time) : NaN;
                         const cSpan1 = candles.length ? parseTsSec(candles[candles.length - 1].time) : NaN;
-                        const spanYears = (Number.isFinite(cSpan0) && Number.isFinite(cSpan1) && cSpan1 > cSpan0)
-                            ? Math.max(0.25, (cSpan1 - cSpan0) / (365.25 * 86400))
-                            : Math.max(0.25, candles.length / 252);
-                        const tradesPerYear = Math.max(1, Math.min(252, nS / spanYears));
+                        const rawSpanYears = (Number.isFinite(cSpan0) && Number.isFinite(cSpan1) && cSpan1 > cSpan0)
+                            ? ((cSpan1 - cSpan0) / (365.25 * 86400))
+                            : (candles.length / 252);
+                        const isShortWindow = rawSpanYears < 0.25;
+                        const spanYears = Math.max(0.01, rawSpanYears);
+                        const tradesPerYear = Math.max(0.1, Math.min(365, nS / spanYears));
                         const sortinoTxt = nS < 3
                             ? '-'
-                            : (downDev > 1e-6 ? ((meanR / downDev) * Math.sqrt(tradesPerYear)).toFixed(2) : (meanR > 0 ? '∞' : '0.00'));
+                            : (downDev > 1e-6
+                                ? (isShortWindow ? (meanR / downDev) : ((meanR / downDev) * Math.sqrt(tradesPerYear))).toFixed(2)
+                                : (meanR > 0 ? '∞' : '0.00'));
                         const eqFactor = Math.max(0.01, eqRun / 100);
-                        const cagrPct = (Math.pow(eqFactor, 1 / spanYears) - 1) * 100;
+                        const totRetPct = eqRun - 100;
+                        const cagrPct = isShortWindow ? totRetPct : ((Math.pow(eqFactor, 1 / spanYears) - 1) * 100);
                         const calmarTxt = nS < 3
                             ? '-'
                             : (maxDdPct > 0.1 ? (cagrPct / maxDdPct).toFixed(2) : (cagrPct > 0 ? '∞' : '0.00'));
+                        const metricScopeTag = `${isShortWindow ? ' (단기 비연환산)' : ''}${!nonOverlap ? ' (중첩)' : ''}`;
+                        // [v232 UP-6] Deterministic 200-trial random-entry permutation P-value (counters multi-engine data snooping)
+                        const permPVal = (() => {
+                            if (nS < 5 || candles.length < 30) return null;
+                            const obsMean = meanR;
+                            const maxEntryBar = candles.length - 12;
+                            if (maxEntryBar < 10) return null;
+                            let seedP = (nS * 2654435761 + candles.length * 1013904223) >>> 0;
+                            const nextRnd = () => {
+                                seedP = (seedP + 0x6D2B79F5) >>> 0;
+                                let t = Math.imul(seedP ^ (seedP >>> 15), 1 | seedP);
+                                t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+                                return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+                            };
+                            const signDir = btDir === 'short' ? -1 : 1;
+                            let geCount = 0;
+                            const trials = 200;
+                            for (let tr = 0; tr < trials; tr++) {
+                                let sumRnd = 0;
+                                for (let k = 0; k < nS; k++) {
+                                    const bi = Math.floor(nextRnd() * maxEntryBar);
+                                    const ePx = Number(candles[bi] && candles[bi].close) || 0;
+                                    const xPx = Number(candles[Math.min(candles.length - 1, bi + 10)] && candles[Math.min(candles.length - 1, bi + 10)].close) || 0;
+                                    if (ePx > 0 && xPx > 0) sumRnd += signDir * (((xPx / ePx) - 1) * 100);
+                                }
+                                if ((sumRnd / nS) >= obsMean) geCount++;
+                            }
+                            return (geCount + 1) / (trials + 1);
+                        })();
+                        const permBadgeHtml = permPVal != null
+                            ? `<span style="padding:1px 6px;border-radius:999px;font-size:10.5px;font-weight:800;background:${permPVal < 0.05 ? (isLight ? '#dcfce7' : 'rgba(16,185,129,0.2)') : (isLight ? '#f1f5f9' : 'rgba(148,163,184,0.16)')};color:${permPVal < 0.05 ? (isLight ? '#15803d' : '#34d399') : (isLight ? '#475569' : '#94a3b8')};" title="200회 무작위 진입 대조군 순열검정 p-value (p<0.05 시 통계적 우위 시사)">🎲 p=${permPVal.toFixed(3)}</span>`
+                            : '';
                         const sampleTag = nS < 20
                             ? `<span style="padding:1px 6px;border-radius:999px;font-size:10.5px;font-weight:800;background:${isLight ? '#fef3c7' : 'rgba(245,158,11,0.2)'};color:${isLight ? '#b45309' : '#fbbf24'};">⚠️ 소표본 (${nS}건&lt;20)</span>`
                             : `<span style="padding:1px 6px;border-radius:999px;font-size:10.5px;font-weight:800;background:${isLight ? '#e0f2fe' : 'rgba(56,189,248,0.16)'};color:${isLight ? '#0369a1' : '#7dd3fc'};">🔬 다중엔진(${results.length}종)</span>`;
@@ -13327,7 +13477,7 @@
                             <div id="cql-bt-stat-conf-strip" style="display:flex;flex-wrap:wrap;align-items:center;gap:9px;padding:7px 11px;margin-bottom:10px;border-radius:8px;border:1px solid ${isLight ? '#cbd5e1' : 'rgba(148,163,184,0.24)'};background:${isLight ? '#f8fafc' : 'rgba(15,23,42,0.52)'};font-size:11.5px;">
                                 <span>📊 <b>Wilson CI:</b> ${ciLo.toFixed(1)}~${ciHi.toFixed(1)}%</span>
                                 <span>📉 <b>MDD:</b> -${maxDdPct.toFixed(1)}% (수중 ${maxUw}거래 · ${maxLossRun}연패)</span>
-                                <span title="연환산 기준 기간 ${spanYears.toFixed(2)}년 · CAGR ${cagrPct >= 0 ? '+' : ''}${cagrPct.toFixed(1)}%">📐 <b>Sortino:</b> ${sortinoTxt} · <b>Calmar:</b> ${calmarTxt}</span>
+                                <span title="${isShortWindow ? '단기 비연환산 Trade Sortino / RoMaD' : `연환산 기준 기간 ${spanYears.toFixed(2)}년 · CAGR ${cagrPct >= 0 ? '+' : ''}${cagrPct.toFixed(1)}%`}">📐 <b>Sortino:</b> ${sortinoTxt} · <b>${isShortWindow ? 'RoMaD' : 'Calmar'}:</b> ${calmarTxt}${metricScopeTag}</span> ${permBadgeHtml}
                                 <span>⚖️ <b>Half-Kelly:</b> ${halfKellyPct.toFixed(1)}%</span>
                                 <span style="margin-left:auto;display:inline-flex;align-items:center;gap:6px;">
                                     ${sampleTag}
@@ -13844,7 +13994,8 @@
                         };
                         const safeCode = String((state.stock && state.stock.code) || 'chart').replace(/[^A-Za-z0-9._-]/g, '_');
                         const safeId = String(cur.id || 'strategy').replace(/[^A-Za-z0-9._-]/g, '_');
-                        const metaLine = `# SUMMARY,Symbol=${safeCode},TF=${String(state.timeframe || '1D')},Strategy=${safeId},Trades=${cur.trades.length},WinRate=${Number(cur.winRate || 0).toFixed(1)}%,AvgRet=${Number(cur.avgR10 || 0).toFixed(2)}%`;
+                        const pfTxtCsv = Number.isFinite(cur.pf) ? cur.pf.toFixed(2) : (cur.pf === Infinity ? 'INF' : '0.00');
+                        const metaLine = `# SUMMARY,Symbol=${safeCode},TF=${String(state.timeframe || '1D')},Dir=${btDir},Exit=${exitMode},CostPct=${includeCost ? roundTripCostPct : 0},Strategy=${safeId},Trades=${cur.trades.length},WinRate=${Number(cur.winRate10 || 0).toFixed(1)}%,AvgRet=${Number(cur.avg10 || 0).toFixed(2)}%,PF=${pfTxtCsv}`;
                         const hdr = ['No', 'EntryDate', 'ExitDate', 'EntryPx', 'ExitPx', 'ReturnPct', 'MFE_Pct', 'MAE_Pct', 'ExitReason'];
                         const rows = cur.trades.map((t, i) => [
                             i + 1,
@@ -14140,8 +14291,12 @@
         try {
             const v2Data = (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.getBottomAnalysisData === 'function')
                 ? window.ChartQuantLabV2.getBottomAnalysisData() : null;
-            if (v2Data && Array.isArray(v2Data.nakedPocs)) {
-                v2Data.nakedPocs.forEach(np => {
+            let npList = (v2Data && Array.isArray(v2Data.nakedPocs) && v2Data.nakedPocs.length) ? v2Data.nakedPocs : [];
+            if (!npList.length && window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.computeCalendarNakedPocs === 'function') {
+                npList = window.ChartQuantLabV2.computeCalendarNakedPocs(candles, state.timeframe, state.isOverseas) || [];
+            }
+            if (npList.length) {
+                npList.forEach(np => {
                     const p = Number(np && np.price);
                     if (p > 0) {
                         const sLbl = np.sessionKey ? `미테스트 nPOC (${np.sessionKey})` : '미테스트 nPOC';

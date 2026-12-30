@@ -2134,7 +2134,11 @@
                     try {
                         const i0 = Math.max(0, Math.min(inst.candles.length - 1, Math.floor(lr.from)));
                         const i1 = Math.max(0, Math.min(inst.candles.length - 1, Math.ceil(lr.to)));
-                        const toNum = (t) => (typeof t === 'number' ? t : Date.parse(`${String(t).slice(0, 10)}T00:00:00Z`) / 1000);
+        const toNum = (t) => {
+            if (typeof t === 'number' && Number.isFinite(t)) return t;
+            if (t && typeof t === 'object' && t.year) return Date.UTC(t.year, (t.month || 1) - 1, t.day || 1) / 1000;
+            return Date.parse(`${String(t).slice(0, 10)}T00:00:00Z`) / 1000;
+        };
                         const t0 = toNum(inst.candles[i0].time);
                         const t1 = toNum(inst.candles[i1].time);
                         if (Number.isFinite(t0) && Number.isFinite(t1) && t1 >= t0) {
@@ -3845,7 +3849,14 @@
                         <option value="area"${state.chartType === 'area' ? ' selected' : ''}>🏔️ 영역 차트</option>
                         <option value="baseline"${state.chartType === 'baseline' ? ' selected' : ''}>⚖️ 베이스라인</option>
                     </select>
-                    <button type="button" class="cs-mc-ind-btn${state.syncCrosshair ? ' active' : ''}" id="cs-mc-btn-sync" aria-pressed="${state.syncCrosshair ? 'true' : 'false'}" title="모든 분할 차트의 시간축 줌·스크롤 및 십자선 시점을 실시간 동기화합니다">🔗 동기화</button>
+                    ${(() => { const syncOn = !!(state.syncCrosshair || state.syncRange); return `<button type="button" class="cs-mc-ind-btn${syncOn ? ' active' : ''}" id="cs-mc-btn-sync" aria-pressed="${syncOn ? 'true' : 'false'}" title="모든 분할 차트의 시간축 줌·스크롤 및 십자선 시점을 실시간 동기화합니다">🔗 동기화</button>`; })()}
+                    <select id="cs-mc-bench-broadcast" class="cwp-type-select" aria-label="전 타일 벤치마크 일괄 비교" title="현재 모든 분할 차트에 벤치마크 지수 비교선을 한 번에 적용하거나 해제합니다">
+                        <option value="">⚔️ 전 타일 비교</option>
+                        <option value="^KS11|KOSPI">⚔️ 전 타일 KOSPI</option>
+                        <option value="^IXIC|NASDAQ">⚔️ 전 타일 NASDAQ</option>
+                        <option value="KRW-BTC|BTC">⚔️ 전 타일 BTC</option>
+                        <option value="__CLEAR__">✕ 전 타일 비교 해제</option>
+                    </select>
                     <div class="cs-mc-sync-bar" id="cs-mc-sync-bar" role="group" aria-label="멀티차트 5종 세부 동기화">
                         <label class="cs-mc-sync-chk" title="타일 간 마우스 십자선 시점 동기화"><input type="checkbox" data-mc-sync="syncCrosshair"${state.syncCrosshair ? ' checked' : ''}>십자선</label>
                         <label class="cs-mc-sync-chk" title="타일 간 시간축 줌·스크롤 범위 동기화"><input type="checkbox" data-mc-sync="syncRange"${state.syncRange ? ' checked' : ''}>시간범위</label>
@@ -3953,6 +3964,79 @@
                 renderGrid();
             });
         }
+        const benchBc = ov.querySelector('#cs-mc-bench-broadcast');
+        if (benchBc) {
+            benchBc.addEventListener('change', () => {
+                const val = String(benchBc.value || '');
+                if (!val) return;
+                if (val === '__CLEAR__') {
+                    for (let i = 0; i < state.layout; i++) {
+                        if (state.tickers[i]) {
+                            state.tickers[i].compare = null;
+                            applyTileCompareOverlay(i);
+                        }
+                    }
+                    if (typeof window.showToast === 'function') window.showToast('✕ 전 타일 벤치마크 비교를 해제했습니다.');
+                } else {
+                    const [cCode, cName] = val.split('|');
+                    for (let i = 0; i < state.layout; i++) {
+                        if (state.tickers[i] && String(state.tickers[i].code || '').toUpperCase() !== cCode.toUpperCase()) {
+                            state.tickers[i].compare = { code: cCode, name: cName || cCode };
+                            applyTileCompareOverlay(i);
+                        }
+                    }
+                    if (typeof window.showToast === 'function') window.showToast(`⚔️ 전 타일에 ${cName || cCode} 비교선을 적용했습니다.`);
+                }
+                savePrefs();
+                benchBc.value = '';
+            });
+        }
+        // [v232 UP-4] Drag-and-drop tile headers to reorder slots cleanly
+        let dragSrcSlot = -1;
+        ov.querySelectorAll('.cs-mc-tile-head').forEach(head => {
+            const tile = head.closest('.cs-mc-tile');
+            const slotIdx = tile ? Number(tile.getAttribute('data-mc-slot')) : -1;
+            if (!Number.isFinite(slotIdx) || slotIdx < 0) return;
+            head.setAttribute('draggable', 'true');
+            head.style.cursor = 'grab';
+            head.addEventListener('dragstart', (ev) => {
+                if (ev.target && ev.target.closest && ev.target.closest('button, select, input')) {
+                    ev.preventDefault();
+                    return;
+                }
+                dragSrcSlot = slotIdx;
+                if (ev.dataTransfer) {
+                    ev.dataTransfer.effectAllowed = 'move';
+                    ev.dataTransfer.setData('text/plain', String(slotIdx));
+                }
+                tile.style.opacity = '0.62';
+            });
+            head.addEventListener('dragend', () => {
+                dragSrcSlot = -1;
+                ov.querySelectorAll('.cs-mc-tile').forEach(t => { t.style.opacity = ''; t.style.outline = ''; });
+            });
+            head.addEventListener('dragover', (ev) => {
+                if (dragSrcSlot < 0 || dragSrcSlot === slotIdx) return;
+                ev.preventDefault();
+                tile.style.outline = '2px dashed #38bdf8';
+            });
+            head.addEventListener('dragleave', () => {
+                tile.style.outline = '';
+            });
+            head.addEventListener('drop', (ev) => {
+                ev.preventDefault();
+                tile.style.outline = '';
+                const fromIdx = dragSrcSlot;
+                dragSrcSlot = -1;
+                if (fromIdx < 0 || fromIdx === slotIdx || !state.tickers[fromIdx] || !state.tickers[slotIdx]) return;
+                const tmp = state.tickers[fromIdx];
+                state.tickers[fromIdx] = state.tickers[slotIdx];
+                state.tickers[slotIdx] = tmp;
+                savePrefs();
+                renderGrid();
+                if (typeof window.showToast === 'function') window.showToast(`⇄ 타일 #${fromIdx + 1} ↔ #${slotIdx + 1} 순서를 교체했습니다.`);
+            });
+        });
         // [v162 U-02] Cross-tile time & crosshair sync toggle
         const syncBtn = ov.querySelector('#cs-mc-btn-sync');
         if (syncBtn) {
@@ -4632,14 +4716,19 @@
             return;
         }
         loadPrefs();
-        if (opts && [3, 4, 5, 6].includes(Number(opts.layout))) state.layout = Number(opts.layout);
-        // [v153 U-05 / v162 U-01] Direct source or customTickers open support
-        if (opts && Array.isArray(opts.customTickers) && opts.customTickers.length > 0) {
+        const layoutAlias = { '1+2': 3, '2x2': 4, '2+3': 5, '3x2': 6 };
+        const reqLayout = opts ? (layoutAlias[opts.layout] || Number(opts.layout)) : NaN;
+        if ([3, 4, 5, 6].includes(reqLayout)) state.layout = reqLayout;
+        // [v153 U-05 / v162 U-01 / v232 P0-2] Direct source or customTickers/customStocks open support
+        const incomingCustom = opts && (Array.isArray(opts.customTickers) && opts.customTickers.length > 0
+            ? opts.customTickers
+            : (Array.isArray(opts.customStocks) && opts.customStocks.length > 0 ? opts.customStocks : null));
+        if (incomingCustom) {
             state.source = 'custom';
-            const norm = opts.customTickers.map(t => ({
-                code: String(t.code || '').trim(),
-                name: String(t.name || t.code || '').trim(),
-                tf: normalizeTf(t.tf, state.timeframe)
+            const norm = incomingCustom.map(t => ({
+                code: String((t && typeof t === 'object' ? t.code : t) || '').trim(),
+                name: String((t && typeof t === 'object' ? (t.name || t.code) : t) || '').trim(),
+                tf: normalizeTf(t && typeof t === 'object' ? t.tf : null, state.timeframe)
             })).filter(t => t.code);
             const fallback = resolveTickersForSource('kr6');
             while (norm.length < 6) {
@@ -4656,6 +4745,7 @@
         if (!ov) return;
         state.open = true;
         ov.classList.add('is-open');
+        try { window.dispatchEvent(new CustomEvent('dajavata:multichart-opened')); } catch (e) {}
         const mainWrap = document.getElementById('cs-chart-wrapper');
         if (mainWrap) mainWrap.style.display = 'none';
         const mainResizer = document.getElementById('cs-resizer-v');

@@ -438,6 +438,7 @@
         const dnRgb = isGlobal ? '239, 68, 68' : '59, 130, 246';
 
         profiles.forEach(pr => {
+            if (pr && pr.hidden) return;
             const sIdx = findBarIndexByTime(candles, pr.startTime);
             if (sIdx < 0) return;
             // Strictly causal: AVP anchors to latest CAUSAL candle; FRVP clamps to causal window
@@ -1026,6 +1027,7 @@
         } catch (e) {}
 
         list.forEach((dr, drIdx) => {
+            if (dr && dr.hidden) return;
             if (dr.kind === 'bar_pattern') {
                 const sIdx = findBarIndexByTime(candles, dr.startTime);
                 const eIdx = findBarIndexByTime(candles, dr.endTime);
@@ -1505,9 +1507,15 @@
         e.stopPropagation();
         state.proDrawPoints.push({ idx, time: bar.time, price: px });
 
+        const fmtBlindSafeDate = (t, barIdx) => {
+            if (document.body && document.body.classList.contains('tv2-replay-blind')) {
+                return Number.isFinite(barIdx) ? `Bar #${barIdx + 1}` : 'BLIND';
+            }
+            return candleTimeToYmd(t);
+        };
         if (state.proDrawMode === 'bar_pattern') {
             if (state.proDrawPoints.length === 1) {
-                showToast(`👻 시작봉 선택 (${candleTimeToYmd(bar.time)}) — 종료봉을 클릭하세요`);
+                showToast(`👻 시작봉 선택 (${fmtBlindSafeDate(bar.time, idx)}) — 종료봉을 클릭하세요`);
                 renderVolumeProfiles();
             } else {
                 const [pA, pB] = state.proDrawPoints;
@@ -1533,7 +1541,7 @@
 
         if (state.proDrawMode === 'reg_channel') {
             if (state.proDrawPoints.length === 1) {
-                showToast(`📐 시작봉 선택 (${candleTimeToYmd(bar.time)}) — 종료봉을 클릭하세요`);
+                showToast(`📐 시작봉 선택 (${fmtBlindSafeDate(bar.time, idx)}) — 종료봉을 클릭하세요`);
                 renderVolumeProfiles();
             } else {
                 const [pA, pB] = state.proDrawPoints;
@@ -1557,7 +1565,7 @@
 
         if (state.proDrawMode === 'pitchfork') {
             if (state.proDrawPoints.length < 3) {
-                showToast(`🔱 P${state.proDrawPoints.length} 선택 (${candleTimeToYmd(bar.time)}) — P${state.proDrawPoints.length + 1} 지점을 클릭하세요`);
+                showToast(`🔱 P${state.proDrawPoints.length} 선택 (${fmtBlindSafeDate(bar.time, idx)}) — P${state.proDrawPoints.length + 1} 지점을 클릭하세요`);
                 renderVolumeProfiles();
             } else {
                 const [p1, p2, p3] = state.proDrawPoints;
@@ -1693,7 +1701,8 @@
         e.stopPropagation();
         if (!state.vpPickStart) {
             state.vpPickStart = { time: bar.time, idx };
-            showToast(`📊 시작봉 선택 (${candleTimeToYmd(bar.time)}) — 종료 캔들을 클릭하세요`);
+            const _vpLbl = (document.body && document.body.classList.contains('tv2-replay-blind')) ? `Bar #${idx + 1}` : candleTimeToYmd(bar.time);
+            showToast(`📊 시작봉 선택 (${_vpLbl}) — 종료 캔들을 클릭하세요`);
             renderVolumeProfiles();
         } else {
             const startTime = state.vpPickStart.time;
@@ -1824,7 +1833,8 @@
                     }
                 } else if (act === 'avp') {
                     addVolumeProfile(meta.code, { mode: 'avp', startTime: bar.time, endTime: null });
-                    showToast(`⚓ 앵커드 매물대(AVP) 작도 (${barYmd} → 현재)`);
+                    const _avpLbl = (document.body && document.body.classList.contains('tv2-replay-blind')) ? 'BLIND' : barYmd;
+                    showToast(`⚓ 앵커드 매물대(AVP) 작도 (${_avpLbl} → 현재)`);
                 } else if (act === 'frvp') {
                     setFrvpPickMode(true);
                 } else if (act === 'clear-vp') {
@@ -2498,7 +2508,8 @@
             badge.style.left = `${Math.round(item.x)}px`;
             badge.style.top = `${Math.round(item.y)}px`;
             badge.textContent = item.code;
-            badge.setAttribute('aria-label', `${item.meta.name} ${candleTimeToYmd(item.time)}`);
+            const _cpatBlind = !!(document.body && document.body.classList.contains('tv2-replay-blind'));
+            badge.setAttribute('aria-label', `${item.meta.name} ${_cpatBlind ? 'BLIND' : candleTimeToYmd(item.time)}`);
             const openTip = () => {
                 let tip = document.getElementById('tv2-cpat-tip');
                 if (!tip) {
@@ -3412,8 +3423,9 @@
                                 const isOosTr = Number.isInteger(tr.entryIdx) && tr.entryIdx >= oosCut;
                                 return { ...tr, ddAfter, isOosTr };
                             });
+                            const _stBlind = !!(document.body && document.body.classList.contains('tv2-replay-blind'));
                             return enriched.slice().reverse().map((tr, idx) => `
-                            <tr class="tv2-st-trow" data-st-jump="${esc(tr.entryDate)}" data-st-jump-idx="${Number.isInteger(tr.entryIdx) ? tr.entryIdx : ''}" style="cursor:pointer;">
+                            <tr class="tv2-st-trow" data-st-jump="${_stBlind ? '' : esc(tr.entryDate)}" data-st-jump-idx="${Number.isInteger(tr.entryIdx) ? tr.entryIdx : ''}" style="cursor:pointer;">
                                 <td>${enriched.length - idx}</td>
                                 <td><span style="font-size:10px;padding:1px 5px;border-radius:4px;font-weight:700;background:${tr.isOosTr ? 'rgba(56,189,248,0.18)' : 'rgba(148,163,184,0.16)'};color:${tr.isOosTr ? '#38bdf8' : '#94a3b8'};">${candles.length < 60 ? '전체' : (tr.isOosTr ? 'OOS' : 'IS')}</span></td>
                                 <td><b>${(document.body && document.body.classList.contains('tv2-replay-blind')) ? `Bar #${(tr.entryIdx != null ? tr.entryIdx + 1 : idx + 1)}` : esc(tr.entryDate)}</b></td>
@@ -3591,12 +3603,14 @@
                 hud.textContent = text;
                 const hw = host.clientWidth || 640;
                 const hh = host.clientHeight || 420;
-                hud.style.left = `${Math.max(8, Math.min(hw - 260, Math.round(rx + 14)))}px`;
+                const hudW = Math.min(hw - 16, hud.offsetWidth || 220);
+                hud.style.left = `${Math.max(8, Math.min(hw - hudW - 8, Math.round(rx + 14)))}px`;
                 hud.style.top = `${Math.max(8, Math.min(hh - 36, Math.round(ry - 34)))}px`;
             };
             const rollbackActiveDrag = () => {
                 if (!activeDrag) return;
                 const kind = activeDrag.kind;
+                const relPid = activeDrag.pointerId;
                 if (dragSnapshot) {
                     if (kind === 'frvp') {
                         state._vpDraft = null;
@@ -3614,6 +3628,8 @@
                 dragDirty = false;
                 state._rollbackDrag = null;
                 host.style.cursor = '';
+                host.style.touchAction = '';
+                if (relPid != null) { try { host.releasePointerCapture(relPid); } catch (e) {} }
                 hideDragHud();
                 renderVolumeProfiles();
                 showToast('작도 드래그 취소 (원복 완료)');
@@ -3633,8 +3649,9 @@
                 const rect = host.getBoundingClientRect();
                 const hit = findHitHandle(ev.clientX - rect.left, ev.clientY - rect.top, ev.pointerType === 'touch');
                 if (!hit) return;
-                activeDrag = { ...hit };
+                activeDrag = { ...hit, pointerId: ev.pointerId };
                 dragDirty = false;
+                host.style.touchAction = 'none';
                 try {
                     const baseStore = hit.kind === 'frvp' ? loadAllVpStore() : loadAllProDrawStore();
                     dragSnapshot = JSON.parse(JSON.stringify(baseStore));
@@ -3758,6 +3775,7 @@
                 dragDirty = false;
                 state._rollbackDrag = null;
                 host.style.cursor = '';
+                host.style.touchAction = '';
                 hideDragHud();
                 try { host.releasePointerCapture(ev.pointerId); } catch (e) {}
             };
@@ -3951,6 +3969,7 @@
             if (e.key === 'Escape') {
                 if (typeof state._rollbackDrag === 'function') {
                     e.preventDefault();
+                    e.stopPropagation();
                     state._rollbackDrag();
                     return;
                 }
@@ -4296,8 +4315,94 @@
         }
     }
 
+    // [v232 UP-3] Unified Object Tree & Undo Bridge for Wave2 Pro Drawings (FRVP/AVP/OLS/BarPattern/Pitchfork)
+    const _proUndoStack = [];
+    function pushProUndoSnapshot(kind, code) {
+        try {
+            const store = kind === 'vp' ? loadAllVpStore() : loadAllProDrawStore();
+            _proUndoStack.push({ kind, code, snap: JSON.parse(JSON.stringify(store)) });
+            if (_proUndoStack.length > 20) _proUndoStack.shift();
+        } catch (e) {}
+    }
+    function getProDrawingsSummary() {
+        const st = getScannerState();
+        const meta = getActiveStockMeta(st);
+        if (!meta || !meta.code) return [];
+        const out = [];
+        const vps = getProfilesForCode(meta.code);
+        vps.forEach((p, idx) => {
+            out.push({
+                kind: 'vp',
+                id: String(p.id || idx),
+                label: p.mode === 'avp' ? '⚓ 앵커드 매물대 (AVP)' : '📊 구간 매물대 (FRVP)',
+                hidden: !!p.hidden
+            });
+        });
+        const drs = getProDrawingsForCode(meta.code);
+        const nameMap = {
+            bar_pattern: '👻 바 패턴 고스트',
+            reg_channel: '📐 OLS 선형회귀 채널',
+            pitchfork: '🔱 앤드류스 피치포크'
+        };
+        drs.forEach((d, idx) => {
+            out.push({
+                kind: 'pro',
+                id: String(d.id || idx),
+                label: nameMap[d.kind] || `📐 ${d.kind || 'Pro 작도'}`,
+                hidden: !!d.hidden
+            });
+        });
+        return out;
+    }
+    function toggleProDrawingHidden(kind, id) {
+        const st = getScannerState();
+        const meta = getActiveStockMeta(st);
+        if (!meta || !meta.code) return false;
+        pushProUndoSnapshot(kind, meta.code);
+        if (kind === 'vp') {
+            const store = loadAllVpStore();
+            const list = Array.isArray(store[meta.code]) ? store[meta.code] : [];
+            const item = list.find(x => String(x.id) === String(id));
+            if (!item) return false;
+            item.hidden = !item.hidden;
+            saveAllVpStore(store);
+        } else {
+            const store = loadAllProDrawStore();
+            const list = Array.isArray(store[meta.code]) ? store[meta.code] : [];
+            const item = list.find(x => String(x.id) === String(id));
+            if (!item) return false;
+            item.hidden = !item.hidden;
+            saveAllProDrawStore(store);
+        }
+        renderVolumeProfiles();
+        return true;
+    }
+    function deleteProDrawingById(kind, id) {
+        const st = getScannerState();
+        const meta = getActiveStockMeta(st);
+        if (!meta || !meta.code) return false;
+        pushProUndoSnapshot(kind, meta.code);
+        if (kind === 'vp') removeVolumeProfile(meta.code, id);
+        else removeProDrawing(meta.code, id);
+        return true;
+    }
+    function undoLastProDrawing() {
+        const last = _proUndoStack.pop();
+        if (!last) return false;
+        if (last.kind === 'vp') saveAllVpStore(last.snap, false);
+        else saveAllProDrawStore(last.snap, false);
+        renderVolumeProfiles();
+        showToast('↩ 직전 Pro 작도 변경을 되돌렸습니다.');
+        return true;
+    }
+
     window.DajavataTvWave2 = {
         __loaded: true,
+        getProDrawingsSummary,
+        toggleProDrawingHidden,
+        deleteProDrawingById,
+        undoLastProDrawing,
+        canUndoProDrawing: () => _proUndoStack.length > 0,
         computeVolumeProfileRange,
         addVolumeProfile,
         clearVolumeProfilesForCode,

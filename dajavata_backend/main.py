@@ -225,6 +225,86 @@ async def startup_event():
     background_task_ref = asyncio.create_task(periodic_update())
 
 app.add_middleware(GZipMiddleware, minimum_size=1000)
+
+# [v232 P1-20] Pre-auth body size & rate-limit guard for all 11 Admin CMS POST routes (prevents Render 512MB OOM DoS)
+_ADMIN_CMS_SMALL_PATHS = frozenset({
+    "/api/insights/verify-admin",
+    "/api/insights/delete",
+    "/api/company/delete",
+    "/api/learning/delete",
+    "/api/books/delete",
+    "/api/math/delete",
+})
+_ADMIN_CMS_SAVE_PATHS = frozenset({
+    "/api/insights/save",
+    "/api/company/save",
+    "/api/learning/save",
+    "/api/books/save",
+    "/api/math/save",
+})
+
+
+@app.middleware("http")
+async def _admin_cms_preauth_guard(request: Request, call_next):
+    if request.method == "POST":
+        path = request.url.path
+        limit_bytes = 0
+        if path in _ADMIN_CMS_SMALL_PATHS:
+            limit_bytes = 16 * 1024
+        elif path in _ADMIN_CMS_SAVE_PATHS:
+            limit_bytes = 2 * 1024 * 1024
+        if limit_bytes > 0:
+            if path != "/api/insights/verify-admin":
+                try:
+                    _check_rate_limit("admin_cms", get_client_ip(request), max_req=30, window_sec=60.0)
+                except HTTPException as he:
+                    return Response(
+                        content=json.dumps({"detail": he.detail}, ensure_ascii=False),
+                        status_code=he.status_code,
+                        media_type="application/json",
+                    )
+            cl = request.headers.get("content-length")
+            if cl:
+                try:
+                    if int(cl) > limit_bytes:
+                        return Response(
+                            content='{"detail":"Request body too large"}',
+                            status_code=413,
+                            media_type="application/json",
+                        )
+                except ValueError:
+                    pass
+            chunks = []
+            total_b = 0
+            async for chunk in request.stream():
+                total_b += len(chunk)
+                if total_b > limit_bytes:
+                    return Response(
+                        content='{"detail":"Request body too large"}',
+                        status_code=413,
+                        media_type="application/json",
+                    )
+                chunks.append(chunk)
+            body_bytes = b"".join(chunks)
+            request._body = body_bytes
+    return await call_next(request)
+
+
+def _encode_cached_json_payload(data_obj: Any) -> Dict[str, Any]:
+    """[v232 UP-10] Pre-serialize JSON UTF-8 bytes + weak ETag to eliminate repeat json.dumps CPU spikes."""
+    raw_bytes = json.dumps(data_obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    etag = f'W/"{hashlib.sha256(raw_bytes).hexdigest()[:16]}"'
+    return {"bytes": raw_bytes, "etag": etag}
+
+
+def _serve_preencoded_json(request: Optional[Request], raw_bytes: bytes, etag: str, cache_control: Optional[str] = None) -> Response:
+    hdrs: Dict[str, str] = {"ETag": etag}
+    if cache_control:
+        hdrs["Cache-Control"] = cache_control
+    inm = (request.headers.get("if-none-match") or "").strip() if request is not None else ""
+    if inm and (inm == etag or inm == etag.replace("W/", "") or f"W/{inm}" == etag):
+        return Response(status_code=304, headers=hdrs)
+    return Response(content=raw_bytes, media_type="application/json; charset=utf-8", headers=hdrs)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -1213,45 +1293,101 @@ def is_valid_num(val):
         return False
 
 def fetch_stock_data(symbol: str, count: int = 300):
-    import pandas as pd
+    """[v232 P1-19] Pure-Python Naver fchart OHLCV loader (zero pandas/numpy RSS overhead on Render 512MB)."""
     url = f"https://fchart.stock.naver.com/sise.nhn?symbol={symbol}&timeframe=day&count={count}&requestType=0"
     res = _FAST_HTTP_SESSION.get(url, timeout=5)
     res.raise_for_status()
 
     root = ET.fromstring(res.text)
     items = root.findall('.//item')
-
     if not items:
         return None
 
-    data = []
+    rows = []
     for item in items:
-        val = item.attrib['data'].split('|')
-        data.append({
-            'Date': pd.to_datetime(val[0]),
-            'Open': float(val[1]),
-            'High': float(val[2]),
-            'Low': float(val[3]),
-            'Close': float(val[4]),
-            'Volume': float(val[5])
-        })
+        val = (item.attrib.get('data') or '').split('|')
+        if len(val) < 6:
+            continue
+        raw_d = val[0].strip()
+        iso_d = f"{raw_d[:4]}-{raw_d[4:6]}-{raw_d[6:8]}" if len(raw_d) == 8 and raw_d.isdigit() else raw_d
+        try:
+            rows.append({
+                'Date': iso_d,
+                'Open': float(val[1]),
+                'High': float(val[2]),
+                'Low': float(val[3]),
+                'Close': float(val[4]),
+                'Volume': float(val[5]),
+            })
+        except (ValueError, TypeError):
+            continue
+    if not rows:
+        return None
+    rows.sort(key=lambda r: r['Date'])
+    return rows
 
-    df = pd.DataFrame(data)
-    df.sort_values('Date', inplace=True)
-    df.reset_index(drop=True, inplace=True)
-    return df
 
-def compute_hts_rsi(series, period=14):
-    delta = series.diff()
-    u = delta.clip(lower=0)
-    d = (-delta).clip(lower=0)
-    avg_u = u.ewm(alpha=1/period, min_periods=period, adjust=False).mean()
-    avg_d = d.ewm(alpha=1/period, min_periods=period, adjust=False).mean()
-    rs = avg_u / avg_d
-    rsi = 100 - (100 / (1 + rs))
-    return rsi
+def compute_hts_rsi(closes: List[float], period: int = 14) -> List[Optional[float]]:
+    """Pure-Python Wilder RSI matching pandas ewm(alpha=1/period, min_periods=period, adjust=False)."""
+    n = len(closes)
+    out: List[Optional[float]] = [None] * n
+    if n <= period:
+        return out
+    alpha = 1.0 / float(period)
+    avg_u: Optional[float] = None
+    avg_d: Optional[float] = None
+    valid_cnt = 0
+    for i in range(1, n):
+        delta = closes[i] - closes[i - 1]
+        u = delta if delta > 0.0 else 0.0
+        d = -delta if delta < 0.0 else 0.0
+        if avg_u is None:
+            avg_u = u
+            avg_d = d
+        else:
+            avg_u = (1.0 - alpha) * avg_u + alpha * u
+            avg_d = (1.0 - alpha) * avg_d + alpha * d
+        valid_cnt += 1
+        if valid_cnt >= period:
+            if avg_d == 0.0:
+                out[i] = 100.0 if (avg_u or 0.0) > 0.0 else None
+            else:
+                rs = (avg_u or 0.0) / avg_d
+                out[i] = 100.0 - (100.0 / (1.0 + rs))
+    return out
+
+
+def _rolling_sma(vals: List[Optional[float]], window: int) -> List[Optional[float]]:
+    n = len(vals)
+    out: List[Optional[float]] = [None] * n
+    for i in range(window - 1, n):
+        seg = vals[i - window + 1:i + 1]
+        if any(v is None for v in seg):
+            continue
+        out[i] = sum(seg) / float(window)
+    return out
+
+
+def _rolling_std_ddof1(vals: List[float], window: int, means: List[Optional[float]]) -> List[Optional[float]]:
+    n = len(vals)
+    out: List[Optional[float]] = [None] * n
+    if window < 2:
+        return out
+    denom = float(window - 1)
+    for i in range(window - 1, n):
+        m = means[i]
+        if m is None:
+            continue
+        ss = 0.0
+        for j in range(i - window + 1, i + 1):
+            diff = vals[j] - m
+            ss += diff * diff
+        out[i] = math.sqrt(ss / denom)
+    return out
+
 
 _smc_chart_cache = {}
+
 
 @app.get("/api/chart/smc")
 def get_smc_data(request: Request, symbol: str):
@@ -1262,74 +1398,59 @@ def get_smc_data(request: Request, symbol: str):
         hit_smc = _smc_chart_cache.get(symbol)
         if hit_smc and (now_smc - float(hit_smc.get("ts", 0)) < 300.0):
             return hit_smc["data"]
-    import numpy as np
-    df = fetch_stock_data(symbol, count=300)
-    if df is None:
-        raise HTTPException(status_code=404, detail="Stock not found")
+    with _get_chart_key_lock(f"smc:{symbol}"):
+        now_smc = time.time()
+        with _MEM_CACHE_LOCK:
+            hit_smc = _smc_chart_cache.get(symbol)
+            if hit_smc and (now_smc - float(hit_smc.get("ts", 0)) < 300.0):
+                return hit_smc["data"]
+        rows = fetch_stock_data(symbol, count=300)
+        if not rows:
+            raise HTTPException(status_code=404, detail="Stock not found")
 
-    df['MA20'] = df['Close'].rolling(window=20).mean()
-    df['MA60'] = df['Close'].rolling(window=60).mean()
-    df['MA120'] = df['Close'].rolling(window=120).mean()
+        dates = [r['Date'] for r in rows]
+        closes = [r['Close'] for r in rows]
+        ohlc = [[r['Open'], r['Close'], r['Low'], r['High']] for r in rows]
+        volumes = [r['Volume'] for r in rows]
 
-    # Bollinger Bands (20, 2)
-    std20 = df['Close'].rolling(window=20).std()
-    df['BB_Upper'] = df['MA20'] + (std20 * 2)
-    df['BB_Lower'] = df['MA20'] - (std20 * 2)
+        ma20 = _rolling_sma(closes, 20)
+        ma60 = _rolling_sma(closes, 60)
+        std20 = _rolling_std_ddof1(closes, 20, ma20)
+        bb_up = [(m + 2.0 * s) if (m is not None and s is not None) else None for m, s in zip(ma20, std20)]
+        bb_low = [(m - 2.0 * s) if (m is not None and s is not None) else None for m, s in zip(ma20, std20)]
+        rsi = compute_hts_rsi(closes, period=14)
+        rsi_ma = _rolling_sma(rsi, 9)
 
-    df['RSI'] = compute_hts_rsi(df['Close'], period=14)
-    df['RSI_MA9'] = df['RSI'].rolling(window=9).mean()
+        buy_signals = []
+        sell_signals = []
+        for idx in range(1, len(rows)):
+            r_cur, r_prev = rsi[idx], rsi[idx - 1]
+            m_cur, m_prev = rsi_ma[idx], rsi_ma[idx - 1]
+            if r_cur is None or r_prev is None or m_cur is None or m_prev is None:
+                continue
+            if r_cur < 60.0 and r_cur > m_cur and r_prev <= m_prev:
+                buy_signals.append({'coord': [dates[idx], rows[idx]['Low']], 'value': 'Buy', 'rsi': r_cur})
+            if r_cur > 60.0 and r_cur < m_cur and r_prev >= m_prev:
+                sell_signals.append({'coord': [dates[idx], rows[idx]['High']], 'value': 'Sell', 'rsi': r_cur})
 
-    df['Vol_MA20'] = df['Volume'].rolling(window=20).mean()
-
-    # Find Buy/Sell signals
-    rsi_crossup = (df['RSI'] > df['RSI_MA9']) & (df['RSI'].shift(1) <= df['RSI_MA9'].shift(1))
-    df['Buy_Signal'] = (df['RSI'] < 60) & rsi_crossup
-
-    rsi_crossdown = (df['RSI'] < df['RSI_MA9']) & (df['RSI'].shift(1) >= df['RSI_MA9'].shift(1))
-    df['Sell_Signal'] = (df['RSI'] > 60) & rsi_crossdown
-
-    # Replace NaNs with None for JSON serialization
-    df = df.replace({np.nan: None})
-    
-    # We will format this to a structure ECharts can consume easily
-    dates = df['Date'].dt.strftime('%Y-%m-%d').tolist()
-    # ECharts candlestick data format: [open, close, lowest, highest]
-    ohlc = df[['Open', 'Close', 'Low', 'High']].values.tolist()
-    volumes = df['Volume'].tolist()
-    ma20 = df['MA20'].tolist()
-    ma60 = df['MA60'].tolist()
-    bb_up = df['BB_Upper'].tolist()
-    bb_low = df['BB_Lower'].tolist()
-    rsi = df['RSI'].tolist()
-    rsi_ma = df['RSI_MA9'].tolist()
-    
-    # Buy/Sell markers
-    buy_signals = []
-    sell_signals = []
-    for idx, row in df.iterrows():
-        if row['Buy_Signal']:
-            buy_signals.append({'coord': [dates[idx], row['Low']], 'value': 'Buy', 'rsi': row['RSI']})
-        if row['Sell_Signal']:
-            sell_signals.append({'coord': [dates[idx], row['High']], 'value': 'Sell', 'rsi': row['RSI']})
-            
-    smc_payload = {
-        "dates": dates,
-        "ohlc": ohlc,
-        "volumes": volumes,
-        "ma20": ma20,
-        "ma60": ma60,
-        "bb_up": bb_up,
-        "bb_low": bb_low,
-        "rsi": rsi,
-        "rsi_ma": rsi_ma,
-        "buy_signals": buy_signals,
-        "sell_signals": sell_signals,
-        "symbol": symbol
-    }
-    with _MEM_CACHE_LOCK:
-        _smc_chart_cache[symbol] = {"ts": now_smc, "data": smc_payload}
-    _prune_ttl_cache(_smc_chart_cache, max_size=80 if os.getenv("RENDER") else 200, ttl_sec=300.0)
-    return smc_payload
+        smc_payload = {
+            "dates": dates,
+            "ohlc": ohlc,
+            "volumes": volumes,
+            "ma20": ma20,
+            "ma60": ma60,
+            "bb_up": bb_up,
+            "bb_low": bb_low,
+            "rsi": rsi,
+            "rsi_ma": rsi_ma,
+            "buy_signals": buy_signals,
+            "sell_signals": sell_signals,
+            "symbol": symbol,
+        }
+        with _MEM_CACHE_LOCK:
+            _smc_chart_cache[symbol] = {"ts": now_smc, "data": smc_payload}
+        _prune_ttl_cache(_smc_chart_cache, max_size=80 if os.getenv("RENDER") else 200, ttl_sec=300.0)
+        return smc_payload
 
 def get_zigzags(df, pct_change=0.15):
     zigzags = []
@@ -2108,18 +2229,24 @@ _live_fundamentals_cache = None
 _live_fundamentals_time = 0
 _LIVE_FUNDAMENTALS_LOCK = threading.Lock()
 
+_live_fundamentals_encoded: Optional[Dict[str, Any]] = None
+
+
 @app.get("/api/stocks/fundamentals")
-def get_stocks_fundamentals(response: Response):
-    global _live_fundamentals_cache, _live_fundamentals_time
+def get_stocks_fundamentals(request: Request, response: Response):
+    global _live_fundamentals_cache, _live_fundamentals_time, _live_fundamentals_encoded
     response.headers["Cache-Control"] = "public, max-age=30, stale-while-revalidate=60"
     now = time.time()
-    if _live_fundamentals_cache and (now - _live_fundamentals_time < 60):
-        return _live_fundamentals_cache
+    if _live_fundamentals_encoded and (now - _live_fundamentals_time < 60):
+        return _serve_preencoded_json(request, _live_fundamentals_encoded["bytes"], _live_fundamentals_encoded["etag"], "public, max-age=30, stale-while-revalidate=60")
     with _LIVE_FUNDAMENTALS_LOCK:
         now = time.time()
-        if _live_fundamentals_cache and (now - _live_fundamentals_time < 60):
-            return _live_fundamentals_cache
-        return _load_stocks_fundamentals_locked(response, now)
+        if _live_fundamentals_encoded and (now - _live_fundamentals_time < 60):
+            return _serve_preencoded_json(request, _live_fundamentals_encoded["bytes"], _live_fundamentals_encoded["etag"], "public, max-age=30, stale-while-revalidate=60")
+        res = _load_stocks_fundamentals_locked(response, now)
+        if _live_fundamentals_encoded and isinstance(res, dict) and not res.get("warming"):
+            return _serve_preencoded_json(request, _live_fundamentals_encoded["bytes"], _live_fundamentals_encoded["etag"], "public, max-age=30, stale-while-revalidate=60")
+        return res
 
 
 def _load_stocks_fundamentals_locked(response: Response, now: float):
@@ -2179,9 +2306,15 @@ def _load_stocks_fundamentals_locked(response: Response, now: float):
                 update_str = now_k.strftime("%m.%d %H:%M")
                 updated_iso = now_k.strftime("%Y-%m-%d %H:%M:%S")
                 _overlay_live_krx_on_stock_list(data, live_map, update_str)
+                global _live_fundamentals_encoded
                 result = {"stocks": sanitize(data), "updated_at": updated_iso}
                 _live_fundamentals_cache = result
+                _live_fundamentals_encoded = _encode_cached_json_payload(result)
                 _live_fundamentals_time = now
+                # [v232 UP-10] Single-copy RAM diet on Render: drop duplicate raw dict while keeping lightweight ETag meta
+                if os.getenv("RENDER"):
+                    with _MEM_CACHE_LOCK:
+                        _RAW_JSON_ETAG_CACHE.pop("all_stocks.json", None)
                 return result
             else:
                 # Do NOT cache un-overlaid cold-boot disk prices for 60s or stamp a fake future slot
@@ -3723,6 +3856,18 @@ def get_stock_investor_flow(request: Request, code: str, days: int = 240):
         if len(flows_all) >= target_days or c_data.get("complete"):
             return {**c_data, "flows": flows_all[-target_days:]}
 
+    with _get_chart_key_lock(f"invflow:{clean_code}"):
+        now_ts = time.time()
+        cached = _investor_flow_cache.get(clean_code)
+        if cached and (now_ts - cached["ts"] < 900):
+            c_data = cached["data"]
+            flows_all = c_data.get("flows", [])
+            if len(flows_all) >= target_days or c_data.get("complete"):
+                return {**c_data, "flows": flows_all[-target_days:]}
+        return _fetch_investor_flow_locked(clean_code, target_days, now_ts)
+
+
+def _fetch_investor_flow_locked(clean_code: str, target_days: int, now_ts: float):
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0.0.0 Safari/537.36",
         "Referer": f"https://m.stock.naver.com/domestic/stock/{clean_code}/investor"
@@ -3853,7 +3998,11 @@ def get_stock_chart(request: Request, code: str, periodType: str = "dayCandle", 
     if cached:
         age = now_ts - cached["ts"]
         if age < cache_ttl:
-            return cached["data"]
+            if "bytes" not in cached or "etag" not in cached:
+                enc_c = _encode_cached_json_payload(cached["data"])
+                cached["bytes"] = enc_c["bytes"]
+                cached["etag"] = enc_c["etag"]
+            return _serve_preencoded_json(request, cached["bytes"], cached["etag"], f"public, max-age={min(60, cache_ttl)}")
         if age < 3600:
             _swr_cap = 8 if os.getenv("RENDER") else 24
             with _swr_lock:
@@ -3904,7 +4053,8 @@ def get_stock_chart(request: Request, code: str, periodType: str = "dayCandle", 
                 return result
             with _MEM_CACHE_LOCK:
                 store_ts = (now_ts - max(0, cache_ttl - 30)) if result.get("partial") else now_ts
-                _stock_chart_cache[clean_key] = {"ts": store_ts, "data": result}
+                _enc_ch = _encode_cached_json_payload(result)
+                _stock_chart_cache[clean_key] = {"ts": store_ts, "data": result, "bytes": _enc_ch["bytes"], "etag": _enc_ch["etag"]}
                 _chart_negative_cache.pop(clean_key, None)
             _chart_cap = 160 if os.getenv("RENDER") else 500
             _prune_ttl_cache(_stock_chart_cache, max_size=_chart_cap, ttl_sec=3600)
@@ -6100,7 +6250,7 @@ def _safe_int(val, default: int = 0) -> int:
         return default
 
 
-_RESERVED_PROFILE_IDS = frozenset({"official_desk", "admin", "system"})
+_RESERVED_PROFILE_IDS = frozenset({"official_desk", "admin", "system", "guest"})
 _PRIVATE_PROFILE_KEYS = frozenset({"ownerSecretHash", "ownerSecret", "password", "passwordHash", "secret", "token"})
 
 
@@ -6371,8 +6521,12 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str, header_a
             if client_ip and not is_admin:
                 _check_rate_limit("create_post_ip", client_ip, max_req=15, window_sec=3600.0)
             uid = str(body.get("authorId") or "guest").strip()[:64]
-            _enforce_profile_mutation_auth(uid, profiles, body, header_owner_secret, is_admin)
-            prof = profiles.get(uid) or {"nickname": sanitize_html_content(str(body.get("authorNick") or "트레이더"))[:24], "tier": 1}
+            if uid.lower() != "guest":
+                _enforce_profile_mutation_auth(uid, profiles, body, header_owner_secret, is_admin)
+                prof = profiles.get(uid) or {"nickname": sanitize_html_content(str(body.get("authorNick") or "트레이더"))[:24], "tier": 1}
+            else:
+                uid = "guest"
+                prof = {"nickname": sanitize_html_content(str(body.get("authorNick") or "트레이더"))[:24], "tier": 1}
             new_post = {
                 "id": f"post-{int(time.time() * 1000)}",
                 "channel": str(body.get("channel") or "kr-theme")[:24],
@@ -6580,9 +6734,12 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str, header_a
             owner_secret_raw = str(body.get("ownerSecret") or header_owner_secret or "").strip()
             owner_secret_hash = _hash_owner_secret(owner_secret_raw)
             tkt_uid = str(body.get("authorId") or "guest").strip()[:64]
-            if tkt_uid and tkt_uid != "guest":
+            if tkt_uid and tkt_uid.lower() != "guest":
                 _enforce_profile_mutation_auth(tkt_uid, profiles, body, header_owner_secret, is_admin)
-            tkt_prof = profiles.get(tkt_uid) if tkt_uid else None
+                tkt_prof = profiles.get(tkt_uid)
+            else:
+                tkt_uid = "guest"
+                tkt_prof = None
             resolved_tkt_tier = (
                 (9 if _safe_int(body.get("authorTier"), 9) >= 9 else max(1, min(5, _safe_int(body.get("authorTier"), 1))))
                 if is_admin
@@ -7485,11 +7642,16 @@ def _summarize_news_item_sync(body: dict) -> dict:
         if isinstance(_mem_nw, dict) and _mem_nw.get("items"):
             _nw_obj = _mem_nw
         else:
-            for _nwp in NEWS_WIRE_CACHE_PATHS:
-                if os.path.exists(_nwp):
-                    with open(_nwp, "r", encoding="utf-8") as _nf:
-                        _nw_obj = json.load(_nf)
-                    break
+            try:
+                _nw_obj = _load_freshest_json_with_raw(NEWS_WIRE_CACHE_PATHS, "news_wire_cache.json", min_size=100)
+            except Exception:
+                _nw_obj = None
+            if not (isinstance(_nw_obj, dict) and _nw_obj.get("items")):
+                for _nwp in NEWS_WIRE_CACHE_PATHS:
+                    if os.path.exists(_nwp):
+                        with open(_nwp, "r", encoding="utf-8") as _nf:
+                            _nw_obj = json.load(_nf)
+                        break
         _nw_items = _nw_obj.get("items") if isinstance(_nw_obj, dict) else []
         if isinstance(_nw_items, list):
             for _cand in _nw_items:
@@ -7521,6 +7683,16 @@ def _summarize_news_item_sync(body: dict) -> dict:
     if isinstance(cached_entry, dict) and isinstance(cached_entry.get("data"), dict) and (now_sum_ts - float(cached_entry.get("ts") or 0) < 21600.0):
         return cached_entry["data"]
 
+    with _get_chart_key_lock(f"nsum:{cache_key}"):
+        now_sum_ts = time.time()
+        with _MEM_CACHE_LOCK:
+            cached_entry = _NEWS_SUMMARY_CACHE.get(cache_key)
+        if isinstance(cached_entry, dict) and isinstance(cached_entry.get("data"), dict) and (now_sum_ts - float(cached_entry.get("ts") or 0) < 21600.0):
+            return cached_entry["data"]
+        return _generate_news_summary_locked(cache_key, now_sum_ts, v_title, v_title_orig, v_summary, v_source, v_market, v_kind)
+
+
+def _generate_news_summary_locked(cache_key: str, now_sum_ts: float, v_title: str, v_title_orig: str, v_summary: str, v_source: str, v_market: str, v_kind: str) -> dict:
     gemini_key = (os.getenv("GEMINI_API_KEY") or "").strip()
     result = None
 
@@ -7579,8 +7751,10 @@ def _summarize_news_item_sync(body: dict) -> dict:
     if result is None:
         result = _build_extractive_summary(v_title, v_title_orig, v_summary, v_source, v_market, v_kind)
 
+    # [v232 P2-16a] Do not lock extractive fallback for 6h when Gemini key is configured — retry after 60s
+    store_ts = now_sum_ts if (result.get("mode") == "ai" or not gemini_key) else (now_sum_ts - 21540.0)
     with _MEM_CACHE_LOCK:
-        _NEWS_SUMMARY_CACHE[cache_key] = {"ts": now_sum_ts, "data": result}
+        _NEWS_SUMMARY_CACHE[cache_key] = {"ts": store_ts, "data": result}
     _prune_ttl_cache(_NEWS_SUMMARY_CACHE, max_size=400, ttl_sec=21600)
     return result
 

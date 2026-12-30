@@ -698,16 +698,18 @@
         const p = clampPeriod(period, 1, 1000);
         // [v216 Q6] O(N) monotonic deque for highest(src, p) (bit-identical, 30-80x faster on 10Y)
         const dq = new Int32Array(n);
-        let head = 0, tail = 0;
+        let head = 0, tail = 0, validCnt = 0;
         for (let i = 0; i < n; i++) {
             const v = src[i];
             if (Number.isFinite(v)) {
+                validCnt++;
                 while (tail > head && src[dq[tail - 1]] <= v) tail--;
                 dq[tail++] = i;
             }
             const winStart = i - p + 1;
+            if (i >= p && Number.isFinite(src[i - p])) validCnt--;
             while (tail > head && dq[head] < winStart) head++;
-            if (i >= p - 1 && tail > head) out[i] = src[dq[head]];
+            if (i >= p - 1 && validCnt >= p && tail > head) out[i] = src[dq[head]];
         }
         return out;
     }
@@ -717,18 +719,20 @@
         const out = new Float64Array(n);
         out.fill(NaN);
         const p = clampPeriod(period, 1, 1000);
-        // [v216 Q6] O(N) monotonic deque for lowest(src, p) (bit-identical, 30-80x faster on 10Y)
+        // [v216 Q6 / v232 P3-4] O(N) monotonic deque with full p-sample finite warmup
         const dq = new Int32Array(n);
-        let head = 0, tail = 0;
+        let head = 0, tail = 0, validCnt = 0;
         for (let i = 0; i < n; i++) {
             const v = src[i];
             if (Number.isFinite(v)) {
+                validCnt++;
                 while (tail > head && src[dq[tail - 1]] >= v) tail--;
                 dq[tail++] = i;
             }
             const winStart = i - p + 1;
+            if (i >= p && Number.isFinite(src[i - p])) validCnt--;
             while (tail > head && dq[head] < winStart) head++;
-            if (i >= p - 1 && tail > head) out[i] = src[dq[head]];
+            if (i >= p - 1 && validCnt >= p && tail > head) out[i] = src[dq[head]];
         }
         return out;
     }
@@ -2867,7 +2871,8 @@
         const params = formula.params || {};
         if (formula.kind === 'indicator') {
             const plots = Array.isArray(formula.plots) ? formula.plots : [];
-            const nonEmpty = plots.filter(p => p && String(p.code || '').trim());
+            const hasIr = (p) => !!(p && p.ir && typeof p.ir === 'object');
+            const nonEmpty = plots.filter(p => p && (String(p.code || '').trim() || hasIr(p)));
             if (!nonEmpty.length) {
                 return { ok: false, error: '최소 1개 이상의 수식을 입력해 주세요.' };
             }
@@ -2875,7 +2880,8 @@
             const warnings = [];
             for (let i = 0; i < plots.length; i++) {
                 const p = plots[i];
-                if (!p || !String(p.code || '').trim()) continue;
+                if (!p || (!String(p.code || '').trim() && !hasIr(p))) continue;
+                if (!String(p.code || '').trim() && hasIr(p)) continue;
                 const r = validateExpression(p.code, params, userFuncsList, formula.scale === 'osc' ? 'osc' : 'price');
                 if (!r.ok) {
                     return { ok: false, error: `[수식 ${i + 1}${p.name ? ` · ${p.name}` : ''}] ${r.error}`, plotIndex: i, line: r.line };
@@ -2897,12 +2903,17 @@
             return { ok: true, hasLookahead, warnings, plotCount: nonEmpty.length };
         }
         if (formula.kind === 'signal') {
+            if (!String(formula.code || '').trim() && formula.ir && typeof formula.ir === 'object') {
+                return { ok: true, hasLookahead: false, warnings: [] };
+            }
             return validateExpression(formula.code, params, userFuncsList);
         }
         if (formula.kind === 'shading') {
             const bCode = String(formula.bullCode || '').trim();
             const rCode = String(formula.bearCode || '').trim();
-            if (!bCode && !rCode) return { ok: false, error: '강세 수식 또는 약세 수식을 최소 1개 입력하세요.' };
+            const hasBIr = !!(formula.bullIr && typeof formula.bullIr === 'object');
+            const hasRIr = !!(formula.bearIr && typeof formula.bearIr === 'object');
+            if (!bCode && !rCode && !hasBIr && !hasRIr) return { ok: false, error: '강세 수식 또는 약세 수식을 최소 1개 입력하세요.' };
             let hasLookahead = false;
             if (bCode) {
                 const rb = validateExpression(bCode, params, userFuncsList);

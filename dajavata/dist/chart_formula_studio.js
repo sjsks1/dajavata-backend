@@ -4116,6 +4116,7 @@
                 if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return;
                 const mcOv = document.getElementById('cs-multichart-overlay');
                 if (mcOv && mcOv.classList.contains('is-open')) return;
+                if (document.querySelector('.cql-modal-overlay, .cfs-modal-overlay, .tvp-modal-overlay, .dajavata-modal-overlay.active, #cs-shortcut-modal.active, #pro-cmdk-overlay.open, #al-dynamic-modal')) return;
                 const scannerBox = document.getElementById('chart-scanner-container');
                 if (scannerBox && getComputedStyle(scannerBox).display !== 'none') {
                     e.preventDefault();

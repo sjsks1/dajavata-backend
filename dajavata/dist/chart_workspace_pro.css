@@ -3476,8 +3476,15 @@ body.tv2-replay-blind #cs-chart-loading-pill {
 }
 
 /* [v230 UP-4] Floating Live Drag HUD for Pro Drawings (OLS Reg Channel / FRVP / Bar Pattern / Pitchfork) */
+body.tv2-replay-blind #cs-compare-duel-bar {
+    display: none !important;
+}
+
 .tv2-drag-hud {
     position: absolute;
+    max-width: calc(100% - 16px);
+    overflow: hidden;
+    text-overflow: ellipsis;
     z-index: 92;
     pointer-events: none;
     padding: 5px 10px;
@@ -4374,4 +4381,31 @@ body.light-theme .dj-net-status-pill.is-online {
     background: #ecfdf5;
     color: #047857;
     border-color: #6ee7b7;
+}
+
+/* [v232 P3-1 + UP-9] Complete OLED Pure Black surfaces & Index Card Drill-In affordance */
+body.oled-black-theme:not(.light-theme) .mh-section-block,
+body.oled-black-theme:not(.light-theme) .mh-company-card,
+body.oled-black-theme:not(.light-theme) .mh-onboard-bar,
+body.oled-black-theme:not(.light-theme) .mh-rrg-quad-card,
+body.oled-black-theme:not(.light-theme) .mh-rrg-list-row,
+body.oled-black-theme:not(.light-theme) .al-top-banner,
+body.oled-black-theme:not(.light-theme) .al-vault-card,
+body.oled-black-theme:not(.light-theme) .al-best-box,
+body.oled-black-theme:not(.light-theme) .content-header,
+body.oled-black-theme:not(.light-theme) .table-container {
+    background: #000000 !important;
+    border-color: rgba(148, 163, 184, 0.22);
+}
+
+.mh-idx-card[data-mh-drill-chart],
+.mh-idx-mini-cell[data-mh-drill-chart],
+.mh-idx-mini-cell[data-mh-drill-macro] {
+    cursor: pointer;
+    transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+.mh-idx-card[data-mh-drill-chart]:hover,
+.mh-idx-mini-cell[data-mh-drill-chart]:hover,
+.mh-idx-mini-cell[data-mh-drill-macro]:hover {
+    border-color: rgba(56, 189, 248, 0.55);
 }

@@ -1615,7 +1615,13 @@ def write_rss_xml(
             abs_u = r_u if r_u.startswith(("http://", "https://")) else f"{base}/{r_u.lstrip('/')}"
             sum_parts.append(f'<p><img src="{_esc(abs_u)}" alt="{_esc(str(lead_img.get("caption") or title))}" loading="lazy"></p>')
         for p_txt in paras[:2]:
-            sum_parts.append(f"<p>{_esc(p_txt[:320])}</p>")
+            if len(p_txt) > 320:
+                cut = p_txt[:316]
+                sp_idx = cut.rfind(" ")
+                p_trim = (cut[:sp_idx] if sp_idx >= 180 else cut).rstrip(" ,.;:·-") + "…"
+            else:
+                p_trim = p_txt
+            sum_parts.append(f"<p>{_esc(p_trim)}</p>")
         if not sum_parts:
             sum_parts.append(f"<p>{_esc(title)} — DAJAVATA 기업분석 및 퀀트·차트 리포트 전문 보기</p>")
         sum_parts.append(f'<p><a href="{_esc(link)}">리포트 전문 및 10종 차트 보기 →</a></p>')

@@ -364,9 +364,10 @@
 
             const axisTxt = light ? '#334155' : '#94a3b8';
             const gridLine = light ? 'rgba(15,23,42,0.12)' : 'rgba(148,163,184,0.18)';
+            const isOledRrg = !light && document.body.classList.contains('oled-black-theme');
 
             const option = {
-                backgroundColor: light ? '#ffffff' : 'rgba(11,15,25,0.92)',
+                backgroundColor: light ? '#ffffff' : (isOledRrg ? '#000000' : 'rgba(11,15,25,0.92)'),
                 animationDuration: 380,
                 toolbox: {
                     right: 14,
@@ -598,8 +599,9 @@
                 };
             }).filter(s => s.children.length > 0);
 
+            const isOledTm = !light && document.body.classList.contains('oled-black-theme');
             const option = {
-                backgroundColor: light ? '#f8fafc' : '#0b0f19',
+                backgroundColor: light ? '#f8fafc' : (isOledTm ? '#000000' : '#0b0f19'),
                 tooltip: {
                     confine: true,
                     backgroundColor: light ? 'rgba(255,255,255,0.97)' : 'rgba(15,23,42,0.96)',
@@ -772,24 +774,29 @@
         let lastLight = isLight();
         let lastGlobal = document.body.classList.contains('global-colors-theme');
         let lastOled = document.body.classList.contains('oled-black-theme');
+        let _rafThemeId = 0;
         const obs = new MutationObserver(() => {
-            const nowLight = isLight();
-            const nowGlobal = document.body.classList.contains('global-colors-theme');
-            const nowOled = document.body.classList.contains('oled-black-theme');
-            if (nowLight === lastLight && nowGlobal === lastGlobal && nowOled === lastOled) return;
-            lastLight = nowLight;
-            lastGlobal = nowGlobal;
-            lastOled = nowOled;
-            const homeRoot = document.getElementById('main-home-dashboard') || document;
-            hydrateIndexSparklines(homeRoot);
-            if (_rrgModeEcharts) {
-                const el = document.getElementById('mh-rrg-echarts-box');
-                if (el && el.style.display !== 'none') renderRrgECharts(el);
-            }
-            if (_tmModeEcharts) {
-                const el = document.getElementById('mh-tm-echarts-box');
-                if (el && el.style.display !== 'none') renderTreemapECharts(el);
-            }
+            if (_rafThemeId) return;
+            _rafThemeId = requestAnimationFrame(() => {
+                _rafThemeId = 0;
+                const nowLight = isLight();
+                const nowGlobal = document.body.classList.contains('global-colors-theme');
+                const nowOled = document.body.classList.contains('oled-black-theme');
+                if (nowLight === lastLight && nowGlobal === lastGlobal && nowOled === lastOled) return;
+                lastLight = nowLight;
+                lastGlobal = nowGlobal;
+                lastOled = nowOled;
+                const homeRoot = document.getElementById('main-home-dashboard') || document;
+                hydrateIndexSparklines(homeRoot);
+                if (_rrgModeEcharts) {
+                    const el = document.getElementById('mh-rrg-echarts-box');
+                    if (el && el.style.display !== 'none') renderRrgECharts(el);
+                }
+                if (_tmModeEcharts) {
+                    const el = document.getElementById('mh-tm-echarts-box');
+                    if (el && el.style.display !== 'none') renderTreemapECharts(el);
+                }
+            });
         });
         obs.observe(document.body, { attributes: true, attributeFilter: ['class'] });
     }

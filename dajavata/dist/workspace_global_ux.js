@@ -129,6 +129,8 @@
         } else {
             document.body.classList.remove('oled-black-theme');
         }
+        const metaTc = document.querySelector('meta[name="theme-color"]');
+        if (metaTc) metaTc.setAttribute('content', isLight ? '#f8fafc' : (p.oledBlack ? '#000000' : '#0a0b10'));
         document.body.classList.toggle('global-colors-theme', !!p.globalColors);
         try {
             window.dispatchEvent(new CustomEvent('dajavata:candle-colors-changed', { detail: getCandleColors() }));
@@ -507,14 +509,19 @@
 
         const oledBtn = document.getElementById('dj-ux-oled-btn');
         if (oledBtn) {
-            oledBtn.addEventListener('click', () => {
+            oledBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
                 const cur = getPrefs();
                 const isLightNow = document.body.classList.contains('light-theme');
                 const currentlyActive = cur.oledBlack && !isLightNow;
                 const nextOled = !currentlyActive;
                 if (nextOled && isLightNow) {
                     const themeBtn = document.getElementById('footer-theme-toggle');
-                    if (themeBtn) themeBtn.click();
+                    if (themeBtn) {
+                        window._djSuppressUxPopClose = true;
+                        themeBtn.click();
+                        setTimeout(() => { window._djSuppressUxPopClose = false; }, 0);
+                    }
                 }
                 const updated = setPrefs({ oledBlack: nextOled });
                 const activeNow = updated.oledBlack && !document.body.classList.contains('light-theme');
@@ -578,6 +585,7 @@
 
         // Close popover on outside click / ESC
         document.addEventListener('click', (e) => {
+            if (window._djSuppressUxPopClose) return;
             const pop = document.getElementById('dj-ux-prefs-pop');
             if (!pop) return;
             if (pop.contains(e.target) || btn.contains(e.target)) return;
@@ -797,7 +805,11 @@
         applyThemeAndColorPrefs(getPrefs());
         mountFooterUxButton();
         startMacroCountdown();
-        setTimeout(() => mountHomeCrossAssetChips(false), 700);
+        if (document.getElementById('mh-session-countdown-pill')) {
+            mountHomeCrossAssetChips(false);
+        } else {
+            setTimeout(() => mountHomeCrossAssetChips(false), 700);
+        }
         // Event-driven mounting & theme/vault sync (replaces heavy document.body subtree MutationObserver)
         window.addEventListener('dajavata:quant-rendered', () => updateMacroCountdownPills());
         // [v179 U-05] Live BTC Kimchi sync from Crypto Desk WS & 5-minute visibility refresh
@@ -807,7 +819,11 @@
         });
         document.addEventListener('visibilitychange', () => {
             if (!document.hidden && _homeXAssetCache.ts > 0 && (Date.now() - _homeXAssetCache.ts > 300000)) {
-                mountHomeCrossAssetChips(true);
+                const defWrap = document.getElementById('default-view-container');
+                const mhWrap = document.getElementById('main-home-dashboard');
+                if ((!defWrap || defWrap.style.display !== 'none') && mhWrap && mhWrap.style.display !== 'none') {
+                    mountHomeCrossAssetChips(true);
+                }
             }
         });
         // [v179 U-10 / v180 D-29 / v207 P2-7 / v209 Track C-1] Cross-tab storage sync bus + live Home Portfolio Pulse refresh

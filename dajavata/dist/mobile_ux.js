@@ -513,8 +513,8 @@
             const bO = document.getElementById('dj-mob-ux-oled');
             const bG = document.getElementById('dj-mob-ux-flip');
             if (bT) bT.textContent = isL ? '🌙 다크' : '☀️ 라이트';
-            if (bO) bO.classList.toggle('is-on', isO);
-            if (bG) bG.classList.toggle('is-on', isG);
+            if (bO) { bO.classList.toggle('is-on', isO); bO.setAttribute('aria-pressed', isO ? 'true' : 'false'); }
+            if (bG) { bG.classList.toggle('is-on', isG); bG.setAttribute('aria-pressed', isG ? 'true' : 'false'); }
         };
         bar.querySelector('#dj-mob-ux-theme').addEventListener('click', () => {
             const orig = document.getElementById('footer-theme-toggle');

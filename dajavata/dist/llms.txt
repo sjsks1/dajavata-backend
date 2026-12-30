@@ -4,11 +4,11 @@
 
 ## 핵심 서비스
 - [메인 홈 · 글로벌 마켓 브리핑 & 시가총액 히트맵](https://dajavata.com/): 28개 글로벌 지수 상황판, 국장·미장·테마 스퀘어 트리맵 히트맵, RRG 섹터 로테이션 레이더
-- [DAJAVATA 마켓 인텔리전스 (PULSE)](https://dajavata.com/?view=market-note): 야간선물·글로벌 반도체 상관 보드, Cboe VIX 기간구조·미 연준 FRED 5대 거시 레짐·Kalshi 실자금 예측시장 보드, KR/US 공포·탐욕 & 20일 ADR, 관세청 10대 품목 월별 수출입 실적, SEIBro 의무보유 해제·공모주 청약 레이더, 5년 시장 밸류에이션 밴드
-- [실시간 속보 · 공시 와이어 (LIVE)](https://dajavata.com/?view=news-wire): 국내 실시간 속보·특징주·OpenDART 공시, 미국 외신 한글 자동번역, 미국 SEC EDGAR 공식 Form 8-K 주요공시·Form 4 내부자 거래 및 1클릭 종목 차트·브리핑 연동
-- [AI 차트 스캐너](https://dajavata.com/?view=scanner): 국내 4,200+ · 미국 6,000+ · 업비트 원화 코인(`KRW-*`) 24시간 실시간 WebSocket 움직이는 캔들, 8대 ICT·SMC 구름대(OB·FVG·IFVG·BPR), 외인·기관 추정 매집 가격대, 125+ 퀀트·지표 엔진(37대 내장 + 80종 공식 보조지표 도서관), 멀티탭·4색 깃발·비율 캔들(`A÷B`)·6종 차트 유형, 2분할 MTF 및 4·6분할 멀티차트 5종 동기화, 3-Fold 워크포워드 백테스터
-- [글로벌 퀀트 허브](https://dajavata.com/?view=quant-rising): KR/US 급등 포착, 낙폭과대 우량주, 동종업계 피어 비교, ETF 파인더(3종 거치+적립 DCA·환율 반영 비교기), 실적·경제 캘린더(과거 FOMC·미국 CPI 실측 시장 반응표 & `.ics`), 머니 플로우(미국 국채 1M~30Y 수익률 곡선·예탁금·MMF·CFTC COT·FINRA Reg SHO)
-- [크립토 실시간 차익 데스크](https://dajavata.com/?view=quant-crypto-desk): 업비트 WebSocket 24시간 실시간 티커, 업비트 USDT 기준 김치 프리미엄(90종·역프 필터), Bybit·Gate·Bitget 8시간 정규화 펀딩비 차익(60종·연환산 APR), 원화 마켓 주의/급등 경보 레이더
+- [DAJAVATA 기능 가이드 허브 (Static HTML)](https://dajavata.com/guide/): AI 차트 스캐너, 공식 보조지표 도서관, 외인·기관 매집가, 1R 리스크 계산기, 캘린더, ETF/RRG, 포트폴리오 X-Ray, 크립토 데스크 전체 사용 가이드
+- [AI 차트 스캐너 가이드 (125+ 퀀트·지표 엔진)](https://dajavata.com/guide/chart-scanner): 국내 4,200+ · 미국 6,000+ · 업비트 원화 코인(`KRW-*`) 24시간 실시간 WebSocket 움직이는 캔들, 8대 ICT·SMC 구름대(OB·FVG·IFVG·BPR), 외인·기관 추정 매집 가격대, 3-Fold 워크포워드 백테스터 (앱 진입: `/?view=scanner`)
+- [한·미 증시 실적·배당·IPO·거시 일정 캘린더 가이드](https://dajavata.com/guide/us-calendar): 글로벌 퀀트 허브(KR/US 급등·낙폭과대·피어비교·국채 1M~30Y 수익률 곡선·CFTC COT·FINRA Reg SHO) 및 과거 FOMC·CPI 실측 반응표 (앱 진입: `/?view=quant-rising`)
+- [크립토 실시간 차익 데스크 가이드](https://dajavata.com/guide/crypto-desk): 업비트 WebSocket 24시간 실시간 티커, 업비트 USDT 기준 김치 프리미엄(90종·역프 필터), Bybit·Gate·Bitget 8시간 정규화 펀딩비 차익(60종·연환산 APR) (앱 진입: `/?view=quant-crypto-desk`)
+- [포트폴리오 X-Ray & 마켓 인텔리전스(PULSE)·속보 와이어](https://dajavata.com/guide/portfolio-xray): 야간선물·VIX 기간구조·FRED 5대 거시 레짐·관세청 10대 품목·SEIBro 의무보유 해제(`/?view=market-note`), OpenDART·SEC EDGAR Form 8-K/4 실시간 와이어(`/?view=news-wire`) 및 포트폴리오 상관관계·환헤지 진단
 - [DAJAVATA 전체 문서 인덱스 (llms-full.txt)](https://dajavata.com/llms-full.txt): 전체 기능 가이드·학습 자료·기업분석 리포트 통합 텍스트 카탈로그
 - [DAJAVATA RSS 2.0 피드](https://dajavata.com/rss.xml): 기업분석 리포트·학습 자료·기능 가이드 최신 글 전체 본문 RSS 피드
 - [기업개요 및 차트분석 아카이브](https://dajavata.com/company/): OpenDART 연결 재무제표·KRX 수급·2년 이동평균선·ICT/SMC 3단 차트 심층 리포트

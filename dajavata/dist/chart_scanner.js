@@ -4336,6 +4336,7 @@
                         ? Math.max(0, baseIdx - 1)
                         : Math.min(coreTfs.length - 1, baseIdx + 1);
                 }
+                if (document.body.classList.contains('tv2-replay-blind')) return;
                 if (nextIdx !== curIdx) {
                     e.preventDefault();
                     setTimeframe(coreTfs[nextIdx]);
@@ -4356,6 +4357,7 @@
                 return;
             }
             if (!isTyping && e.altKey && !e.ctrlKey && !e.metaKey && ['1', '2', '3', '4', '5'].includes(e.key)) {
+                if (document.body.classList.contains('tv2-replay-blind')) return;
                 const tfMap = { '1': '5m', '2': '15m', '3': '1h', '4': '1D', '5': '1W' };
                 const tfTarget = tfMap[e.key];
                 if (tfTarget) {
@@ -4445,23 +4447,7 @@
         };
         window.addEventListener('keydown', window._csKeydownHandler);
 
-        function getDrawingHistory(code) {
-            const key = String(code || state.selectedStockCode || '').trim().toUpperCase() || '_DEFAULT';
-            if (!state.drawingHistoryByCode) state.drawingHistoryByCode = {};
-            if (!state.drawingHistoryByCode[key]) {
-                state.drawingHistoryByCode[key] = { undo: [], redo: [] };
-            }
-            return state.drawingHistoryByCode[key];
-        }
-        function pushDrawingHistory() {
-            try {
-                const curCode = String(state.selectedStockCode || '').trim().toUpperCase();
-                const hist = getDrawingHistory(curCode);
-                hist.undo.push({ code: curCode, drawings: JSON.parse(JSON.stringify(state.userDrawings || [])) });
-                if (hist.undo.length > 20) hist.undo.shift();
-                hist.redo = [];
-            } catch (e) {}
-        }
+        // [v232 P0-6] getDrawingHistory/pushDrawingHistory hoisted to IIFE scope
         function undoDrawing() {
             const curCode = String(state.selectedStockCode || '').trim().toUpperCase();
             const hist = getDrawingHistory(curCode);
@@ -10050,9 +10036,46 @@
                         ${(aMeta.per !== '-' || bMeta.per !== '-') ? `<span>PER: <b class="cs-duel-a">${escH(aMeta.per)}</b> vs <b class="cs-duel-b">${escH(bMeta.per)}</b></span>` : ''}
                         ${(aMeta.pbr !== '-' || bMeta.pbr !== '-') ? `<span>PBR: <b class="cs-duel-a">${escH(aMeta.pbr)}</b> vs <b class="cs-duel-b">${escH(bMeta.pbr)}</b></span>` : ''}
                     ` : `<span>현재가: <b class="cs-duel-a">${fmtPx(aMeta)}</b></span>`}
+                    <button type="button" id="cs-duel-pct-axis-btn" class="cs-mini-chip-btn" style="margin-left:4px;padding:1px 7px;font-size:11px;border-radius:999px;border:1px solid rgba(56,189,248,0.45);background:${(window.ChartWorkspacePro && typeof window.ChartWorkspacePro.getPriceScaleMode === 'function' && window.ChartWorkspacePro.getPriceScaleMode() === 2) ? 'rgba(56,189,248,0.22)' : 'transparent'};color:inherit;cursor:pointer;font-weight:700;" title="비교 오버레이에 맞춘 퍼센트(%) 가격축 토글 (비교 종료 시 기존 축 자동 복원)">% 축</button>
                 </div>
             </div>
         `;
+        const pctBtn = bar.querySelector('#cs-duel-pct-axis-btn');
+        if (pctBtn && window.ChartWorkspacePro && typeof window.ChartWorkspacePro.setPriceScaleMode === 'function') {
+            pctBtn.addEventListener('click', () => {
+                const curMode = typeof window.ChartWorkspacePro.getPriceScaleMode === 'function'
+                    ? window.ChartWorkspacePro.getPriceScaleMode() : 0;
+                if (curMode !== 2) {
+                    state._prevScaleModeBeforeCmp = curMode;
+                    window.ChartWorkspacePro.setPriceScaleMode(2);
+                    pctBtn.style.background = 'rgba(56,189,248,0.22)';
+                } else {
+                    const restoreMode = Number.isFinite(state._prevScaleModeBeforeCmp) ? state._prevScaleModeBeforeCmp : 0;
+                    state._prevScaleModeBeforeCmp = null;
+                    window.ChartWorkspacePro.setPriceScaleMode(restoreMode);
+                    pctBtn.style.background = 'transparent';
+                }
+            });
+        }
+    }
+
+    // [v232 P0-6] IIFE top-level drawing history helpers so _workspaceApi.deleteDrawingAt & addHorizontalLevel never ReferenceError
+    function getDrawingHistory(code) {
+        const key = String(code || state.selectedStockCode || '').trim().toUpperCase() || '_DEFAULT';
+        if (!state.drawingHistoryByCode) state.drawingHistoryByCode = {};
+        if (!state.drawingHistoryByCode[key]) {
+            state.drawingHistoryByCode[key] = { undo: [], redo: [] };
+        }
+        return state.drawingHistoryByCode[key];
+    }
+    function pushDrawingHistory() {
+        try {
+            const curCode = String(state.selectedStockCode || '').trim().toUpperCase();
+            const hist = getDrawingHistory(curCode);
+            hist.undo.push({ code: curCode, drawings: JSON.parse(JSON.stringify(state.userDrawings || [])) });
+            if (hist.undo.length > 20) hist.undo.shift();
+            hist.redo = [];
+        } catch (e) {}
     }
 
     let compareReqSeq = 0;
@@ -10069,6 +10092,11 @@
         if (!compareSym || !state.chartInstance || !state.currentCandles || state.currentCandles.length < 5) {
             if (badge) badge.style.display = 'none';
             if (duelBar) duelBar.style.display = 'none';
+            if (Number.isFinite(state._prevScaleModeBeforeCmp) && window.ChartWorkspacePro && typeof window.ChartWorkspacePro.setPriceScaleMode === 'function') {
+                const prevM = state._prevScaleModeBeforeCmp;
+                state._prevScaleModeBeforeCmp = null;
+                try { window.ChartWorkspacePro.setPriceScaleMode(prevM); } catch (e) {}
+            }
             try { window.dispatchEvent(new CustomEvent('dajavata:compare-updated', { detail: { symbol: '', basis: state.compareBasis || 'abs', raw: [] } })); } catch (e) {}
             renderDevilsAdvocateCard(state.currentStock);
             return;
@@ -10167,10 +10195,12 @@
             const matched = [];
             const usedCompTs = new Set();
             let maxLagSec = 0;
-            const isMainOverseas = isUsMarketCode(state.currentStock && state.currentStock.code);
-            const isCrossMarketIntra = isIntraTf && (isMainOverseas !== isCompareOverseas);
+            const isMainOverseas = isOverseasStock(state.currentStock);
+            const isMainCrypto = String((state.currentStock && state.currentStock.code) || '').trim().toUpperCase().startsWith('KRW-');
+            const isCompareCrypto = String(compareSym || '').trim().toUpperCase().startsWith('KRW-');
+            const isCrossMarketIntra = isIntraTf && ((isMainOverseas !== isCompareOverseas) || (isMainCrypto !== isCompareCrypto));
             let usedCrossMarketLag = false;
-            const maxTolSec = isCrossMarketIntra ? 86400 : (isIntraTf ? (tfMinutes * 60) : (tf === '1W' ? 86400 * 6 : ((tf === '1M' || tf === '1Y') ? 86400 * 3 : 0)));
+            const maxTolSec = isCrossMarketIntra ? (86400 * 4) : (isIntraTf ? (tfMinutes * 60) : (tf === '1W' ? 86400 * 6 : ((tf === '1M' || tf === '1Y') ? 86400 * 3 : 0)));
             let compIdx = 0;
             for (let bIdx = 0; bIdx < baseCandles.length; bIdx++) {
                 const c = baseCandles[bIdx];
@@ -10252,8 +10282,13 @@
                 value: Number((firstStock * (m.compClose / firstComp)).toFixed(_cmpDec))
             }));
 
-            // [P1-08] 지연 응답 시 최신 시퀀스 및 차트 인스턴스 재검증
+            // [P1-08 / v232 P1-4] 지연 응답 시 시퀀스 + 블라인드 모드 재검증 (실제 종목명·날짜 누출 원천 차단)
             if (myCompareSeq !== compareReqSeq || !state.chartInstance || !state.currentCandles || state.currentCandles.length < 5) return;
+            if (document.body.classList.contains('tv2-replay-blind')) {
+                if (badge) badge.style.display = 'none';
+                if (duelBar) duelBar.style.display = 'none';
+                return;
+            }
 
             state.compareSeries = state.chartInstance.addLineSeries({
                 color: '#fbbf24',
@@ -10264,18 +10299,42 @@
                 lastValueVisible: true
             });
             state.compareSeriesData = scaledPoints.slice();
+            state._cmpLastMeta = {
+                compareSym,
+                niceLabel,
+                baseCount: baseCandles.length,
+                maxLagLabel: (maxLagSec === 0 ? '0분(정확 일치)' : (maxLagSec >= 86400 ? `${Math.round(maxLagSec / 86400)}일` : `${Math.round(maxLagSec / 60)}분`)) + (usedCrossMarketLag ? ' · 시차 직전종가 연동' : '')
+            };
+            if (state.replayMode) {
+                const toTsCmp = (t) => typeof t === 'number' ? t : Math.floor(new Date(String(t).slice(0, 10) + 'T00:00:00Z').getTime() / 1000);
+                const lastBarTs = toTsCmp(state.currentCandles[state.currentCandles.length - 1].time);
+                const subRaw = matched.filter(m => toTsCmp(m.time) <= lastBarTs);
+                if (subRaw.length >= 2) {
+                    const aIdxRp = (cmpBasis === 'prev_close') ? (subRaw.length - 2) : 0;
+                    const ratioRp = subRaw[aIdxRp].stockClose / subRaw[aIdxRp].compClose;
+                    const decRp = subRaw[aIdxRp].stockClose < 0.1 ? 6 : (subRaw[aIdxRp].stockClose < 10 ? 4 : 2);
+                    state.compareSeries.setData(subRaw.map(m => ({ time: m.time, value: Number((m.compClose * ratioRp).toFixed(decRp)) })));
+                } else {
+                    state.compareSeries.setData([]);
+                }
+                if (badge) badge.style.display = 'none';
+                if (duelBar) duelBar.style.display = 'none';
+                return;
+            }
             state.compareSeries.setData(scaledPoints);
 
             const lastM = matched[matched.length - 1];
+            const anchorM = matched[anchorIdx] || matched[0];
             const stockRet = ((lastM.stockClose / firstStock) - 1) * 100;
             const compRet = ((lastM.compClose / firstComp) - 1) * 100;
             const alpha = stockRet - compRet;
-            const corr = calcPearsonCorrelation(matched);
+            const subForCorr = anchorIdx > 0 ? matched.slice(anchorIdx) : matched;
+            const corr = calcPearsonCorrelation(subForCorr.length >= 5 ? subForCorr : matched);
             const corrText = corr !== null ? ` · 상관 ${corr.toFixed(2)}` : '';
             const corrTip = corr !== null ? ` · 수익률 동조화 상관계수 r=${corr.toFixed(2)}` : '';
             const fmtSpanPt = (t) => typeof t === 'number' ? formatLastBarKst(t).replace(' KST', '') : String(t).slice(0, 10);
-            const periodSpan = `${fmtSpanPt(matched[0].time)}~${fmtSpanPt(lastM.time)}`;
-            const maxLagLabel = (maxLagSec === 0 ? '0분(정확 일치)' : (maxLagSec >= 86400 ? `${Math.round(maxLagSec / 86400)}일` : `${Math.round(maxLagSec / 60)}분`)) + (usedCrossMarketLag ? ' · 시차 직전종가 연동' : '');
+            const periodSpan = `${fmtSpanPt(anchorM.time)}~${fmtSpanPt(lastM.time)}`;
+            const maxLagLabel = state._cmpLastMeta.maxLagLabel;
             const basisTag = cmpBasis === 'prev_close' ? ' [직전종가]' : (cmpBasis === 'daily_norm' ? ' [화면좌측 0%]' : '');
             if (badge) {
                 badge.style.display = 'none';
@@ -10685,7 +10744,7 @@
         if (state.selectedStockCode) {
             saveStockWorkspace(state.selectedStockCode, { tf: norm });
         }
-        if (norm !== prevTf && isScannerVisible() && typeof window._dajavataUpdateUrlState === 'function') {
+        if (norm !== prevTf && isScannerVisible() && !document.body.classList.contains('tv2-replay-blind') && typeof window._dajavataUpdateUrlState === 'function') {
             window._dajavataUpdateUrlState({ view: 'scanner', code: state.selectedStockCode, tf: norm }, true);
             state._lastUrlTf = norm;
         }
@@ -15972,6 +16031,30 @@
                             }));
                             state.compareSeriesData = pts;
                             try { state.compareSeries.setData(pts); } catch (e) {}
+                            // [v232 P1-4 / UP-2] Live-sync Compare Duel Bar & Alpha to visible-range anchor
+                            if (!document.body.classList.contains('tv2-replay-blind') && state._cmpLastMeta) {
+                                const visSlice = state.compareMatchedRaw.slice(effAIdx);
+                                const lastM = visSlice[visSlice.length - 1];
+                                if (lastM && anchor.stockClose > 0 && anchor.compClose > 0) {
+                                    const sRet = ((lastM.stockClose / anchor.stockClose) - 1) * 100;
+                                    const cRet = ((lastM.compClose / anchor.compClose) - 1) * 100;
+                                    const alp = sRet - cRet;
+                                    const corrVis = calcPearsonCorrelation(visSlice.length >= 5 ? visSlice : state.compareMatchedRaw);
+                                    const fmtSpan = (t) => typeof t === 'number' ? formatLastBarKst(t).replace(' KST', '') : String(t).slice(0, 10);
+                                    state.lastCompareAlpha = Number.isFinite(alp) ? alp : null;
+                                    renderCompareDuelBar(
+                                        state._cmpLastMeta.compareSym,
+                                        state._cmpLastMeta.niceLabel,
+                                        sRet, cRet, alp, corrVis,
+                                        {
+                                            matchedCount: visSlice.length,
+                                            baseCount: state._cmpLastMeta.baseCount,
+                                            periodSpan: `${fmtSpan(anchor.time)}~${fmtSpan(lastM.time)}`,
+                                            maxLagLabel: state._cmpLastMeta.maxLagLabel
+                                        }
+                                    );
+                                }
+                            }
                         }, 80);
                     }
                 }
@@ -17869,6 +17952,7 @@
                     };
                     db.journal.unshift(entryRec);
                     localStorage.setItem(DB_KEY, JSON.stringify(db));
+                    try { window.dispatchEvent(new CustomEvent('dajavata:trader-db-updated', { detail: { source: 'bar_replay' } })); } catch (e) {}
                     saveJrBtn.disabled = true;
                     saveJrBtn.textContent = '✅ 매매일지 저장 완료';
                     showScannerToast('📓 바 리플레이 복기 기록이 트레이더 룸 매매일지에 저장되었습니다.');
@@ -18070,10 +18154,19 @@
         }
         if (state.compareSeries && Array.isArray(state.compareSeriesData)) {
             let slicedCmp;
-            if ((state.compareBasis || 'abs') === 'prev_close' && Array.isArray(state.compareMatchedRaw) && state.compareMatchedRaw.length >= 2) {
+            const _cmpBasisRp = state.compareBasis || 'abs';
+            if ((_cmpBasisRp === 'prev_close' || _cmpBasisRp === 'daily_norm') && Array.isArray(state.compareMatchedRaw) && state.compareMatchedRaw.length >= 2) {
                 const subRaw = state.compareMatchedRaw.filter(m => toTs(m.time) <= lastTs);
                 if (subRaw.length >= 2) {
-                    const aIdx = subRaw.length - 2;
+                    let aIdx = 0;
+                    if (_cmpBasisRp === 'prev_close') {
+                        aIdx = subRaw.length - 2;
+                    } else if (state.chartInstance && state.chartInstance.timeScale) {
+                        const lrRp = state.chartInstance.timeScale().getVisibleLogicalRange();
+                        const visFromRp = (lrRp && Number.isFinite(lrRp.from)) ? Math.max(0, Math.floor(lrRp.from)) : 0;
+                        const foundRp = subRaw.findIndex(m => (Number.isFinite(m.baseIdx) ? m.baseIdx : 0) >= visFromRp);
+                        aIdx = (foundRp >= 0 && foundRp < subRaw.length - 1) ? foundRp : 0;
+                    }
                     const ratio = subRaw[aIdx].stockClose / subRaw[aIdx].compClose;
                     const _cmpDec = subRaw[aIdx].stockClose < 0.1 ? 6 : (subRaw[aIdx].stockClose < 10 ? 4 : 2);
                     slicedCmp = subRaw.map(m => ({ time: m.time, value: Number((m.compClose * ratio).toFixed(_cmpDec)) }));
@@ -18838,7 +18931,7 @@
             if (!isIntraday && tf === '1D') {
                 higherCandles = sourceCandles.slice();
             } else {
-                const cached1D = liveChartMemCache.get(`${code}:1D`);
+                const cached1D = liveChartMemCache.get(`${code}:1D:10y`) || liveChartMemCache.get(`${code}:1D`);
                 if (cached1D && cached1D.dataset && Array.isArray(cached1D.dataset.candles) && cached1D.dataset.candles.length >= 5) {
                     if (isReplay && lastDay) {
                         const pastDays = cached1D.dataset.candles.filter(c => timeToDayStr(c.time) < lastDay);
@@ -18872,7 +18965,7 @@
             // For 1W / 1M / 1Y, prefer cached 1D candles when main chart is intraday so weekly/monthly has full history
             let baseForAgg = sourceCandles;
             if (isIntraday) {
-                const cached1D = liveChartMemCache.get(`${code}:1D`);
+                const cached1D = liveChartMemCache.get(`${code}:1D:10y`) || liveChartMemCache.get(`${code}:1D`);
                 if (cached1D && cached1D.dataset && Array.isArray(cached1D.dataset.candles) && cached1D.dataset.candles.length >= 10) {
                     if (isReplay && lastDay) {
                         const pastDays = cached1D.dataset.candles.filter(c => timeToDayStr(c.time) < lastDay);
@@ -20320,8 +20413,10 @@
             const ctrl = new AbortController();
             const tid = setTimeout(() => ctrl.abort(), 28000);
             const isCmpCrypto = String(cmp.code || '').toUpperCase().startsWith('KRW-');
-            const need10ySplit = !isCmpCrypto && (state.dailyRangeExt === '10y' || (Array.isArray(state.currentCandles) && state.currentCandles.length > 1300) || /^(?:1W|1M|1Y)$/i.test(String(state.activeTimeframe || '')));
-            const res = await fetch(`${apiHost}/api/chart/${encodeURIComponent(cmp.code)}?periodType=dayCandle${need10ySplit ? '&range=10y' : ''}`, { signal: ctrl.signal });
+            const _curTfSp = String(state.activeTimeframe || '1D');
+            const _splitPt = _curTfSp === '1M' ? 'monthCandle' : (_curTfSp === '1W' ? 'weekCandle' : 'dayCandle');
+            const need10ySplit = _splitPt === 'dayCandle' && !isCmpCrypto && (state.dailyRangeExt === '10y' || (Array.isArray(state.currentCandles) && state.currentCandles.length > 1300));
+            const res = await fetch(`${apiHost}/api/chart/${encodeURIComponent(cmp.code)}?periodType=${_splitPt}${need10ySplit ? '&range=10y' : ''}`, { signal: ctrl.signal });
             clearTimeout(tid);
             if (mySeq !== state._splitCmpSeq || !state.splitMtfEnabled || !state.splitMtfChart || !state.splitMtfCompare || state.splitMtfCompare.code !== cmp.code) return;
             if (!res.ok) return;
@@ -20579,6 +20674,14 @@
     }
 
     function triggerQuickCrosshairAlert() {
+        if (document.body.classList.contains('tv2-replay-blind') || state.replayMode) {
+            showScannerToast('🙈 리플레이/블라인드 훈련 중에는 실시간 가격 알림을 등록할 수 없습니다.');
+            return;
+        }
+        if (window.ChartWorkspacePro && typeof window.ChartWorkspacePro.isRatioMode === 'function' && window.ChartWorkspacePro.isRatioMode()) {
+            showScannerToast('⚠️ 비율 캔들(A÷B) 모드에서는 가격 알림을 등록할 수 없습니다.');
+            return;
+        }
         const st = state.currentStock;
         if (!st) return;
         const isOv = isOverseasStock(st.code, st.market);

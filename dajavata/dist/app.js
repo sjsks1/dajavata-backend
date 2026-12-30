@@ -2176,11 +2176,19 @@ document.addEventListener('DOMContentLoaded', () => {
     // 검색창 이벤트
     if (searchInput) {
         let _searchPrevMode = null;
+        let _searchPrevTitle = null;
+        let _searchPrevBadge = null;
         searchInput.addEventListener('input', async () => {
             const qNow = searchInput.value.trim();
-            if (qNow && !_searchPrevMode) _searchPrevMode = currentMode;
+            if (qNow && !_searchPrevMode) {
+                _searchPrevMode = currentMode;
+                if (headerTitle && _searchPrevTitle === null) _searchPrevTitle = headerTitle.textContent;
+                if (themeBadge && _searchPrevBadge === null) _searchPrevBadge = themeBadge.textContent;
+            }
             if (!qNow && _searchPrevMode === 'home') {
                 _searchPrevMode = null;
+                _searchPrevTitle = null;
+                _searchPrevBadge = null;
                 if (typeof showMainHomeView === 'function') { showMainHomeView(false); return; }
             }
             showDefaultView(false);
@@ -2188,7 +2196,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (headerTitle) headerTitle.textContent = '통합 검색';
                 if (themeBadge) themeBadge.textContent = '검색 결과';
             } else {
+                if (headerTitle && _searchPrevTitle !== null) headerTitle.textContent = _searchPrevTitle;
+                if (themeBadge && _searchPrevBadge !== null) themeBadge.textContent = _searchPrevBadge;
                 _searchPrevMode = null;
+                _searchPrevTitle = null;
+                _searchPrevBadge = null;
             }
             currentPage = 1;
 
@@ -5482,7 +5494,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     async function showFormulaVaultView(pushHistory = true) {
         window._dajavataUserNavigated = true;
-        if (typeof window._dajavataBumpNavSeq === 'function') window._dajavataBumpNavSeq();
+        const myNavSeq = typeof window._dajavataBumpNavSeq === 'function' ? window._dajavataBumpNavSeq() : 0;
         currentMode = 'formula-vault';
         if (typeof hideArticleProgressBar === 'function') hideArticleProgressBar();
         if (window.ChartScanner && typeof window.ChartScanner.hide === 'function') window.ChartScanner.hide();
@@ -5519,7 +5531,7 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             return;
         }
-        if (currentMode !== 'formula-vault') return;
+        if (currentMode !== 'formula-vault' || (myNavSeq && window._dajavataNavSeq && myNavSeq !== window._dajavataNavSeq)) return;
         if (fvBox && window.ChartFormulaStudio && typeof window.ChartFormulaStudio.renderVaultPage === 'function') {
             window.ChartFormulaStudio.renderVaultPage(fvBox);
         }
@@ -5539,14 +5551,20 @@ document.addEventListener('DOMContentLoaded', () => {
                 await showFormulaVaultView(true);
                 return;
             }
+            const myNavSeq = typeof window._dajavataBumpNavSeq === 'function' ? window._dajavataBumpNavSeq() : 0;
             currentMode = 'scanner';
             if (window.updateAdminUI) window.updateAdminUI();
             updateUrlState({ view: 'scanner', id: null, name: null, tab: null, action: null });
             setPageSeo("AI 차트 스캐너", "다자바타 AI 실시간 차트 분석 및 시그널 랩");
-            if (!(window.ChartScanner && window.ChartScanner.__loaded) && typeof window.ensureChartScannerLoaded === 'function') {
-                await window.ensureChartScannerLoaded();
+            try {
+                if (!(window.ChartScanner && window.ChartScanner.__loaded) && typeof window.ensureChartScannerLoaded === 'function') {
+                    await window.ensureChartScannerLoaded();
+                }
+            } catch (err) {
+                if (typeof showToast === 'function') showToast('⚠️ AI 차트 스캐너 모듈 로드에 실패했습니다. 네트워크 확인 후 다시 클릭해 주세요.');
+                return;
             }
-            if (currentMode !== 'scanner') return;
+            if (currentMode !== 'scanner' || (myNavSeq && window._dajavataNavSeq && myNavSeq !== window._dajavataNavSeq)) return;
             if (window.ChartScanner) {
                 window.ChartScanner.show();
             }
@@ -5573,10 +5591,12 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     });
 
-    // PRO 나만의 조건검색식 / 실시간 워치리스트 사이드바 클릭 시 document.title 동기화
+    // PRO 나만의 조건검색식 / 실시간 워치리스트 사이드바 클릭 시 currentMode & document.title 동기화
     document.querySelectorAll('li[data-action="custom-screener"], li[data-action="pro-watchlist"]').forEach(li => {
         li.addEventListener('click', () => {
             const act = li.getAttribute('data-action');
+            if (act) currentMode = act;
+            if (typeof window._dajavataBumpNavSeq === 'function') window._dajavataBumpNavSeq();
             if (act === 'custom-screener') {
                 setPageSeo("나만의 조건검색식", "다자바타 PRO 맞춤형 종목 조건검색식 스크리너");
             } else if (act === 'pro-watchlist') {
@@ -5635,12 +5655,17 @@ document.addEventListener('DOMContentLoaded', () => {
     const footerThemeToggle = document.getElementById('footer-theme-toggle');
     const footerThemeLabel = document.getElementById('footer-theme-label');
 
+    let _legalPrevFocus = null;
     function openLegalModal(tabId) {
         if (!legalModal) return;
+        _legalPrevFocus = (document.activeElement && document.activeElement !== document.body) ? document.activeElement : null;
         legalModal.style.display = 'flex';
         void legalModal.offsetWidth;
         legalModal.classList.add('active');
         switchLegalTab(tabId || 'terms');
+        if (modalCloseBtn && typeof modalCloseBtn.focus === 'function') {
+            setTimeout(() => { try { modalCloseBtn.focus(); } catch (e) {} }, 20);
+        }
     }
 
     function closeLegalModal() {
@@ -5649,6 +5674,10 @@ document.addEventListener('DOMContentLoaded', () => {
         setTimeout(() => {
             if (!legalModal.classList.contains('active')) {
                 legalModal.style.display = 'none';
+                if (_legalPrevFocus && _legalPrevFocus.isConnected && typeof _legalPrevFocus.focus === 'function') {
+                    try { _legalPrevFocus.focus(); } catch (e) {}
+                }
+                _legalPrevFocus = null;
             }
         }, 250);
     }
@@ -5703,10 +5732,11 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     });
 
-    // 라이트/다크 테마 토글 (+ 모바일 브라우저 상단바 theme-color 실시간 동기화)
+    // 라이트/다크/OLED 테마 토글 (+ 모바일 브라우저 상단바 theme-color 실시간 동기화)
     function syncThemeColorMeta(isLight) {
         const meta = document.querySelector('meta[name="theme-color"]');
-        if (meta) meta.setAttribute('content', isLight ? '#f8fafc' : '#0a0b10');
+        const isOled = !isLight && document.body && document.body.classList.contains('oled-black-theme');
+        if (meta) meta.setAttribute('content', isLight ? '#f8fafc' : (isOled ? '#000000' : '#0a0b10'));
     }
     function applySavedThemePreference() {
         const savedTheme = localStorage.getItem('dajavata_theme') || 'dark';
@@ -6428,11 +6458,16 @@ document.addEventListener('DOMContentLoaded', () => {
                 closeBriefingModal();
             }
         });
-        // Redraw briefing mini-chart automatically if Dark/Light theme changes while open
+        // Redraw briefing mini-chart & hero price colors automatically if Dark/Light/OLED/Global-Color changes while open
         if (typeof MutationObserver !== 'undefined' && document.body) {
             new MutationObserver(() => {
-                if (overlay.classList.contains('active') && activeCandles && activeCandles.length > 0) {
-                    drawBriefingCanvas();
+                if (!overlay.classList.contains('active')) return;
+                if (activeCandles && activeCandles.length > 0) drawBriefingCanvas();
+                if (activeStock) {
+                    const lastC = activeCandles && activeCandles.length ? activeCandles[activeCandles.length - 1] : null;
+                    const curPx = Number(activeStock.current_price || activeStock.price || (lastC && lastC.close) || 0);
+                    const curD1 = activeStock.day1 != null ? Number(activeStock.day1) : null;
+                    if (curPx > 0 || curD1 != null) updateModalHeroPrice(curPx, curD1, activeStock.day3);
                 }
             }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
         }
@@ -7499,8 +7534,10 @@ document.addEventListener('DOMContentLoaded', () => {
             const ctx = canvas.getContext('2d');
             ctx.scale(dpr, dpr);
 
-            // 배경 클리어 (다크/라이트 테마 대응)
-            ctx.fillStyle = isLight ? '#f8fafc' : '#090e1a';
+            // 배경 클리어 (다크/라이트/OLED 테마 대응)
+            const isOledCanvas = !isLight && document.body.classList.contains('oled-black-theme');
+            const isGlCanvas = document.body.classList.contains('global-colors-theme');
+            ctx.fillStyle = isLight ? '#f8fafc' : (isOledCanvas ? '#000000' : '#090e1a');
             ctx.fillRect(0, 0, W, H);
 
             const padLeft = 12;
@@ -7580,11 +7617,15 @@ document.addEventListener('DOMContentLoaded', () => {
             const candleW = Math.max(2, Math.min(12, stepX * 0.72));
             const volBaseY = H - padBot;
 
+            const upCandleCol = isGlCanvas ? '#10b981' : '#ef4444';
+            const dnCandleCol = isGlCanvas ? '#ef4444' : '#3b82f6';
+            const upVolCol = isGlCanvas ? 'rgba(16, 185, 129, 0.42)' : 'rgba(239, 68, 68, 0.42)';
+            const dnVolCol = isGlCanvas ? 'rgba(239, 68, 68, 0.42)' : 'rgba(59, 130, 246, 0.42)';
             for (let i = 0; i < n; i++) {
                 const c = candles[i];
                 const cx = padLeft + (i + 0.5) * stepX;
                 const isUp = c.close >= c.open;
-                const color = isUp ? '#ef4444' : '#3b82f6';
+                const color = isUp ? upCandleCol : dnCandleCol;
 
                 // 심지
                 ctx.strokeStyle = color;
@@ -7604,7 +7645,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
                 // 거래량 바
                 const vh = ((c.volume || 0) / maxVol) * (volH - 4);
-                ctx.fillStyle = isUp ? 'rgba(239, 68, 68, 0.42)' : 'rgba(59, 130, 246, 0.42)';
+                ctx.fillStyle = isUp ? upVolCol : dnVolCol;
                 ctx.fillRect(cx - candleW / 2, volBaseY - vh, candleW, vh);
             }
 
@@ -8787,6 +8828,15 @@ document.addEventListener('DOMContentLoaded', () => {
                     scheduleCloseDropdowns(320);
                 }
             });
+            item.addEventListener('focusout', (ev) => {
+                if (activeOpenItem === item && (!ev.relatedTarget || !item.contains(ev.relatedTarget))) {
+                    setTimeout(() => {
+                        if (activeOpenItem === item && !item.contains(document.activeElement) && !item.matches(':hover')) {
+                            closeAllDropdowns();
+                        }
+                    }, 0);
+                }
+            });
 
             const trig = item.querySelector('.dj-tn-trigger');
             if (trig) {
@@ -8827,7 +8877,13 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!topnav.contains(e.target)) closeAllDropdowns();
         });
         document.addEventListener('keydown', (e) => {
-            if (e.key === 'Escape') closeAllDropdowns();
+            if (e.key === 'Escape' && activeOpenItem) {
+                const trigToFocus = activeOpenItem.querySelector('.dj-tn-trigger');
+                closeAllDropdowns();
+                if (trigToFocus && typeof trigToFocus.focus === 'function') {
+                    try { trigToFocus.focus(); } catch (err) {}
+                }
+            }
         });
 
         // Search pill -> canonical Ctrl+K Command Palette
@@ -8862,8 +8918,9 @@ document.addEventListener('DOMContentLoaded', () => {
         const tnThemeBtn = document.getElementById('dj-topnav-theme-btn');
         const tnThemeIcon = document.getElementById('dj-topnav-theme-icon');
         const syncThemeIcon = () => {
-            if (!tnThemeIcon) return;
             const isLight = document.body.classList.contains('light-theme');
+            if (typeof syncThemeColorMeta === 'function') syncThemeColorMeta(isLight);
+            if (!tnThemeIcon) return;
             tnThemeIcon.className = isLight ? 'ph ph-moon' : 'ph ph-sun';
             if (tnThemeBtn) tnThemeBtn.title = isLight ? '다크 모드로 전환' : '라이트 모드로 전환';
         };
@@ -8882,12 +8939,15 @@ document.addEventListener('DOMContentLoaded', () => {
             tnUxBtn.dataset.uxPopBound = '1';
             let activeOutHandler = null;
             let activeEscHandler = null;
-            const closeUxPop = () => {
+            const closeUxPop = (restoreFocus = false) => {
                 const p = document.getElementById('dj-topnav-ux-pop');
                 if (p) p.remove();
                 if (activeOutHandler) { document.removeEventListener('click', activeOutHandler); activeOutHandler = null; }
                 if (activeEscHandler) { document.removeEventListener('keydown', activeEscHandler); activeEscHandler = null; }
                 tnUxBtn.setAttribute('aria-expanded', 'false');
+                if (restoreFocus && typeof tnUxBtn.focus === 'function') {
+                    try { tnUxBtn.focus(); } catch (e) {}
+                }
             };
             tnUxBtn.addEventListener('click', (ev) => {
                 ev.stopPropagation();
@@ -8948,7 +9008,10 @@ document.addEventListener('DOMContentLoaded', () => {
                     }
                 };
                 activeEscHandler = (e2) => {
-                    if (e2.key === 'Escape') closeUxPop();
+                    if (e2.key === 'Escape') {
+                        e2.stopPropagation();
+                        closeUxPop(true);
+                    }
                 };
                 setTimeout(() => {
                     if (activeOutHandler) document.addEventListener('click', activeOutHandler);

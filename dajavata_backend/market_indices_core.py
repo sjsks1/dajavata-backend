@@ -94,6 +94,12 @@ def fetch_yahoo_index_canonical(
             chg_pct = _norm_zero(round((chg / prev) * 100, 2) if prev else 0.0)
             day_high = float(m.get("regularMarketDayHigh") or (max(highs) if highs else price))
             day_low = float(m.get("regularMarketDayLow") or (min(lows) if lows else price))
+            # [v232 P2-17] Expand flat futures/rollover high==low using real intraday quotes even when >=2 bars exist
+            if abs(day_high - day_low) < 1e-6 and (highs or lows):
+                if highs:
+                    day_high = max(day_high, max(highs))
+                if lows:
+                    day_low = min(day_low, min(lows))
             h52 = float(m.get("fiftyTwoWeekHigh") or max(price, day_high))
             l52 = float(m.get("fiftyTwoWeekLow") or min(price, day_low))
 
@@ -133,6 +139,21 @@ def fetch_yahoo_index_canonical(
                     if day_shift >= 86400:
                         cand_s0 = sess_start - int(day_shift)
                         cand_s1 = sess_end - int(day_shift)
+                        if cand_s0 - 600 <= pts_pair[0][0] <= cand_s1 + 600:
+                            sess_start, sess_end = cand_s0, cand_s1
+                        else:
+                            sess_start = pts_pair[0][0]
+                            sess_end = max(pts_pair[-1][0], sess_start + dur)
+                    else:
+                        sess_start = pts_pair[0][0]
+                        sess_end = max(pts_pair[-1][0], sess_start + dur)
+                elif pts_pair[0][0] > sess_end + 300:
+                    # [v232 P2-17] Symmetric forward rebase when Yahoo lags currentTradingPeriod on prior session
+                    dur = sess_end - sess_start
+                    day_shift = round((pts_pair[0][0] - sess_start) / 86400.0) * 86400
+                    if day_shift >= 86400:
+                        cand_s0 = sess_start + int(day_shift)
+                        cand_s1 = sess_end + int(day_shift)
                         if cand_s0 - 600 <= pts_pair[0][0] <= cand_s1 + 600:
                             sess_start, sess_end = cand_s0, cand_s1
                         else:

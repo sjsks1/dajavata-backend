@@ -704,15 +704,21 @@
                 if (kr && kr.symbol && Number.isFinite(kp) && kp < 0) revSet.add(String(kr.symbol).toUpperCase());
             });
         }
+        const rtFee = (state.fundFeeRtPct != null && Number.isFinite(Number(state.fundFeeRtPct))) ? Math.max(0, Number(state.fundFeeRtPct)) : 0.20;
         const filtered = rows.filter(r => {
             const symUp = String((r && r.symbol) || '').toUpperCase();
             if (!symUp || EQUITY_PERP_DENY_SET.has(symUp) || EQUITY_PERP_DENY_RE.test(symUp)) return false;
             if (state.onlyInKrw && !r.in_krw) return false;
             if (state.onlyRevFundCombo && !(r.in_krw && revSet.has(symUp) && Number(r.spread_8h_pct || 0) > 0)) return false;
+            if (state.onlyFastBreakeven24h) {
+                const sp8 = Number(r.spread_8h_pct || 0);
+                if (sp8 <= 0) return false;
+                const beInt = rtFee === 0 ? 0 : Math.ceil(rtFee / sp8);
+                if (beInt > 3) return false;
+            }
             if (q && !symUp.toLowerCase().includes(q)) return false;
             return true;
         });
-        const rtFee = (state.fundFeeRtPct != null && Number.isFinite(Number(state.fundFeeRtPct))) ? Math.max(0, Number(state.fundFeeRtPct)) : 0.20;
         const k = state.fundSortKey || 'spread_8h_pct';
         const mul = state.fundSortDir === 'asc' ? 1 : -1;
         const getVal = (row) => {
@@ -882,6 +888,7 @@
                 <input type="text" class="qhp-inp" id="qhp-fund-search" value="${esc(state.fundingQuery)}" placeholder="선물 심볼 검색 (예: BTC, SOL, SUI)..." aria-label="펀딩비 심볼 검색">
                 <label class="qhp-chk"><input type="checkbox" id="qhp-fund-krw"${state.onlyInKrw ? ' checked' : ''}>🇰🇷 업비트 원화 상장 코인만</label>
                 <label class="qhp-chk" title="업비트 역프(<0%)와 선물 펀딩비 양(+) 스프레드가 동시에 포착된 코인만 필터링"><input type="checkbox" id="qhp-fund-rev-combo"${state.onlyRevFundCombo ? ' checked' : ''}>⚡ 역프+펀딩 동시</label>
+                <label class="qhp-chk" title="왕복 수수료를 24시간(8시간 정산 3회) 이내에 회수할 수 있는 고효율 차익 종목만 필터링"><input type="checkbox" id="qhp-fund-be24h"${state.onlyFastBreakeven24h ? ' checked' : ''}>⚡ 24h내 손익분기 (≤3회)</label>
                 <label class="qhp-chk" title="양쪽 거래소 진입+청산 왕복 수수료 합계(%) — 손익분기 정산 횟수·7일 순캐리 계산 기준">왕복 수수료 <input type="number" id="qhp-fund-fee-inp" class="qhp-inp" step="0.02" min="0" max="5" value="${((state.fundFeeRtPct != null && Number.isFinite(Number(state.fundFeeRtPct))) ? Number(state.fundFeeRtPct) : 0.2).toFixed(2)}" style="width:66px;padding:3px 6px;font-size:12px;">%</label>
                 <label class="qhp-chk" title="양 레그(숏+롱 각 레그별 명목 원금 기준, 1배 헤지) 투입 자본금(만 원) — 행별 7일·30일 예상 원화 순수익 계산">투입금(레그당) <input type="number" id="qhp-fund-cap-inp" class="qhp-inp" step="100" min="10" max="1000000" value="${(state.fundCapMan != null && Number(state.fundCapMan) > 0) ? Number(state.fundCapMan) : 1000}" style="width:74px;padding:3px 6px;font-size:12px;">만원</label>
                 <span style="display:inline-flex;gap:4px;align-items:center;" aria-label="투입금 프리셋">
@@ -1256,6 +1263,8 @@
         if (fKrw) fKrw.addEventListener('change', () => { state.onlyInKrw = !!fKrw.checked; patchSubTabBodyOnly(); });
         const fCombo = root.querySelector('#qhp-fund-rev-combo');
         if (fCombo) fCombo.addEventListener('change', () => { state.onlyRevFundCombo = !!fCombo.checked; patchSubTabBodyOnly(); });
+        const fBe24 = root.querySelector('#qhp-fund-be24h');
+        if (fBe24) fBe24.addEventListener('change', () => { state.onlyFastBreakeven24h = !!fBe24.checked; patchSubTabBodyOnly(); });
         root.querySelectorAll('[data-fund-fee-preset]').forEach(btn => {
             btn.addEventListener('click', () => {
                 const v = Number(btn.getAttribute('data-fund-fee-preset'));
@@ -1293,10 +1302,17 @@
                 });
             };
             const applyCapVal = (rawVal, clampInput) => {
-                let v = Number(rawVal);
+                const trimmed = String(rawVal == null ? '' : rawVal).trim();
+                if (!trimmed) {
+                    if (!clampInput) return;
+                    const fallbackCap = (Number.isFinite(Number(state.fundCapMan)) && Number(state.fundCapMan) >= 10) ? Math.round(Number(state.fundCapMan)) : 1000;
+                    fCap.value = String(fallbackCap);
+                    return;
+                }
+                let v = Number(trimmed);
                 if (!Number.isFinite(v)) {
                     if (!clampInput) return;
-                    v = 1000;
+                    v = (Number.isFinite(Number(state.fundCapMan)) && Number(state.fundCapMan) >= 10) ? Math.round(Number(state.fundCapMan)) : 1000;
                 }
                 if (clampInput) {
                     v = Math.max(10, Math.min(1000000, Math.round(v)));

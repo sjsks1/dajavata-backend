@@ -730,6 +730,14 @@
             syncRenkoStatusPill(t === 'renko');
             const dataToPlot = decoratePrevCloseColors(rawPlot, colors, isHollow);
             ws._lastHaBar = (t === 'heikin' && rawPlot.length >= 2) ? rawPlot[rawPlot.length - 2] : null;
+            if (t === 'renko') {
+                const lb = dataToPlot.length ? dataToPlot[dataToPlot.length - 1] : null;
+                ws._lastRenkoCount = dataToPlot.length;
+                ws._lastRenkoSig = `${dataToPlot.length}|${lb ? `${lb.time}:${lb.close}` : ''}`;
+                ws._lastRenkoSetMs = Date.now();
+                ws._lastRenkoBase = lb ? Number(lb.close || 0) : 0;
+                ws._lastRenkoBrick = lb ? Math.abs(Number(lb.close || 0) - Number(lb.open || 0)) : 0;
+            }
             try {
                 cSer.applyOptions({
                     visible: true,
@@ -1353,9 +1361,28 @@
             }).join('')
             : '<div style="opacity:0.7; padding:4px 0;">활성 커스텀 수식이 없습니다.</div>';
 
+        const wave2ProItems = (window.DajavataTvWave2 && typeof window.DajavataTvWave2.getProDrawingsSummary === 'function')
+            ? window.DajavataTvWave2.getProDrawingsSummary()
+            : [];
+        const wave2Html = wave2ProItems.length
+            ? wave2ProItems.map((it, idx) => `
+                <div class="cwp-obj-row" style="${it.hidden ? 'opacity:0.55;' : ''}">
+                    <span class="cwp-obj-label" title="${esc(it.label)}">${idx + 1}. ${esc(it.label)}</span>
+                    <button type="button" class="cwp-obj-btn" data-cwp-w2-eye="${esc(it.kind)}|${esc(it.id)}" title="${it.hidden ? '표시하기' : '숨기기'}">${it.hidden ? '🙈' : '👁️'}</button>
+                    <button type="button" class="cwp-obj-btn" data-cwp-w2-del="${esc(it.kind)}|${esc(it.id)}" title="삭제">🗑</button>
+                </div>
+            `).join('')
+            : '<div style="opacity:0.7; padding:4px 0;">활성 Pro 작도(FRVP·회귀채널·피치포크)가 없습니다.</div>';
+        const canUndoW2 = !!(window.DajavataTvWave2 && typeof window.DajavataTvWave2.canUndoProDrawing === 'function' && window.DajavataTvWave2.canUndoProDrawing());
+
         body.innerHTML = `
             <div class="cwp-obj-sec-title">✏️ 수동 작도 목록 (${drawings.length}개)</div>
             ${drawHtml}
+            <div class="cwp-obj-sec-title" style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+                <span>📐 Pro 작도 (FRVP·채널·피치포크 ${wave2ProItems.length}개)</span>
+                ${canUndoW2 ? '<button type="button" class="cwp-obj-btn" id="cwp-w2-undo-btn" title="직전 Pro 작도 실행취소 (Ctrl+Z)" style="font-size:11px;padding:1px 6px;">↩ 실행취소</button>' : ''}
+            </div>
+            ${wave2Html}
             <div class="cwp-obj-sec-title">🧩 활성 수식 지표 (${activeFormulas.length}개)</div>
             ${formulaHtml}
         `;
@@ -1370,6 +1397,7 @@
                 renderDrawerBody();
             });
         });
+
         body.querySelectorAll('[data-cwp-draw-del]').forEach(btn => {
             btn.addEventListener('click', () => {
                 const idx = Number(btn.getAttribute('data-cwp-draw-del'));
@@ -1384,6 +1412,33 @@
                 renderDrawerBody();
             });
         });
+        body.querySelectorAll('[data-cwp-w2-eye]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const [kind, id] = String(btn.getAttribute('data-cwp-w2-eye') || '').split('|');
+                if (window.DajavataTvWave2 && typeof window.DajavataTvWave2.toggleProDrawingHidden === 'function') {
+                    window.DajavataTvWave2.toggleProDrawingHidden(kind, id);
+                    renderDrawerBody();
+                }
+            });
+        });
+        body.querySelectorAll('[data-cwp-w2-del]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const [kind, id] = String(btn.getAttribute('data-cwp-w2-del') || '').split('|');
+                if (window.DajavataTvWave2 && typeof window.DajavataTvWave2.deleteProDrawingById === 'function') {
+                    window.DajavataTvWave2.deleteProDrawingById(kind, id);
+                    renderDrawerBody();
+                }
+            });
+        });
+        const undoW2Btn = body.querySelector('#cwp-w2-undo-btn');
+        if (undoW2Btn) {
+            undoW2Btn.addEventListener('click', () => {
+                if (window.DajavataTvWave2 && typeof window.DajavataTvWave2.undoLastProDrawing === 'function') {
+                    window.DajavataTvWave2.undoLastProDrawing();
+                    renderDrawerBody();
+                }
+            });
+        }
         body.querySelectorAll('[data-cwp-f-eye]').forEach(btn => {
             btn.addEventListener('click', () => {
                 const fid = btn.getAttribute('data-cwp-f-eye');
@@ -1841,10 +1896,20 @@
             if (ws.chartType === 'renko') {
                 try {
                     const nowMs = Date.now();
+                    const lastBase = Number(ws._lastRenkoBase || 0);
+                    const lastBrickSz = Number(ws._lastRenkoBrick || 0);
+                    const crossedBrick = lastBrickSz > 0 && lastBase > 0 && Math.abs(livePrice - lastBase) >= lastBrickSz;
+                    if (!crossedBrick && nowMs - (ws._lastRenkoEvalMs || 0) < 250) return;
+                    ws._lastRenkoEvalMs = nowMs;
                     const colors = getCandleColors();
                     const isHollow = !!(window.ChartFormulaVault && typeof window.ChartFormulaVault.getUiPrefs === 'function' && window.ChartFormulaVault.getUiPrefs().hollowCandles);
-                    const renkoBars = decoratePrevCloseColors(computeRenkoCandles(candles), colors, isHollow);
+                    const rawRenko = computeRenkoCandles(candles);
+                    const renkoBars = decoratePrevCloseColors(rawRenko, colors, isHollow);
                     const lastBrick = renkoBars.length ? renkoBars[renkoBars.length - 1] : null;
+                    if (lastBrick) {
+                        ws._lastRenkoBase = Number(lastBrick.close || livePrice);
+                        ws._lastRenkoBrick = Math.abs(Number(lastBrick.close || 0) - Number(lastBrick.open || 0)) || ws._lastRenkoBrick || 0;
+                    }
                     const renkoSig = `${renkoBars.length}|${lastBrick ? `${lastBrick.time}:${lastBrick.close}` : ''}`;
                     const countChanged = renkoBars.length !== (ws._lastRenkoCount || 0);
                     if (countChanged || (renkoSig !== ws._lastRenkoSig && nowMs - (ws._lastRenkoSetMs || 0) >= 1000)) {
@@ -1852,6 +1917,7 @@
                         ws._lastRenkoSig = renkoSig;
                         ws._lastRenkoSetMs = nowMs;
                         st.candlestickSeries.setData(renkoBars);
+                        syncRenkoStatusPill(true);
                     }
                 } catch (e) {}
             } else if (ws.chartType === 'heikin') {
@@ -1986,6 +2052,8 @@
         if (!cd.startsWith('KRW-') || !Number.isFinite(px) || px <= 0) return;
         patchCryptoListCardDom(cd, px, chg);
         maybeTriggerLiveAlerts(cd, px);
+        const mcOpenNow = !!(document.getElementById('cs-multichart-overlay') && document.getElementById('cs-multichart-overlay').classList.contains('is-open'));
+        if (mcOpenNow) return;
         const curSt = getScannerState();
         const curCd = String((curSt && curSt.currentStock && curSt.currentStock.code) || '').trim().toUpperCase();
         if (cd === curCd && !ws.livePaused && !(curSt && (curSt.replayMode || curSt.isBarReplayActive)) && !ws.ratioActive) {
@@ -2035,7 +2103,7 @@
             ws.upbitListCodesKey = codesKey;
             window.DajavataUpbitWsHub.subscribe('scanner_list', codes, handleScannerListHubTick, {
                 onStatus: (isConn) => {
-                    const curSt = getScannerState();
+        const curSt = getScannerState();
                     const curCd = String((curSt && curSt.currentStock && curSt.currentStock.code) || '').trim().toUpperCase();
                     if (isCryptoCode(curCd) && isCodeCoveredByListWs(curCd)) {
                         closeUpbitCandleWs();
@@ -2082,7 +2150,7 @@
                         { type: 'ticker', codes: subCodes, isOnlyRealtime: false }
                     ]));
                 } catch (e) {}
-                const curSt = getScannerState();
+        const curSt = getScannerState();
                 const curCd = String((curSt && curSt.currentStock && curSt.currentStock.code) || '').trim().toUpperCase();
                 if (isCryptoCode(curCd) && isCodeCoveredByListWs(curCd)) {
                     closeUpbitCandleWs();
@@ -2105,7 +2173,7 @@
                         patchCryptoListCardDom(cd, px, chg);
                         maybeTriggerLiveAlerts(cd, px);
                         // [v178 B-01] Multiplex live candle update for active KRW-* coin directly from shared socket
-                        const curSt = getScannerState();
+        const curSt = getScannerState();
                         const curCd = String((curSt && curSt.currentStock && curSt.currentStock.code) || '').trim().toUpperCase();
                         if (cd === curCd && !ws.livePaused && !(curSt && (curSt.replayMode || curSt.isBarReplayActive)) && !ws.ratioActive) {
                             const tsMs = Number(msg.trade_timestamp || msg.timestamp || Date.now());
@@ -2393,7 +2461,7 @@
             pill.id = 'cwp-live-tick-pill';
             pill.className = 'cwp-live-pill';
             pill.addEventListener('click', () => {
-                const curSt = getScannerState();
+        const curSt = getScannerState();
                 const cd = curSt && curSt.currentStock && curSt.currentStock.code;
                 if (!cd) return;
                 if (!isMarketOpenNow(cd)) {
@@ -2821,6 +2889,9 @@
             clearRatioModeState(getScannerState(), false);
         });
 
+        window.addEventListener('dajavata:multichart-opened', () => {
+            closeUpbitCandleWs();
+        });
         window.addEventListener('dajavata:multichart-closed', () => {
             syncUpbitCandleWs();
         });
@@ -2960,6 +3031,7 @@
         setPriceScaleMode(m) {
             applyPriceScaleMode(m);
         },
+        getPriceScaleMode: () => Number(ws.priceScaleMode || 0),
         togglePrevCloseColor() {
             const btn = document.getElementById('cwp-btn-prevclose');
             if (btn) btn.click();

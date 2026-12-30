@@ -35,14 +35,17 @@ Disallow: /*?view=insights
 User-agent: OAI-SearchBot
 Allow: /
 Disallow: /cdn-cgi/
+Disallow: /*?view=
 
 User-agent: Claude-SearchBot
 Allow: /
 Disallow: /cdn-cgi/
+Disallow: /*?view=
 
 User-agent: PerplexityBot
 Allow: /
 Disallow: /cdn-cgi/
+Disallow: /*?view=
 
 User-agent: *
 Allow: /

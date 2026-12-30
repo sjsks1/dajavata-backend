@@ -3018,22 +3018,37 @@
                                         <span>총 실매수 투입: <b>${fmtNum(Math.round(alloc.totalSpentKrw))}원</b></span>
                                         <span>잔여 현금 (예수금): <b>${fmtNum(Math.round(alloc.leftoverKrw))}원</b> (${budgetKrw > 0 ? ((alloc.leftoverKrw / budgetKrw) * 100).toFixed(1) : '0.0'}%)</span>
                                         <button type="button" id="dj-xr-sync-tr-cap" class="dj-btn-secondary" style="padding:2px 8px; font-size:11px;" title="트레이더 룸 계좌 설정의 원화 예수금을 X-Ray 리밸런싱 예산으로 즉시 불러옵니다">🔗 트레이더룸 자본금 동기화</button>
+                                        <button type="button" id="dj-xr-sync-wl-pos" class="dj-btn-secondary" style="padding:2px 8px; font-size:11px;" title="워치리스트에 입력한 실보유 수량×실시간 현재가 기준으로 X-Ray 종목 비중과 총 자본금을 1클릭 동기화합니다">📦 워치리스트 실보유 동기화</button>
                                     </div>
                                     ${(() => {
-                                        let sellTurnKr = 0, sellTurnUs = 0, buyTurnAll = 0;
+                                        let sellTurnKr = 0, sellTurnKrEtf = 0, sellTurnUs = 0, sellTurnCrypto = 0;
+                                        let buyTurnKr = 0, buyTurnUs = 0, buyTurnCrypto = 0;
+                                        const isKrEtfItem = (r) => {
+                                            const nm = String(r.name || '');
+                                            return !r.isUs && !String(r.code || '').toUpperCase().startsWith('KRW-') && /(?:ETF|KODEX|TIGER|KBSTAR|RISE|ACE|SOL|HANARO|ARIRANG|PLUS|TIMEFOLIO|KOSEF|WOORI|히어로즈|인버스|레버리지)/i.test(nm);
+                                        };
                                         rebalRows.forEach(r => {
-                                            const pxKrw = Number(r.pxKrw || (r.isUs ? (Number(r.lastPrice || 0) * alloc.fx) : Number(r.lastPrice || 0)));
-                                            const dSh = Number(r.deltaShares || 0);
+                                            const pxKrw = Number(r.unitKrw || (r.isUs ? (Number(r.nativePx || 0) * alloc.fx) : Number(r.nativePx || 0)));
+                                            const dSh = Number(r.diffSh || 0);
                                             const amt = Math.abs(dSh) * pxKrw;
+                                            if (!(amt > 0)) return;
+                                            const isCr = String(r.code || '').toUpperCase().startsWith('KRW-');
                                             if (dSh < 0) {
-                                                if (r.isUs) sellTurnUs += amt;
+                                                if (isCr) sellTurnCrypto += amt;
+                                                else if (r.isUs) sellTurnUs += amt;
+                                                else if (isKrEtfItem(r)) sellTurnKrEtf += amt;
                                                 else sellTurnKr += amt;
                                             } else if (dSh > 0) {
-                                                buyTurnAll += amt;
+                                                if (isCr) buyTurnCrypto += amt;
+                                                else if (r.isUs) buyTurnUs += amt;
+                                                else buyTurnKr += amt;
                                             }
                                         });
-                                        const estFeeKrw = Math.round(sellTurnKr * 0.00215 + sellTurnUs * 0.001 + buyTurnAll * 0.0005);
-                                        const totalTurn = sellTurnKr + sellTurnUs + buyTurnAll;
+                                        const estFeeKrw = Math.round(
+                                            sellTurnKr * 0.00215 + sellTurnKrEtf * 0.00015 + sellTurnUs * 0.001 + sellTurnCrypto * 0.0005 +
+                                            buyTurnKr * 0.00015 + buyTurnUs * 0.001 + buyTurnCrypto * 0.0005
+                                        );
+                                        const totalTurn = sellTurnKr + sellTurnKrEtf + sellTurnUs + sellTurnCrypto + buyTurnKr + buyTurnUs + buyTurnCrypto;
                                         const usNote = sellTurnUs > 0 ? ` · 미국 매도분(${fmtNum(Math.round(sellTurnUs))}원) 실현차익 연 250만원 초과 시 22% 양도세 별도 확인` : '';
                                         return totalTurn > 0
                                             ? `<div id="dj-xr-friction-strip" style="margin-top:8px; padding:7px 10px; border-radius:8px; border:1px dashed ${isLightMode ? '#cbd5e1' : 'rgba(251,191,36,0.35)'}; background:${isLightMode ? '#fffbeb' : 'rgba(251,191,36,0.08)'}; font-size:11.5px; color:${isLightMode ? '#92400e' : '#fde68a'};">💸 <strong>리밸런싱 마찰비용·세무 프리뷰:</strong> 총 매매회전 <b>${fmtNum(Math.round(totalTurn))}원</b> · 추정 수수료/거래세 약 <b>${fmtNum(estFeeKrw)}원</b>${usNote}</div>`
@@ -3801,12 +3816,47 @@
                     const tdb = JSON.parse(localStorage.getItem(TRADER_DB_KEY) || '{}');
                     const bal = Number(tdb && tdb.profile && tdb.profile.accountBalance);
                     if (Number.isFinite(bal) && bal >= 100000) {
-                        xrayState.budgetMan = Math.round(bal / 10000);
-                        saveXrayState();
+                        xrayState.initialMan = Math.round(bal / 10000);
+                        saveXRayState(true);
                         renderPortfolioXRay(targetEl);
                     } else {
                         alert('트레이더 룸 계좌 설정에 유효한 원화 예수금(10만 원 이상)이 없습니다.');
                     }
+                } catch (e) {}
+            });
+        }
+        const syncWlPosBtn = targetEl.querySelector('#dj-xr-sync-wl-pos');
+        if (syncWlPosBtn) {
+            syncWlPosBtn.addEventListener('click', () => {
+                try {
+                    const wl = JSON.parse(localStorage.getItem('dajavata_watchlist_v1') || '[]');
+                    const fxNow = getLiveUsdKrw();
+                    const held = (Array.isArray(wl) ? wl : []).map(it => {
+                        const code = String(it && it.code || '').trim().toUpperCase();
+                        const qty = Number(it && (it.qty ?? it.shares ?? 0));
+                        const px = Number(it && (it.lastPrice ?? it.price ?? it.avgPrice ?? 0));
+                        if (!code || !(qty > 0) || !(px > 0)) return null;
+                        const isUs = typeof window.dajavataIsUsStock === 'function' ? window.dajavataIsUsStock(code) : (!/^\d{6}$/.test(code) && !code.startsWith('KRW-'));
+                        const valKrw = qty * px * (isUs ? fxNow : 1);
+                        return { code, name: String(it.name || code), valKrw };
+                    }).filter(Boolean);
+                    if (held.length < 2) {
+                        alert('워치리스트에 보유 수량(qty > 0)과 가격이 입력된 종목이 최소 2개 이상 필요합니다.');
+                        return;
+                    }
+                    const topHeld = held.sort((a, b) => b.valKrw - a.valKrw).slice(0, 10);
+                    const totalKrw = topHeld.reduce((s, x) => s + x.valKrw, 0);
+                    if (!(totalKrw > 0)) return;
+                    let remPct = 100;
+                    const newHoldings = topHeld.map((x, idx) => {
+                        const w = idx === topHeld.length - 1 ? Math.max(1, remPct) : Math.max(1, Math.round((x.valKrw / totalKrw) * 100));
+                        remPct -= w;
+                        return { code: x.code, name: x.name, weight: w };
+                    });
+                    xrayState.holdings = newHoldings;
+                    xrayState.initialMan = Math.max(10, Math.round(totalKrw / 10000));
+                    saveXRayState(true);
+                    renderPortfolioXRay(targetEl);
                 } catch (e) {}
             });
         }
@@ -5189,7 +5239,7 @@
                         </div>
                         <div class="dj-kpi-card">
                             <span class="k-lbl">${needRecov > 0 ? '최종 매수가 기준 본전 필요 상승률' : '현재가 대비 평단 여유 버퍼'}</span>
-                            <span class="k-val ${needRecov > 20 ? 'dj-pos' : (needRecov <= 0 ? 'dj-neg' : 'dj-amb')}">${needRecov > 0 ? fmtPct(needRecov) : `+${Math.abs(needRecov).toFixed(1)}%`}</span>
+                            <span class="k-val ${needRecov > 20 ? 'dj-danger' : (needRecov <= 0 ? 'dj-em' : 'dj-amb')}">${needRecov > 0 ? fmtPct(needRecov) : `+${Math.abs(needRecov).toFixed(1)}%`}</span>
                             <span class="k-sub">${needRecov > 0 ? `기존 ${fmtPct(oldRecov)} → 부담 ${(oldRecov - needRecov).toFixed(1)}%p 경감` : '최종 매수가가 평단가 이상 (수익/여유 구간)'}</span>
                         </div>
                         <div class="dj-kpi-card">
@@ -5939,8 +5989,9 @@
                         xrayWrap.dataset.rendered = '';
                     }
                 }
-                const divPane = document.querySelector('[data-suite-pane="div"], #dj-calc-div-pane');
-                if (divPane && divPane.offsetParent !== null && typeof renderDividendCompoundCalculator === 'function') {
+                const divPane = document.getElementById('dj-calc-sub-pane');
+                const isDivActive = !!document.querySelector('#dj-calc-tabs [data-ctab="div"].active');
+                if (isDivActive && divPane && divPane.offsetParent !== null && typeof renderDividendCompoundCalculator === 'function') {
                     renderDividendCompoundCalculator(divPane);
                 }
             } catch (e) {}

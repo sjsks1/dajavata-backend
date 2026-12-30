@@ -368,7 +368,10 @@
     // 공통 모달 빌더
     function openModal(title, bodyHtml, isWide = false) {
         const existing = document.getElementById('al-dynamic-modal');
-        if (existing) existing.remove();
+        if (existing) {
+            if (typeof existing.close === 'function') existing.close();
+            else existing.remove();
+        }
 
         const backdrop = document.createElement('div');
         backdrop.id = 'al-dynamic-modal';
@@ -3471,8 +3474,12 @@
             ? `<span style="display:inline-flex; align-items:center; gap:3px; padding:1px 6px; border-radius:4px; font-size:10px; font-weight:700; background:rgba(245,158,11,0.16); border:1px solid rgba(245,158,11,0.45); color:#fbbf24;" title="실시간 유럽 선물 호가 미수신으로 기초 현물 지수(${esc(item.spotRefName || item.id.replace(/F$/, ''))})를 참조 표시합니다">현물 지수 참조(선물 미수신)</span>`
             : '';
 
+        const idxDrillAttr = (item.id && ({ KOSPI: '069500', KOSDAQ: '229200', NASDAQ: 'QQQ', SP500: 'SPY', SOX: 'SOXX' }[item.id]))
+            ? ` data-mh-drill-chart="${({ KOSPI: '069500', KOSDAQ: '229200', NASDAQ: 'QQQ', SP500: 'SPY', SOX: 'SOXX' }[item.id])}" data-mh-drill-name="${esc(item.name)}" title="클릭하여 대표 ETF(${({ KOSPI: '069500', KOSDAQ: '229200', NASDAQ: 'QQQ', SP500: 'SPY', SOX: 'SOXX' }[item.id])}) AI 차트 열기"`
+            : '';
+
         return `
-            <div class="mh-idx-card" data-spot-proxy="${isSpotProxy ? '1' : '0'}">
+            <div class="mh-idx-card" data-spot-proxy="${isSpotProxy ? '1' : '0'}"${idxDrillAttr}>
                 <div>
                     <div class="mh-idx-name-row" style="justify-content:space-between; flex-wrap:wrap; gap:4px;">
                         <div style="display:inline-flex; align-items:center; gap:5px;">
@@ -4984,8 +4991,16 @@
                     ${grp.pairs.map(pairArr => `
                         <div class="mh-idx-card" style="padding:10px;">
                             <div class="mh-idx-pair-grid">
-                                ${pairArr.map(p => `
-                                    <div class="mh-idx-mini-cell">
+                                ${pairArr.map(p => {
+                                    const miniChartMap = { DOW: 'DIA', RUT: 'IWM', GOLD: 'GLD', WTI: 'USO' };
+                                    const miniMacroSet = { US10Y: 1, USDKRW: 1 };
+                                    const mAttr = (p.id && miniChartMap[p.id])
+                                        ? ` data-mh-drill-chart="${miniChartMap[p.id]}" data-mh-drill-name="${esc(p.name)}" title="클릭하여 대표 ETF(${miniChartMap[p.id]}) AI 차트 열기"`
+                                        : ((p.id && miniMacroSet[p.id])
+                                            ? ` data-mh-drill-macro="1" title="클릭하여 퀀트 허브 거시·금리·환율(Money Flow) 대시보드 열기"`
+                                            : '');
+                                    return `
+                                    <div class="mh-idx-mini-cell"${mAttr}>
                                         <div style="display:flex; justify-content:space-between; align-items:center; gap:4px;">
                                             <span style="font-size:11.5px; font-weight:800; color:#e2e8f0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
                                                 ${p.flag} ${esc(p.name)}
@@ -4996,7 +5011,8 @@
                                         <div style="font-size:11px; font-weight:800; color:${p.up ? (document.body.classList.contains('global-colors-theme') ? '#10b981' : '#f43f5e') : (document.body.classList.contains('global-colors-theme') ? '#ef4444' : '#38bdf8')};">${esc(p.chgText)}</div>
                                         <div style="font-size:10px; color:#64748b;">${esc(p.sub)}</div>
                                     </div>
-                                `).join('')}
+                                `;
+                                }).join('')}
                             </div>
                         </div>
                     `).join('')}
@@ -5118,6 +5134,27 @@
 
         // [Package H-2] 히트맵 내 관심종목 강조 토글
         const myHlBtn = box.querySelector('#mh-btn-my-highlight');
+        // [v232 UP-9] 1-click drill-in on Main Home Featured & Mini Index Cards
+        box.querySelectorAll('[data-mh-drill-chart]').forEach(cardEl => {
+            cardEl.addEventListener('click', (ev) => {
+                if (ev.target && ev.target.closest('button, a')) return;
+                const sym = cardEl.getAttribute('data-mh-drill-chart');
+                const nm = cardEl.getAttribute('data-mh-drill-name') || sym;
+                if (sym && typeof window.openInDajavataScanner === 'function') {
+                    window.openInDajavataScanner(sym, nm);
+                }
+            });
+        });
+        box.querySelectorAll('[data-mh-drill-macro="1"]').forEach(cellEl => {
+            cellEl.addEventListener('click', (ev) => {
+                if (ev.target && ev.target.closest('button, a')) return;
+                const go = () => {
+                    if (window.QuantHub && typeof window.QuantHub.navigate === 'function') window.QuantHub.navigate('quant-money-flow');
+                };
+                if (typeof window.ensureQuantHubLoaded === 'function') Promise.resolve(window.ensureQuantHubLoaded()).then(go);
+                else go();
+            });
+        });
         if (myHlBtn) {
             myHlBtn.addEventListener('click', () => {
                 homeState.highlightMyTickers = !homeState.highlightMyTickers;
@@ -6575,18 +6612,58 @@
                         tiles.forEach(tile => {
                             const cd = String(tile.getAttribute('data-tm-code') || '').trim().toUpperCase();
                             const q = qMap[cd] || qMap[cd.replace('.', '-')];
-                            if (!q || q.chg == null || !Number.isFinite(Number(q.chg))) return;
-                            const chgNum = Number(q.chg);
-                            const chgEl = tile.querySelector('.tm-chg');
-                            if (chgEl) chgEl.textContent = `${chgNum >= 0 ? '+' : ''}${chgNum.toFixed(2)}%`;
-                            const pxEl = tile.querySelector('.tm-px');
-                            if (pxEl && Number(q.price) > 0) {
-                                pxEl.textContent = homeState.heatmapTab === 'US'
-                                    ? `$${Number(q.price).toFixed(2)}`
-                                    : `${Math.round(Number(q.price)).toLocaleString()}원`;
+                            if (!q) return;
+                            const hasChg = q.chg != null && Number.isFinite(Number(q.chg));
+                            const hasPx = Number(q.price) > 0;
+                            if (!hasChg && !hasPx) return;
+                            let chgStr = '';
+                            if (hasChg) {
+                                const chgNum = Number(q.chg);
+                                chgStr = `${chgNum > 0 ? '+' : ''}${chgNum.toFixed(2)}%`;
+                                const chgEl = tile.querySelector('.tm-chg');
+                                if (chgEl) chgEl.textContent = chgStr;
+                                tile.style.background = getHeatmapColor(chgNum);
                             }
-                            tile.style.background = getHeatmapColor(chgNum);
+                            let pxStr = '';
+                            if (hasPx) {
+                                const pxNum = Number(q.price);
+                                pxStr = homeState.heatmapTab === 'US'
+                                    ? `$${pxNum.toLocaleString('en-US', { minimumFractionDigits: pxNum < 1 ? 4 : 2, maximumFractionDigits: pxNum < 1 ? 4 : 2 })}`
+                                    : `${Math.round(pxNum).toLocaleString()}원`;
+                                const pxEl = tile.querySelector('.tm-px');
+                                if (pxEl) pxEl.textContent = pxStr;
+                            }
+                            if (tile.title) {
+                                const nm = tile.getAttribute('data-tm-name') || cd;
+                                const curChgTxt = chgStr || (tile.querySelector('.tm-chg') ? tile.querySelector('.tm-chg').textContent : '');
+                                const curPxTxt = pxStr || (tile.querySelector('.tm-px') ? tile.querySelector('.tm-px').textContent : '');
+                                tile.title = `${nm} (${cd}) · ${curPxTxt} (${curChgTxt}) — 클릭 시 상세 브리핑`;
+                            }
                         });
+                        // [v232 P2-1] Refresh breadth bar counts & sector averages in place without rebuilding treemap DOM
+                        const oldBreadth = box.querySelector('#mh-breadth-bar');
+                        if (oldBreadth && typeof renderTreemapBreadthBarHtml === 'function') {
+                            const freshHtml = renderTreemapBreadthBarHtml(buildActiveSectorTree());
+                            if (freshHtml) {
+                                const tmp = document.createElement('div');
+                                tmp.innerHTML = freshHtml.trim();
+                                const nextBreadth = tmp.firstElementChild;
+                                if (nextBreadth) {
+                                    oldBreadth.replaceWith(nextBreadth);
+                                    nextBreadth.querySelectorAll('[data-mh-sec-pick]').forEach(btn => {
+                                        btn.addEventListener('click', () => {
+                                            const sec = btn.getAttribute('data-mh-sec-pick') || '';
+                                            const inp = box.querySelector('#mh-treemap-search-input');
+                                            if (inp) {
+                                                homeState.treemapSearch = (homeState.treemapSearch === sec) ? '' : sec;
+                                                inp.value = homeState.treemapSearch;
+                                                applyTreemapSearchHighlight(box);
+                                            }
+                                        });
+                                    });
+                                }
+                            }
+                        }
                     } else if (isStockHmTab) {
                         renderMainHomeDashboardSafe(true);
                     }

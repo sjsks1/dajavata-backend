@@ -1,5 +1,5 @@
 /* DAJAVATA Lightweight PWA Service Worker (Cache-First for ?v= Static Assets, Network-First + Bounded Runtime Cache for HTML/Pages) */
-const SW_CACHE = 'dajavata-static-v235';
+const SW_CACHE = 'dajavata-static-v236';
 const SW_RUNTIME_CACHE = 'dajavata-runtime-v1';
 const SW_DATA_OFFLINE_CACHE = 'dajavata-data-offline-v1';
 const SW_RUNTIME_MAX = 80;
@@ -52,7 +52,7 @@ a,button{padding:10px 16px;border-radius:10px;font-weight:700;font-size:13.5px;c
   <h1>네트워크 연결이 끊겼습니다</h1>
   <p>현재 오프라인 상태이며 이 페이지는 로컬 캐시에 저장되어 있지 않습니다. 인터넷 연결을 확인한 뒤 다시 시도해 주세요.</p>
   <div class="btns">
-    <a class="pri" href="/">↻ 다시 시도</a>
+    <a class="pri" href="">↻ 다시 시도</a>
     <a class="sec" href="/">🏠 다자바타 홈으로</a>
   </div>
 </main>
@@ -149,6 +149,8 @@ self.addEventListener('fetch', (event) => {
                                     )
                                 ).then(() => c.put(req, clone))
                             ).catch(() => { }));
+                        } else if (res && res.status >= 500) {
+                            return caches.match(req, { ignoreSearch: true }).then((stale) => stale || res);
                         }
                         return res;
                     })
@@ -179,6 +181,8 @@ self.addEventListener('fetch', (event) => {
                             .then((c) => c.put(cacheKey, clone).then(() => targetCacheName === SW_RUNTIME_CACHE ? trimRuntimeCache(c) : undefined))
                             .catch(() => { })
                     );
+                } else if (res && res.status >= 500) {
+                    return caches.match(cacheKey).then((cached) => cached || res);
                 }
                 return res;
             })

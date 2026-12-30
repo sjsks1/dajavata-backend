@@ -3997,11 +3997,20 @@
                         const strokeCol = d1 >= 0 ? 'var(--tvp-buy, #ef4444)' : 'var(--tvp-sell, #3b82f6)';
                         const d1Cls = d1 > 0 ? 'pro-pos' : (d1 < 0 ? 'pro-neg' : 'pro-muted');
                         const pxTxt = isUsMkt ? fmtScrPx(s.current_price, s) : `${fmtNum(s.current_price)}원`;
+                        let cardScoreBadge = '';
+                        if (proState.screenerShowScore && window.DajavataScorecard && typeof window.DajavataScorecard.compute === 'function') {
+                            try {
+                                const sc = window.DajavataScorecard.compute(s, {});
+                                if (sc && Number.isFinite(sc.total)) {
+                                    cardScoreBadge = `<span class="pro-inline-tag draw" style="margin-left:4px;font-size:10px;">🏆 ${sc.total}점(${esc(sc.grade)})</span>`;
+                                }
+                            } catch (e) {}
+                        }
                         return `
                             <div class="pro-scr-card" data-scr-card-code="${esc(s.code)}" data-scr-card-name="${esc(s.name)}">
                                 <div class="pro-scr-card-top">
                                     <div>
-                                        <div class="pro-scr-card-name">${esc(s.name)}</div>
+                                        <div class="pro-scr-card-name">${esc(s.name)}${cardScoreBadge}</div>
                                         <div class="pro-scr-card-code">${esc(s.code)}</div>
                                     </div>
                                     <div style="text-align:right;">
@@ -4165,11 +4174,16 @@
                 const picked = selectedScrCodes.size > 0
                     ? srcList.filter(s => selectedScrCodes.has(s.code)).slice(0, 6)
                     : srcList.slice(0, 6);
-                const finalPicked = picked.length ? picked : Array.from(selectedScrCodes.values()).slice(0, 6);
+                const finalPicked = picked.length
+                    ? picked
+                    : Array.from(selectedScrCodes.values()).slice(0, 6).map(cd => {
+                        const hit = (Array.isArray(stocks) ? stocks : []).find(x => String(x && x.code || '').toUpperCase() === String(cd).toUpperCase());
+                        return hit || { code: String(cd).toUpperCase(), name: String(cd).toUpperCase() };
+                    });
                 if (!finalPicked.length) return;
-                const mcLayout = finalPicked.length === 3 ? '1+2' : (finalPicked.length <= 4 ? '2x2' : (finalPicked.length === 5 ? '2+3' : '3x2'));
+                const mcLayout = finalPicked.length === 3 ? 3 : (finalPicked.length <= 4 ? 4 : (finalPicked.length === 5 ? 5 : 6));
                 const openPayload = {
-                    customStocks: finalPicked.map(s => ({ code: String(s.code).toUpperCase(), name: s.name || s.code })),
+                    customTickers: finalPicked.map(s => ({ code: String(s.code).toUpperCase(), name: s.name || s.code })),
                     layout: mcLayout
                 };
                 const li = document.querySelector('#scanner-menu-list li[data-action="chart-scanner"]');
@@ -5908,6 +5922,10 @@
         const kpiEl = container.querySelector('#pro-wl-kpi-grid');
         const tbodyEl = container.querySelector('#pro-wl-tbody');
         if (!kpiEl || !tbodyEl) return false;
+        const krwTogBtn = container.querySelector('#pro-wl-krw-toggle');
+        if (krwTogBtn && proState.wlShowKrwEquiv && Number(proState.wlUsdKrwRate) > 500) {
+            krwTogBtn.textContent = `💱 원화 환산 ON (${Math.round(Number(proState.wlUsdKrwRate)).toLocaleString()}원)`;
+        }
         const { kpiHtml, rowsHtml } = buildWatchlistKpiAndRows(list);
         const evBannerSlot = container.querySelector('#pro-wl-event-risk-slot');
         if (evBannerSlot) {
@@ -6237,17 +6255,20 @@
         const getActiveSectionItems = () => {
             const cfg = loadWlSections();
             const curS = proState.wlActiveSection || 'ALL';
-            return curS === 'ALL'
-                ? list.slice()
-                : list.filter(x => (cfg.map[String(x.code || '').toUpperCase()] || '') === curS);
+            const freshList = loadWatchlist();
+            if (curS === 'ALL') return freshList.slice();
+            return freshList.filter(x => {
+                const assigned = cfg.map[String(x.code || '').toUpperCase()] || '__UNASSIGNED__';
+                return assigned === curS;
+            });
         };
         const secMcBtn = container.querySelector('#pro-wl-sec-multichart');
         if (secMcBtn) {
             secMcBtn.addEventListener('click', () => {
                 const picked = getActiveSectionItems().slice(0, 6);
                 if (!picked.length) { showProToast('현재 섹션에 멀티차트로 열 종목이 없습니다.'); return; }
-                const mcLayout = picked.length === 3 ? '1+2' : (picked.length <= 4 ? '2x2' : (picked.length === 5 ? '2+3' : '3x2'));
-                const openPayload = { customStocks: picked.map(x => ({ code: String(x.code).toUpperCase(), name: x.name || x.code })), layout: mcLayout };
+                const mcLayout = picked.length === 3 ? 3 : (picked.length <= 4 ? 4 : (picked.length === 5 ? 5 : 6));
+                const openPayload = { customTickers: picked.map(x => ({ code: String(x.code).toUpperCase(), name: x.name || x.code })), layout: mcLayout };
                 const li = document.querySelector('#scanner-menu-list li[data-action="chart-scanner"]');
                 if (li) li.click();
                 const launch = () => {
@@ -6272,7 +6293,8 @@
                 const eq = Math.floor(100 / picked.length);
                 const holdings = picked.map((x, i) => ({ code: String(x.code).toUpperCase(), name: x.name || x.code, weight: i === 0 ? (100 - eq * (picked.length - 1)) : eq }));
                 if (window.DajavataSuite && typeof window.DajavataSuite.openXrayWithHoldings === 'function') {
-                    window.DajavataSuite.openXrayWithHoldings(holdings, `워치리스트 ${proState.wlActiveSection || '전체'}`);
+                    const secLabel = (!proState.wlActiveSection || proState.wlActiveSection === 'ALL') ? '전체' : (proState.wlActiveSection === '__UNASSIGNED__' ? '미분류' : proState.wlActiveSection);
+                    window.DajavataSuite.openXrayWithHoldings(holdings, `워치리스트 ${secLabel}`);
                 }
             });
         }
@@ -6340,29 +6362,28 @@
                     const rate = fx ? Number(String(fx.price ?? fx.value ?? fx.close ?? '').replace(/,/g, '')) : 0;
                     return (Number.isFinite(rate) && rate > 500) ? rate : 0;
                 };
+                // [v232 P1-17] Check genuine cached/live FX before falling through to market_indices_cache.json (never lock onto 1380 fallback)
                 if (proState.wlShowKrwEquiv) {
-                    const liveNow = getLiveUsdKrw();
-                    if (liveNow > 500) proState.wlUsdKrwRate = liveNow;
-                }
-                if (proState.wlShowKrwEquiv && !(Number(proState.wlUsdKrwRate) > 500)) {
                     const cachedRate = extractUsdKrw(window._dajavataMarketIndicesCache);
                     if (cachedRate > 500) {
                         proState.wlUsdKrwRate = cachedRate;
                         renderWatchlistView(container, false);
-                        return;
+                    } else if (Number(proState.wlUsdKrwRate) > 500) {
+                        renderWatchlistView(container, false);
+                    } else {
+                        fetch('data/market_indices_cache.json', { cache: 'default' })
+                            .then(r => (r.ok ? r.json() : null))
+                            .then(d => {
+                                if (d && !window._dajavataMarketIndicesCache) window._dajavataMarketIndicesCache = d;
+                                const rate = extractUsdKrw(d);
+                                proState.wlUsdKrwRate = rate > 500 ? rate : getLiveUsdKrw();
+                                renderWatchlistView(container, false);
+                            })
+                            .catch(() => {
+                                proState.wlUsdKrwRate = getLiveUsdKrw();
+                                renderWatchlistView(container, false);
+                            });
                     }
-                    fetch('data/market_indices_cache.json', { cache: 'default' })
-                        .then(r => (r.ok ? r.json() : null))
-                        .then(d => {
-                            if (d && !window._dajavataMarketIndicesCache) window._dajavataMarketIndicesCache = d;
-                            const rate = extractUsdKrw(d);
-                            proState.wlUsdKrwRate = rate > 500 ? rate : getLiveUsdKrw();
-                            renderWatchlistView(container, false);
-                        })
-                        .catch(() => {
-                            proState.wlUsdKrwRate = getLiveUsdKrw();
-                            renderWatchlistView(container, false);
-                        });
                 } else {
                     renderWatchlistView(container, false);
                 }

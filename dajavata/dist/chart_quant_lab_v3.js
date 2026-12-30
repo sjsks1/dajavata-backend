@@ -104,7 +104,10 @@
     function fmtPx(v) {
         if (!Number.isFinite(v)) return '-';
         if (state.isOverseas) {
-            return Math.abs(v) < 1 ? `$${v.toFixed(4)}` : (v >= 100 ? `$${v.toFixed(2)}` : `$${v.toFixed(3)}`);
+            const a = Math.abs(v);
+            return a > 0 && a < 1
+                ? `$${v.toFixed(4)}`
+                : `$${v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
         }
         const a = Math.abs(v);
         const isCrypto = String((state.stock && state.stock.code) || '').toUpperCase().startsWith('KRW-');
@@ -1049,15 +1052,18 @@
                 ctx.save();
                 const startX = Math.max(20, lastX - 36);
                 const endX = Math.min(plotW - 4, lastX + 94);
+                const usedPillYs = [];
                 const drawShelf = (lvl, isUp) => {
                     const y = yOf(lvl.price);
-                    if (y == null || y < 12 || y > canvasH - 12) return;
+                    if (y == null || y < 14 || y > canvasH - 36) return;
                     const alpha = Math.max(0.28, Math.min(0.95, lvl.prob / 80));
                     ctx.strokeStyle = isUp ? `rgba(16, 185, 129, ${alpha})` : `rgba(244, 63, 94, ${alpha})`;
                     ctx.lineWidth = lvl.step === 0 ? 1.8 : 1.1;
                     ctx.setLineDash(lvl.step === 0 ? [] : [3, 3]);
                     ctx.beginPath(); ctx.moveTo(startX, y); ctx.lineTo(endX, y); ctx.stroke();
                     ctx.setLineDash([]);
+                    if (usedPillYs.some(uy => Math.abs(uy - y) < 17)) return;
+                    usedPillYs.push(y);
                     const tag = `${isUp ? '▲' : '▼'} ${lvl.prob.toFixed(0)}%`;
                     drawPill(
                         ctx, Math.min(plotW - 26, endX - 18), y,
@@ -1272,7 +1278,7 @@
                 if (cachedMap && res) cachedMap[it.id] = res;
             }
             if (!res || !Array.isArray(res.signals)) return;
-            const entries = res.signals.filter(s => s.dir === targetDir).map(s => s.idx);
+            const entries = Array.from(new Set(res.signals.filter(s => s.dir === targetDir && Number.isInteger(s.idx) && s.idx >= 0 && s.idx < c.length - 1).map(s => s.idx))).sort((a, b) => a - b);
             sets.push({
                 id: `v3_${it.id}`,
                 name: `[V3] ${it.name}`,

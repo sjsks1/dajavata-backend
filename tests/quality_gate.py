@@ -41,6 +41,48 @@ def main():
     if oxlint.exists():
         js_files = [str(p) for p in sorted((ROOT / "dajavata" / "dist").glob("*.js"))]
         all_ok &= run_step("oxlint (Vanilla JS 0 errors)", [str(oxlint), "--quiet", *js_files])
+        # [v232 UP-1] Global no-undef firewall: catches silent ReferenceErrors hidden inside try/catch blocks
+        undef_r = subprocess.run(
+            [str(oxlint), "-A", "all", "-D", "no-undef", *js_files],
+            cwd=str(ROOT), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120
+        )
+        known_globals = {
+            "window", "document", "navigator", "location", "history", "localStorage", "sessionStorage",
+            "fetch", "Request", "Response", "Headers", "URL", "URLSearchParams", "AbortController",
+            "setTimeout", "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame",
+            "console", "performance", "Math", "Date", "JSON", "Intl", "Promise", "Set", "Map", "WeakMap", "WeakSet",
+            "Float64Array", "Float32Array", "Int32Array", "Int8Array", "Uint8Array", "Uint32Array", "ArrayBuffer",
+            "Blob", "FileReader", "Image", "AudioContext", "webkitAudioContext", "WebSocket", "EventSource",
+            "BroadcastChannel", "MutationObserver", "ResizeObserver", "IntersectionObserver", "CustomEvent", "Event",
+            "HTMLElement", "Element", "Node", "NodeFilter", "DOMParser", "XMLSerializer", "TextEncoder", "TextDecoder",
+            "crypto", "btoa", "atob", "alert", "confirm", "prompt", "getComputedStyle", "matchMedia",
+            "self", "caches", "clients", "LightweightCharts", "Chart", "google", "API_BASE",
+            "escapeHtml", "showToast", "dajavataIsUsStock", "dajavataFormatAssetPrice", "dajavataRoundAssetPrice",
+            "devicePixelRatio", "innerWidth", "innerHeight", "scrollTo", "CSS", "queueMicrotask", "structuredClone",
+            "FormData", "Option", "MouseEvent", "KeyboardEvent", "PointerEvent", "TouchEvent", "WheelEvent",
+            "Notification", "indexedDB", "IDBKeyRange", "DataView", "Worker", "postMessage", "onerror",
+            "requestIdleCallback", "cancelIdleCallback", "ClipboardItem", "OffscreenCanvas", "Path2D",
+            "DOMRect", "NodeList", "HTMLCanvasElement", "SVGElement", "SpeechSynthesisUtterance", "speechSynthesis",
+            "File", "Clipboard", "Touch", "uPlot", "echarts", "scrollY", "scrollX", "screen",
+            "DOMMatrix", "SVGPathElement", "XMLHttpRequest", "FileList", "DataTransfer", "DragEvent"
+        }
+        import re as _re
+        undef_raw = (undef_r.stdout or "") + "\n" + (undef_r.stderr or "")
+        undef_bad = []
+        for blk in undef_raw.split("eslint(no-undef):")[1:]:
+            first_ln = blk.splitlines()[0].strip() if blk.splitlines() else ""
+            m_sym = _re.search(r"'([^']+)' is not defined", first_ln)
+            sym = m_sym.group(1) if m_sym else ""
+            if sym and sym not in known_globals:
+                loc = next((l.strip() for l in blk.splitlines()[1:4] if ".js:" in l), "")
+                undef_bad.append(f"'{sym}' {loc}")
+        if undef_bad:
+            print(f"[FAIL] oxlint no-undef firewall ({len(undef_bad)} undefined symbol(s))")
+            for ub in undef_bad[:15]:
+                print("  ", ub)
+            all_ok = False
+        else:
+            print("[PASS] oxlint no-undef firewall (0 undefined symbols)")
     else:
         print("[SKIP] oxlint not installed")
 

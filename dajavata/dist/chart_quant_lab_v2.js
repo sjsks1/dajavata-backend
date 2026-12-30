@@ -696,16 +696,17 @@
         const tfStr = String(state.tf || '1D');
         const isIntradayTf = /^(?:\d+[mh]|minute\d*)$/.test(tfStr);
         const isWeeklyTf = /^(?:1W|week|weekCandle)$/i.test(tfStr);
-        const isMonthlyTf = /^(?:1M|month|monthCandle|1Y|yearCandle)$/.test(tfStr);
-        const benchPt = isMonthlyTf ? 'monthCandle' : (isWeeklyTf ? 'weekCandle' : 'dayCandle');
+        const isYearlyTf = /^(?:1Y|year|yearCandle)$/i.test(tfStr);
+        const isMonthlyTf = /^(?:1M|month|monthCandle)$/.test(tfStr);
+        const benchPt = (isMonthlyTf || isYearlyTf) ? 'monthCandle' : (isWeeklyTf ? 'weekCandle' : 'dayCandle');
         const want10y = !isCryptoAlt && !isBtcSelf && benchPt === 'dayCandle' && n > 1300;
         if (!isBtcSelf && !isIntradayTf) ensureBenchmarkLoaded(isOverseas, isCryptoAlt, want10y, benchPt);
 
-        const longP = isMonthlyTf ? 12 : (isWeeklyTf ? 30 : 150);
-        const shortP = isMonthlyTf ? 4 : (isWeeklyTf ? 10 : 50);
-        const rsWin = isMonthlyTf ? 24 : (isWeeklyTf ? 52 : 200);
-        const slopeLookback = isMonthlyTf ? 2 : (isWeeklyTf ? 4 : 10);
-        const maLabel = isMonthlyTf ? '12개월선' : (isWeeklyTf ? '30주선' : '150일선');
+        const longP = isYearlyTf ? 5 : (isMonthlyTf ? 12 : (isWeeklyTf ? 30 : 150));
+        const shortP = isYearlyTf ? 2 : (isMonthlyTf ? 4 : (isWeeklyTf ? 10 : 50));
+        const rsWin = isYearlyTf ? 6 : (isMonthlyTf ? 24 : (isWeeklyTf ? 52 : 200));
+        const slopeLookback = isYearlyTf ? 1 : (isMonthlyTf ? 2 : (isWeeklyTf ? 4 : 10));
+        const maLabel = isYearlyTf ? '5년선' : (isMonthlyTf ? '12개월선' : (isWeeklyTf ? '30주선' : '150일선'));
 
         const closes = candles.map(c => num(c.close));
         const ma150 = computeSMA(closes, longP);
@@ -819,13 +820,26 @@
         if (benchEntry && benchEntry.size >= minBenchSize && !isIntradayTf && !isBtcSelf && n >= 25) {
             const winBA = Math.min(60, n - 1);
             const rS = [], rB = [];
-            for (let i = n - winBA; i < n; i++) {
-                const c0 = closes[i - 1], c1 = closes[i];
-                const b0Hit = lookupPriorBenchmark(benchEntry, dateKey(candles[i - 1].time, isOverseas));
-                const b1Hit = lookupPriorBenchmark(benchEntry, dateKey(candles[i].time, isOverseas));
-                if (c0 > 0 && c1 > 0 && b0Hit && b1Hit && b0Hit.val > 0 && b1Hit.val > 0 && b1Hit.key !== b0Hit.key) {
-                    rS.push((c1 / c0) - 1);
-                    rB.push((b1Hit.val / b0Hit.val) - 1);
+            // [v232 P1-10] Exact date-matched pairs with bounded calendar gap (no 1d stock vs 2d benchmark holiday regression mismatch)
+            const maxGapDays = isYearlyTf ? 400 : (isMonthlyTf ? 45 : (isWeeklyTf ? 14 : 5));
+            const dayMs = (dk) => Date.parse(`${dk}T00:00:00Z`);
+            let prevExactC = null, prevExactB = null, prevExactMs = NaN;
+            for (let i = Math.max(0, n - winBA - 1); i < n; i++) {
+                const c1 = closes[i];
+                const d1 = dateKey(candles[i].time, isOverseas);
+                const exactB = d1 ? benchEntry.get(d1) : null;
+                if (c1 > 0 && exactB != null && exactB > 0) {
+                    const curMs = dayMs(d1);
+                    if (prevExactC > 0 && prevExactB > 0 && Number.isFinite(prevExactMs) && Number.isFinite(curMs)) {
+                        const gapD = (curMs - prevExactMs) / 86400000;
+                        if (gapD > 0 && gapD <= maxGapDays) {
+                            rS.push((c1 / prevExactC) - 1);
+                            rB.push((exactB / prevExactB) - 1);
+                        }
+                    }
+                    prevExactC = c1;
+                    prevExactB = exactB;
+                    prevExactMs = curMs;
                 }
             }
             if (rS.length >= 20) {
@@ -1095,13 +1109,27 @@
         // [v226 U10 / v230 P1-11 + UP-7] Calendar-Anchored Immutable Multi-Session Untested Naked POC (nPOC)
         const nakedPocs = [];
         const tfStrTpo = String(state.tf || '1D');
-        const isIntraTpo = /^(?:\d+[mh]|minute\d*)$/.test(tfStrTpo);
+        const isIntraTpo = /^(?:\d+[mh]|minute\d*)$/i.test(tfStrTpo);
+        const isMultiHourTpo = /^(?:[2-9]\d*h|1[2-9]\d*m|240m|480m|minute(?:120|240|480))$/i.test(tfStrTpo);
+        const isOneHourTpo = /^(?:1h|60m|minute60)$/i.test(tfStrTpo);
         const isWeeklyTpo = /^(?:1W|week|weekCandle)$/i.test(tfStrTpo);
-        const isMonthlyTpo = /^(?:1M|month|monthCandle|1Y|yearCandle)$/.test(tfStrTpo);
+        const isMonthlyTpo = /^(?:1M|month|monthCandle)$/.test(tfStrTpo);
+        const isYearlyTpo = /^(?:1Y|year|yearCandle)$/i.test(tfStrTpo);
+        const isoWeekKeyOf = (dk) => {
+            const dt = new Date(`${dk.slice(0, 10)}T00:00:00Z`);
+            if (!Number.isFinite(dt.getTime())) return dk.slice(0, 7);
+            const dayNum = (dt.getUTCDay() + 6) % 7;
+            dt.setUTCDate(dt.getUTCDate() - dayNum + 3);
+            const jan4 = new Date(Date.UTC(dt.getUTCFullYear(), 0, 4));
+            const wk = 1 + Math.round(((dt - jan4) / 86400000 - 3 + ((jan4.getUTCDay() + 6) % 7)) / 7);
+            return `${dt.getUTCFullYear()}-W${String(wk).padStart(2, '0')}`;
+        };
         const bucketKeyOf = (t) => {
             const dk = dateKey(t, !!state.isOverseas);
             if (!dk || dk.length < 7) return '';
+            if (isMultiHourTpo) return isoWeekKeyOf(dk);
             if (isIntraTpo) return dk.slice(0, 10);
+            if (isYearlyTpo) return `${Math.floor(parseInt(dk.slice(0, 4), 10) / 5) * 5}s`;
             if (isMonthlyTpo) return dk.slice(0, 4);
             if (isWeeklyTpo) {
                 const mo = parseInt(dk.slice(5, 7), 10) || 1;
@@ -1123,10 +1151,10 @@
             }
             if (curKey !== null) sessions.push({ key: curKey, s0: curStart, sEnd: n - 1 });
             const completed = sessions.slice(0, Math.max(0, sessions.length - 1)).slice(-14);
-            const minSessBars = isMonthlyTpo ? 4 : (isWeeklyTpo ? 6 : 8);
+            const minSessBars = isYearlyTpo ? 3 : (isMonthlyTpo ? 4 : (isWeeklyTpo || isMultiHourTpo ? 6 : (isOneHourTpo ? 5 : 8)));
             for (let si = 0; si < completed.length; si++) {
                 const { key: sKey, s0, sEnd } = completed[si];
-                if (sEnd - s0 + 1 < minSessBars || sEnd >= n - 2) continue;
+                if (sEnd - s0 + 1 < minSessBars || sEnd >= n - 1) continue;
                 let sLo = Infinity, sHi = -Infinity;
                 for (let k = s0; k <= sEnd; k++) {
                     const l = num(candles[k].low), h = num(candles[k].high);
@@ -1612,8 +1640,8 @@
         }
 
         ctx.save();
-        // [v136 P1-08] Clip all V2 overlays strictly to main plot area so lines/bands never bleed over right price axis or bottom time axis
-        const plotW = Math.max(80, W - 74);
+        // [v136 P1-08 / v232 P1-9] Use actual timeScale width so wide KRW-BTC price axis never clips TPO/nPOC labels
+        const plotW = (typeof ts.width === 'function' && ts.width() > 60) ? ts.width() : Math.max(80, W - 74);
         const plotH = Math.max(40, H - 26);
         ctx.beginPath();
         ctx.rect(0, 0, plotW, plotH);
@@ -1799,7 +1827,7 @@
         if (R.tpo) {
             const tpo = R.tpo;
             const maxBarW = 58;
-            const rightX = W - 78;
+            const rightX = Math.max(80, plotW - 4);
             for (let b = 0; b < tpo.bins; b++) {
                 const p0 = tpo.lo + b * tpo.step;
                 const p1 = p0 + tpo.step;
@@ -1815,15 +1843,23 @@
             }
             const usedLabelYs = [];
             const allocTpoLabelY = (rawY) => {
-                let ly = rawY - 3;
+                let ly = Math.max(14, Math.min(plotH - 8, rawY - 3));
                 for (let tries = 0; tries < 6; tries++) {
                     if (!usedLabelYs.some(uy => Math.abs(uy - ly) < 12)) break;
                     ly -= 12;
                 }
-                ly = Math.max(12, Math.min(H - 8, ly));
+                if (ly < 14 || usedLabelYs.some(uy => Math.abs(uy - ly) < 12)) {
+                    ly = Math.max(14, Math.min(plotH - 8, rawY + 11));
+                    for (let tries = 0; tries < 6; tries++) {
+                        if (!usedLabelYs.some(uy => Math.abs(uy - ly) < 12)) break;
+                        ly += 12;
+                    }
+                }
+                ly = Math.max(14, Math.min(plotH - 8, ly));
                 usedLabelYs.push(ly);
                 return ly;
             };
+            const labelRightX = Math.max(90, rightX - maxBarW - 6);
             const drawTpoLine = (px, lbl, col) => {
                 const y = candleSeries.priceToCoordinate(px);
                 if (y == null) return;
@@ -1831,10 +1867,11 @@
                 ctx.strokeStyle = col;
                 ctx.lineWidth = 1.3;
                 ctx.setLineDash([4, 3]);
-                ctx.beginPath(); ctx.moveTo(W * 0.45, y); ctx.lineTo(rightX, y); ctx.stroke();
+                ctx.beginPath(); ctx.moveTo(plotW * 0.45, y); ctx.lineTo(rightX, y); ctx.stroke();
                 ctx.fillStyle = col;
                 ctx.font = 'bold 10px Pretendard, sans-serif';
-                ctx.fillText(lbl, rightX - 96, allocTpoLabelY(y));
+                ctx.textAlign = 'right';
+                ctx.fillText(lbl, labelRightX, allocTpoLabelY(y));
                 ctx.restore();
             };
             drawTpoLine(tpo.tPoc, 'tPOC', '#fbbf24');
@@ -1843,9 +1880,9 @@
             if (Array.isArray(tpo.nakedPocs) && tpo.nakedPocs.length) {
                 tpo.nakedPocs.forEach(np => {
                     const ny = candleSeries.priceToCoordinate(np.price);
-                    if (ny == null) return;
+                    if (ny == null || ny < 8 || ny > plotH - 8) return;
                     const nx = ts.timeToCoordinate(np.time);
-                    const startX = nx != null ? Math.max(4, Math.min(rightX - 30, nx)) : Math.max(4, W * 0.2);
+                    const startX = nx != null ? Math.max(4, Math.min(rightX - 30, nx)) : Math.max(4, plotW * 0.2);
                     ctx.save();
                     ctx.strokeStyle = light ? 'rgba(217,119,6,0.85)' : 'rgba(250,204,21,0.82)';
                     ctx.lineWidth = 1.4;
@@ -1853,7 +1890,8 @@
                     ctx.beginPath(); ctx.moveTo(startX, ny); ctx.lineTo(rightX, ny); ctx.stroke();
                     ctx.fillStyle = light ? '#b45309' : '#fde047';
                     ctx.font = 'bold 10px Pretendard, sans-serif';
-                    ctx.fillText(`nPOC ${fmtPx(np.price)}`, rightX - 108, allocTpoLabelY(ny));
+                    ctx.textAlign = 'right';
+                    ctx.fillText(`nPOC ${fmtPx(np.price)}`, labelRightX, allocTpoLabelY(ny));
                     ctx.restore();
                 });
             }
@@ -2962,10 +3000,10 @@
                 else if (id === 'ehlers') res = computeEhlersLaguerre(c);
                 else if (id === 'zscore') res = computeZScore(c);
                 else if (id === 'turtle') res = computeDonchianTurtle(c);
-                if (cachedMap && res) cachedMap[id] = res;
+                if (cachedMap && res && !(id === 'weinstein' && !res.hasBench)) cachedMap[id] = res;
             }
             if (!res || !Array.isArray(res.signals)) return;
-            const entries = res.signals.filter(s => s.dir === targetDir).map(s => s.idx);
+            const entries = Array.from(new Set(res.signals.filter(s => s.dir === targetDir && Number.isInteger(s.idx) && s.idx >= 0 && s.idx < c.length - 1).map(s => s.idx))).sort((a, b) => a - b);
             const it = ITEM_BY_ID[id];
             sets.push({
                 id: `v2_${id}`,
@@ -3108,8 +3146,17 @@
         if (!isReplayTick) {
             state.oscHidden = false;
             state.visibleRange = null;
+        } else if (state.visibleRange && state.visibleRange.endIdx >= state.candles.length) {
+            state.visibleRange = null;
         }
+        const prevOscIds = isReplayTick
+            ? Array.from(document.querySelectorAll('#cql-v2-osc-wrap canvas[data-v2-osc]')).map(el => el.getAttribute('data-v2-osc')).join(',')
+            : '';
         recomputeAll();
+        if (isReplayTick && prevOscIds && !state.oscHidden) {
+            const curOscIds = buildActiveOscList().map(o => o.id).join(',');
+            if (curOscIds === prevOscIds) redrawOscCanvasesOnly();
+        }
         if (!isReplayTick) {
             updatePackButtons();
         }
@@ -3126,8 +3173,25 @@
         redrawOscCanvasesOnly();
     }
 
+    function computeCalendarNakedPocs(candles, tf, isOverseas) {
+        if (!Array.isArray(candles) || candles.length < 24) return [];
+        const prevTf = state.tf, prevOv = state.isOverseas;
+        try {
+            if (tf) state.tf = tf;
+            if (isOverseas != null) state.isOverseas = !!isOverseas;
+            const res = computeTPO(candles);
+            return (res && Array.isArray(res.nakedPocs)) ? res.nakedPocs : [];
+        } catch (e) {
+            return [];
+        } finally {
+            state.tf = prevTf;
+            state.isOverseas = prevOv;
+        }
+    }
+
     window.ChartQuantLabV2 = {
-        VERSION: '2.3.0',
+        VERSION: '2.3.1',
+        computeCalendarNakedPocs,
         PACKS,
         ALL_ITEMS,
         bindToolbar,

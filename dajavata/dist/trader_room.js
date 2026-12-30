@@ -1001,6 +1001,8 @@
             { key: 'dajavata_news_bookmarks_v1', label: '속보·공시 북마크', type: 'json' },
             { key: 'dajavata_news_pref_v1', label: '뉴스 와이어 필터 설정', type: 'json' },
             { key: 'dajavata_recent_stocks_v1', label: 'Ctrl+K 최근 조회 종목', type: 'json' },
+            { key: 'dajavata_crypto_fund_cap_v1', label: '크립토 데스크 투입 원금', type: 'string' },
+            { key: 'dajavata_crypto_fund_fee_v1', label: '크립토 데스크 왕복 수수료', type: 'string' },
             { key: 'dajavata_chart_quant_lab_v1', label: '차트 퀀트랩 활성 지표', type: 'json' },
             { key: 'dajavata_chart_quant_lab_v2', label: '차트 퀀트랩 V2 (TV TOP 15)', type: 'json' },
             { key: 'dajavata_chart_quant_lab_v2_ui', label: '차트 퀀트랩 V2 오실레이터 UI', type: 'json' },
@@ -6745,7 +6747,8 @@
                                         const isRep = isReplayJournal(j);
                                         const isSnap = !isRep && (j.status === 'snapshot' || !isClosedTrade(j));
                                         const isNonReal = isRep || isSnap;
-                                        const repRetStr = Number.isFinite(Number(j.pnlPct)) ? `${Number(j.pnlPct) >= 0 ? '+' : ''}${Number(j.pnlPct).toFixed(2)}%` : '-';
+                                        const _repRaw = (j.pnlPct != null && j.pnlPct !== '') ? Number(j.pnlPct) : (j.replayStats && j.replayStats.realizedPct != null && j.replayStats.realizedPct !== '' ? Number(j.replayStats.realizedPct) : NaN);
+                                        const repRetStr = Number.isFinite(_repRaw) ? `${_repRaw >= 0 ? '+' : ''}${_repRaw.toFixed(2)}%` : '-';
                                         return `
                                         <tr>
                                             <td>${escHtml(j.entryDate)} ~ ${escHtml(j.exitDate || '-')}</td>
@@ -7014,6 +7017,7 @@
                     if (!confirm(`[${target.stockName}] (${target.exitDate || target.entryDate}) 매매일지 기록을 삭제하시겠습니까?`)) return;
                     const dbNow = Storage.load();
                     dbNow.journal = (dbNow.journal || []).filter(j => j.id !== id);
+                    if (Array.isArray(dbNow.journals)) dbNow.journals = dbNow.journals.filter(j => !j || j.id !== id);
                     Storage.save(dbNow);
                     this.renderJournal(container, { activeTab: this.currentJournalTab });
                 });
@@ -8165,16 +8169,36 @@
                         <button type="button" class="tw-icon-btn btn-close-modal" aria-label="닫기"><i class="ph ph-x"></i></button>
                     </div>
                     <div class="tw-modal-body">
-                        <div class="tw-calc-result-row">
-                            <span class="k">실현 손익 / 실현 R</span>
-                            <span class="v ${trade.pnlAmount >= 0 ? 'pos' : 'neg'}">
-                                ${formatTradeMoney(trade.pnlAmount, trade, true)} (${formatNumber(trade.realizedR, 2)}R)
-                            </span>
-                        </div>
-                        <div class="tw-calc-result-row">
-                            <span class="k">매수가 → 청산가 (수량)</span>
-                            <span class="v">${formatTradeMoney(trade.entryPrice, trade)} → ${formatTradeMoney(trade.exitPrice, trade)} (${trade.shares}${getTradeQtyUnit(trade.market)})</span>
-                        </div>
+                        ${(() => {
+                            const isRepModal = isReplayJournal(trade);
+                            if (isRepModal) {
+                                const rVal = (trade.pnlPct != null && trade.pnlPct !== '' && Number.isFinite(Number(trade.pnlPct)))
+                                    ? Number(trade.pnlPct)
+                                    : (trade.replayStats && Number.isFinite(Number(trade.replayStats.realizedPct)) ? Number(trade.replayStats.realizedPct) : 0);
+                                const aTxt = (trade.alphaPct != null && trade.alphaPct !== '' && Number.isFinite(Number(trade.alphaPct)))
+                                    ? ` · 알파 ${Number(trade.alphaPct) >= 0 ? '+' : ''}${Number(trade.alphaPct).toFixed(2)}%p` : '';
+                                return `
+                                    <div class="tw-calc-result-row">
+                                        <span class="k">모의 훈련 수익률 (실매매 격리)</span>
+                                        <span class="v" style="color:#c084fc;font-weight:800;">${rVal >= 0 ? '+' : ''}${rVal.toFixed(2)}%${aTxt}</span>
+                                    </div>
+                                    <div class="tw-calc-result-row">
+                                        <span class="k">진입가 → 청산가 (모의)</span>
+                                        <span class="v">${formatTradeMoney(trade.entryPrice, trade)} → ${formatTradeMoney(trade.exitPrice, trade)}</span>
+                                    </div>`;
+                            }
+                            return `
+                                <div class="tw-calc-result-row">
+                                    <span class="k">실현 손익 / 실현 R</span>
+                                    <span class="v ${trade.pnlAmount >= 0 ? 'pos' : 'neg'}">
+                                        ${formatTradeMoney(trade.pnlAmount, trade, true)} (${formatNumber(trade.realizedR, 2)}R)
+                                    </span>
+                                </div>
+                                <div class="tw-calc-result-row">
+                                    <span class="k">매수가 → 청산가 (수량)</span>
+                                    <span class="v">${formatTradeMoney(trade.entryPrice, trade)} → ${formatTradeMoney(trade.exitPrice, trade)} (${trade.shares}${getTradeQtyUnit(trade.market)})</span>
+                                </div>`;
+                        })()}
 
                         <div class="tw-form-group" style="margin-top:16px;">
                             <label>반복된 실수 태그 (해당 사항 선택)</label>
@@ -8194,7 +8218,7 @@
                     </div>
                     <div class="tw-modal-footer" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
                         <div style="display:flex; gap:6px;">
-                            <button class="tw-btn tw-btn-secondary tw-btn-sm" id="btn-review-edit-trade">✏️ 가격·수량 수정</button>
+                            ${isReplayJournal(trade) ? '' : '<button class="tw-btn tw-btn-secondary tw-btn-sm" id="btn-review-edit-trade">✏️ 가격·수량 수정</button>'}
                             <button class="tw-btn tw-btn-danger tw-btn-sm" id="btn-review-del-trade">🗑️ 삭제</button>
                         </div>
                         <div style="display:flex; gap:8px;">
@@ -8216,6 +8240,7 @@
                 if (!confirm(`[${trade.stockName}] 매매일지 기록을 삭제하시겠습니까?`)) return;
                 const dbNow = Storage.load();
                 dbNow.journal = (dbNow.journal || []).filter(j => j.id !== trade.id);
+                if (Array.isArray(dbNow.journals)) dbNow.journals = dbNow.journals.filter(j => !j || j.id !== trade.id);
                 Storage.save(dbNow);
                 closeModal();
                 this.renderJournal(container, { activeTab: this.currentJournalTab });
@@ -8690,9 +8715,17 @@
                     const drills = getRealJournal(db).filter(isReplayJournal);
                     if (!drills.length) return '';
                     const dCnt = drills.length;
-                    const dWins = drills.filter(x => Number(x.pnlPct || 0) > 0).length;
+                    const _getRepRet = (x) => {
+                        if (x && x.pnlPct != null && x.pnlPct !== '' && Number.isFinite(Number(x.pnlPct))) return Number(x.pnlPct);
+                        if (x && x.replayStats && x.replayStats.realizedPct != null && x.replayStats.realizedPct !== '' && Number.isFinite(Number(x.replayStats.realizedPct))) return Number(x.replayStats.realizedPct);
+                        return 0;
+                    };
+                    const dWins = drills.filter(x => _getRepRet(x) > 0).length;
                     const dWr = Math.round((dWins / dCnt) * 100);
-                    const avgAlpha = drills.reduce((s, x) => s + (Number.isFinite(Number(x.alphaPct)) ? Number(x.alphaPct) : Number(x.pnlPct || 0)), 0) / dCnt;
+                    const avgAlpha = drills.reduce((s, x) => {
+                        const hasAlp = x && x.alphaPct != null && x.alphaPct !== '' && Number.isFinite(Number(x.alphaPct));
+                        return s + (hasAlp ? Number(x.alphaPct) : _getRepRet(x));
+                    }, 0) / dCnt;
                     const gapTxt = totalTrades > 0 ? ` · 실전 승률(${winRate}%) vs 드릴(${dWr}%) 격차 <b>${winRate - dWr >= 0 ? '+' : ''}${winRate - dWr}%p</b>` : '';
                     return `<div id="tw-analytics-drill-strip" style="display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:9px 14px; margin-bottom:14px; border-radius:10px; border:1px solid rgba(168,85,247,0.35); background:rgba(168,85,247,0.09); font-size:12px;">
                         <span>🙈 <strong>블라인드 드릴 훈련 요약 (실매매 손익 격리):</strong> 누적 <b>${dCnt}회</b> · 드릴 승률 <b>${dWr}%</b> · 평균 알파 <b>${avgAlpha >= 0 ? '+' : ''}${avgAlpha.toFixed(2)}%p</b>${gapTxt}</span>
@@ -9744,6 +9777,8 @@
     window.addEventListener('dajavata:trader-db-updated', _refreshVisibleTraderView);
     window.addEventListener('dajavata:theme-changed', () => {
         const ws = document.getElementById('trader-workspace-container');
+        const xrayPane = document.getElementById('dj-analytics-xray-pane');
+        if (xrayPane && xrayPane.offsetParent !== null) return; // [v232 P1-14] Let DajavataSuite re-render X-Ray in place
         if (ws && ws.style.display !== 'none' && window.TraderRoom && window.TraderRoom.currentView === 'trader-analytics') {
             window.TraderRoom.navigate('trader-analytics', {}, { skipUrlPush: true });
         }
