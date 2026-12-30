@@ -152,6 +152,18 @@ def collect_crypto_desk_snapshot() -> dict:
 
     funding_by_sym = {}
 
+    def _norm_perp_sym(raw_sym: str, mark_px: float = 0.0, is_hl: bool = False):
+        """[v215 B6] Hyperliquid k*(kPEPE/kSHIB/kBONK) 및 Bybit/Gate/Bitget 1000* 밈코인 계약 정규화"""
+        s_raw = str(raw_sym or "").strip()
+        if not s_raw:
+            return "", mark_px
+        if is_hl and s_raw.startswith("k") and len(s_raw) > 2 and s_raw[1:].isupper():
+            return s_raw[1:].upper(), (mark_px / 1000.0 if mark_px > 0 else 0.0)
+        s_up = s_raw.upper()
+        if s_up.startswith("1000") and len(s_up) > 5 and s_up[4:].isalpha():
+            return s_up[4:], (mark_px / 1000.0 if mark_px > 0 else 0.0)
+        return s_up, mark_px
+
     def _put_funding(sym: str, ex: str, rate_8h_pct: float, mark_px: float = 0.0):
         if not sym or not (-5.0 <= rate_8h_pct <= 5.0):
             return
@@ -171,7 +183,8 @@ def collect_crypto_desk_snapshot() -> dict:
                 fr = float(it.get("fundingRate"))
                 iv_h = float(it.get("fundingIntervalHour") or 8)
                 mp = float(it.get("markPrice") or it.get("lastPrice") or 0)
-                _put_funding(sr[:-4].upper(), "Bybit", fr * 100.0 * (8.0 / max(1.0, iv_h)), mp)
+                sym_b, mp_u = _norm_perp_sym(sr[:-4], mp, is_hl=False)
+                _put_funding(sym_b, "Bybit", fr * 100.0 * (8.0 / max(1.0, iv_h)), mp_u)
             except Exception:
                 pass
 
@@ -185,7 +198,8 @@ def collect_crypto_desk_snapshot() -> dict:
                     fr = float(it.get("funding_rate"))
                     iv_s = float(it.get("funding_interval") or 28800)
                     mp = float(it.get("mark_price") or it.get("last_price") or 0)
-                    _put_funding(nm[:-5].upper(), "Gate", fr * 100.0 * (28800.0 / max(3600.0, iv_s)), mp)
+                    sym_g, mp_u = _norm_perp_sym(nm[:-5], mp, is_hl=False)
+                    _put_funding(sym_g, "Gate", fr * 100.0 * (28800.0 / max(3600.0, iv_s)), mp_u)
                 except Exception:
                     pass
 
@@ -194,12 +208,13 @@ def collect_crypto_desk_snapshot() -> dict:
             continue
         sr = str(it.get("symbol") or "")
         if sr.endswith("USDT"):
-            sym = sr[:-4].upper()
+            sym_orig = sr[:-4].upper()
             try:
                 fr = float(it.get("fundingRate"))
-                iv_h = float(bitget_iv_map.get(sym, 8.0) or 8.0)
+                iv_h = float(bitget_iv_map.get(sym_orig, 8.0) or 8.0)
                 mp = float(it.get("markPrice") or it.get("lastPr") or 0)
-                _put_funding(sym, "Bitget", fr * 100.0 * (8.0 / max(1.0, iv_h)), mp)
+                sym_bg, mp_u = _norm_perp_sym(sym_orig, mp, is_hl=False)
+                _put_funding(sym_bg, "Bitget", fr * 100.0 * (8.0 / max(1.0, iv_h)), mp_u)
             except Exception:
                 pass
 
@@ -208,12 +223,16 @@ def collect_crypto_desk_snapshot() -> dict:
         for u_item, ctx in zip(hl_fut_raw[0].get("universe") or [], hl_fut_raw[1]):
             if not isinstance(u_item, dict) or not isinstance(ctx, dict):
                 continue
-            sym_h = str(u_item.get("name") or "").upper()
+            raw_hl = str(u_item.get("name") or "")
+            if not raw_hl:
+                continue
             try:
                 fr_1h = float(ctx.get("funding"))
                 mp = float(ctx.get("markPx") or ctx.get("midPx") or 0)
-                _put_funding(sym_h, "Hyperliquid", fr_1h * 100.0 * 8.0, mp)
-                hl_syms.add(sym_h)
+                sym_h, mp_u = _norm_perp_sym(raw_hl, mp, is_hl=True)
+                if sym_h:
+                    _put_funding(sym_h, "Hyperliquid", fr_1h * 100.0 * 8.0, mp_u)
+                    hl_syms.add(sym_h)
             except Exception:
                 pass
 

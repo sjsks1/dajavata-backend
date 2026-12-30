@@ -598,11 +598,14 @@ def generate_briefing_pages(today_ymd: str, themes_raw: list, details_map: dict,
     if not re.fullmatch(r"20\d{2}-\d{2}-\d{2}", snap_ymd):
         snap_ymd = today_ymd
 
-    # [v207 P2-16] Only copy daily_briefing headline/summary when its date matches snap_ymd (prevents holiday/next-day skew)
+    # [v207 P2-16 / v215 B7] Only copy daily_briefing headline/summary when its date matches snap_ymd AND passes schema quality guard
     _db_date_raw = str((daily_brief or {}).get("date") or "")
     _db_m = re.search(r"(20\d{2})\D+(\d{1,2})\D+(\d{1,2})", _db_date_raw)
     _db_ymd = f"{_db_m.group(1)}-{int(_db_m.group(2)):02d}-{int(_db_m.group(3)):02d}" if _db_m else ""
-    _use_daily_brief = bool(_db_ymd == snap_ymd)
+    _db_sum = str((daily_brief or {}).get("summary") or "").strip()
+    _db_bul = (daily_brief or {}).get("bullets")
+    _db_has_body = len(_db_sum) >= 40 and ((isinstance(_db_bul, list) and len(_db_bul) > 0) or (isinstance((daily_brief or {}).get("topThemes"), list) and len((daily_brief or {}).get("topThemes") or []) > 0))
+    _use_daily_brief = bool(_db_ymd == snap_ymd and _db_has_body)
 
     entry = {
         "ymd": snap_ymd,

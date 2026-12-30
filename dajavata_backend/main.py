@@ -452,16 +452,19 @@ _ADMIN_AUTH_LOCK = threading.Lock()
 
 def get_client_ip(request: Request) -> str:
     """프록시(Cloudflare / Render) 환경을 고려한 스푸핑 불가 클라이언트 실제 IP 추출"""
-    # [v134 P0-4] 직접 노출된 Render 오리진에서는 CF-Connecting-IP 스푸핑 차단을 위해 명시적 env 플래그 시에만 허용
-    if os.getenv("TRUST_CLOUDFLARE_PROXY") == "1":
-        cf_ip = request.headers.get("cf-connecting-ip")
+    # [v134 P0-4 / v215 B3] Cloudflare edge(RENDER 또는 명시적 TRUST_CLOUDFLARE_PROXY=1) 뒤에서는 CF-Connecting-IP/True-Client-IP 우선
+    if os.getenv("TRUST_CLOUDFLARE_PROXY") == "1" or os.getenv("RENDER"):
+        cf_ip = request.headers.get("cf-connecting-ip") or request.headers.get("true-client-ip")
         if cf_ip:
             return cf_ip.strip()
     forwarded = request.headers.get("x-forwarded-for")
     if forwarded:
-        # Render 등 리버스 프록시가 우측 끝에 실제 연결 IP를 추가하므로 좌측 위조 헤더를 무시하고 마지막 IP 사용
         parts = [p.strip() for p in forwarded.split(",") if p.strip()]
         if parts:
+            # 우측 끝의 사설/루프백 프록시 홉은 스킵하되, 단일 외부 홉만 남으면 해당 IP 반환
+            for candidate in reversed(parts):
+                if not candidate.startswith(("10.", "127.", "192.168.", "::1", "fc", "fd", "172.16.", "172.17.", "172.18.", "172.19.", "172.2", "172.30.", "172.31.")):
+                    return candidate
             return parts[-1]
     return request.client.host if request.client else "unknown"
 
@@ -4606,36 +4609,38 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle", chart_
                 pass
             
             # 4차: FinanceDataReader 폴백 (주/월/년봉 집계 지원 + 거래정지 0값 보정)
-            try:
-                import FinanceDataReader as fdr
-                clean_ticker = base_ticker
-                df = fdr.DataReader(clean_ticker)
-                if not df.empty:
-                    df = df.tail(2600 if (chart_range == "10y" or periodType in ("monthCandle", "month", "yearCandle", "year")) else 1300)
-                    priceInfos = []
-                    for dt, row in df.iterrows():
-                        c_f = float(row['Close'])
-                        if c_f <= 0:
-                            continue
-                        o_f, h_f, l_f, c_f = _sanitize_ohlc_bar(float(row['Open']), float(row['High']), float(row['Low']), c_f)
-                        priceInfos.append({
-                            "localDate": getattr(dt, "strftime", lambda _f: str(dt)[:10].replace("-", ""))('%Y%m%d'),
-                            "openPrice": round(o_f, 4),
-                            "highPrice": round(h_f, 4),
-                            "lowPrice": round(l_f, 4),
-                            "closePrice": round(c_f, 4),
-                            "volume": int(row['Volume']) if 'Volume' in row else 0
-                        })
-                    if periodType in ("weekCandle", "week", "monthCandle", "month", "yearCandle", "year"):
-                        priceInfos = _resample_daily_period(priceInfos, periodType, vol_key="volume", price_digits=4)
-                    is_intra_req = _parse_intraday_spec(periodType) is not None
-                    return {
-                        "priceInfos": priceInfos[-(2700 if chart_range == "10y" else 1400):],
-                        "actualPeriod": "dayCandle" if is_intra_req else periodType,
-                        "periodFallback": is_intra_req,
-                    }
-            except Exception as fe:
-                print(f"[Chart API] FDR 해외 주식 조회 실패 ({ticker}):", fe)
+            # [v215 B2] Render 512MB 환경에서는 알 수 없는 티커 1회 조회로 pandas/numpy/lxml(~100MB RSS)이 영구 상주하지 않도록 비활성화
+            if not os.getenv("RENDER"):
+                try:
+                    import FinanceDataReader as fdr
+                    clean_ticker = base_ticker
+                    df = fdr.DataReader(clean_ticker)
+                    if not df.empty:
+                        df = df.tail(2600 if (chart_range == "10y" or periodType in ("monthCandle", "month", "yearCandle", "year")) else 1300)
+                        priceInfos = []
+                        for dt, row in df.iterrows():
+                            c_f = float(row['Close'])
+                            if c_f <= 0:
+                                continue
+                            o_f, h_f, l_f, c_f = _sanitize_ohlc_bar(float(row['Open']), float(row['High']), float(row['Low']), c_f)
+                            priceInfos.append({
+                                "localDate": getattr(dt, "strftime", lambda _f: str(dt)[:10].replace("-", ""))('%Y%m%d'),
+                                "openPrice": round(o_f, 4),
+                                "highPrice": round(h_f, 4),
+                                "lowPrice": round(l_f, 4),
+                                "closePrice": round(c_f, 4),
+                                "volume": int(row['Volume']) if 'Volume' in row else 0
+                            })
+                        if periodType in ("weekCandle", "week", "monthCandle", "month", "yearCandle", "year"):
+                            priceInfos = _resample_daily_period(priceInfos, periodType, vol_key="volume", price_digits=4)
+                        is_intra_req = _parse_intraday_spec(periodType) is not None
+                        return {
+                            "priceInfos": priceInfos[-(2700 if chart_range == "10y" else 1400):],
+                            "actualPeriod": "dayCandle" if is_intra_req else periodType,
+                            "periodFallback": is_intra_req,
+                        }
+                except Exception as fe:
+                    print(f"[Chart API] FDR 해외 주식 조회 실패 ({ticker}):", fe)
         else:
             # 국내 주식 (코스피 / 코스닥) — 전 분/시봉(1m, 3m, 5m, 10m, 15m, 30m, 45m, 1h, 2h, 4h, 8h) 완벽 지원
             kr_intra_spec = _parse_intraday_spec(periodType)
@@ -5640,7 +5645,17 @@ def get_daily_market_briefing(request: Request, response: Response):
         hm = f"{int(tm.group(1)):02d}{tm.group(2)}" if tm else "0000"
         return f"{ymd}{hm}"
 
+    def _is_quality_briefing(obj):
+        if not isinstance(obj, dict):
+            return False
+        s_txt = str(obj.get("summary") or "").strip()
+        bul = obj.get("bullets")
+        has_bul = isinstance(bul, list) and len(bul) > 0
+        has_themes = isinstance(obj.get("topThemes"), list) and len(obj.get("topThemes") or []) > 0
+        return len(s_txt) >= 40 and (has_bul or has_themes)
+
     best = None
+    best_quality = False
     candidates = [
         os.path.join(os.path.dirname(__file__), "data", "daily_briefing.json"),
         "data/daily_briefing.json",
@@ -5653,8 +5668,10 @@ def get_daily_market_briefing(request: Request, response: Response):
                 with open(p, "r", encoding="utf-8") as f:
                     d = json.load(f)
                 if isinstance(d, dict) and (d.get("summary") or d.get("headline")):
-                    if best is None or _stamp(d) > _stamp(best):
+                    q = _is_quality_briefing(d)
+                    if best is None or (q and not best_quality) or (q == best_quality and _stamp(d) > _stamp(best)):
                         best = d
+                        best_quality = q
             except Exception:
                 pass
 
@@ -5663,8 +5680,10 @@ def get_daily_market_briefing(request: Request, response: Response):
         if r.status_code == 200:
             raw_d = r.json()
             if isinstance(raw_d, dict) and (raw_d.get("summary") or raw_d.get("headline")):
-                if best is None or _stamp(raw_d) > _stamp(best):
+                q = _is_quality_briefing(raw_d)
+                if best is None or (q and not best_quality) or (q == best_quality and _stamp(raw_d) > _stamp(best)):
                     best = raw_d
+                    best_quality = q
     except Exception:
         pass
 
@@ -5795,6 +5814,9 @@ def _save_community_db(payload):
         tc.pop("password", None)
         tc.pop("passwordHash", None)
         tc.pop("ownerSecretHash", None)
+        # [v215 B4 Zero-PII] 공개 정적 파일에는 비밀 여부와 무관하게 작성자 연락처(contact) 전량 제거 (official_desk 공식 안내만 예외)
+        if str(tc.get("authorId") or "") != "official_desk":
+            tc["contact"] = ""
         if tc.get("isSecret"):
             tc["body"] = "🔒 작성자와 다자바타 운영 데스크만 열람할 수 있는 비밀 문의글입니다."
             tc["contact"] = ""
@@ -5897,6 +5919,9 @@ def get_community_data(request: Request, user_id: Optional[str] = None, is_admin
             t_copy["contact"] = ""
             t_copy["locked"] = True
         else:
+            # [v215 B4 Zero-PII] 비비밀 공개 티켓도 관리자/본인/공식데스크 외에는 연락처(contact) 비공개
+            if not verified_admin and not is_verified_author and str(t_copy.get("authorId") or "") != "official_desk":
+                t_copy["contact"] = ""
             t_copy["locked"] = False
         safe_tickets.append(t_copy)
 
@@ -5957,8 +5982,9 @@ def _enforce_profile_mutation_auth(
     existing_prof = profiles.get(uid_clean)
     if isinstance(existing_prof, dict):
         stored_owner_hash = str(existing_prof.get("ownerSecretHash") or "")
-        if stored_owner_hash and not is_admin:
-            if not _verify_owner_secret(owner_secret_raw, stored_owner_hash):
+        # [v215 B5] Fail-Closed: ownerSecretHash가 비어 있는 레거시 프로필도 비관리자 탈취 원천 차단
+        if not is_admin:
+            if not stored_owner_hash or not _verify_owner_secret(owner_secret_raw, stored_owner_hash):
                 raise HTTPException(status_code=403, detail="프로필 소유권 인증에 실패했습니다.")
     return owner_secret_raw
 
@@ -6600,6 +6626,9 @@ def _default_analytics_db() -> Dict[str, Any]:
     }
 
 
+_ANALYTICS_UV_SETS: Dict[str, set] = {}
+
+
 def _track_visitor_hit_sync(body: dict, client_ip: str, ua: str) -> dict:
     global _ANALYTICS_MEM_CACHE, _ANALYTICS_LAST_FLUSH_TS
     kst_now = now_kst()
@@ -6607,7 +6636,10 @@ def _track_visitor_hit_sync(body: dict, client_ip: str, ua: str) -> dict:
     hour_str = kst_now.strftime("%H")
     time_str = kst_now.strftime("%Y-%m-%d %H:%M:%S")
 
-    vid = str(body.get("visitorId") or hashlib.sha256(f"{client_ip}_{ua[:40]}_{date_str}".encode()).hexdigest()[:14])
+    # [v215 B1] 클라이언트 visitorId 길이 무제한 DoS/OOM 차단: 64자 절삭 후 고정 16자 해시로 정규화
+    raw_vid = str(body.get("visitorId") or "").strip()[:64]
+    vid_seed = raw_vid if raw_vid else f"{client_ip}_{ua[:40]}_{date_str}"
+    vid = hashlib.sha256(vid_seed.encode("utf-8", errors="ignore")).hexdigest()[:16]
     ref_raw = str(body.get("referrer") or "").strip()[:300]
     utm_raw = str(body.get("utmSource") or "").strip()[:80]
     view_name = str(body.get("view") or "전체 테마").strip()[:50]
@@ -6626,17 +6658,27 @@ def _track_visitor_hit_sync(body: dict, client_ip: str, ua: str) -> dict:
             sk = str(old_k)
             if sk < cutoff_date_str:
                 daily_map.pop(old_k, None)
+                _ANALYTICS_UV_SETS.pop(sk, None)
             elif sk < date_str and isinstance(daily_map.get(old_k), dict) and "uv_list" in daily_map[old_k]:
                 old_obj = daily_map[old_k]
                 old_obj["uv"] = max(int(old_obj.get("uv") or 0), len(old_obj.get("uv_list") or []))
                 old_obj.pop("uv_list", None)
+                _ANALYTICS_UV_SETS.pop(sk, None)
+        for stale_k in list(_ANALYTICS_UV_SETS.keys()):
+            if stale_k != date_str:
+                _ANALYTICS_UV_SETS.pop(stale_k, None)
         day_obj = daily_map.setdefault(date_str, {"pv": 0, "uv_list": []})
         day_obj["pv"] = int(day_obj.get("pv") or 0) + 1
         is_new_uv = False
         uv_list = day_obj.setdefault("uv_list", [])
-        if vid not in uv_list:
+        uv_set = _ANALYTICS_UV_SETS.get(date_str)
+        if uv_set is None:
+            uv_set = set(uv_list)
+            _ANALYTICS_UV_SETS[date_str] = uv_set
+        if vid not in uv_set:
             if len(uv_list) < 20000:
                 uv_list.append(vid)
+                uv_set.add(vid)
                 is_new_uv = True
 
         # 2. 시간대별 집계
@@ -7551,6 +7593,18 @@ def _fetch_crypto_desk_live_core(prev_warm=None) -> dict:
     # 2. Multi-exchange Funding Rates normalized to 8h
     funding_by_sym: dict = {}
 
+    def _norm_perp_sym(raw_sym: str, mark_px: float = 0.0, is_hl: bool = False):
+        """[v215 B6] Hyperliquid k*(kPEPE/kSHIB/kBONK) 및 Bybit/Gate/Bitget 1000* 밈코인 계약 정규화 (1단위 가격 보정 포함)"""
+        s_raw = str(raw_sym or "").strip()
+        if not s_raw:
+            return "", mark_px
+        if is_hl and s_raw.startswith("k") and len(s_raw) > 2 and s_raw[1:].isupper():
+            return s_raw[1:].upper(), (mark_px / 1000.0 if mark_px > 0 else 0.0)
+        s_up = s_raw.upper()
+        if s_up.startswith("1000") and len(s_up) > 5 and s_up[4:].isalpha():
+            return s_up[4:], (mark_px / 1000.0 if mark_px > 0 else 0.0)
+        return s_up, mark_px
+
     def _put_funding(sym: str, ex: str, rate_8h_pct: float, mark_px: float = 0.0):
         if not sym or not (-5.0 <= rate_8h_pct <= 5.0):
             return
@@ -7569,7 +7623,6 @@ def _fetch_crypto_desk_live_core(prev_warm=None) -> dict:
         sym_raw = str(it.get("symbol") or "")
         if not sym_raw.endswith("USDT"):
             continue
-        sym = sym_raw[:-4].upper()
         try:
             _fr_raw = it.get("fundingRate")
             if _fr_raw is None:
@@ -7578,7 +7631,8 @@ def _fetch_crypto_desk_live_core(prev_warm=None) -> dict:
             iv_h = float(it.get("fundingIntervalHour") or 8)
             norm_8h = fr * 100.0 * (8.0 / max(1.0, iv_h))
             mp = float(it.get("markPrice") or it.get("lastPrice") or 0)
-            _put_funding(sym, "Bybit", norm_8h, mp)
+            sym, mp_unit = _norm_perp_sym(sym_raw[:-4], mp, is_hl=False)
+            _put_funding(sym, "Bybit", norm_8h, mp_unit)
         except Exception:
             pass
 
@@ -7590,7 +7644,6 @@ def _fetch_crypto_desk_live_core(prev_warm=None) -> dict:
             nm = str(it.get("name") or "")
             if not nm.endswith("_USDT"):
                 continue
-            sym = nm[:-5].upper()
             try:
                 _fr_raw = it.get("funding_rate")
                 if _fr_raw is None:
@@ -7599,7 +7652,8 @@ def _fetch_crypto_desk_live_core(prev_warm=None) -> dict:
                 iv_s = float(it.get("funding_interval") or 28800)
                 norm_8h = fr * 100.0 * (28800.0 / max(3600.0, iv_s))
                 mp = float(it.get("mark_price") or it.get("last_price") or 0)
-                _put_funding(sym, "Gate", norm_8h, mp)
+                sym, mp_unit = _norm_perp_sym(nm[:-5], mp, is_hl=False)
+                _put_funding(sym, "Gate", norm_8h, mp_unit)
             except Exception:
                 pass
 
@@ -7611,16 +7665,17 @@ def _fetch_crypto_desk_live_core(prev_warm=None) -> dict:
         sym_raw = str(it.get("symbol") or "")
         if not sym_raw.endswith("USDT"):
             continue
-        sym = sym_raw[:-4].upper()
+        sym_orig = sym_raw[:-4].upper()
         try:
             _fr_raw = it.get("fundingRate")
             if _fr_raw is None:
                 continue
             fr = float(_fr_raw)
-            iv_h = float(bitget_iv_map.get(sym, 8.0) or 8.0)
+            iv_h = float(bitget_iv_map.get(sym_orig, 8.0) or 8.0)
             norm_8h = fr * 100.0 * (8.0 / max(1.0, iv_h))
             mp = float(it.get("markPrice") or it.get("lastPr") or 0)
-            _put_funding(sym, "Bitget", norm_8h, mp)
+            sym, mp_unit = _norm_perp_sym(sym_orig, mp, is_hl=False)
+            _put_funding(sym, "Bitget", norm_8h, mp_unit)
         except Exception:
             pass
 
@@ -7632,19 +7687,19 @@ def _fetch_crypto_desk_live_core(prev_warm=None) -> dict:
         for u_item, ctx in zip(hl_uni, hl_ctxs):
             if not isinstance(u_item, dict) or not isinstance(ctx, dict):
                 continue
-            sym = str(u_item.get("name") or "").upper()
-            if not sym or sym.startswith("K"):
-                # keep normal symbols; Hyperliquid uses kPEPE/kSHIB/kBONK etc. -> map k* to 1000* only if needed
-                if sym.startswith("K") and len(sym) > 2 and sym[1:].isalpha():
-                    pass
+            raw_hl_name = str(u_item.get("name") or "")
+            if not raw_hl_name:
+                continue
             try:
                 _hl_fr = ctx.get("funding")
                 if _hl_fr is None:
                     continue
                 fr_1h = float(_hl_fr)
                 mp = float(ctx.get("markPx") or ctx.get("midPx") or 0)
-                _put_funding(sym, "Hyperliquid", fr_1h * 100.0 * 8.0, mp)
-                hl_syms.add(sym)
+                sym, mp_unit = _norm_perp_sym(raw_hl_name, mp, is_hl=True)
+                if sym:
+                    _put_funding(sym, "Hyperliquid", fr_1h * 100.0 * 8.0, mp_unit)
+                    hl_syms.add(sym)
             except Exception:
                 pass
 

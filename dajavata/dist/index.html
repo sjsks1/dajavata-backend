@@ -1047,13 +1047,13 @@
                             'chart_quant_lab_v2.js?v=22',
                             'chart_quant_lab_v3.js?v=7',
                             'chart_formula_engine.js?v=20',
-                            'chart_formula_vault.js?v=21',
+                            'chart_formula_vault.js?v=22',
                             'chart_formula_studio.js?v=44',
                             'chart_multichart.js?v=30',
                             'chart_scanner.js?v=154',
                             'chart_workspace_pro.js?v=189',
                             'chart_tv_power_v187.js?v=6',
-                            'chart_tv_wave2_v193.js?v=13'
+                            'chart_tv_wave2_v193.js?v=14'
                         ]);
                     })
                     .then(function () {
@@ -1206,7 +1206,7 @@
             };
             window.ensureTraderRoomLoaded = function () {
                 if (window.TraderRoom && !window.TraderRoom.__isStub) return Promise.resolve(window.TraderRoom);
-                return loadModuleOnce('trader', ['dajavata_suite.js?v=49', 'trader_room.js?v=72'], function () { return window.TraderRoom; });
+                return loadModuleOnce('trader', ['dajavata_suite.js?v=49', 'trader_room.js?v=73'], function () { return window.TraderRoom; });
             };
             window.ensureQuantHubLoaded = function () {
                 if (window.QuantHub && !window.QuantHub.__isStub && window.QuantHubProV169 && window.CryptoDeskV170) return Promise.resolve(window.QuantHub);

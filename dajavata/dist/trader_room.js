@@ -2300,7 +2300,7 @@
                 multiplier = 1;
                 tickSize = getUpbitKrwTickUnit(entryPrice);
                 tickValue = tickSize;
-                const rawSym = String(params.symbol || params.code || params.cryptoKrwSymbol || '').toUpperCase().replace(/^KRW-/, '');
+                const rawSym = String(params.symbol || params.code || params.cryptoKrwSymbol || '').toUpperCase().replace(/^KRW-/, '').replace(/[^A-Z0-9._-]/g, '').slice(0, 12);
                 unitName = rawSym || '코인';
             } else if (assetType === 'crypto') {
                 const cSpec = CRYPTO_SPECS[params.cryptoSymbol] || CRYPTO_SPECS['BTCUSDT'];
@@ -5076,7 +5076,7 @@
                     const rrStr = effRrMob > 0 ? `1:${effRrMob.toFixed(2)}` : '-';
                     bar.innerHTML = `
                         <div class="tw-mob-calc-sticky-metrics">
-                            <span>수량 <strong>${qtyStr} ${calcRes.unitName || ''}</strong></span>
+                            <span>수량 <strong>${qtyStr} ${escTwHtml(calcRes.unitName || '')}</strong></span>
                             <span>1R <strong class="is-loss">-${lossStr}</strong></span>
                             <span>순 R:R <strong>${rrStr}</strong></span>
                         </div>
@@ -5144,12 +5144,12 @@
                     <!-- 히어로 카드: 추천 진입 수량 -->
                     <div class="tw-calc-hero-qty-box">
                         <div class="lbl">추천 최적 포지션 규모</div>
-                        <div class="qty-val">${res.qty.toLocaleString('en-US', { maximumFractionDigits: Number.isFinite(res.qtyDecimals) ? res.qtyDecimals : 4 })} <span class="unit">${res.unitName} (${res.direction === 'Long' ? '롱' : '숏'})</span></div>
+                        <div class="qty-val">${res.qty.toLocaleString('en-US', { maximumFractionDigits: Number.isFinite(res.qtyDecimals) ? res.qtyDecimals : 4 })} <span class="unit">${escTwHtml(res.unitName)} (${res.direction === 'Long' ? '롱' : '숏'})</span></div>
                         <div class="sub-val">총 포지션 가치: ${formatAssetVal(res.notionalValue, currentAsset)} (${formatNumber(res.portfolioPercent, 1)}%)</div>
                         <div class="sub-val" id="calc-1r-buffer-note" style="margin-top:4px; font-size:11.5px; opacity:0.88;">
                             ${res.qty > 0
-                                ? `1R 한도 내 잔여 버퍼: ${formatAssetVal(res.remainingRisk1R, currentAsset)} · +${res.qtyStep.toLocaleString('en-US', { maximumFractionDigits: res.qtyDecimals })}${res.unitName} 추가 시 1R +${formatAssetVal(res.nextUnitExcess1R, currentAsset)} 초과`
-                                : `최소단위(${res.minQty.toLocaleString('en-US', { maximumFractionDigits: res.qtyDecimals })}${res.unitName}) 진입 필요 1R: ${formatAssetVal(res.nextUnitRisk1R, currentAsset)}`}
+                                ? `1R 한도 내 잔여 버퍼: ${formatAssetVal(res.remainingRisk1R, currentAsset)} · +${res.qtyStep.toLocaleString('en-US', { maximumFractionDigits: res.qtyDecimals })}${escTwHtml(res.unitName)} 추가 시 1R +${formatAssetVal(res.nextUnitExcess1R, currentAsset)} 초과`
+                                : `최소단위(${res.minQty.toLocaleString('en-US', { maximumFractionDigits: res.qtyDecimals })}${escTwHtml(res.unitName)}) 진입 필요 1R: ${formatAssetVal(res.nextUnitRisk1R, currentAsset)}`}
                         </div>
                     </div>
 
@@ -5264,7 +5264,7 @@
                     <!-- 경고 및 퀀트 인사이트 박스 -->
                     ${res.warnings.map(w => `
                         <div class="tw-alert-box tw-alert-warning" style="margin-top:10px;">
-                            <div>${w}</div>
+                            <div>${escTwHtml(w)}</div>
                         </div>
                     `).join('')}
 
@@ -6230,7 +6230,7 @@
                         </div>
                         <div class="tw-input-grid-2">
                             <div class="tw-form-group">
-                                <label>추천 진입 수량 (${calcData && calcData.unitName ? calcData.unitName : '주/계약'})</label>
+                                <label>추천 진입 수량 (${escTwHtml(calcData && calcData.unitName ? calcData.unitName : '주/계약')})</label>
                                 <div class="tw-input-wrapper">
                                     <input type="number" id="plan-calc-shares" value="${calcData ? calcData.shares : ''}" step="any">
                                 </div>
@@ -9430,7 +9430,7 @@
             if (viewAction === 'trader-calc' && (!params || (!params.code && !params.symbol && !params.stockName && !params.entryPrice))) {
                 try {
                     const spUrl = new URLSearchParams(window.location.search);
-                    const urlCode = (spUrl.get('code') || '').trim().toUpperCase();
+                    const urlCode = (spUrl.get('code') || '').trim().toUpperCase().replace(/[^A-Z0-9._\-^=]/g, '').slice(0, 24);
                     if (urlCode) {
                         const restored = this.resolveCalcHandoff(window.history.state, urlCode);
                         if (restored && (restored.code || restored.symbol || restored.stockName)) {

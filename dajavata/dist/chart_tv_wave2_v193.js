@@ -2584,6 +2584,42 @@
         return out;
     }
 
+    function buildStrategyCfg(overrides) {
+        const st = getScannerState();
+        const meta = getActiveStockMeta(st) || {};
+        return Object.assign({
+            strategyId: state.strategyId,
+            feePct: state.strategyFeePct,
+            slipPct: state.strategySlipPct,
+            slPct: state.strategySlPct,
+            tpPct: state.strategyTpPct,
+            timeframe: (st && st.activeTimeframe) || '',
+            isCrypto: String(meta.code || '').toUpperCase().startsWith('KRW-')
+        }, overrides || {});
+    }
+
+    function syncCausalStrategyOverlay() {
+        if (!state.strategyOverlayOn) return;
+        const st = getScannerState();
+        const curCode = (getActiveStockMeta(st) || {}).code || '';
+        if (state.strategyOverlayCode && curCode && state.strategyOverlayCode !== curCode) {
+            state.strategyOverlayOn = false;
+            state.strategyOverlayTrades = [];
+            state.strategyOverlayCode = '';
+            return;
+        }
+        const c = getActiveCausalCandles();
+        if (!c || c.length < 25) {
+            state.strategyOverlayTrades = [];
+            return;
+        }
+        const r = computeStrategyBacktest(c, buildStrategyCfg());
+        const cat = STRATEGY_CATALOG.find(s => s.id === state.strategyId);
+        state.strategyOverlayLabel = cat ? cat.label : state.strategyId;
+        state.strategyOverlayTrades = (r && Array.isArray(r.trades)) ? r.trades.slice() : [];
+        state.strategyOverlayCode = curCode;
+    }
+
     function computeStrategyBacktest(candles, cfg) {
         if (!Array.isArray(candles) || candles.length < 40) return null;
         const stratId = (cfg && cfg.strategyId) || 'ema_cross';
@@ -2976,7 +3012,7 @@
                 const oosStart = Math.floor(candles.length * 0.7);
                 const rowsHtml = slGrid.map(slV => {
                     const tds = tpGrid.map(tpV => {
-                        const rOos = computeStrategyBacktest(candles, state.strategyId, state.strategyFeePct, state.strategySlipPct, slV, tpV, { evalStartIdx: oosStart });
+                        const rOos = computeStrategyBacktest(candles, buildStrategyCfg({ slPct: slV, tpPct: tpV, evalStartIdx: oosStart }));
                         const ret = rOos ? Number(rOos.totalReturnPct || 0) : 0;
                         const pf = rOos ? Number(rOos.profitFactor || 0) : 0;
                         const isCur = Number(state.strategySlPct) === slV && Number(state.strategyTpPct) === tpV;
@@ -3059,12 +3095,7 @@
             if (tpEl) state.strategyTpPct = Math.max(0, Number(tpEl.value) || 0);
             renderStrategyModalBody();
             if (state.strategyOverlayOn) {
-                const _c2 = getActiveCausalCandles();
-                const _r2 = computeStrategyBacktest(_c2, state.strategyId, state.strategyFeePct, state.strategySlipPct, state.strategySlPct, state.strategyTpPct);
-                const _cat2 = STRATEGY_CATALOG.find(s => s.id === state.strategyId);
-                state.strategyOverlayLabel = _cat2 ? _cat2.label : state.strategyId;
-                state.strategyOverlayTrades = (_r2 && Array.isArray(_r2.trades)) ? _r2.trades.slice() : [];
-                state.strategyOverlayCode = (getActiveStockMeta(getScannerState()) || {}).code || '';
+                syncCausalStrategyOverlay();
                 renderVolumeProfiles();
             }
         };
@@ -3300,25 +3331,6 @@
                 openGoToDateModal();
             }
         });
-
-        function syncCausalStrategyOverlay() {
-            if (!state.strategyOverlayOn) return;
-            const st = getScannerState();
-            const curCode = (getActiveStockMeta(st) || {}).code || '';
-            if (state.strategyOverlayCode && curCode && state.strategyOverlayCode !== curCode) {
-                state.strategyOverlayOn = false;
-                state.strategyOverlayTrades = [];
-                state.strategyOverlayCode = '';
-                return;
-            }
-            const c = getActiveCausalCandles();
-            if (!c || c.length < 25) {
-                state.strategyOverlayTrades = [];
-                return;
-            }
-            const r = computeStrategyBacktest(c, state.strategyId, state.strategyFeePct, state.strategySlipPct, state.strategySlPct, state.strategyTpPct);
-            state.strategyOverlayTrades = (r && Array.isArray(r.trades)) ? r.trades.slice() : [];
-        }
 
         window.addEventListener('dajavata:stock-changing', () => {
             setFrvpPickMode(false);

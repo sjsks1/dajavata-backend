@@ -392,22 +392,35 @@
         }
     }
 
+    function _isOwnerStudioMode() {
+        try {
+            if (window.ChartFormulaStudio && typeof window.ChartFormulaStudio.isOwnerStudio === 'function') {
+                return !!window.ChartFormulaStudio.isOwnerStudio();
+            }
+            return sessionStorage.getItem('dajavata_admin') === '1' && localStorage.getItem('dajavata_owner_studio_v1') === '1';
+        } catch (e) {
+            return false;
+        }
+    }
+
     async function loadOfficialLibrary() {
+        await init();
         if (mem.libraryLoaded && mem.library.length) return mem.library;
         try {
-            const res = await fetch('data/formula_library.json?v=9', { cache: 'default' });
+            const res = await fetch('data/formula_library.json?v=10', { cache: 'default' });
             if (res.ok) {
                 const data = await res.json();
                 const items = Array.isArray(data) ? data : (Array.isArray(data.items) ? data.items : []);
                 mem.library = items.map(normalizeFormula).filter(Boolean);
                 mem.libraryLoaded = true;
-                // [v133 / v198 F01] Silently keep any installed official library indicators synced with latest compiled IR & purge legacy raw source code
+                // [v133 / v198 F01 / v215 P0-4] Silently keep installed library indicators synced with compiled IR & purge legacy raw code + history snapshots
                 let syncedAny = false;
                 const hasLegacyRawCode = (f) => {
-                    if (!f) return false;
+                    if (!f || typeof f !== 'object') return false;
                     if (f.code || f.buySignalCode || f.sellSignalCode || f.bullCode || f.bearCode) return true;
                     if (Array.isArray(f.plots) && f.plots.some(p => p && p.code)) return true;
                     if (Array.isArray(f.rules) && f.rules.some(r => r && r.code)) return true;
+                    if (Array.isArray(f.history) && f.history.some(h => h && hasLegacyRawCode(h.snapshot))) return true;
                     return false;
                 };
                 mem.library.forEach(libItem => {
@@ -551,21 +564,27 @@
         emitVaultChange('clear-active');
     }
 
-    function saveFormula(raw) {
+    function saveFormula(raw, saveOpts) {
         const norm = normalizeFormula(raw);
         if (!norm) return null;
         deletedBeforeInit.delete(norm.id);
         const existingIdx = mem.formulas.findIndex(f => f.id === norm.id);
+        const purgeHistory = !!(saveOpts && saveOpts.purgeHistory) || !_isOwnerStudioMode();
         norm.updatedAt = new Date().toISOString();
         if (existingIdx >= 0) {
             const prev = mem.formulas[existingIdx];
-            const snap = cloneDeep(prev);
-            delete snap.history;
-            const prevHist = Array.isArray(prev.history) ? prev.history : [];
             norm.createdAt = prev.createdAt || norm.createdAt;
-            norm.history = [{ savedAt: prev.updatedAt || norm.updatedAt, snapshot: snap }, ...prevHist].slice(0, MAX_HISTORY_PER_ITEM);
+            if (purgeHistory) {
+                norm.history = [];
+            } else {
+                const snap = cloneDeep(prev);
+                delete snap.history;
+                const prevHist = Array.isArray(prev.history) ? prev.history : [];
+                norm.history = [{ savedAt: prev.updatedAt || norm.updatedAt, snapshot: snap }, ...prevHist].slice(0, MAX_HISTORY_PER_ITEM);
+            }
             mem.formulas[existingIdx] = norm;
         } else {
+            if (purgeHistory) norm.history = [];
             mem.formulas.unshift(norm);
         }
         if (window.ChartFormulaEngine) window.ChartFormulaEngine.clearCache();
@@ -701,7 +720,7 @@
                         queue.push(libFn);
                         const fnCopy = cloneDeep(libFn);
                         fnCopy.history = [];
-                        saveFormula(fnCopy);
+                        saveFormula(fnCopy, { purgeHistory: true });
                     }
                 });
             }
@@ -739,7 +758,7 @@
                 if (Number.isFinite(curItem.alpha)) copy.alpha = curItem.alpha;
             }
         }
-        return saveFormula(copy);
+        return saveFormula(copy, { purgeHistory: true });
     }
 
     // Dependency Auto-Bundler (for exporting/importing formulas referencing 일반함수)
