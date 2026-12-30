@@ -2429,8 +2429,8 @@
                 // [v180 D-10] Cleanly deactivate Hollow Candle button when switching to Line/Area/Baseline
                 if (ws.chartType !== 'candle' && ws.chartType !== 'heikin' && hollowBtn && hollowBtn.classList.contains('active')) {
                     hollowBtn.classList.remove('active');
-                    if (window.ChartFormulaVault && window.ChartFormulaVault.ui) {
-                        window.ChartFormulaVault.ui.hollowCandles = false;
+                    if (window.ChartFormulaVault && typeof window.ChartFormulaVault.updateUiPrefs === 'function') {
+                        window.ChartFormulaVault.updateUiPrefs({ hollowCandles: false });
                     }
                 }
                 if (ux) ux.setPrefs({ chartType: ws.chartType });

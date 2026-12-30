@@ -520,7 +520,7 @@
             out.push({ time: tVal, open: o, high: h, low: l, close: c, volume: v });
         }
         out.sort((a, b) => (typeof a.time === 'number' && typeof b.time === 'number') ? a.time - b.time : String(a.time).localeCompare(String(b.time)));
-        return out.slice(-200);
+        return out.slice(-300);
     }
 
     async function fetchTileCandles(code, tf, signal) {

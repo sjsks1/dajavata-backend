@@ -3883,18 +3883,20 @@
             const l1 = withBands ? new Array(n).fill(null) : null;
             const u2 = withBands ? new Array(n).fill(null) : null;
             const l2 = withBands ? new Array(n).fill(null) : null;
-            let pv = 0, pv2 = 0, vv = 0;
+            // [v211 P1-11] Weighted Welford online variance prevents Float64 cancellation on 1e8+ KRW-BTC
+            let wMean = 0, wM2 = 0, vv = 0;
             for (let k = anchorIdx; k <= endIdx; k++) {
                 const c = candles[k];
                 const typ = ((Number(c.high) || 0) + (Number(c.low) || 0) + (Number(c.close) || 0)) / 3;
                 const vol = Number(c.volume) > 0 ? Number(c.volume) : 1;
-                pv += typ * vol;
-                pv2 += typ * typ * vol;
                 vv += vol;
-                const vwap = vv > 0 ? pv / vv : typ;
+                const delta = typ - wMean;
+                wMean += (vol / vv) * delta;
+                wM2 += vol * delta * (typ - wMean);
+                const vwap = vv > 0 ? wMean : typ;
                 out[k] = vwap;
                 if (withBands) {
-                    const variance = vv > 0 ? Math.max(0, (pv2 / vv) - (vwap * vwap)) : 0;
+                    const variance = vv > 0 ? Math.max(0, wM2 / vv) : 0;
                     const std = Math.sqrt(variance);
                     u1[k] = vwap + std;
                     l1[k] = Math.max(0.0001, vwap - std);

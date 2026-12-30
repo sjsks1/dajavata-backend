@@ -504,9 +504,9 @@
         } finally {
             if (reqSeq === state._reqSeq) state.loading = false;
             if (reqSeq === state._reqSeq && state.active && isDeskVisible()) {
-                // [v207 P1-11] Preserve user focus & unsaved text across ALL inputs/selects inside Crypto Desk
+                // [v207 P1-11 / v211 P1-3] Preserve user focus & unsaved text across ALL inputs/selects inside Crypto Desk
                 const ae = document.activeElement;
-                const root = document.getElementById('qhp-crypto-root');
+                const root = document.getElementById('qhp-crypto-desk-root');
                 const isEditingInside = !!(ae && root && root.contains(ae) && (ae.tagName === 'INPUT' || ae.tagName === 'SELECT'));
                 if (isEditingInside) {
                     patchSubTabBodyOnly();
@@ -677,6 +677,13 @@
         return [...filtered].sort((a, b) => {
             const va = getVal(a);
             const vb = getVal(b);
+            if (k === 'be_intervals') {
+                const aInf = !Number.isFinite(va);
+                const bInf = !Number.isFinite(vb);
+                if (aInf && bInf) return 0;
+                if (aInf) return 1;
+                if (bInf) return -1;
+            }
             if (va === vb) return 0;
             return (va - vb) * mul;
         });
@@ -837,7 +844,11 @@
                             <th data-fund-sort="bitget_8h" style="cursor:pointer;">Bitget (8h)${sortArrow(state.fundSortKey, state.fundSortDir, 'bitget_8h')}</th>
                             <th data-fund-sort="spread_8h_pct" style="cursor:pointer;">8h 차익 스프레드${sortArrow(state.fundSortKey, state.fundSortDir, 'spread_8h_pct')}</th>
                             <th data-fund-sort="spread_apr_pct" style="cursor:pointer;">연환산 APR${sortArrow(state.fundSortKey, state.fundSortDir, 'spread_apr_pct')}</th>
-                            <th data-fund-sort="be_intervals" style="cursor:pointer;" title="왕복 수수료 회수에 필요한 8시간 정산 횟수 및 7일(21회) 순캐리">손익분기 · 7일순캐리${sortArrow(state.fundSortKey, state.fundSortDir, 'be_intervals')}</th>
+                            <th style="white-space:nowrap;" title="왕복 수수료 회수에 필요한 8시간 정산 횟수 및 7일(21회) 순캐리">
+                                <span data-fund-sort="be_intervals" style="cursor:pointer;">손익분기${sortArrow(state.fundSortKey, state.fundSortDir, 'be_intervals')}</span>
+                                <span style="opacity:0.45;"> · </span>
+                                <span data-fund-sort="net_7d_carry" style="cursor:pointer;">7일순캐리${sortArrow(state.fundSortKey, state.fundSortDir, 'net_7d_carry')}</span>
+                            </th>
                             <th>차익 매매 방향</th>
                         </tr>
                     </thead>
@@ -1196,7 +1207,7 @@
             th.addEventListener('click', () => {
                 const k = th.getAttribute('data-fund-sort');
                 if (state.fundSortKey === k) state.fundSortDir = state.fundSortDir === 'desc' ? 'asc' : 'desc';
-                else { state.fundSortKey = k; state.fundSortDir = 'desc'; }
+                else { state.fundSortKey = k; state.fundSortDir = (k === 'be_intervals') ? 'asc' : 'desc'; }
                 renderCryptoDesk();
             });
         });

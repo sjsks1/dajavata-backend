@@ -606,7 +606,8 @@
             const c1 = num(candles[i].close);
             rets[i] = (c0 > 0 && c1 > 0) ? Math.log(c1 / c0) : 0;
         }
-        const logHWin = Math.log(hWin * 0.5);
+        // [v211 P1-9] Use true log(hWin) denominator (Anis-Lloyd E[R/S] at n=32 -> H≈0.50 for random walk)
+        const logHWin = Math.log(hWin);
         for (let i = hWin; i < n; i++) {
             let mean = 0;
             for (let j = i - hWin + 1; j <= i; j++) mean += rets[j];

@@ -5977,18 +5977,35 @@
         if (krwTog) {
             krwTog.addEventListener('click', () => {
                 proState.wlShowKrwEquiv = !proState.wlShowKrwEquiv;
+                const extractUsdKrw = (d) => {
+                    if (!d || !d.indices) return 0;
+                    if (!Array.isArray(d.indices) && typeof d.indices === 'object') {
+                        const fxObj = d.indices.USDKRW || d.indices.FX_USDKRW;
+                        const rObj = fxObj ? Number(String(fxObj.price ?? fxObj.value ?? fxObj.close ?? '').replace(/,/g, '')) : 0;
+                        if (Number.isFinite(rObj) && rObj > 500) return rObj;
+                    }
+                    const arr = Array.isArray(d.indices) ? d.indices : Object.values(d.indices);
+                    const fx = arr.find(x => x && (x.id === 'FX_USDKRW' || x.id === 'USDKRW' || String(x.name || '').includes('원/달러') || String(x.symbol || '') === 'KRW=X'));
+                    const rate = fx ? Number(String(fx.price ?? fx.value ?? fx.close ?? '').replace(/,/g, '')) : 0;
+                    return (Number.isFinite(rate) && rate > 500) ? rate : 0;
+                };
                 if (proState.wlShowKrwEquiv && !(Number(proState.wlUsdKrwRate) > 500)) {
+                    const cachedRate = extractUsdKrw(window._dajavataMarketIndicesCache);
+                    if (cachedRate > 500) {
+                        proState.wlUsdKrwRate = cachedRate;
+                        renderWatchlistView(container, false);
+                        return;
+                    }
                     fetch('data/market_indices_cache.json', { cache: 'default' })
                         .then(r => (r.ok ? r.json() : null))
                         .then(d => {
-                            const arr = (d && Array.isArray(d.indices)) ? d.indices : [];
-                            const fx = arr.find(x => x && (x.id === 'FX_USDKRW' || String(x.name || '').includes('원/달러') || String(x.symbol || '') === 'KRW=X'));
-                            const rate = fx ? Number(String(fx.price ?? fx.value ?? fx.close ?? '').replace(/,/g, '')) : 0;
-                            proState.wlUsdKrwRate = (Number.isFinite(rate) && rate > 500) ? rate : 1430;
+                            if (d && !window._dajavataMarketIndicesCache) window._dajavataMarketIndicesCache = d;
+                            const rate = extractUsdKrw(d);
+                            proState.wlUsdKrwRate = rate > 500 ? rate : getLiveUsdKrw();
                             renderWatchlistView(container, false);
                         })
                         .catch(() => {
-                            proState.wlUsdKrwRate = 1430;
+                            proState.wlUsdKrwRate = getLiveUsdKrw();
                             renderWatchlistView(container, false);
                         });
                 } else {

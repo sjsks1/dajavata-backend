@@ -3481,9 +3481,9 @@
                 focusContainer.addEventListener('change', (e) => {
                     if (e.target.classList.contains('focus-chk')) {
                         const itemEl = e.target.closest('.tw-focus-item');
-                        const id = parseInt(itemEl.getAttribute('data-id'), 10);
+                        const id = String(itemEl.getAttribute('data-id') || '');
                         const db = Storage.load();
-                        const target = (db.focusList || []).find(f => f.id === id);
+                        const target = (db.focusList || []).find(f => String(f.id) === id);
                         if (target) {
                             target.done = e.target.checked;
                             Storage.save(db);
@@ -3496,9 +3496,9 @@
                     const delBtn = e.target.closest('.btn-del-focus');
                     if (delBtn) {
                         const itemEl = delBtn.closest('.tw-focus-item');
-                        const id = parseInt(itemEl.getAttribute('data-id'), 10);
+                        const id = String(itemEl.getAttribute('data-id') || '');
                         const db = Storage.load();
-                        db.focusList = (db.focusList || []).filter(f => f.id !== id);
+                        db.focusList = (db.focusList || []).filter(f => String(f.id) !== id);
                         Storage.save(db);
                         itemEl.remove();
                     }
@@ -5667,20 +5667,45 @@
                 const copyTicketBtn = resultBox.querySelector('#btn-copy-order-ticket');
                 if (copyTicketBtn) {
                     copyTicketBtn.addEventListener('click', async () => {
-                        const nm = String(stockNameInput?.value || selectedStockCode || currentAsset.toUpperCase()).trim();
+                        const nameEl = container.querySelector('#calc-item-name');
+                        const nm = String((nameEl && nameEl.value) || displayName || selectedStockCode || currentAsset.toUpperCase()).trim();
+                        const ep = parseFloat(String(entryInput.value || '').replace(/,/g, '')) || 0;
+                        const sp = parseFloat(String(stopInput.value || '').replace(/,/g, '')) || 0;
+                        const tp = parseFloat(String(targetInput.value || '').replace(/,/g, '')) || 0;
+                        const fmtPx = (v) => formatAssetVal(v, currentAsset);
+                        const riskVal = Number.isFinite(res.allowedRisk) ? res.allowedRisk : (Number.isFinite(res.netLoss) ? res.netLoss : 0);
+                        const rrVal = Number.isFinite(res.rrRatio) ? res.rrRatio : (Number.isFinite(res.rewardRiskRatio) ? res.rewardRiskRatio : 0);
                         const dirTxt = res.direction === 'Short' ? '숏(매도)' : '롱(매수)';
                         const tickStop = Number.isFinite(res.stopTicks) ? ` (${res.stopTicks}틱)` : '';
                         const ticket = [
                             `[DAJAVATA 주문 티켓 · ${dirTxt}]`,
                             `종목: ${nm}${selectedStockCode ? ` (${selectedStockCode})` : ''}`,
-                            `진입가: ${fmt(entryVal)} | 손절가(SL): ${fmt(stopVal)}${tickStop} | 목표가(TP): ${targetVal > 0 ? fmt(targetVal) : '-'}`,
-                            `1R 권장수량: ${res.qty.toLocaleString('en-US', { maximumFractionDigits: res.qtyDecimals || 0 })} ${res.unitName || '주'} (허용리스크 ${fmt(res.allowedRisk)} / 기대손익비 ${res.rrRatio ? res.rrRatio.toFixed(2) + 'R' : '-'})`
+                            `진입가: ${fmtPx(ep)} | 손절가(SL): ${fmtPx(sp)}${tickStop} | 목표가(TP): ${tp > 0 ? fmtPx(tp) : '-'}`,
+                            `1R 권장수량: ${res.qty.toLocaleString('en-US', { maximumFractionDigits: Number.isFinite(res.qtyDecimals) ? res.qtyDecimals : 0 })} ${res.unitName || '주'} (허용리스크 ${fmtPx(riskVal)} / 기대손익비 ${rrVal > 0 ? rrVal.toFixed(2) + 'R' : '-'})`
                         ].join('\n');
+                        let copiedOk = false;
                         try {
-                            if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(ticket);
-                            copyTicketBtn.textContent = '✅ 티켓 복사됨';
-                            setTimeout(() => { if (copyTicketBtn) copyTicketBtn.textContent = '📋 주문 티켓 복사'; }, 2000);
+                            if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                                await navigator.clipboard.writeText(ticket);
+                                copiedOk = true;
+                            }
                         } catch (err) {}
+                        if (!copiedOk) {
+                            try {
+                                const ta = document.createElement('textarea');
+                                ta.value = ticket;
+                                ta.setAttribute('readonly', '');
+                                ta.style.position = 'fixed';
+                                ta.style.opacity = '0';
+                                document.body.appendChild(ta);
+                                ta.select();
+                                copiedOk = document.execCommand('copy');
+                                ta.remove();
+                            } catch (err2) {}
+                        }
+                        window.__dajavataLastOrderTicket = ticket;
+                        copyTicketBtn.textContent = copiedOk ? '✅ 티켓 복사됨' : '📋 티켓 준비됨';
+                        setTimeout(() => { if (copyTicketBtn) copyTicketBtn.textContent = '📋 주문 티켓 복사'; }, 2000);
                     });
                 }
                 const wlRegBtn = resultBox.querySelector('#calc-add-watchlist-tpsl');

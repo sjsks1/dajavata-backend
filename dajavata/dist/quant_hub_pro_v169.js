@@ -810,8 +810,11 @@
             try {
                 const yc = state.lastCache && state.lastCache.money_flow && state.lastCache.money_flow.treasuryYieldCurve;
                 const latest = yc && yc.latest;
-                if (latest && Array.isArray(latest.rates) && latest.rates.length >= 3 && Number.isFinite(Number(latest.rates[2]))) {
-                    return Number(latest.rates[2]);
+                const idx3m = (yc && Array.isArray(yc.maturities)) ? yc.maturities.indexOf('3M') : 1;
+                const targetIdx = idx3m >= 0 ? idx3m : 1;
+                const vals = latest && (Array.isArray(latest.values) ? latest.values : (Array.isArray(latest.rates) ? latest.rates : null));
+                if (vals && vals.length > targetIdx && Number.isFinite(Number(vals[targetIdx]))) {
+                    return Number(vals[targetIdx]);
                 }
             } catch (e) {}
             return 4.0;

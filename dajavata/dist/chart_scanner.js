@@ -17902,10 +17902,11 @@
         if (state.candlestickSeries) {
             state.candlestickSeries.setData(slice);
         }
-        try { window.dispatchEvent(new CustomEvent('dajavata:replay-step', { detail: { active: true, len: slice.length } })); } catch (e) {}
         if (state.splitMtfEnabled && state.splitMtfSeries) {
             syncSplitMtfForReplaySlice(slice);
+            try { window.dispatchEvent(new CustomEvent('dajavata:split-mtf-rendered')); } catch (e) {}
         }
+        try { window.dispatchEvent(new CustomEvent('dajavata:replay-step', { detail: { active: true, len: slice.length } })); } catch (e) {}
         // Zero-lookahead recomputation of ICT/HTS/RSI & slicing of support/stoploss series
         state.currentICTZones = calculateICTConcepts(slice, state.strictMode);
         state.currentICTSignals = calculateICTSignals(slice);
@@ -18337,9 +18338,17 @@
         };
         candles.forEach(c => {
             const k = getKey(c.time);
-            const barDay = typeof c.time === 'string'
-                ? c.time.slice(0, 10)
-                : (typeof c.time === 'number' ? new Date((c.time > 1e12 ? c.time : c.time * 1000) + 9 * 3600000).toISOString().slice(0, 10) : k);
+            const barDay = (() => {
+                if (typeof c.time === 'string') return c.time.slice(0, 10);
+                if (typeof c.time === 'number' && Number.isFinite(c.time)) {
+                    const ms = c.time > 1e12 ? c.time : c.time * 1000;
+                    if (isOverseas && _csNyDateFmt) {
+                        try { return _csNyDateFmt.format(new Date(ms)); } catch (e) {}
+                    }
+                    return new Date(ms + 9 * 3600000).toISOString().slice(0, 10);
+                }
+                return k;
+            })();
             const ex = groups.get(k);
             if (!ex) {
                 groups.set(k, { time: k, _endDay: barDay, open: c.open, high: c.high, low: c.low, close: c.close, volume: Number(c.volume) || 0 });
@@ -18946,7 +18955,7 @@
             const fromCf = lrCf ? Math.max(0, Math.floor(lrCf.from) - 2) : 0;
             const toCf = lrCf ? Math.min(candles.length - 1, Math.ceil(lrCf.to) + 2) : candles.length - 1;
             const hasSplitBC = actives.some(f => f.kind === 'barcolor');
-            const isHollowSp = Boolean(window.ChartFormulaVault && window.ChartFormulaVault.ui && window.ChartFormulaVault.ui.hollowCandles);
+            const isHollowSp = Boolean(window.ChartFormulaVault && typeof window.ChartFormulaVault.getUiPrefs === 'function' && window.ChartFormulaVault.getUiPrefs().hollowCandles);
             const useHollowSp = hasSplitBC || isHollowSp;
             const _spUxC = (window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.getCandleColors === 'function')
                 ? window.DajavataWorkspaceUX.getCandleColors()

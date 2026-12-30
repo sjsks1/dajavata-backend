@@ -40,6 +40,8 @@
         strategyOverlayOn: false,
         strategyOverlayTrades: [],
         strategyOverlayLabel: '',
+        strategyOverlayCode: '',
+        blindStartIdx: null,
         mtfRibbonMode: null, // null | 'htf1' | 'htf2'
         vpExtendNpoc: false,
     };
@@ -465,9 +467,9 @@
                 ctx.lineTo(rightX, Math.round(yPoc) + 0.5);
                 ctx.stroke();
 
-                if (state.vpExtendNpoc && endIdx < candles.length - 1) {
+                if (state.vpExtendNpoc && hiIdx < candles.length - 1) {
                     let hitIdx = -1;
-                    for (let mi = endIdx + 1; mi < candles.length; mi++) {
+                    for (let mi = hiIdx + 1; mi < candles.length; mi++) {
                         const cM = candles[mi];
                         if (Number(cM.low) <= vp.pocPrice && Number(cM.high) >= vp.pocPrice) {
                             hitIdx = mi;
@@ -589,7 +591,12 @@
             }
         }
 
-        // [v208 Track A-1] Strategy Tester Pro On-Chart Causal Trade Overlay (Entry ▲ / Exit ▼ + Connectors)
+        // [v208 Track A-1 / v211 P1-6] Strategy Tester Pro On-Chart Causal Trade Overlay (Entry ▲ / Exit ▼ + Open Replay Guard)
+        const activeCodeNow = (getActiveStockMeta(st) || {}).code || '';
+        if (state.strategyOverlayOn && state.strategyOverlayCode && activeCodeNow && state.strategyOverlayCode !== activeCodeNow) {
+            state.strategyOverlayTrades = [];
+            state.strategyOverlayOn = false;
+        }
         if (state.strategyOverlayOn && Array.isArray(state.strategyOverlayTrades) && state.strategyOverlayTrades.length) {
             ctx.save();
             ctx.beginPath();
@@ -601,14 +608,19 @@
             state.strategyOverlayTrades.forEach(tr => {
                 if (!tr || !Number.isInteger(tr.entryIdx) || !Number.isInteger(tr.exitIdx)) return;
                 if (tr.entryIdx >= candles.length) return;
-                const exIdx = Math.min(tr.exitIdx, candles.length - 1);
+                const isOpenCausal = tr.exitIdx >= candles.length;
+                const exIdx = isOpenCausal ? (candles.length - 1) : tr.exitIdx;
+                const effExitPx = isOpenCausal ? Number(candles[exIdx].close || tr.entryPx) : tr.exitPx;
+                const effPnl = isOpenCausal
+                    ? (tr.entryPx > 0 ? ((effExitPx - tr.entryPx) / tr.entryPx) * 100 : 0)
+                    : Number(tr.pnlPct);
                 const x1 = ts.logicalToCoordinate(tr.entryIdx);
                 const y1 = ser.priceToCoordinate(tr.entryPx);
                 const x2 = ts.logicalToCoordinate(exIdx);
-                const y2 = ser.priceToCoordinate(tr.exitPx);
+                const y2 = ser.priceToCoordinate(effExitPx);
                 if (x1 == null || y1 == null || x2 == null || y2 == null) return;
-                const isWin = Number(tr.pnlPct) >= 0;
-                const col = isWin ? winCol : lossCol;
+                const isWin = effPnl >= 0;
+                const col = isOpenCausal ? '#f59e0b' : (isWin ? winCol : lossCol);
                 ctx.strokeStyle = col;
                 ctx.lineWidth = 1.6;
                 ctx.setLineDash([4, 3]);
@@ -621,10 +633,12 @@
                 ctx.fillStyle = '#10b981';
                 ctx.beginPath();
                 ctx.moveTo(x1, y1 - 7); ctx.lineTo(x1 - 5, y1 + 3); ctx.lineTo(x1 + 5, y1 + 3); ctx.closePath(); ctx.fill();
-                // Exit ▼ marker
-                ctx.fillStyle = col;
-                ctx.beginPath();
-                ctx.moveTo(x2, y2 + 7); ctx.lineTo(x2 - 5, y2 - 3); ctx.lineTo(x2 + 5, y2 - 3); ctx.closePath(); ctx.fill();
+                // Exit ▼ marker (omit exit triangle when still open during causal replay)
+                if (!isOpenCausal) {
+                    ctx.fillStyle = col;
+                    ctx.beginPath();
+                    ctx.moveTo(x2, y2 + 7); ctx.lineTo(x2 - 5, y2 - 3); ctx.lineTo(x2 + 5, y2 - 3); ctx.closePath(); ctx.fill();
+                }
                 drawnTr += 1;
             });
             ctx.restore();
@@ -2025,13 +2039,24 @@
             const r = Number(h && (h.pct != null ? h.pct : h.pnlPct)) || 0;
             eq *= (1 + r / 100);
         });
+        const lastC = Number(candles[candles.length - 1].close || 1);
+        if (pp.pos && Number(pp.pos.entry) > 0 && lastC > 0) {
+            const openRet = pp.pos.side === 'short'
+                ? ((Number(pp.pos.entry) - lastC) / Number(pp.pos.entry)) * 100
+                : ((lastC - Number(pp.pos.entry)) / Number(pp.pos.entry)) * 100;
+            eq *= (1 + openRet / 100);
+        }
         const myRet = eq - 100;
-        const firstC = Number(candles[0].close || 1);
-        const lastC = Number(candles[candles.length - 1].close || firstC);
+        const startIdx = (Number.isInteger(state.blindStartIdx) && state.blindStartIdx >= 0 && state.blindStartIdx < candles.length)
+            ? state.blindStartIdx
+            : Math.max(0, candles.length - 1);
+        const firstC = Number(candles[startIdx].close || candles[0].close || 1);
         const bhRet = firstC > 0 ? ((lastC - firstC) / firstC) * 100 : 0;
         const alpha = myRet - bhRet;
-        const dStart = candleTimeToYmd(candles[0].time);
+        const dStart = candleTimeToYmd(candles[startIdx].time);
         const dEnd = candleTimeToYmd(candles[candles.length - 1].time);
+        const drillBars = Math.max(1, candles.length - startIdx);
+        state.blindStartIdx = null;
 
         const STATS_KEY = 'dajavata_blind_stats_v1';
         let stats = { drills: 0, alphaWins: 0, totalRetSum: 0 };
@@ -2050,7 +2075,7 @@
         modal.id = 'tv2-blind-reveal-modal';
         modal.className = 'tvp-modal-overlay';
         modal.innerHTML = `
-            <div class="tvp-modal-box" style="max-width:460px;">
+            <div class="tvp-modal-card" style="max-width:460px;">
                 <div class="tvp-modal-hdr">
                     <h3>🎭 블라인드 훈련 정체 공개</h3>
                     <button type="button" class="tvp-modal-close" id="tv2-br-close" aria-label="닫기">✕</button>
@@ -2059,7 +2084,7 @@
                     <div style="padding:12px; border-radius:10px; background:rgba(56,189,248,0.12); border:1px solid rgba(56,189,248,0.32);">
                         <div style="font-size:11.5px; opacity:0.8;">실제 종목 및 훈련 구간</div>
                         <div style="font-size:18px; font-weight:900; margin-top:2px;">${esc(meta.name)} <span style="opacity:0.7; font-size:13px;">(${esc(meta.code)})</span></div>
-                        <div style="font-size:12px; margin-top:4px; opacity:0.85;">📅 ${esc(dStart)} ~ ${esc(dEnd)} (${candles.length}봉)</div>
+                        <div style="font-size:12px; margin-top:4px; opacity:0.85;">📅 ${esc(dStart)} ~ ${esc(dEnd)} (훈련 ${drillBars}봉)</div>
                     </div>
                     <div class="tv2-st-kpis" style="grid-template-columns:repeat(3,1fr);">
                         <div class="tv2-st-kpi"><span>내 모의 수익률</span><strong class="${myRet >= 0 ? 'tv2-pos' : 'tv2-neg'}">${myRet >= 0 ? '+' : ''}${myRet.toFixed(2)}%</strong></div>
@@ -3006,6 +3031,15 @@
             if (slEl) state.strategySlPct = Math.max(0, Number(slEl.value) || 0);
             if (tpEl) state.strategyTpPct = Math.max(0, Number(tpEl.value) || 0);
             renderStrategyModalBody();
+            if (state.strategyOverlayOn) {
+                const _c2 = getActiveCausalCandles();
+                const _r2 = computeStrategyBacktest(_c2, state.strategyId, state.strategyFeePct, state.strategySlipPct, state.strategySlPct, state.strategyTpPct);
+                const _cat2 = STRATEGY_CATALOG.find(s => s.id === state.strategyId);
+                state.strategyOverlayLabel = _cat2 ? _cat2.label : state.strategyId;
+                state.strategyOverlayTrades = (_r2 && Array.isArray(_r2.trades)) ? _r2.trades.slice() : [];
+                state.strategyOverlayCode = (getActiveStockMeta(getScannerState()) || {}).code || '';
+                renderVolumeProfiles();
+            }
         };
         const runBtn = body.querySelector('#tv2-st-run');
         if (runBtn) runBtn.addEventListener('click', rerun);
@@ -3015,6 +3049,7 @@
                 state.strategyOverlayOn = !state.strategyOverlayOn;
                 const cat = STRATEGY_CATALOG.find(s => s.id === state.strategyId);
                 state.strategyOverlayLabel = cat ? cat.label : state.strategyId;
+                state.strategyOverlayCode = (getActiveStockMeta(getScannerState()) || {}).code || '';
                 state.strategyOverlayTrades = state.strategyOverlayOn ? res.trades.slice() : [];
                 ovBtn.classList.toggle('active', state.strategyOverlayOn);
                 ovBtn.textContent = state.strategyOverlayOn ? '📍 차트 표시 ON' : '📍 차트에 매매 표시';
@@ -3222,8 +3257,28 @@
             }
         });
 
+        function syncCausalStrategyOverlay() {
+            if (!state.strategyOverlayOn) return;
+            const st = getScannerState();
+            const curCode = (getActiveStockMeta(st) || {}).code || '';
+            if (state.strategyOverlayCode && curCode && state.strategyOverlayCode !== curCode) {
+                state.strategyOverlayOn = false;
+                state.strategyOverlayTrades = [];
+                state.strategyOverlayCode = '';
+                return;
+            }
+            const c = getActiveCausalCandles();
+            if (!c || c.length < 25) {
+                state.strategyOverlayTrades = [];
+                return;
+            }
+            const r = computeStrategyBacktest(c, state.strategyId, state.strategyFeePct, state.strategySlipPct, state.strategySlPct, state.strategyTpPct);
+            state.strategyOverlayTrades = (r && Array.isArray(r.trades)) ? r.trades.slice() : [];
+        }
+
         window.addEventListener('dajavata:chart-rendered', () => {
             mountControls();
+            syncCausalStrategyOverlay();
             scheduleVpRender();
             if (state.cpatEnabled) renderCandlestickPatterns();
             if (state.strategyOpen) renderStrategyModalBody();
@@ -3231,6 +3286,13 @@
         });
         window.addEventListener('dajavata:replay-step', () => {
             enhanceBarReplayControls();
+            const _stRp = getScannerState();
+            if (state.blindReplay && state.blindStartIdx == null && _stRp && _stRp.replayMode && Number.isFinite(Number(_stRp.replayIdx))) {
+                state.blindStartIdx = Math.max(0, Number(_stRp.replayIdx));
+            } else if (!_stRp || !_stRp.replayMode) {
+                state.blindStartIdx = null;
+            }
+            syncCausalStrategyOverlay();
             setTimeout(() => { applyBlindReplayClass(); }, 0);
             scheduleVpRender();
             if (state.cpatEnabled) renderCandlestickPatterns();
@@ -3311,9 +3373,8 @@
     function resampleCausalBars(candles, step) {
         if (!Array.isArray(candles) || candles.length < step * 4) return [];
         const out = [];
-        // Tail-aligned modulo offset so rolling window shifts do not re-chunk recent bars
-        const offset = candles.length % step;
-        for (let i = offset; i < candles.length; i += step) {
+        // [v211 P1-7] Forward-anchored causal buckets (offset=0) so historical buckets NEVER repaint as new bars arrive
+        for (let i = 0; i < candles.length; i += step) {
             const end = Math.min(candles.length - 1, i + step - 1);
             const first = candles[i];
             const last = candles[end];

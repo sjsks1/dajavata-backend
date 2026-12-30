@@ -1359,28 +1359,29 @@
                 if (D[i] > 0 && D[i] === D[i - 1]) sameDayPairs++;
             }
             const isIntraday = N > 3 && sameDayPairs > N * 0.15;
-            let cpv = 0, cp2v = 0, cv = 0;
+            // [v211 P1-11] Weighted Welford online variance prevents Float64 cancellation on 1e8+ KRW-BTC
+            let wMean = 0, wM2 = 0, cv = 0;
             for (let i = 0; i < N; i++) {
                 const reset = i === 0 || (
                     isIntraday
                         ? (D[i] !== D[i - 1])
                         : (Math.floor(D[i] / 100) !== Math.floor(D[i - 1] / 100))
                 );
-                if (reset) { cpv = 0; cp2v = 0; cv = 0; }
+                if (reset) { wMean = 0; wM2 = 0; cv = 0; }
                 const tp = ctx.TP[i];
                 const vol = Number.isFinite(V[i]) && V[i] > 0 ? V[i] : 0;
                 if (Number.isFinite(tp) && vol > 0) {
-                    cpv += tp * vol;
-                    cp2v += tp * tp * vol;
                     cv += vol;
+                    const delta = tp - wMean;
+                    wMean += (vol / cv) * delta;
+                    wM2 += vol * delta * (tp - wMean);
                 }
                 if (cv > 0) {
-                    const mean = cpv / cv;
                     if (mult === 0) {
-                        out[i] = mean;
+                        out[i] = wMean;
                     } else {
-                        const variance = Math.max(0, (cp2v / cv) - (mean * mean));
-                        out[i] = mean + mult * Math.sqrt(variance);
+                        const variance = Math.max(0, wM2 / cv);
+                        out[i] = wMean + mult * Math.sqrt(variance);
                     }
                 } else {
                     out[i] = tp;
