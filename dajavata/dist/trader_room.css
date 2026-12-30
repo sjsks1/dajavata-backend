@@ -135,12 +135,17 @@
 }
 
 .tw-btn-danger {
-    background: rgba(249, 77, 93, 0.15);
-    color: var(--pos, #f94d5d);
-    border: 1px solid rgba(249, 77, 93, 0.3);
+    background: rgba(239, 68, 68, 0.15);
+    color: #f87171;
+    border: 1px solid rgba(239, 68, 68, 0.35);
 }
 .tw-btn-danger:hover {
-    background: rgba(249, 77, 93, 0.25);
+    background: rgba(239, 68, 68, 0.25);
+}
+body.light-theme .tw-btn-danger {
+    background: rgba(220, 38, 38, 0.1);
+    color: #b91c1c;
+    border-color: rgba(220, 38, 38, 0.32);
 }
 
 .tw-btn-sm {

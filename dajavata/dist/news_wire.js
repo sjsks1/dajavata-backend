@@ -1672,7 +1672,7 @@
                     if (!prev.includes(block)) {
                         db.sessionNotes = prev ? `${block}\n\n${prev}` : block;
                         localStorage.setItem(DB_KEY, JSON.stringify(db));
-                        try { window.dispatchEvent(new CustomEvent('dajavata:watchlist-updated')); } catch (ev2) {}
+                        try { window.dispatchEvent(new CustomEvent('dajavata:trader-db-updated')); } catch (ev2) {}
                     }
                     savedToNoteBtn.textContent = `✅ ${filteredSaved.length}건 메모 첨부됨`;
                     setTimeout(() => { savedToNoteBtn.textContent = '📝 트레이더 메모 첨부'; }, 2200);

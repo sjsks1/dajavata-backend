@@ -1762,6 +1762,19 @@ body.light-theme .cs-mob-fs-title {
         box-shadow: 0 6px 20px rgba(15, 23, 42, 0.16);
     }
 
+    /* [v212 P2-2 & P3-1] Lift PWA/lazy toasts above mobile bottom nav & clear 360px calc sticky bar */
+    #dj-sw-update-toast,
+    #dajavata-lazy-err-toast {
+        bottom: calc(70px + env(safe-area-inset-bottom, 0px)) !important;
+        max-width: calc(100vw - 24px) !important;
+        flex-wrap: wrap !important;
+        justify-content: center !important;
+    }
+
+    .trader-workspace-container:has(#tw-mob-calc-sticky) {
+        padding-bottom: 148px !important;
+    }
+
     /* [v181 U-10] Mobile touch-friendly Watchlist inline quick-sheet editing (16px inputs, 0px overflow) */
     tr[data-wl-editing] {
         display: flex !important;

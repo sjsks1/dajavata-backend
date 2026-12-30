@@ -39,8 +39,20 @@ body {
 /* Layout */
 .app-container {
     display: flex;
-    height: 100vh;
+    height: 100%;
+    min-height: 100vh;
     width: 100vw;
+    max-width: 100%;
+}
+
+/* [v212 P1-17] AdSense approval-ready unfilled-slot collapse & width containment */
+ins.adsbygoogle[data-ad-status="unfilled"] {
+    display: none !important;
+}
+
+.google-auto-placed {
+    max-width: 100%;
+    overflow: hidden;
 }
 
 /* Sidebar */
@@ -3638,11 +3650,22 @@ body.light-theme .book-meta-oneliner {
 
     /* Compact tablet landscape (769px ~ 1120px) */
     @media (max-width: 1120px) {
-        .dj-topnav { padding: 0 12px; gap: 6px; }
-        .dj-tn-trigger { padding: 0 8px; font-size: 13px; }
-        .dj-tn-search-pill { padding: 0 10px; }
+        .dj-topnav { padding: 0 10px; gap: 5px; }
+        .dj-tn-trigger { padding: 0 7px; font-size: 12.5px; }
+        .dj-tn-search-pill { padding: 0 8px; }
         .dj-tn-search-txt { display: none; }
-        .dj-tn-mega-2col { min-width: 440px; }
+        .dj-tn-mega-2col { min-width: min(440px, calc(100vw - 24px)); max-width: calc(100vw - 24px); }
+    }
+
+    /* [v212 P1-16] Narrow tablet (769px ~ 920px) zero-overflow mega-menu & dropdown viewport clamp */
+    @media (max-width: 920px) and (min-width: 769px) {
+        .dj-topnav { padding: 0 8px; gap: 3px; }
+        .dj-tn-brand-text { display: none; }
+        .dj-tn-trigger { padding: 0 5px; font-size: 12px; gap: 3px; }
+        .dj-tn-caret { display: none; }
+        .dj-tn-search-kbd { display: none; }
+        .dj-tn-mega { max-width: calc(100vw - 16px); }
+        .dj-tn-item[data-tn-group="quant"] .dj-tn-mega { left: 50%; transform: translateX(-50%); }
     }
 
     /* Light Theme (WCAG AA >= 4.5:1) */

@@ -3276,6 +3276,13 @@
             state.strategyOverlayTrades = (r && Array.isArray(r.trades)) ? r.trades.slice() : [];
         }
 
+        window.addEventListener('dajavata:stock-changing', () => {
+            setFrvpPickMode(false);
+            setProDrawMode(null);
+            state.strategyOverlayOn = false;
+            state.strategyOverlayTrades = [];
+            state.strategyOverlayCode = '';
+        });
         window.addEventListener('dajavata:chart-rendered', () => {
             mountControls();
             syncCausalStrategyOverlay();

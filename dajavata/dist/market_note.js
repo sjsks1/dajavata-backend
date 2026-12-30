@@ -2389,7 +2389,7 @@
                         if (!prev.includes(headerLine)) {
                             db.sessionNotes = prev ? `${payloadTxt}\n\n${prev}` : payloadTxt;
                             localStorage.setItem(DB_KEY, JSON.stringify(db));
-                            try { window.dispatchEvent(new CustomEvent('dajavata:watchlist-updated')); } catch (ev2) {}
+                            try { window.dispatchEvent(new CustomEvent('dajavata:trader-db-updated')); } catch (ev2) {}
                             savedNew = true;
                         }
                         saveBriefBtn.textContent = savedNew ? '✅ 트레이더 메모 저장됨' : '✅ 이미 저장된 브리핑';

@@ -75,21 +75,22 @@ def fetch_kr_m2_from_fred(prev_series=None):
 
 _KR_ETF_ETN_PREFIXES = (
     "KODEX ", "TIGER ", "RISE ", "ACE ", "SOL ", "HANARO ", "PLUS ", "KBSTAR ",
-    "ARIRANG ", "KIWOOM ", "TIMEFOLIO ", "WOORI ", "KOSEF ", "1Q ", "BNK ",
+    "ARIRANG ", "KIWOOM ", "TIMEFOLIO ", "TIME ", "WOORI ", "KOSEF ", "1Q ", "BNK ",
     "HK ", "UNICORN ", "FOCUS ", "KTOP ", "VITA ", "TREX ", "SMART ", "MASTER ",
     "KoAct ", "WON ", "TRUSTON ", "MIGHTY ", "POWER ", "KINDEX ",
+    "히어로즈 ", "마이티 ", "파워 ", "마이다스 ", "에셋플러스 ", "네비게이터 ", "트러스톤 ",
 )
 
 
 def _is_etf_etn_spac(s):
-    """[v207 P1-15] Identify KRX ETFs, ETNs, and SPACs so equity guru/momentum/rising rankings stay pure common stocks."""
+    """[v207 P1-15 / v212 P2-12] Identify KRX ETFs, ETNs, REITs, and SPACs so equity rankings stay pure common stocks."""
     nm = str((s or {}).get("name") or "").strip()
     if not nm:
         return True
     nm_up = nm.upper()
     if any(nm_up.startswith(p.upper()) for p in _KR_ETF_ETN_PREFIXES):
         return True
-    if "ETN" in nm_up or "ETF" in nm_up or "스팩" in nm or "기업인수목적" in nm or "(합성)" in nm or "머니마켓" in nm or "CD금리" in nm or "KOFR" in nm_up or "종합채권" in nm:
+    if any(k in nm_up for k in ("ETN", "ETF", "KOFR")) or any(k in nm for k in ("스팩", "기업인수목적", "(합성)", "머니마켓", "CD금리", "종합채권", "액티브", "레버리지", "인버스", "리츠")):
         return True
     return False
 
@@ -659,6 +660,9 @@ def fetch_us_calendar_for_month(year: int, month: int):
         ev_name = str(r.get("event") or "").strip()
         if not dt_part or not ev_name:
             continue
+        r = dict(r)
+        if str(r.get("impact") or "").strip().lower() in ("none", "null", ""):
+            r["impact"] = "Low"
         dedup_key = (dt_part, ev_name)
         if dedup_key not in econ_dedup_map:
             econ_dedup_map[dedup_key] = dict(r)

@@ -3933,3 +3933,71 @@ body.light-theme .qhp-yc-table-wrap { border-color: #cbd5e1; }
 body.light-theme .qhp-yc-table thead th { background: #f1f5f9; color: #334155; }
 body.light-theme .qhp-yc-table thead th.is-ref-col { color: #1d4ed8; }
 body.light-theme .qhp-yc-table td { border-bottom-color: #e2e8f0; }
+
+
+/* ==========================================================================
+   [v212 P1-15 & P2-7] Right Dock Filter Pills (.tvd-btn-sec) & OLED Surface Parity
+   ========================================================================== */
+.tvd-btn-sec {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    border-radius: 999px;
+    border: 1px solid rgba(148, 163, 184, 0.28);
+    background: rgba(30, 41, 59, 0.55);
+    color: #cbd5e1;
+    font-family: inherit;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.tvd-btn-sec:hover {
+    border-color: rgba(56, 189, 248, 0.55);
+    color: #f8fafc;
+}
+
+.tvd-btn-sec.active {
+    background: rgba(56, 189, 248, 0.2);
+    border-color: rgba(56, 189, 248, 0.72);
+    color: #e0f2fe;
+    font-weight: 700;
+}
+
+body.light-theme .tvd-btn-sec {
+    background: #f1f5f9;
+    border-color: #cbd5e1;
+    color: #334155;
+}
+
+body.light-theme .tvd-btn-sec:hover {
+    background: #e2e8f0;
+    color: #0f172a;
+}
+
+body.light-theme .tvd-btn-sec.active {
+    background: rgba(2, 132, 199, 0.14);
+    border-color: #0284c7;
+    color: #0369a1;
+}
+
+body.oled-black-theme .tvd-btn-sec {
+    background: #0a0a0a;
+    border-color: rgba(148, 163, 184, 0.22);
+}
+
+body.oled-black-theme .qhp-chart-box,
+body.oled-black-theme .qhp-ws-chip,
+body.oled-black-theme .qhp-krw-box,
+body.oled-black-theme .qhp-kimp-alert-bar,
+body.oled-black-theme .tw-risk-profile-bar,
+body.oled-black-theme .tw-dual-r-preview,
+body.oled-black-theme .tw-scaleout-box,
+body.oled-black-theme .tw-tranche-ladder-box,
+body.oled-black-theme .tw-calc-audit-details,
+body.oled-black-theme .pro-wl-tv2-bar,
+body.oled-black-theme .mn-provenance-bar,
+body.oled-black-theme .dj-subnav-filter-input {
+    background: #050505 !important;
+    border-color: rgba(148, 163, 184, 0.16) !important;
+}

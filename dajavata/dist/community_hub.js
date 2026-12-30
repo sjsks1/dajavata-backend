@@ -2407,7 +2407,9 @@
         const t = (state.db.supportTickets || []).find(x => x.id === tktId);
         if (!t) return;
         const isAdmin = sessionStorage.getItem('dajavata_admin') === '1';
-        const isMine = state.user && state.user.id === t.authorId;
+        let myGuestTickets = [];
+        try { myGuestTickets = JSON.parse(localStorage.getItem('dajavata_my_secret_tickets_v1') || '[]'); } catch (e) {}
+        const isMine = (state.user && state.user.id === t.authorId) || (Array.isArray(myGuestTickets) && myGuestTickets.includes(String(t.id)));
 
         if (t.isSecret && !isAdmin && !isMine) {
             notify('🔒 비밀 문의글은 작성자와 다자바타 운영 데스크만 열람할 수 있습니다.');
@@ -2538,6 +2540,14 @@
             if (tktRes && tktRes.ticket && tktRes.ticket.id) {
                 newTkt.id = tktRes.ticket.id;
                 saveLocalCommunityDb();
+            }
+            if (isSecret) {
+                try {
+                    const prevTks = JSON.parse(localStorage.getItem('dajavata_my_secret_tickets_v1') || '[]');
+                    const nextTks = Array.isArray(prevTks) ? prevTks : [];
+                    if (!nextTks.includes(String(newTkt.id))) nextTks.unshift(String(newTkt.id));
+                    localStorage.setItem('dajavata_my_secret_tickets_v1', JSON.stringify(nextTks.slice(0, 50)));
+                } catch (e) {}
             }
             modal.close();
             render();

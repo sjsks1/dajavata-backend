@@ -142,6 +142,15 @@ def render_shell(title: str, desc: str, canonical: str, ld_obj: dict, active_nav
         return ' aria-current="page"' if active_nav == k else ""
 
     robots_meta = f'\n  <meta name="robots" content="{esc(robots)}">' if robots else ""
+    is_noindex = bool(robots and "noindex" in robots.lower())
+    adsense_head = (
+        ""
+        if is_noindex
+        else (
+            '\n  <meta name="google-adsense-account" content="ca-pub-1550353566137169">'
+            '\n  <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-1550353566137169" crossorigin="anonymous"></script>'
+        )
+    )
 
     return f"""<!DOCTYPE html>
 <html lang="ko">
@@ -158,9 +167,7 @@ def render_shell(title: str, desc: str, canonical: str, ld_obj: dict, active_nav
   <meta property="og:url" content="{esc(canonical)}">
   <meta property="og:image" content="{SITE_ORIGIN}/og-image.png">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="theme-color" content="#0a0b10">
-  <meta name="google-adsense-account" content="ca-pub-1550353566137169">
-  <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-1550353566137169" crossorigin="anonymous"></script>
+  <meta name="theme-color" content="#0a0b10">{adsense_head}
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   {json_ld_script(ld_obj)}
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin="anonymous">
@@ -476,12 +483,17 @@ def generate_theme_pages(today_ymd: str, themes_raw: list, details_map: dict) ->
         if existing_f.name not in written_files:
             try:
                 old_html = existing_f.read_text(encoding="utf-8")
-                if 'name="robots"' not in old_html and "<link rel=\"canonical\"" in old_html:
-                    patched = old_html.replace(
+                patched = old_html
+                if 'name="robots"' not in patched and '<link rel="canonical"' in patched:
+                    patched = patched.replace(
                         '<link rel="canonical"',
                         '<meta name="robots" content="noindex, follow">\n  <link rel="canonical"',
                         1,
                     )
+                if "noindex" in patched.lower() and "ca-pub-1550353566137169" in patched:
+                    patched = re.sub(r'[ \t]*<meta name="google-adsense-account"[^>]*>\r?\n?', "", patched)
+                    patched = re.sub(r'[ \t]*<script async src="https://pagead2\.googlesyndication\.com/pagead/js/adsbygoogle\.js\?client=ca-pub-1550353566137169"[^>]*></script>\r?\n?', "", patched)
+                if patched != old_html:
                     existing_f.write_text(patched, encoding="utf-8")
             except Exception:
                 pass

@@ -2636,6 +2636,7 @@
         });
         window.addEventListener('dajavata:theme-changed', () => {
             applyOledChartBg();
+            if (typeof scheduleVisibleHLDraw === 'function') scheduleVisibleHLDraw();
         });
 
         window.addEventListener('dajavata:color-flags-changed', () => {

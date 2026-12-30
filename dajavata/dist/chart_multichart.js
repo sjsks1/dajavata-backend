@@ -1597,7 +1597,7 @@
                 } else {
                     const cHit = inst.candleByTime ? inst.candleByTime.get(tKey) : null;
                     if (cHit && typeof inst.chart.setCrosshairPosition === 'function') {
-                        inst.chart.setCrosshairPosition(cHit.close, time, inst.cSeries);
+                        inst.chart.setCrosshairPosition(cHit.close, time, inst.altSeries || inst.cSeries);
                     }
                 }
             }

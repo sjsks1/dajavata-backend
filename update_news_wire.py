@@ -330,12 +330,18 @@ def match_tickers(title: str, body: str = "", market_hint: str = "KR", explicit_
                 m = re.search(pat, masked_text)
                 if not m:
                     continue
-                masked_text = masked_text[:m.start()] + (" " * (m.end() - m.start())) + masked_text[m.end():]
-            else:
-                idx_hit = masked_text.find(nm)
-                if idx_hit < 0:
+                masked_text = re.sub(pat, lambda _m: " " * (_m.end() - _m.start()), masked_text)
+            elif len(nm) <= 3 and re.fullmatch(r"[A-Za-z]+", nm):
+                # [v212 P2-12] Guard short ASCII KR group names (SK/LG/GS/DL/KT/HD) against English words (RISK/OLED) & composite names
+                pat = r"(?<![A-Za-z가-힣])" + re.escape(nm) + r"(?![A-Za-z가-힣](?!(?:은|는|이|가|을|를|의|에|와|과|도|로|서|만|들)\b))"
+                if not re.search(pat, masked_text):
                     continue
-                masked_text = masked_text[:idx_hit] + (" " * len(nm)) + masked_text[idx_hit + len(nm):]
+                masked_text = re.sub(pat, lambda _m: " " * (_m.end() - _m.start()), masked_text)
+            else:
+                if nm not in masked_text:
+                    continue
+                # [v212 P2-12] Mask ALL occurrences so 2nd "SK하이닉스" in body cannot leak "SK" or "이닉스"
+                masked_text = masked_text.replace(nm, " " * len(nm))
             st = name_map[nm]
             _add(st["code"], st["name"], "KR")
             if len(found) >= 4:

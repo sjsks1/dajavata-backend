@@ -160,16 +160,16 @@
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.2/src/bold/style.css" />
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.2/src/fill/style.css" />
     <!-- Styles (Core Home/Mobile synchronous; Off-screen modules non-blocking -240KB on first paint, deep-link promoted immediately) -->
-    <link rel="stylesheet" href="style.css?v=35">
+    <link rel="stylesheet" href="style.css?v=36">
     <link rel="stylesheet" href="community_hub.css?v=29">
     <link rel="stylesheet" href="dajavata_pro.css?v=12">
-    <link rel="stylesheet" href="mobile.css?v=20">
+    <link rel="stylesheet" href="mobile.css?v=21">
     <link rel="stylesheet" href="dajavata_suite.css?v=11">
     <link rel="stylesheet" href="dajavata_scorecard.css?v=6">
     <link rel="stylesheet" href="design_tokens_v154.css?v=11">
-    <link rel="stylesheet" href="chart_workspace_pro.css?v=192">
+    <link rel="stylesheet" href="chart_workspace_pro.css?v=193">
     <link rel="stylesheet" href="vendor/uPlot.min.css?v=1">
-    <link rel="stylesheet" href="trader_room.css?v=25" media="print" onload="this.media='all'" data-view-css="trader">
+    <link rel="stylesheet" href="trader_room.css?v=26" media="print" onload="this.media='all'" data-view-css="trader">
     <link rel="stylesheet" href="chart_scanner.css?v=64" media="print" onload="this.media='all'" data-view-css="scanner">
     <link rel="stylesheet" href="chart_formula_studio.css?v=17" media="print" onload="this.media='all'" data-view-css="scanner-cfs">
     <link rel="stylesheet" href="chart_multichart.css?v=8" media="print" onload="this.media='all'" data-view-css="scanner-mc">
@@ -208,7 +208,7 @@
         })();
     </script>
     <noscript>
-        <link rel="stylesheet" href="trader_room.css?v=25">
+        <link rel="stylesheet" href="trader_room.css?v=26">
         <link rel="stylesheet" href="chart_scanner.css?v=64">
         <link rel="stylesheet" href="chart_formula_studio.css?v=17">
         <link rel="stylesheet" href="chart_multichart.css?v=8">
@@ -1049,11 +1049,11 @@
                             'chart_formula_engine.js?v=20',
                             'chart_formula_vault.js?v=21',
                             'chart_formula_studio.js?v=44',
-                            'chart_multichart.js?v=28',
+                            'chart_multichart.js?v=29',
                             'chart_scanner.js?v=154',
-                            'chart_workspace_pro.js?v=188',
-                            'chart_tv_power_v187.js?v=5',
-                            'chart_tv_wave2_v193.js?v=11'
+                            'chart_workspace_pro.js?v=189',
+                            'chart_tv_power_v187.js?v=6',
+                            'chart_tv_wave2_v193.js?v=12'
                         ]);
                     })
                     .then(function () {
@@ -1214,11 +1214,11 @@
             };
             window.ensureMarketNoteLoaded = function () {
                 if (window.MarketNote && !window.MarketNote.__isStub) return Promise.resolve(window.MarketNote);
-                return loadModuleOnce('marketNote', ['market_note.js?v=44'], function () { return window.MarketNote; });
+                return loadModuleOnce('marketNote', ['market_note.js?v=45'], function () { return window.MarketNote; });
             };
             window.ensureNewsWireLoaded = function () {
                 if (window.NewsWire && !window.NewsWire.__isStub) return Promise.resolve(window.NewsWire);
-                return loadModuleOnce('newsWire', ['news_wire.js?v=40'], function () { return window.NewsWire; });
+                return loadModuleOnce('newsWire', ['news_wire.js?v=41'], function () { return window.NewsWire; });
             };
             if (!window.TraderRoom) {
                 window.TraderRoom = {
@@ -1364,11 +1364,11 @@
     <script defer src="vendor/uPlot.iife.min.js?v=1"></script>
     <script defer src="dajavata_visual_v157.js?v=7"></script>
     <script defer src="dajavata_scorecard.js?v=12"></script>
-    <script defer src="community_hub.js?v=89"></script>
+    <script defer src="community_hub.js?v=90"></script>
     <script defer src="app.js?v=132"></script>
-    <script defer src="dajavata_pro.js?v=59"></script>
-    <script defer src="workspace_global_ux.js?v=186"></script>
-    <script defer src="tv_right_dock_v190.js?v=10"></script>
+    <script defer src="dajavata_pro.js?v=60"></script>
+    <script defer src="workspace_global_ux.js?v=187"></script>
+    <script defer src="tv_right_dock_v190.js?v=11"></script>
     <script defer src="mobile_ux.js?v=13"></script>
 
     <!-- PWA Service Worker (정적 파일 경량 캐싱 · API/JSON은 항상 Network-First + 비침해형 새 버전 토스트) -->

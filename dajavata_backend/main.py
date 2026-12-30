@@ -2383,13 +2383,14 @@ def get_us_stocks_realtime(request: Request, codes: str, fresh: int = 0):
                                 px = closes[-1] if closes else None
                             if not px or float(px) <= 0:
                                 continue
-                            px_f = round(float(px), 2)
+                            raw_px = float(px)
+                            px_f = round(raw_px, 6 if raw_px < 0.1 else (4 if raw_px < 1.0 else 2))
                             pct_raw = item.get("fulldayChangePercent")
                             if pct_raw is not None:
                                 chg_f = round(float(pct_raw), 2)
                             else:
-                                prev = item.get("previousClose") or item.get("chartPreviousClose") or px_f
-                                chg_f = round(((px_f - float(prev)) / float(prev)) * 100, 2) if (prev and float(prev) > 0) else 0.0
+                                prev = item.get("previousClose") or item.get("chartPreviousClose") or raw_px
+                                chg_f = round(((raw_px - float(prev)) / float(prev)) * 100, 2) if (prev and float(prev) > 0) else 0.0
                             batch_out[orig] = {
                                 "code": orig,
                                 "name": orig,
@@ -2419,8 +2420,9 @@ def get_us_stocks_realtime(request: Request, codes: str, fresh: int = 0):
                         px = m.get("regularMarketPrice")
                         prev = m.get("previousClose") or m.get("chartPreviousClose") or px
                         if px and float(px) > 0:
-                            px_f = round(float(px), 2)
-                            chg_f = round(((float(px) - float(prev)) / float(prev)) * 100, 2) if (prev and float(prev) > 0) else 0.0
+                            raw_px = float(px)
+                            px_f = round(raw_px, 6 if raw_px < 0.1 else (4 if raw_px < 1.0 else 2))
+                            chg_f = round(((raw_px - float(prev)) / float(prev)) * 100, 2) if (prev and float(prev) > 0) else 0.0
                             return sym, {
                                 "code": sym,
                                 "name": m.get("shortName") or m.get("longName") or sym,
@@ -2942,6 +2944,20 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
 
 _stock_briefing_cache = {}
 
+_BRIEFING_SWR_POOL = None
+_BRIEFING_SWR_POOL_LOCK = threading.Lock()
+
+
+def _get_briefing_swr_pool():
+    global _BRIEFING_SWR_POOL
+    if _BRIEFING_SWR_POOL is None:
+        with _BRIEFING_SWR_POOL_LOCK:
+            if _BRIEFING_SWR_POOL is None:
+                from concurrent.futures import ThreadPoolExecutor
+                _BRIEFING_SWR_POOL = ThreadPoolExecutor(max_workers=3 if os.getenv("RENDER") else 6, thread_name_prefix="brief-swr")
+    return _BRIEFING_SWR_POOL
+
+
 @app.get("/api/stocks/briefing/{code}")
 def get_stock_briefing(request: Request, code: str):
     """
@@ -2958,9 +2974,10 @@ def get_stock_briefing(request: Request, code: str):
         if age < brief_ttl:
             return cached["data"]
         if age < 1800:
-            # Stale-While-Revalidate: return cached briefing in <5ms and refresh asynchronously without evicting live cache
+            # [v212 P1-18] Bounded SWR pool & inflight cap protects Render 0.1-CPU / 512MB from thread bursts
+            _swr_cap = 6 if os.getenv("RENDER") else 16
             with _swr_lock:
-                should_spawn = clean_code not in _briefing_swr_inflight
+                should_spawn = (clean_code not in _briefing_swr_inflight) and (len(_briefing_swr_inflight) < _swr_cap)
                 if should_spawn:
                     _briefing_swr_inflight.add(clean_code)
             if should_spawn:
@@ -2972,10 +2989,20 @@ def get_stock_briefing(request: Request, code: str):
                     finally:
                         with _swr_lock:
                             _briefing_swr_inflight.discard(clean_code)
-                threading.Thread(target=_bg_brief, daemon=True).start()
+                try:
+                    _get_briefing_swr_pool().submit(_bg_brief)
+                except Exception:
+                    with _swr_lock:
+                        _briefing_swr_inflight.discard(clean_code)
             return cached["data"]
 
-    return _fetch_stock_briefing_uncached(clean_code, now_ts)
+    # [v212 P1-18] Per-key single-flight lock prevents N concurrent cold requests from fanning out N*5 upstream HTTP calls
+    key_lock = _get_chart_key_lock(f"brief:{clean_code}")
+    with key_lock:
+        cached2 = _stock_briefing_cache.get(clean_code)
+        if cached2 and (time.time() - cached2["ts"]) < brief_ttl:
+            return cached2["data"]
+        return _fetch_stock_briefing_uncached(clean_code, time.time())
 
 
 _YAHOO_CRUMB_LOCK = threading.Lock()
@@ -6437,8 +6464,12 @@ async def post_community_action(req: Request):
     return await asyncio.to_thread(_handle_community_action_sync, body, hdr_secret, hdr_admin_tok, client_ip)
 
 
+_TRADER_CLOUD_MEM_CACHE = None
+
+
 # --- 트레이더 룸 & 차트 작도 클라우드 백업/복원 API (기기 소유권 시크릿 검증 필수) ---
 def _handle_trader_cloud_sync(body: dict, header_owner_secret: str, client_ip: str = "unknown") -> dict:
+    global _TRADER_CLOUD_MEM_CACHE
     if not isinstance(body, dict):
         raise HTTPException(status_code=400, detail="Invalid body")
     uid = str(body.get("userId") or "").strip()[:64]
@@ -6451,7 +6482,10 @@ def _handle_trader_cloud_sync(body: dict, header_owner_secret: str, client_ip: s
         raise HTTPException(status_code=401, detail="소유권 인증 토큰이 필요합니다.")
 
     with _TRADER_CLOUD_LOCK:
-        cloud_db = _load_json_first(TRADER_CLOUD_DB_PATHS, lambda: {"users": {}})
+        # [v212 P1-18] In-memory write-through cache eliminates 24MB disk JSON re-parses on every pull/push
+        if _TRADER_CLOUD_MEM_CACHE is None:
+            _TRADER_CLOUD_MEM_CACHE = _load_json_first(TRADER_CLOUD_DB_PATHS, lambda: {"users": {}})
+        cloud_db = _TRADER_CLOUD_MEM_CACHE
         users_map = cloud_db.setdefault("users", {})
         existing = users_map.get(uid)
         now_str = now_kst().strftime("%Y-%m-%d %H:%M:%S")
@@ -7822,7 +7856,7 @@ def _flush_analytics_on_shutdown():
     """[v136 P2-09] Render 슬립/재배포 직전 메모리 버퍼 방문통계를 안전하게 디스크로 플러시"""
     global _ANALYTICS_MEM_CACHE, _ANALYTICS_LAST_FLUSH_TS
     try:
-        with _JSON_IO_LOCK:
+        with _ANALYTICS_LOCK:
             if _ANALYTICS_MEM_CACHE is not None:
                 _save_json_all(ANALYTICS_DB_PATHS, _ANALYTICS_MEM_CACHE)
                 _ANALYTICS_LAST_FLUSH_TS = time.time()

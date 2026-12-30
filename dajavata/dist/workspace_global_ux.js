@@ -746,7 +746,18 @@
                     window.dispatchEvent(new CustomEvent('dajavata:stock-notes-updated', { detail: { source: 'cross-tab' } }));
                 } else if (k === 'dajavata_trader_db_v1') {
                     window.dispatchEvent(new CustomEvent('dajavata:trader-db-updated', { detail: { source: 'cross-tab' } }));
-                } else if (k === 'dajavata_workspace_prefs_v1' || k === 'dajavata_theme') {
+                } else if (k === 'dajavata_theme') {
+                    const isLight = ev.newValue === 'light';
+                    document.body.classList.toggle('light-theme', isLight);
+                    if (isLight) document.documentElement.setAttribute('data-theme', 'light');
+                    else document.documentElement.removeAttribute('data-theme');
+                    const lbl = document.getElementById('footer-theme-label');
+                    if (lbl) lbl.textContent = isLight ? '다크 테마로' : '라이트 테마로';
+                    const metaTc = document.querySelector('meta[name="theme-color"]');
+                    if (metaTc) metaTc.setAttribute('content', isLight ? '#ffffff' : '#0a0b10');
+                    applyThemeAndColorPrefs(getPrefs());
+                    window.dispatchEvent(new CustomEvent('dajavata:theme-changed', { detail: { isLight, source: 'cross-tab' } }));
+                } else if (k === 'dajavata_workspace_prefs_v1') {
                     applyThemeAndColorPrefs(getPrefs());
                 }
             } catch (e) {}
@@ -795,7 +806,8 @@
 
         function scheduleReconnect() {
             if (document.hidden || consumers.size === 0 || retryTimer) return;
-            backoffMs = backoffMs ? Math.min(20000, Math.round(backoffMs * 1.75)) : 2000;
+            // [v212 P2-5] Stronger backoff (min 3.5s) prevents Upbit WS 429 burst during rapid view switches
+            backoffMs = backoffMs ? Math.min(30000, Math.round(backoffMs * 1.85)) : 3500;
             retryTimer = setTimeout(() => {
                 retryTimer = null;
                 syncSocket();
@@ -840,7 +852,7 @@
             if (retryTimer) return;
 
             const lastTs = Number(window._dajavataUpbitWsLastConnectTs || 0);
-            const waitMs = 1100 - (Date.now() - lastTs);
+            const waitMs = 1800 - (Date.now() - lastTs);
             if (waitMs > 0) {
                 retryTimer = setTimeout(() => {
                     retryTimer = null;

@@ -893,7 +893,7 @@
         const host = document.getElementById('cs-chart-canvas-box');
         if (!host) return;
         let strip = document.getElementById('tvp-event-strip');
-        if (!state.eventsEnabled) {
+        if (!state.eventsEnabled || document.body.classList.contains('tv2-replay-blind')) {
             if (strip) strip.innerHTML = '';
             hideEventTooltip();
             return;
@@ -1619,6 +1619,13 @@
         const host = document.getElementById('cs-chart-canvas-box');
         if (!host) return 0;
         let cvs = document.getElementById('tvp-session-canvas');
+        if (document.body.classList.contains('tv2-replay-blind')) {
+            if (cvs) {
+                const c2 = cvs.getContext('2d');
+                if (c2) c2.clearRect(0, 0, cvs.width, cvs.height);
+            }
+            return 0;
+        }
         if (!cvs) {
             cvs = document.createElement('canvas');
             cvs.id = 'tvp-session-canvas';

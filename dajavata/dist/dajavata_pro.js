@@ -2657,9 +2657,8 @@
             return;
         }
         if (cmd === '/cal') {
-            const calTab = document.querySelector('#tvd-rail [data-tvd-tab="calendar"]');
-            if (calTab && window.innerWidth >= 1280) {
-                calTab.click();
+            if (window.innerWidth >= 1280 && window.DajavataRightDock && typeof window.DajavataRightDock.openTab === 'function') {
+                window.DajavataRightDock.openTab('calendar');
                 showProToast('📅 우측 독 캘린더 레이더를 열었습니다.');
             } else {
                 const li = document.querySelector('#sidebar li[data-action="quant-calendar"]');
@@ -2668,30 +2667,63 @@
             return;
         }
         if (cmd === '/alert') {
-            const pxNum = Number(String(extraText || '').replace(/[^\d.]/g, ''));
+            const rawArg = String(extraText || '').trim();
+            const tokens = rawArg.split(/\s+/).filter(Boolean);
+            let targetCode = '';
+            let targetName = '';
+            let pxNum = 0;
             const stCur = (window.ChartScanner && typeof window.ChartScanner.getState === 'function') ? window.ChartScanner.getState() : null;
             const curStock = stCur && stCur.currentStock;
-            if (!curStock || !curStock.code) {
-                showProToast('⚠️ AI 차트 스캐너에서 종목을 연 뒤 `/alert 75000` 형식으로 입력해 주세요.');
+            if (tokens.length >= 2) {
+                // [v212 P2-1] Support `/alert NVDA 150` or `/alert 005930 75000`
+                const maybePrice = Number(String(tokens[tokens.length - 1]).replace(/[,원$]/g, ''));
+                const symQ = tokens.slice(0, -1).join(' ');
+                if (maybePrice > 0) {
+                    pxNum = maybePrice;
+                    const hits = findCombinedTickerMatches(symQ, 1);
+                    if (hits && hits.length > 0) {
+                        targetCode = String(hits[0].code || '').toUpperCase();
+                        targetName = hits[0].name || targetCode;
+                    } else if (/^[A-Za-z0-9.-]{1,12}$/.test(symQ)) {
+                        targetCode = symQ.toUpperCase();
+                        targetName = targetCode;
+                    }
+                }
+            }
+            if (!pxNum && tokens.length === 1) {
+                pxNum = Number(String(tokens[0]).replace(/[,원$]/g, ''));
+            }
+            if (!targetCode && curStock && curStock.code) {
+                targetCode = String(curStock.code).toUpperCase();
+                targetName = curStock.name || targetCode;
+            }
+            if (!targetCode) {
+                showProToast('⚠️ 종목과 목표가를 함께 입력하거나 차트를 연 뒤 입력해 주세요 (예: `/alert NVDA 150` 또는 `/alert 75000`).');
                 return;
             }
             if (!(pxNum > 0)) {
-                showProToast(`⚠️ 목표 가격을 함께 입력해 주세요 (예: /alert ${Math.round(Number(curStock.current_price || 75000))})`);
+                showProToast(`⚠️ 목표 가격을 함께 입력해 주세요 (예: /alert ${targetCode} 75000)`);
                 return;
             }
-            const curPx = Number(curStock.current_price || (stCur.currentCandles && stCur.currentCandles.length ? stCur.currentCandles[stCur.currentCandles.length - 1].close : 0) || 0);
+            const lastCandlePx = (stCur && stCur.currentStock && String(stCur.currentStock.code || '').toUpperCase() === targetCode && Array.isArray(stCur.currentCandles) && stCur.currentCandles.length)
+                ? Number(stCur.currentCandles[stCur.currentCandles.length - 1].close || 0)
+                : 0;
+            const curPx = lastCandlePx > 0 ? lastCandlePx : Number((curStock && String(curStock.code || '').toUpperCase() === targetCode ? curStock.current_price : 0) || 0);
             const dir = curPx > 0 && pxNum < curPx ? 'below' : 'above';
             if (window.ChartScanner && window.ChartScanner._alertsApi && typeof window.ChartScanner._alertsApi.add === 'function') {
-                window.ChartScanner._alertsApi.add({ code: curStock.code, name: curStock.name || curStock.code, price: pxNum, dir, note: 'Ctrl+K 퀵 알림' });
+                window.ChartScanner._alertsApi.add({ code: targetCode, name: targetName || targetCode, price: pxNum, dir, note: 'Ctrl+K 퀵 알림' });
             } else {
                 try {
                     const arr = JSON.parse(localStorage.getItem('dajavata_price_alerts_v1') || '[]');
-                    arr.unshift({ id: 'al-' + Date.now(), code: curStock.code, name: curStock.name || curStock.code, price: pxNum, dir, note: 'Ctrl+K 퀵 알림', triggered: false, createdAt: new Date().toISOString().slice(0, 16).replace('T', ' ') });
+                    arr.unshift({ id: 'al-' + Date.now(), code: targetCode, name: targetName || targetCode, price: pxNum, dir, note: 'Ctrl+K 퀵 알림', triggered: false, createdAt: new Date().toISOString().slice(0, 16).replace('T', ' ') });
                     localStorage.setItem('dajavata_price_alerts_v1', JSON.stringify(arr.slice(0, 40)));
                     window.dispatchEvent(new CustomEvent('dajavata:alerts-changed'));
                 } catch (e) {}
             }
-            showProToast(`🔔 [${curStock.name || curStock.code}] ${pxNum.toLocaleString()} ${dir === 'above' ? '돌파(↑)' : '이탈(↓)'} 알림 등록 완료`);
+            const pxDisp = typeof window.dajavataFormatAssetPrice === 'function'
+                ? window.dajavataFormatAssetPrice(pxNum, targetCode)
+                : pxNum.toLocaleString();
+            showProToast(`🔔 [${targetName || targetCode}] ${pxDisp} ${dir === 'above' ? '돌파(↑)' : '이탈(↓)'} 알림 등록 완료`);
             return;
         }
         if (cmd === '/theme') {
@@ -5274,7 +5306,8 @@
         list.forEach(it => {
             const cd = String(it.code || '').toUpperCase();
             const isUs = isUsStockCode(cd);
-            const sec = codeToSector.get(cd) || (isUs ? '미국 기타 섹터' : '국내 기타 업종');
+            const isCrypto = cd.startsWith('KRW-');
+            const sec = codeToSector.get(cd) || (isCrypto ? '크립토 (UPBIT)' : (isUs ? '미국 기타 섹터' : '국내 기타 업종'));
             const w = hasPositions
                 ? (Number(it.qty || 0) > 0 ? Number(it.lastPrice || it.avgPrice || 1) * Number(it.qty) * (isUs ? liveFx : 1) : 0)
                 : 1;

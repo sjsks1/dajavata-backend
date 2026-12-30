@@ -547,20 +547,25 @@
                 });
                 allEarn.sort((a, b) => a.date.localeCompare(b.date) || (Number(b.key ? 1 : 0) - Number(a.key ? 1 : 0)));
                 const keyEarn = allEarn.filter(x => x.key);
-                (keyEarn.length >= 5 ? keyEarn : allEarn).slice(0, 20).forEach(it => {
-                    events.push({
+                const fullEarn = [];
+                allEarn.slice(0, 120).forEach(it => {
+                    fullEarn.push({
                         date: it.date,
                         badge: 'E',
                         title: `${it.symbol} 실적발표`,
                         sub: it.epsEst != null ? `예상 EPS ${Number(it.epsEst).toFixed(2)}` : '실적 예정',
-                        code: it.symbol
+                        code: it.symbol,
+                        _isKey: !!it.key
                     });
                 });
+                (keyEarn.length >= 5 ? fullEarn.filter(x => x._isKey) : fullEarn).slice(0, 20).forEach(it => events.push(it));
+                dockState.calendarAllEvents = events.concat(fullEarn);
             }
             if (mn && mn.lockup_schedule) {
-                (mn.lockup_schedule.upcomingEstimated || []).slice(0, 15).forEach(it => {
+                const lockups = [];
+                (mn.lockup_schedule.upcomingEstimated || []).slice(0, 80).forEach(it => {
                     if (!it || !it.date || !it.code) return;
-                    events.push({
+                    lockups.push({
                         date: String(it.date).slice(0, 10),
                         badge: '🔒',
                         title: `${it.name || it.code} 보호예수(${it.milestone || '추정'})`,
@@ -568,11 +573,24 @@
                         code: String(it.code).toUpperCase()
                     });
                 });
+                lockups.slice(0, 15).forEach(it => events.push(it));
+                dockState.calendarAllEvents = (dockState.calendarAllEvents || events).concat(lockups);
             }
-            // [v203 P2] Upcoming-first ascending sort (filter out past stale events)
-            const upcoming = events.filter(ev => ev.date && ev.date >= todayIso);
-            const finalEvs = upcoming.length ? upcoming.sort((a, b) => a.date.localeCompare(b.date)) : events.sort((a, b) => b.date.localeCompare(a.date));
+            // [v203 P2 / v212 P1-15] Deduplicate full pool for 'mine' filter while keeping default radar concise (45 items)
+            const dedup = (arr) => {
+                const seen = new Set();
+                return arr.filter(ev => {
+                    const dk = `${ev.date}|${ev.code}|${ev.title}`;
+                    if (seen.has(dk)) return false;
+                    seen.add(dk);
+                    return true;
+                });
+            };
+            const upcoming = dedup(events.filter(ev => ev.date && ev.date >= todayIso));
+            const finalEvs = upcoming.length ? upcoming.sort((a, b) => a.date.localeCompare(b.date)) : dedup(events).sort((a, b) => b.date.localeCompare(a.date));
             dockState.calendarCache = finalEvs.slice(0, 45);
+            const fullUp = dedup((dockState.calendarAllEvents || events).filter(ev => ev.date && ev.date >= todayIso)).sort((a, b) => a.date.localeCompare(b.date));
+            dockState.calendarFullCache = fullUp.length ? fullUp : finalEvs;
         } catch (e) {
             dockState.calendarCache = [];
         } finally {
@@ -588,27 +606,34 @@
         }
         const rawList = dockState.calendarCache;
         if (!rawList.length) return '<div class="tvd-empty">표시할 주요 일정이 없습니다.</div>';
-        const calFilter = dockState.calFilter || 'all'; // [v209 Track C-2] 'all' | 'macro' | 'mine'
-        const mySet = new Set();
+        const calFilter = dockState.calFilter || 'all'; // [v209 Track C-2 / v212 P1-15] 'all' | 'macro' | 'mine'
+        const sourcePool = (calFilter === 'mine' && Array.isArray(dockState.calendarFullCache) && dockState.calendarFullCache.length)
+            ? dockState.calendarFullCache
+            : rawList;
+        const myCodes = new Set();
+        const myNames = new Set();
         if (calFilter === 'mine') {
             loadWatchlist().forEach(w => {
-                if (w && w.code) mySet.add(String(w.code).toUpperCase());
-                if (w && w.name) mySet.add(String(w.name).toUpperCase());
+                if (w && w.code) myCodes.add(String(w.code).toUpperCase());
+                if (w && w.name) myNames.add(String(w.name).trim().toUpperCase());
             });
             try {
                 const tdb = JSON.parse(localStorage.getItem(TRADER_DB_KEY) || '{}');
                 (Array.isArray(tdb && tdb.plans) ? tdb.plans : []).forEach(p => {
-                    if (p && p.stockCode) mySet.add(String(p.stockCode).toUpperCase());
-                    if (p && p.stockName) mySet.add(String(p.stockName).toUpperCase());
+                    if (p && p.stockCode) myCodes.add(String(p.stockCode).toUpperCase());
+                    if (p && p.stockName) myNames.add(String(p.stockName).trim().toUpperCase());
                 });
             } catch (e) {}
         }
-        const list = rawList.filter(ev => {
+        const list = sourcePool.filter(ev => {
             if (calFilter === 'macro') return ev.badge === '🏛️' || !ev.code;
             if (calFilter === 'mine') {
+                // Exclude pure macro events (no ticker code) so 2-letter US tickers like AI/ON/IT never false-match macro titles
                 const c = String(ev.code || '').toUpperCase();
+                if (!c) return false;
+                if (myCodes.has(c)) return true;
                 const t = String(ev.title || '').toUpperCase();
-                return (c && mySet.has(c)) || Array.from(mySet).some(k => k.length >= 2 && t.includes(k));
+                return Array.from(myNames).some(nm => nm.length >= 3 && t.includes(nm));
             }
             return true;
         });
@@ -1092,45 +1117,38 @@
             if (e.key === 'Escape' && dockState.activeTab) closeDrawer();
         });
 
+        const isEditingInDock = () => {
+            const ae = document.activeElement;
+            const dr = document.getElementById('tvd-drawer');
+            return !!(ae && dr && dr.contains(ae) && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT'));
+        };
         const refreshIfOpen = (tabs) => {
             updateRailAlertBadge();
-            if (dockState.activeTab && (!tabs || tabs.includes(dockState.activeTab))) {
-                renderDrawerBody();
-            }
+            if (!dockState.activeTab || (tabs && !tabs.includes(dockState.activeTab))) return;
+            if (isEditingInDock()) return; // [v212 P1-15] Never wipe unsaved memo/search/alert input
+            const body = document.getElementById('tvd-drawer-body');
+            const prevScroll = body ? body.scrollTop : 0;
+            renderDrawerBody();
+            if (body && prevScroll > 0) body.scrollTop = prevScroll;
         };
         const onScannerChartSync = () => {
             const cur = getCurrentScannerStock();
             if (dockState.activeTab === 'notes') {
-                const ta = document.getElementById('tvd-memo-ta');
-                if (ta && document.activeElement === ta) return; // Never wipe unsaved typing
+                if (isEditingInDock()) return;
                 if (cur && cur.code) dockState.noteSelectedCode = cur.code;
-            }
-            if (dockState.activeTab === 'watch') {
-                const ws = document.getElementById('tvd-watch-search');
-                if (ws && document.activeElement === ws) return;
             }
             refreshIfOpen(['watch', 'gauge', 'alerts', 'notes']);
         };
         window.addEventListener('dajavata:alerts-changed', () => refreshIfOpen(['alerts']));
-        window.addEventListener('dajavata:watchlist-updated', () => refreshIfOpen(['watch']));
-        window.addEventListener('dajavata:stock-notes-updated', () => {
-            const ta = document.getElementById('tvd-memo-ta');
-            if (ta && document.activeElement === ta) return;
-            refreshIfOpen(['notes']);
-        });
-        window.addEventListener('dajavata:trader-db-updated', () => {
-            const ta = document.getElementById('tvd-memo-ta');
-            if (ta && document.activeElement === ta) return;
-            refreshIfOpen(['notes']);
-        });
-        window.addEventListener('dajavata:watchlist-changed', () => refreshIfOpen(['watch']));
+        window.addEventListener('dajavata:watchlist-updated', () => refreshIfOpen(['watch', 'calendar']));
+        window.addEventListener('dajavata:stock-notes-updated', () => refreshIfOpen(['notes']));
+        window.addEventListener('dajavata:trader-db-updated', () => refreshIfOpen(['notes', 'calendar']));
+        window.addEventListener('dajavata:watchlist-changed', () => refreshIfOpen(['watch', 'calendar']));
         window.addEventListener('dajavata:chart-rendered', onScannerChartSync);
         window.addEventListener('dajavata:scanner-chart-rendered', onScannerChartSync);
         window.addEventListener('dajavata:replay-step', () => refreshIfOpen(['gauge']));
         window.addEventListener('dajavata:blind-changed', () => refreshIfOpen(['gauge']));
-        window.addEventListener('dajavata:live-quotes-updated', () => {
-            if (dockState.activeTab === 'watch') renderDrawerBody();
-        });
+        window.addEventListener('dajavata:live-quotes-updated', () => refreshIfOpen(['watch']));
         window.addEventListener('storage', () => refreshIfOpen(null));
 
         updateRailAlertBadge();
