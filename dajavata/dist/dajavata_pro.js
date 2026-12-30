@@ -5851,11 +5851,15 @@
                         if (typeof window.dajavataFormatAssetPrice === 'function') return window.dajavataFormatAssetPrice(v, cd, it.market || st.market);
                         return fmtNum(v);
                     };
+                    const isUsAdv = isUsStockCode(cd);
+                    const advKrwSub = (isUsAdv && proState.wlShowKrwEquiv && px > 0 && Number(proState.wlUsdKrwRate) > 500)
+                        ? `<div class="pro-muted" style="font-size:10.5px;">≈${Math.round(px * Number(proState.wlUsdKrwRate)).toLocaleString()}원</div>`
+                        : '';
                     if (activeTab === 'perf') {
                         return `
                             <tr>
                                 <td><strong class="pro-strong-title" style="cursor:pointer;" data-wl-chart="${esc(cd)}">${esc(it.name)}</strong> <span class="pro-muted" style="font-size:11px;font-family:monospace;">${esc(cd)}</span> ${secTag}</td>
-                                <td class="right"><b>${esc(fmtAdvPx(px))}</b></td>
+                                <td class="right"><b>${esc(fmtAdvPx(px))}</b>${advKrwSub}</td>
                                 <td class="right ${d1 >= 0 ? 'pro-pos' : 'pro-neg'}"><b>${d1 >= 0 ? '+' : ''}${d1.toFixed(2)}%</b></td>
                                 <td class="right ${d3 != null ? (d3 >= 0 ? 'pro-pos' : 'pro-neg') : ''}">${d3 != null ? `${d3 >= 0 ? '+' : ''}${d3.toFixed(2)}%` : '-'}</td>
                                 <td class="right">${off52 != null ? `${off52.toFixed(1)}%` : '-'}</td>
@@ -5867,7 +5871,7 @@
                     return `
                         <tr>
                             <td><strong class="pro-strong-title" style="cursor:pointer;" data-wl-chart="${esc(cd)}">${esc(it.name)}</strong> <span class="pro-muted" style="font-size:11px;font-family:monospace;">${esc(cd)}</span> ${secTag}</td>
-                            <td class="right"><b>${esc(fmtAdvPx(px))}</b></td>
+                            <td class="right"><b>${esc(fmtAdvPx(px))}</b>${advKrwSub}</td>
                             <td class="right">${esc(mc)}</td>
                             <td class="right">${esc(per)}</td>
                             <td class="right">${esc(pbr)}</td>

@@ -19,7 +19,7 @@ INFRASTRUCTURE_SPEC: Dict[str, Any] = {
         "count": 15,
         "intraday": ["1분", "3분", "5분", "10분", "15분", "30분", "45분", "1시간", "2시간", "4시간", "8시간"],
         "higher": ["일봉", "주봉", "월봉", "년봉"],
-        "daily_ranges": ["3개월", "6개월", "1년", "3년"],
+        "daily_ranges": ["3개월", "6개월", "1년", "3년", "5년", "10년"],
         "session_note": "국내 KRX 09:00 KST / 미국 09:30 ET 세션 정렬 + 업비트 24시간 KST 실시간 WebSocket 틱·봉 갱신",
     },
     "free_advantage": (

@@ -2129,11 +2129,14 @@ document.addEventListener('DOMContentLoaded', () => {
                 'market-note', 'market-intel',
                 'news-wire', 'news',
                 'community',
-                'formula-vault', 'scanner', 'screener', 'watchlist'
+                'formula-vault', 'scanner', 'screener', 'watchlist', 'pro-watchlist', 'crypto-desk'
             ]);
             if (v && fastViews.has(v)) {
                 initialDeepLinkDispatched = true;
-                queueMicrotask(() => { dispatchRouteFromUrl(true); });
+                queueMicrotask(() => {
+                    dispatchRouteFromUrl(true);
+                    requestAnimationFrame(() => { document.documentElement.classList.remove('dj-deeplink-loading'); });
+                });
             }
         } catch (e) {}
     })();
@@ -5005,6 +5008,7 @@ document.addEventListener('DOMContentLoaded', () => {
     bindDefaultViewAriaSync();
 
     function showDefaultView(isHome = false) {
+        document.documentElement.classList.remove('dj-deeplink-loading');
         if (typeof window._dajavataBumpNavSeq === 'function') window._dajavataBumpNavSeq();
         bindDefaultViewAriaSync();
         const defaultView = document.getElementById('default-view-container');

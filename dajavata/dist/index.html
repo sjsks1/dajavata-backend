@@ -1327,8 +1327,11 @@
                     bindPref('#trader-menu-list li', window.ensureTraderRoomLoaded);
                     bindPref('#quant-menu-list li', window.ensureQuantHubLoaded);
                     bindPref('[data-action="market-note"]', window.ensureMarketNoteLoaded);
-                    bindPref('[data-action="news-wire"]', window.ensureNewsWireLoaded);
-                    bindPref('[data-action="chart-scanner"], [data-action="formula-vault"]', function () {
+                    bindPref('[data-action="news-wire"], [data-tn-action="news-wire"]', window.ensureNewsWireLoaded);
+                    bindPref('[data-action="market-note"], [data-tn-action="market-note"]', window.ensureMarketNoteLoaded);
+                    bindPref('[data-tn-group="quant"], [data-tn-action^="quant-"], [data-tn-action="crypto-desk"]', window.ensureQuantHubLoaded);
+                    bindPref('[data-tn-group="trader"], [data-tn-action^="trader-"]', window.ensureTraderRoomLoaded);
+                    bindPref('[data-action="chart-scanner"], [data-action="formula-vault"], [data-tn-group="chart"], [data-tn-action="chart-scanner"], [data-tn-action="formula-vault"]', function () {
                         window.ensureTraderRoomLoaded().catch(function () {});
                         return window.ensureChartScannerLoaded();
                     });
@@ -1365,8 +1368,8 @@
     <script defer src="dajavata_visual_v157.js?v=7"></script>
     <script defer src="dajavata_scorecard.js?v=12"></script>
     <script defer src="community_hub.js?v=90"></script>
-    <script defer src="app.js?v=132"></script>
-    <script defer src="dajavata_pro.js?v=60"></script>
+    <script defer src="app.js?v=133"></script>
+    <script defer src="dajavata_pro.js?v=61"></script>
     <script defer src="workspace_global_ux.js?v=187"></script>
     <script defer src="tv_right_dock_v190.js?v=11"></script>
     <script defer src="mobile_ux.js?v=13"></script>
