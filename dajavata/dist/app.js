@@ -223,6 +223,8 @@ function dajavataIsValidHigh52Candidate(s) {
     function applyToGlobalPools(payload) {
         const stMap = payload && payload.stocks;
         if (!stMap || typeof stMap !== 'object') return 0;
+        const _keys = Object.keys(stMap);
+        if (!_keys.length || _keys.every(k => String(k).toUpperCase().startsWith('KRW-'))) return 0;
         const nowTs = Date.now();
         let patched = 0;
 
@@ -485,6 +487,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
+    window.closeMobileSidebarDrawer = closeSidebar;
     syncSidebarA11y();
     window.addEventListener('resize', syncSidebarA11y);
     document.addEventListener('keydown', (e) => {
@@ -4745,8 +4748,11 @@ document.addEventListener('DOMContentLoaded', () => {
     const renderSingleMath = renderSingleBook;
 
     // 테마 상세 로드 (3단계 장애 방지 캐싱 & 글로벌 프리페치 엔진)
+    let _themeDetailFallbackTimer = null;
     async function loadThemeDetails(themeName) {
         window.loadThemeDetails = loadThemeDetails;
+        if (_themeDetailFallbackTimer) { clearTimeout(_themeDetailFallbackTimer); _themeDetailFallbackTimer = null; }
+        const myNavSeq = typeof window._dajavataBumpNavSeq === 'function' ? window._dajavataBumpNavSeq() : ((window._dajavataNavSeq = (window._dajavataNavSeq || 0) + 1));
         headerTitle.textContent = themeName + " 테마주";
         themeBadge.textContent = "테마상세";
         tbody.innerHTML = '<tr><td colspan="12" class="center" style="padding: 40px; color: var(--text-muted);">해당 테마의 종목 데이터를 불러오는 중입니다...</td></tr>';
@@ -4816,6 +4822,7 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         }
 
+        if (myNavSeq !== window._dajavataNavSeq) return;
         if (stocks && stocks.length > 0) {
             // 전체 종목(allStocks) 최신 데이터와 매핑하여 주가/등락률/지표 즉시 최신화
             if (!window.allStocks || window.allStocks.length === 0) {
@@ -4861,14 +4868,17 @@ document.addEventListener('DOMContentLoaded', () => {
                 });
             }
 
+            if (myNavSeq !== window._dajavataNavSeq) return;
             if (!window.themeDetailsCache) window.themeDetailsCache = {};
             window.themeDetailsCache[themeName] = stocks;
             renderTable(stocks, 'stocks', true);
         } else {
+            if (myNavSeq !== window._dajavataNavSeq) return;
             console.error('Error fetching theme details for:', themeName);
             tbody.innerHTML = '<tr><td colspan="12" class="center" style="padding: 40px; color: var(--danger);">상세 데이터를 불러오는 데 실패했습니다. 잠시 후 테마 목록으로 돌아갑니다.</td></tr>';
-            
-            setTimeout(() => {
+            _themeDetailFallbackTimer = setTimeout(() => {
+                _themeDetailFallbackTimer = null;
+                if (myNavSeq !== window._dajavataNavSeq) return;
                 headerTitle.textContent = previousState.headerTitle || "전체 테마";
                 themeBadge.textContent = previousState.themeBadge || "테마";
                 renderTable(previousState.dataList || window.allThemes, previousState.mode || 'themes', false);
@@ -8631,6 +8641,19 @@ document.addEventListener('DOMContentLoaded', () => {
                 const trig = it.querySelector('.dj-tn-trigger');
                 if (trig) trig.setAttribute('aria-expanded', open ? 'true' : 'false');
             });
+            const mega = item && item.querySelector('.dj-tn-mega');
+            if (mega) {
+                mega.style.marginLeft = '';
+                requestAnimationFrame(() => {
+                    const r = mega.getBoundingClientRect();
+                    const vw = window.innerWidth || 1280;
+                    if (r.right > vw - 8) {
+                        mega.style.marginLeft = `${Math.round(vw - 8 - r.right)}px`;
+                    } else if (r.left < 8) {
+                        mega.style.marginLeft = `${Math.round(8 - r.left)}px`;
+                    }
+                });
+            }
         }
 
         function scheduleCloseDropdowns(delayMs = 320) {

@@ -21,6 +21,11 @@
     }
 
     function closeMobileSidebar() {
+        if (typeof window.closeMobileSidebarDrawer === 'function') {
+            window.closeMobileSidebarDrawer(false);
+            if (document.body) document.body.style.overflow = '';
+            return;
+        }
         const sb = document.getElementById('sidebar');
         const ov = document.getElementById('sidebar-overlay');
         if (sb) sb.classList.remove('open');

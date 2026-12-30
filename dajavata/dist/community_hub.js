@@ -253,19 +253,21 @@
             state.db = { profiles: {}, vaultItems: [], loungePosts: [], researchRequests: [], supportTickets: [] };
         }
 
-        // 로컬에서 작성한 최신 항목이 있으면 병합 보존
+        // [v216 C2] 서버 응답이 성공한 경우 서버를 권위 원본으로 유지하고, 미전송(_localPending) 로컬 항목만 보조 병합
         if (localOverride && state.db !== localOverride) {
-            const mergeById = (baseArr, overArr) => {
+            const mergeServerFirst = (serverArr, localArr) => {
                 const map = new Map();
-                (overArr || []).forEach(x => map.set(x.id, x));
-                (baseArr || []).forEach(x => { if (!map.has(x.id)) map.set(x.id, x); });
+                (serverArr || []).forEach(x => { if (x && x.id) map.set(x.id, x); });
+                (localArr || []).forEach(x => {
+                    if (x && x.id && x._localPending && !map.has(x.id)) map.set(x.id, x);
+                });
                 return Array.from(map.values());
             };
-            state.db.vaultItems = mergeById(state.db.vaultItems, localOverride.vaultItems);
-            state.db.loungePosts = mergeById(state.db.loungePosts, localOverride.loungePosts);
-            state.db.researchRequests = mergeById(state.db.researchRequests, localOverride.researchRequests);
-            state.db.supportTickets = mergeById(state.db.supportTickets, localOverride.supportTickets);
-            state.db.profiles = { ...(state.db.profiles || {}), ...(localOverride.profiles || {}) };
+            state.db.vaultItems = mergeServerFirst(state.db.vaultItems, localOverride.vaultItems);
+            state.db.loungePosts = mergeServerFirst(state.db.loungePosts, localOverride.loungePosts);
+            state.db.researchRequests = mergeServerFirst(state.db.researchRequests, localOverride.researchRequests);
+            state.db.supportTickets = mergeServerFirst(state.db.supportTickets, localOverride.supportTickets);
+            if (!state.db.profiles || typeof state.db.profiles !== 'object') state.db.profiles = {};
         }
 
         if (state.user) {
@@ -749,7 +751,11 @@
                     if (d && d.hasBackup && d.record && d.record.traderDb) {
                         setDeviceOwnerSecret(ownerSecret);
                         try {
-                            localStorage.setItem('dajavata_trader_db_v1', JSON.stringify(d.record.traderDb));
+                            if (window.TraderRoom && typeof window.TraderRoom.applySanitizedDb === 'function') {
+                                window.TraderRoom.applySanitizedDb(d.record.traderDb);
+                            } else {
+                                localStorage.setItem('dajavata_trader_db_v1', JSON.stringify(d.record.traderDb));
+                            }
                         } catch (lsErr) {
                             statusEl.innerHTML = `<span style="color:#f87171; font-weight:700;">⚠ 브라우저 저장공간이 부족하여 복원에 실패했습니다. 저장공간을 정리한 뒤 다시 시도해 주세요.</span>`;
                             return;
@@ -762,6 +768,9 @@
                     if (d && d.ok && !d.hasBackup) serverCheckedNoBackup = true;
                 } else if (r.status === 403) {
                     statusEl.innerHTML = `<span style="color:#f87171; font-weight:700;">⚠ 소유권 인증 불일치: 기존 기기에서 [내 복원 키 복사]를 누른 뒤, 위 입력란에 붙여넣고 다시 [복원]을 눌러 주세요.</span>`;
+                    return;
+                } else if (r.status === 429) {
+                    statusEl.innerHTML = `<span style="color:#fbbf24; font-weight:700;">⚠ 요청이 너무 잦습니다. 1분 뒤 다시 시도해 주세요.</span>`;
                     return;
                 }
             } catch (e) {} finally {

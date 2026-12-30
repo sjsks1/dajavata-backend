@@ -1280,6 +1280,7 @@
                     weight: idx === 0 ? (100 - wEach * (validRes.length - 1)) : wEach
                 }));
                 const ctxOpts = {
+                    label: `${validRes.map(r => r.code).join('·')} (3-ETF 비교)`,
                     years: state.etfYears,
                     lumpMan: state.etfLumpMan,
                     monthlyMan: state.etfMonthlyMan,
@@ -1306,6 +1307,7 @@
             p.set('cur', state.etfCurrency);
             if (state.etfCommonWindow) p.set('cw', '1');
             if (state.etfChartMode === 'mdd') p.set('mdd', '1');
+            if (state.etfRfMode === 'zero') p.set('rf', '0');
             const shareUrl = `${window.location.origin}/?${p.toString()}`;
             const done = (ok) => {
                 shareUrlBtn.textContent = ok ? '✅ 링크 복사됨' : '⚠️ 복사 불가 (주소창 확인)';
@@ -1472,15 +1474,22 @@
                     const usp = new URLSearchParams(window.location.search);
                     const etfsParam = usp.get('etfs');
                     if (etfsParam) {
-                        const list = etfsParam.split(',').map(s => s.trim().toUpperCase()).filter(Boolean).slice(0, 3);
+                        const list = etfsParam.split(',').map(s => s.trim().toUpperCase()).filter(s => /^[A-Z0-9.=^\-]{1,16}$/.test(s)).slice(0, 3);
                         if (list.length) {
                             state.etfTickers = [list[0] || '', list[1] || '', list[2] || ''];
-                            if (usp.has('lump')) state.etfLumpMan = Math.max(0, Number(usp.get('lump')) || 0);
-                            if (usp.has('mon')) state.etfMonthlyMan = Math.max(0, Number(usp.get('mon')) || 0);
+                            if (usp.has('lump')) {
+                                const lv = Number(usp.get('lump'));
+                                state.etfLumpMan = Number.isFinite(lv) ? Math.min(1e7, Math.max(0, lv)) : 1000;
+                            }
+                            if (usp.has('mon')) {
+                                const mv = Number(usp.get('mon'));
+                                state.etfMonthlyMan = Number.isFinite(mv) ? Math.min(1e7, Math.max(0, mv)) : 0;
+                            }
                             if (usp.has('yr')) state.etfYears = [1, 3, 5].includes(Number(usp.get('yr'))) ? Number(usp.get('yr')) : 3;
                             if (usp.has('cur')) state.etfCurrency = usp.get('cur') === 'USD' ? 'USD' : 'KRW';
                             if (usp.get('cw') === '1') state.etfCommonWindow = true;
                             if (usp.get('mdd') === '1') state.etfChartMode = 'mdd';
+                            if (usp.get('rf') === '0') state.etfRfMode = 'zero';
                             renderEtfCompareCard();
                             runEtfComparison();
                             return;

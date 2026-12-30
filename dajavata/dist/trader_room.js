@@ -2692,22 +2692,25 @@
         return "$" + Number(val).toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
     }
 
-    function formatAssetVal(val, assetType, decimals = 2) {
+    function formatAssetVal(val, assetType, decimals = null) {
+        const effDec = (decimals === null || decimals === undefined) ? 2 : decimals;
         if (assetType === 'crypto_krw') {
-            // [v178 B-08] Respect sub-1000 KRW decimals for Upbit spot coins
+            // [v178 B-08 / v216 TR2] Respect sub-1000 KRW adaptive decimals when decimals omitted (never truncate <10 KRW to 0.00원)
             const num = Number(val);
             if (!Number.isFinite(num)) return "0원";
-            const useDec = (decimals > 0 && (Math.abs(num) < 1000 || !Number.isInteger(num)))
+            const absN = Math.abs(num);
+            const autoDec = (absN > 0 && absN < 0.1 ? 5 : (absN > 0 && absN < 10 ? 4 : (absN > 0 && absN < 100 ? 2 : (absN < 1000 && !Number.isInteger(num) ? 1 : 0))));
+            const useDec = (decimals !== null && decimals !== undefined && decimals > 0 && (absN < 1000 || !Number.isInteger(num)))
                 ? decimals
-                : (Math.abs(num) > 0 && Math.abs(num) < 0.1 ? 5 : (Math.abs(num) > 0 && Math.abs(num) < 10 ? 4 : (Math.abs(num) > 0 && Math.abs(num) < 100 ? 2 : 0)));
+                : autoDec;
             if (useDec > 0) {
                 return num.toLocaleString('ko-KR', { minimumFractionDigits: useDec, maximumFractionDigits: useDec }) + "원";
             }
             return formatKRW(num);
         }
         if (assetType === 'krx' || assetType === 'custom') return formatKRW(val);
-        if (assetType === 'crypto') return Number(val).toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals }) + " USDT";
-        return formatUSD(val, decimals);
+        if (assetType === 'crypto') return Number(val).toLocaleString('en-US', { minimumFractionDigits: effDec, maximumFractionDigits: effDec }) + " USDT";
+        return formatUSD(val, effDec);
     }
 
     function detectTradeCurrency(tradeOrMarket) {
@@ -5824,21 +5827,21 @@
                 }
             };
 
-            // [v153 U-09] 국내 ETF 종목명 입력 시 2026 증권거래세 0.00%(ETF) 자동 감지
+            // [v153 U-09 / v216 TR1] 국내 ETF 종목명 입력 시 2026 증권거래세 0.00%(ETF) 자동 감지 (동적 필드 위임)
             const etfNameRe = /(?:^|\s)(?:KODEX|TIGER|KBSTAR|RISE|ACE|SOL|HANARO|PLUS|ARIRANG|TIMEFOLIO|KOSEF|TREX|WOORI|BNK|FOCUS|HK|ETF)\b|ETF$/i;
-            const _etfNameEl = container.querySelector('#calc-item-name');
-            const _etfTaxEl = container.querySelector('#calc-krx-tax-mode');
-            if (_etfNameEl && _etfTaxEl) {
-                const _autoDetectEtf = () => {
-                    if (currentAsset !== 'krx') return;
-                    const nm = String(_etfNameEl.value || '').trim();
-                    if (nm && etfNameRe.test(nm) && _etfTaxEl.value !== 'etf') {
-                        _etfTaxEl.value = 'etf';
-                        recalc();
-                    }
-                };
-                _etfNameEl.addEventListener('change', _autoDetectEtf);
-                _etfNameEl.addEventListener('blur', _autoDetectEtf);
+            const _autoDetectEtfDelegated = (ev) => {
+                if (currentAsset !== 'krx') return;
+                if (!ev || !ev.target || ev.target.id !== 'calc-item-name') return;
+                const _etfTaxEl = container.querySelector('#calc-krx-tax-mode');
+                const nm = String(ev.target.value || '').trim();
+                if (_etfTaxEl && nm && etfNameRe.test(nm) && _etfTaxEl.value !== 'etf') {
+                    _etfTaxEl.value = 'etf';
+                    recalc();
+                }
+            };
+            if (dynamicFields) {
+                dynamicFields.addEventListener('change', _autoDetectEtfDelegated);
+                dynamicFields.addEventListener('focusout', _autoDetectEtfDelegated);
             }
             // 입력 변경 시 실시간 재계산 이벤트 연결
             [capitalInput, riskValInput, entryInput, targetInput].forEach(inp => {
@@ -7781,7 +7784,8 @@
                 const wAvg = legs.reduce((s, x) => s + x.p * x.q, 0) / totQ;
                 const { cur, oneR } = getEditorBase1R(marketVal, codeVal);
                 const tradeMeta = { market: marketVal, stockCode: codeVal, currency: cur };
-                const fmtAvg = cur === 'KRW' ? Math.round(wAvg) : Number(wAvg.toFixed(4));
+                const _isCryptoKrwSo = String(marketVal || '').toUpperCase().includes('UPBIT') || String(codeVal || '').toUpperCase().startsWith('KRW-');
+                const fmtAvg = cur === 'KRW' ? (_isCryptoKrwSo && wAvg < 1000 ? snapUpbitKrwPrice(wAvg, 'nearest') : Math.round(wAvg)) : Number(wAvg.toFixed(4));
                 const fmtQty = Number(totQ.toFixed(4));
                 let extra = '';
                 if (ep > 0 && sl > 0) {
@@ -9625,8 +9629,22 @@
                 } catch (e) {}
             }
         },
+        applySanitizedDb(rawDb) {
+            try {
+                if (typeof Storage.saveRollbackSnapshot === 'function') Storage.saveRollbackSnapshot('cloud-sync-pull');
+            } catch (e) {}
+            const clean = typeof Storage.sanitizeTraderDb === 'function' ? Storage.sanitizeTraderDb(rawDb) : rawDb;
+            localStorage.setItem('dajavata_trader_db_v1', JSON.stringify(clean));
+            return clean;
+        },
         _RiskEngine: Calculator
     };
+    window.addEventListener('dajavata:vault-restored', () => {
+        const ws = document.getElementById('trader-workspace-container');
+        if (ws && ws.style.display !== 'none' && window.TraderRoom && window.TraderRoom.currentView) {
+            window.TraderRoom.navigate(window.TraderRoom.currentView, {}, { skipUrlPush: true });
+        }
+    });
 
     const _bootTraderDeepLink = () => {
         try {

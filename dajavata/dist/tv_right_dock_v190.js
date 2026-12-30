@@ -1148,7 +1148,15 @@
         window.addEventListener('dajavata:scanner-chart-rendered', onScannerChartSync);
         window.addEventListener('dajavata:replay-step', () => refreshIfOpen(['gauge']));
         window.addEventListener('dajavata:blind-changed', () => refreshIfOpen(['gauge']));
-        window.addEventListener('dajavata:live-quotes-updated', () => refreshIfOpen(['watch']));
+        let _liveQuoteRefreshTimer = null;
+        window.addEventListener('dajavata:live-quotes-updated', () => {
+            // [v216 C1] Coalesce high-frequency WS quote bursts to <=2Hz so Right Dock Watchlist stays responsive
+            if (_liveQuoteRefreshTimer) return;
+            _liveQuoteRefreshTimer = setTimeout(() => {
+                _liveQuoteRefreshTimer = null;
+                refreshIfOpen(['watch']);
+            }, 500);
+        });
         window.addEventListener('storage', () => refreshIfOpen(null));
 
         updateRailAlertBadge();

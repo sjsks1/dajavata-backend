@@ -141,13 +141,13 @@
         if (t == null) return '-';
         if (typeof t === 'string') return t;
         if (typeof t === 'number' && Number.isFinite(t)) {
-            const d = new Date(t * 1000);
-            const y = d.getFullYear();
-            const mo = String(d.getMonth() + 1).padStart(2, '0');
-            const da = String(d.getDate()).padStart(2, '0');
-            const hh = String(d.getHours()).padStart(2, '0');
-            const mm = String(d.getMinutes()).padStart(2, '0');
-            return `${y}-${mo}-${da} ${hh}:${mm}`;
+            const d = new Date(t * 1000 + 9 * 3600 * 1000);
+            const y = d.getUTCFullYear();
+            const mo = String(d.getUTCMonth() + 1).padStart(2, '0');
+            const da = String(d.getUTCDate()).padStart(2, '0');
+            const hh = String(d.getUTCHours()).padStart(2, '0');
+            const mm = String(d.getUTCMinutes()).padStart(2, '0');
+            return `${y}-${mo}-${da} ${hh}:${mm} KST`;
         }
         if (typeof t === 'object' && t.year && t.month && t.day) {
             return `${t.year}-${String(t.month).padStart(2, '0')}-${String(t.day).padStart(2, '0')}`;
@@ -1152,8 +1152,9 @@
                 }
             }
 
+            const isBlindTime = !!(document.body && document.body.classList.contains('tv2-replay-blind'));
             body.innerHTML = `
-                <div class="cwp-dw-row"><span class="cwp-dw-k">시점</span><span class="cwp-dw-v">${esc(fmtTime(bar.time))}</span></div>
+                <div class="cwp-dw-row"><span class="cwp-dw-k">시점</span><span class="cwp-dw-v">${isBlindTime ? '🙈 BLIND' : esc(fmtTime(bar.time))}</span></div>
                 <div class="cwp-dw-row"><span class="cwp-dw-k">시가 (O)</span><span class="cwp-dw-v">${esc(fmtPrice(bar.open, isUs))}</span></div>
                 <div class="cwp-dw-row"><span class="cwp-dw-k">고가 (H)</span><span class="cwp-dw-v">${esc(fmtPrice(bar.high, isUs))}</span></div>
                 <div class="cwp-dw-row"><span class="cwp-dw-k">저가 (L)</span><span class="cwp-dw-v">${esc(fmtPrice(bar.low, isUs))}</span></div>

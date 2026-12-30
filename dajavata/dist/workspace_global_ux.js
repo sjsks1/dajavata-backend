@@ -775,12 +775,52 @@
         let backoffMs = 0;
         let connected = false;
 
+        let _lqPendingBatch = null;
+        let _lqFlushTimer = null;
+
+        function flushLiveQuotesBatch() {
+            if (_lqFlushTimer) { clearTimeout(_lqFlushTimer); _lqFlushTimer = null; }
+            const batch = _lqPendingBatch;
+            _lqPendingBatch = null;
+            if (batch && window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.upsertQuotes === 'function') {
+                window.DajavataLiveQuotes.upsertQuotes(batch);
+            }
+        }
+
+        function queueLiveQuoteUpsert(code, price, chgPct) {
+            if (!_lqPendingBatch) _lqPendingBatch = {};
+            _lqPendingBatch[code] = { price, chg: chgPct };
+            if (!_lqFlushTimer) {
+                _lqFlushTimer = setTimeout(flushLiveQuotesBatch, 400);
+            }
+        }
+
+        function consumerPriority(id) {
+            const k = String(id || '').toLowerCase();
+            if (k.includes('scanner_candle') || k.includes('candle')) return 1;
+            if (k.includes('multichart') || k.includes('mc')) return 2;
+            if (k.includes('scanner')) return 3;
+            if (k.includes('crypto')) return 4;
+            if (k.includes('watchlist') || k.includes('wl')) return 5;
+            return 6;
+        }
+
         function computeUnionCodes() {
-            const set = new Set();
-            consumers.forEach((c) => {
-                c.codes.forEach((cd) => set.add(cd));
-            });
-            return Array.from(set).sort().slice(0, 60);
+            // [v216 CH2] Priority-tiered 60-code cap so active scanner/multichart coins (KRW-SOL/USDT/XRP) are never dropped alphabetically
+            const ordered = [];
+            const seen = new Set();
+            const entries = Array.from(consumers.entries()).sort((a, b) => consumerPriority(a[0]) - consumerPriority(b[0]));
+            for (let i = 0; i < entries.length && ordered.length < 60; i++) {
+                const c = entries[i][1];
+                for (const cd of c.codes) {
+                    if (!seen.has(cd)) {
+                        seen.add(cd);
+                        ordered.push(cd);
+                        if (ordered.length >= 60) break;
+                    }
+                }
+            }
+            return ordered.sort();
         }
 
         function notifyStatus(isConn) {
@@ -898,11 +938,8 @@
                         const isSnapshot = String(msg.stream_type || '').toUpperCase() === 'SNAPSHOT';
                         const tradeVol = isSnapshot ? 0 : (Number(msg.trade_volume) || 0);
                         const seqId = msg.sequential_id != null ? String(msg.sequential_id) : '';
-                        if (window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.upsertQuotes === 'function') {
-                            const qObj = {};
-                            qObj[code] = { price, chg: chgPct };
-                            window.DajavataLiveQuotes.upsertQuotes(qObj);
-                        }
+                        // [v216 C1] 400ms batched LiveQuotes upsert eliminates 10-40Hz main-thread scans while keeping 0ms direct onTick
+                        queueLiveQuoteUpsert(code, price, chgPct);
                         const tick = { code, price, chgPct, tsMs, tradeVol, isSnapshot, seqId, raw: msg };
                         consumers.forEach((c) => {
                             if (c.codes.has(code)) {

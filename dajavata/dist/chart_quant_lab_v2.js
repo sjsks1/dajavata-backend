@@ -1240,20 +1240,24 @@
         const signals = [];
 
         for (let i = period - 1; i < n; i++) {
+            // [v216 Q5] Preserve fractional crypto volumes (<1.0 BTC) instead of clamping Math.max(1, vol); fallback to equal weight only if entire window sumW === 0
+            let rawSumW = 0;
+            for (let j = i - period + 1; j <= i; j++) rawSumW += Math.max(0, num(candles[j].volume, 0));
+            const useRawVol = rawSumW > 0;
             let sumW = 0, sumWC = 0;
             for (let j = i - period + 1; j <= i; j++) {
-                const w = Math.max(1, num(candles[j].volume, 1));
+                const w = useRawVol ? Math.max(0, num(candles[j].volume, 0)) : 1;
                 sumW += w;
                 sumWC += w * num(candles[j].close);
             }
-            const mu = sumWC / sumW;
+            const mu = sumW > 0 ? (sumWC / sumW) : num(candles[i].close);
             let varSum = 0;
             for (let j = i - period + 1; j <= i; j++) {
-                const w = Math.max(1, num(candles[j].volume, 1));
+                const w = useRawVol ? Math.max(0, num(candles[j].volume, 0)) : 1;
                 const d = num(candles[j].close) - mu;
                 varSum += w * d * d;
             }
-            const sd = Math.sqrt(varSum / sumW);
+            const sd = sumW > 0 ? Math.sqrt(varSum / sumW) : 0;
             meanArr[i] = mu;
             up2[i] = mu + 2.0 * sd;
             dn2[i] = mu - 2.0 * sd;
@@ -2740,18 +2744,25 @@
     // =========================================================================
     // INTEGRATION ADAPTERS: BACKTEST (11 CAUSAL ENGINES), TIMELINE, SUMMARY, SPLIT MTF
     // =========================================================================
+    const _btEvalWeakCache = typeof WeakMap === 'function' ? new WeakMap() : null;
+
     function getBacktestEntrySets(mode = 'active', dir = 'long') {
         const c = state.candles;
         if (!c || c.length < 40) return [];
         const targetDir = dir === 'short' ? -1 : 1;
         const causalIds = ['cvd', 'pocket', 'regime', 'weinstein', 'tdseq', 'kalman', 'gaussian', 'kama', 'ehlers', 'zscore', 'turtle'];
         const sets = [];
+        let cachedMap = _btEvalWeakCache ? _btEvalWeakCache.get(c) : null;
+        if (_btEvalWeakCache && !cachedMap) {
+            cachedMap = {};
+            _btEvalWeakCache.set(c, cachedMap);
+        }
 
         causalIds.forEach(id => {
             const isActive = !!state.enabled[id];
             if (mode === 'active' && !isActive) return;
-            // Compute on demand when mode === 'all'
-            let res = state.results[id];
+            // Compute on demand when mode === 'all' (memoized per candles array so Long+Short runs once instead of 2x)
+            let res = state.results[id] || (cachedMap && cachedMap[id]);
             if (!res) {
                 if (id === 'cvd') res = computeCVD(c);
                 else if (id === 'pocket') res = computePocketPivot(c);
@@ -2764,6 +2775,7 @@
                 else if (id === 'ehlers') res = computeEhlersLaguerre(c);
                 else if (id === 'zscore') res = computeZScore(c);
                 else if (id === 'turtle') res = computeDonchianTurtle(c);
+                if (cachedMap && res) cachedMap[id] = res;
             }
             if (!res || !Array.isArray(res.signals)) return;
             const entries = res.signals.filter(s => s.dir === targetDir).map(s => s.idx);

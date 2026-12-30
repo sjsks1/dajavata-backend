@@ -1147,7 +1147,7 @@
                             buyVol: bsd.buyVol,
                             sellVol: bsd.sellVol,
                             delta: bsd.delta,
-                            testedHigh: Math.max(0.01, pHi - halfW),
+                            testedHigh: Math.max(1e-12, pHi * 1e-6, pHi - halfW),
                             lastDiamondIdx: -999,
                         };
                     }
@@ -1156,7 +1156,7 @@
                             kind: 'sup',
                             mid: pLo,
                             hi: pLo + halfW,
-                            lo: Math.max(0.01, pLo - halfW),
+                            lo: Math.max(1e-12, pLo * 1e-6, pLo - halfW),
                             pivotIdx: pIdx,
                             confirmIdx: i,
                             confirmTime: candles[i].time,
@@ -3670,10 +3670,14 @@
             const priorRangePct = lo10 > 0 ? ((hi10 - lo10) / lo10) * 100.0 : 99;
 
             let type = null;
+            let dir = 'up';
             if ((gapPct >= 3.0 || (pct >= 6.0 && priorRangePct <= 14.0)) && volRatio >= 1.9 && pct >= 3.0) {
                 type = 'EP';
             } else if (pct >= 4.0 && volRatio >= 1.35 && closePos >= 0.65) {
                 type = 'MB';
+            } else if (pct <= -4.0 && volRatio >= 1.35 && closePos <= 0.35) {
+                type = '4down';
+                dir = 'down';
             }
 
             if (type) {
@@ -3683,6 +3687,7 @@
                     idx: i,
                     time: c.time,
                     type,
+                    dir,
                     high: c.high,
                     low: c.low,
                     pct: Number(pct.toFixed(1)),
@@ -3693,22 +3698,25 @@
             }
         }
 
-        const f5 = events.map((e) => e.fwd5).filter((v) => v !== null);
-        const f20 = events.map((e) => e.fwd20).filter((v) => v !== null);
+        const bullEvents = events.filter((e) => e.dir !== 'down' && e.type !== '4down');
+        const f5 = bullEvents.map((e) => e.fwd5).filter((v) => v !== null);
+        const f20 = bullEvents.map((e) => e.fwd20).filter((v) => v !== null);
         const avg5 = f5.length ? Number((f5.reduce((a, b) => a + b, 0) / f5.length).toFixed(2)) : null;
         const win5 = f5.length ? Math.round((f5.filter((v) => v > 0).length / f5.length) * 100) : null;
         const avg20 = f20.length ? Number((f20.reduce((a, b) => a + b, 0) / f20.length).toFixed(2)) : null;
         const win20 = f20.length ? Math.round((f20.filter((v) => v > 0).length / f20.length) * 100) : null;
 
         return {
-            totalCount: events.length,
-            mbCount: events.filter((e) => e.type === 'MB').length,
-            epCount: events.filter((e) => e.type === 'EP').length,
+            totalCount: bullEvents.length,
+            mbCount: bullEvents.filter((e) => e.type === 'MB').length,
+            epCount: bullEvents.filter((e) => e.type === 'EP').length,
+            downCount: events.length - bullEvents.length,
             avg5,
             win5,
             avg20,
             win20,
-            events: events.slice(-28),
+            events: bullEvents.slice(-28),
+            allEvents: events,
         };
     }
 
@@ -3924,7 +3932,7 @@
 
         // Seed initial low/high anchor from first 30% or first len*2 bars so curve exists early
         let initLowIdx = 0, initHighIdx = 0;
-        for (let k = 1; k < Math.min(n, Math.max(len * 2, 20)); k++) {
+        for (let k = 1; k < Math.min(n, len * 2); k++) {
             if (candles[k].low < candles[initLowIdx].low) initLowIdx = k;
             if (candles[k].high > candles[initHighIdx].high) initHighIdx = k;
         }
@@ -4112,7 +4120,12 @@
         const timeScale = chart.timeScale();
         const W = ctx.canvas.clientWidth || ctx.canvas.width || 900;
         const H = ctx.canvas.clientHeight || ctx.canvas.height || 500;
-        const rightX = W - 64;
+        const tsW = (timeScale && typeof timeScale.width === 'function') ? timeScale.width() : 0;
+        const rightX = (Number.isFinite(tsW) && tsW > 60) ? Math.min(W, Math.round(tsW)) : (W - 64);
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, 0, rightX, H);
+        ctx.clip();
 
         // 1. Minervini VCP Contraction Boxes + Pivot Line
         if (state.showVcp && state.vcp) {
@@ -4309,6 +4322,7 @@
                 }
             }
         }
+        ctx.restore();
     }
 
     function drawAvwapOnCanvas(ctx, timeScale, series, W, H, rightX, av) {
@@ -10467,7 +10481,7 @@
         });
         pushSet('stockbee', isShort ? '🚀 Stockbee 하락돌파(4%↓)' : '🚀 Stockbee MB·EP', state.showStockbee, () => {
             const sb = state.stockbee || computeStockbee(candles);
-            return ((sb && sb.events) || []).filter(e => isShort ? (e.dir === 'down' || e.type === '4down') : (e.dir !== 'down' && e.type !== '4down')).map(toIdx);
+            return ((sb && (sb.allEvents || sb.events)) || []).filter(e => isShort ? (e.dir === 'down' || e.type === '4down') : (e.dir !== 'down' && e.type !== '4down')).map(toIdx);
         });
         pushSet('score', isShort ? '📊 4축 스코어 약세 전환' : '📊 4축 스코어 강세 전환', state.showScorecard, () => {
             return collectCausalScoreCrosses(candles).filter(s => (isShort ? s.dir < 0 : s.dir > 0)).map(s => s.idx);
@@ -12250,7 +12264,7 @@
         });
         safeCollect('stockbee', 'Stockbee MB·EP', '🚀', () => {
             const sb = state.stockbee || computeStockbee(candles);
-            return ((sb && sb.events) || []).map(e => ({
+            return ((sb && (sb.allEvents || sb.events)) || []).map(e => ({
                 idx: e.idx != null ? e.idx : idxByTime.get(String(e.time)),
                 time: e.time,
                 dir: e.dir === 'down' || e.type === '4down' ? -1 : 1,

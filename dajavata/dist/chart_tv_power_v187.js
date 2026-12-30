@@ -1564,12 +1564,15 @@
         const st = getScannerState();
         const candles = getActiveCausalCandles();
         const meta = getActiveStockMeta(st);
+        const isBlindNow = !!(document.body && document.body.classList.contains('tv2-replay-blind'));
         const body = document.getElementById('tvp-seasonals-body');
         if (body) {
-            body.innerHTML = renderSeasonalsModalHtml(candles, {
-                label: (meta && meta.name) || '현재 차트',
-                replayMode: !!(st && st.replayMode),
-            });
+            body.innerHTML = isBlindNow
+                ? '<div class="tvp-empty-state" style="padding:28px 16px;text-align:center;">🙈 블라인드 리플레이 훈련 중에는 종목명·연도 유출 방지를 위해 계절성 차트가 잠금 처리됩니다. 정체 공개 또는 블라인드 해제 후 확인하세요.</div>'
+                : renderSeasonalsModalHtml(candles, {
+                    label: (meta && meta.name) || '현재 차트',
+                    replayMode: !!(st && st.replayMode),
+                });
         }
         syncToolbarButtons();
     }

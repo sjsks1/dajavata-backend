@@ -812,22 +812,27 @@
         state.loading = true;
         const run = (async () => {
             try {
+                const reqMktKey = state.market === 'US' ? 'us' : 'kr';
+                const reqNeedCal = state.currentTab === 'quant-calendar' && state.market === 'US';
                 const splitResults = await Promise.all(needSlices.map(sk => fetchSplitSlice(sk)));
                 let merged = state.cache ? { ...state.cache } : {};
-                let gotAny = false;
+                const okSlices = [];
                 needSlices.forEach((sk, i) => {
                     if (splitResults[i]) {
                         merged = mergeSliceIntoCache(merged, splitResults[i]);
-                        _loadedSlices.add(sk);
-                        gotAny = true;
+                        okSlices.push(sk);
                     }
                 });
-                const activeMktKey = state.market === 'US' ? 'us' : 'kr';
-                const needCalSlice = state.currentTab === 'quant-calendar' && state.market === 'US';
-                const hasActiveSlice = !!(merged.rising && merged.rising[activeMktKey])
-                    && (!needCalSlice || !!(merged.calendar && Object.keys(merged.calendar).length > 0));
-                if (gotAny && hasActiveSlice) {
-                    return finalizeCache(merged);
+                const gotAny = okSlices.length > 0;
+                if (gotAny) {
+                    // [v216 QH1] Commit fetched slices immediately and only mark _loadedSlices after commit
+                    finalizeCache(merged);
+                    okSlices.forEach(sk => _loadedSlices.add(sk));
+                    const hasReqSlice = !!(merged.rising && merged.rising[reqMktKey])
+                        && (!reqNeedCal || !!(merged.calendar && Object.keys(merged.calendar).length > 0));
+                    if (hasReqSlice) {
+                        return state.cache;
+                    }
                 }
             } catch (e) {}
 
@@ -2240,12 +2245,16 @@
 
     async function ensureCalendarMonthLoaded(year, month, forceRefresh = false, bypassServerCache = false) {
         if (state.market === 'KR') {
+            state._calReqSeq = (state._calReqSeq || 0) + 1;
+            state.calLoadingMonth = false;
             render();
             return null;
         }
         const ym = `${year}-${String(month).padStart(2, '0')}`;
         const calCache = (state.cache && state.cache.calendar && state.cache.calendar.months) || {};
         if (!forceRefresh && (calCache[ym] || (state.calDynamicMonths[ym] && !state.calDynamicMonths[ym]._fetching))) {
+            state._calReqSeq = (state._calReqSeq || 0) + 1;
+            state.calLoadingMonth = false;
             render();
             return calCache[ym] || state.calDynamicMonths[ym];
         }
@@ -2282,7 +2291,13 @@
         } catch (e) {
             console.warn('Dynamic calendar fetch failed:', e);
         }
-        if (mySeq !== state._calReqSeq) return null;
+        if (mySeq !== state._calReqSeq) {
+            if (state.calDynamicMonths[ym] && state.calDynamicMonths[ym]._fetching) {
+                delete state.calDynamicMonths[ym];
+                delete state.calLiveSyncedMonths[ym];
+            }
+            return null;
+        }
         if (!fetchedOk) {
             if (!calCache[ym]) {
                 delete state.calDynamicMonths[ym];
@@ -3658,7 +3673,7 @@
             <div class="qh-kpi-grid">
                 <div class="qh-kpi-card">
                     <span class="qh-kpi-label">한·미 기준금리 & 국채금리</span>
-                    <span class="qh-kpi-val">한국 ${esc(krMacro.bokRate || '3.25%')} / 미국 ${esc(krMacro.fedRate || '3.75%')}</span>
+                    <span class="qh-kpi-val">한국 ${esc(krMacro.bokRate || '3.25%')} / 미국 ${esc(krMacro.fedRate || (Array.isArray(mf.fedRate) && mf.fedRate.length ? `${Number(mf.fedRate[mf.fedRate.length - 1][1]).toFixed(2)}%` : '3.88%'))}</span>
                     <span class="qh-kpi-sub">${krMacro.bokRateDate ? `한은 기준일 ${esc(krMacro.bokRateDate)} · ` : ''}미국채 10Y: ${latest10YVal}% · 30Y: ${latest30YVal}%</span>
                 </div>
                 <div class="qh-kpi-card">

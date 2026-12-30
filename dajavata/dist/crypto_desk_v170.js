@@ -507,7 +507,9 @@
                     state.data = live;
                     const stFlags = live.section_stale || {};
                     const secUpd = live.section_updated || {};
-                    if (stFlags.kimp || stFlags.funding) {
+                    if (stFlags.kimp && stFlags.funding) {
+                        state.sourceLabel = `직전 유효 캐시 (${secUpd.kimp || live.updated_at || '-'} · 일시 지연 재시도 중)`;
+                    } else if (stFlags.kimp || stFlags.funding) {
                         const staleNote = stFlags.kimp
                             ? `김프 직전유효(${secUpd.kimp || '-'})`
                             : `펀딩비 직전유효(${secUpd.funding || '-'})`;
@@ -605,9 +607,12 @@
         const usdtLive = (state.wsPrices && state.wsPrices.USDT && state.wsPrices.USDT.price > 0)
             ? state.wsPrices.USDT.price
             : Number((state.data && state.data.usdt_krw) || 0);
+        // [v216 CD1] Always recalculate against live WS KRW-USDT for ALL 90 coins (not just 5 strip coins)
+        const upPx = (live && live.price > 0) ? live.price : Number((r && r.upbit_krw) || 0);
+        const gUsdt = Number((r && r.global_usdt) || 0);
         let baseKimp = Number(r && r.kimp_pct);
-        if (live && live.price > 0 && Number(r && r.global_usdt) > 0 && usdtLive > 0) {
-            baseKimp = (live.price / (Number(r.global_usdt) * usdtLive) - 1) * 100;
+        if (upPx > 0 && gUsdt > 0 && usdtLive > 0) {
+            baseKimp = (upPx / (gUsdt * usdtLive) - 1) * 100;
         }
         if (!Number.isFinite(baseKimp)) return NaN;
         return state.netKimpMode ? (baseKimp - state.netFeePct) : baseKimp;
@@ -1118,14 +1123,10 @@
                     const rowHit = (state.data && Array.isArray(state.data.kimp_rows))
                         ? state.data.kimp_rows.find(r => r && String(r.symbol || '').toUpperCase() === sym)
                         : null;
-                    let curKimp = null;
-                    if (liveSym && liveSym.price > 0 && rowHit && rowHit.global_usdt > 0 && usdtNow > 0) {
-                        curKimp = (liveSym.price / (rowHit.global_usdt * usdtNow) - 1) * 100;
-                    } else if (rowHit && rowHit.kimp_pct != null && Number.isFinite(Number(rowHit.kimp_pct))) {
-                        curKimp = Number(rowHit.kimp_pct);
-                    }
+                    const curKimp = rowHit ? getEffectiveKimpVal(rowHit) : null;
                     if (curKimp != null && Number.isFinite(curKimp)) {
-                        evaluateKimpAlerts(sym, curKimp, Date.now());
+                        const obsTs = (liveSym && liveSym.ts) ? liveSym.ts : 0;
+                        evaluateKimpAlerts(sym, curKimp, obsTs);
                     }
                 } catch (e) {}
             });

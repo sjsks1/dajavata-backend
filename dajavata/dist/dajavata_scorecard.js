@@ -20,7 +20,7 @@
     function isUsStock(stock) {
         if (typeof window.dajavataIsUsStock === 'function') return window.dajavataIsUsStock(stock);
         const c = String((stock && stock.code) || stock || '').trim().toUpperCase();
-        if (/^\d{6}$/.test(c) || /^Q\d{6}$/.test(c) || /^[0-9][0-9A-Z]{5}$/.test(c)) return false;
+        if (c.startsWith('KRW-') || /^\d{6}$/.test(c) || /^Q\d{6}$/.test(c) || /^[0-9][0-9A-Z]{5}$/.test(c)) return false;
         return /^[A-Z][A-Z0-9.\-]{0,9}$/.test(c);
     }
 
@@ -86,7 +86,8 @@
                 trendScore = clamp(Math.round(s), 0, 20);
             }
         } else {
-            const d1 = Number(st.day1 || 0);
+            const rawD1 = Number(st.day1);
+            const d1 = Number.isFinite(rawD1) ? rawD1 : 0;
             trendScore = clamp(Math.round(10 + d1 * 0.8), 4, 16);
             trendNotes.push('일봉 로딩 전 등락률 기준 추정');
         }
@@ -139,7 +140,8 @@
         }
         const rawTarget = briefing && briefing.consensus && briefing.consensus.priceTargetMean;
         const targetNum = rawTarget ? Number(String(rawTarget).replace(/[^0-9.]/g, '')) : 0;
-        const curPx = Number(st.current_price || (candles.length ? candles[candles.length - 1].close : 0));
+        const rawCurPx = Number(st.current_price);
+        const curPx = (Number.isFinite(rawCurPx) && rawCurPx > 0) ? rawCurPx : (candles.length ? Number(candles[candles.length - 1].close || 0) : 0);
         if (targetNum > 0 && curPx > 0) {
             hasValData = true;
             const upside = ((targetNum - curPx) / curPx) * 100;
@@ -182,22 +184,29 @@
             else if (bestAvg <= -1.5) { ls -= 3; leadNotes.push(`테마 약세(${bestAvg.toFixed(1)}%)`); }
             leadScore = clamp(Math.round(ls), 2, 20);
         } else {
-            const d1 = Number(st.day1 || 0);
+            const rawD1 = Number(st.day1);
+            const d1 = Number.isFinite(rawD1) ? rawD1 : 0;
             leadScore = clamp(Math.round(10 + d1 * 0.6), 5, 15);
-            leadNotes.push(isUs ? '미국 개별/빅테크 섹터 기준' : '독립 개별주 (테마 미편입)');
+            leadNotes.push(code.startsWith('KRW-') ? '업비트 원화 크립토 (24h 모멘텀 기준)' : (isUs ? '미국 개별/빅테크 섹터 기준' : '독립 개별주 (테마 미편입)'));
         }
 
-        // 5. 리스크·촉매 위생 (0..20) — [v160 P1-22] Neutral 10 when candles < 15 so missing data never inflates Marks pass
+        // 5. 리스크·촉매 위생 (0..20) — [v160 P1-22 / v216 SC1] Guard close-only candles lacking high/low
         let riskScore = candles.length >= 15 ? 18 : 10;
         const riskNotes = [];
         if (candles.length >= 15) {
             let trSum = 0;
             for (let i = candles.length - 14; i < candles.length; i++) {
-                const c = candles[i], pc = candles[i - 1].close;
-                trSum += Math.max(c.high - c.low, Math.abs(c.high - pc), Math.abs(c.low - pc));
+                const c = candles[i];
+                const cl = Number(c.close);
+                const hi = Number.isFinite(Number(c.high)) ? Number(c.high) : cl;
+                const lo = Number.isFinite(Number(c.low)) ? Number(c.low) : cl;
+                const pc = Number.isFinite(Number(candles[i - 1].close)) ? Number(candles[i - 1].close) : cl;
+                trSum += Math.max(hi - lo, Math.abs(hi - pc), Math.abs(lo - pc));
             }
-            const atrPct = (trSum / 14) / (candles[candles.length - 1].close || 1) * 100;
-            if (atrPct >= 6.5) { riskScore -= 5; riskNotes.push(`고변동성 주의(ATR ${atrPct.toFixed(1)}%)`); }
+            const lastCl = Number(candles[candles.length - 1].close);
+            const atrPct = (Number.isFinite(trSum) && Number.isFinite(lastCl) && lastCl > 0) ? ((trSum / 14) / lastCl * 100) : NaN;
+            if (!Number.isFinite(atrPct)) { riskScore = 10; riskNotes.push('변동성 산출 불가 (중립 10점)'); }
+            else if (atrPct >= 6.5) { riskScore -= 5; riskNotes.push(`고변동성 주의(ATR ${atrPct.toFixed(1)}%)`); }
             else if (atrPct >= 4.2) { riskScore -= 2; riskNotes.push(`변동성 보통(ATR ${atrPct.toFixed(1)}%)`); }
             else { riskNotes.push(`안정 변동성(ATR ${atrPct.toFixed(1)}%)`); }
         } else {

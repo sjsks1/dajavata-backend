@@ -1100,7 +1100,8 @@
         // Filter & sort HS items
         let filteredHs = allHs.filter(h => state.hsCategory === 'all' || HS_CATEGORY_MAP[h.hs] === state.hsCategory);
         if (state.hsSort === 'yoy') {
-            filteredHs = filteredHs.slice().sort((a, b) => (Number(b.yoyPct) || -999) - (Number(a.yoyPct) || -999));
+            const yoyNum = (x) => (x.yoyPct !== null && x.yoyPct !== undefined && x.yoyPct !== '' && Number.isFinite(Number(x.yoyPct))) ? Number(x.yoyPct) : -999;
+            filteredHs = filteredHs.slice().sort((a, b) => yoyNum(b) - yoyNum(a));
         } else if (state.hsSort === 'size') {
             filteredHs = filteredHs.slice().sort((a, b) => (Number(b.latestMusd) || 0) - (Number(a.latestMusd) || 0));
         }
@@ -1764,8 +1765,12 @@
 
         let bodyHtml = '';
         if (state.eventsSub === 'all') {
-            // 통합 레이더: 한 화면에 의무보유 핵심 10건 + 공모주 일정 확정·진행 핵심 10건을 2단 요약 비교
-            const topLockups = lockItems.slice().sort((a, b) => (Number(b.ratioPct) || 0) - (Number(a.ratioPct) || 0)).slice(0, 10);
+            // [v216 MN1] 통합 레이더 TOP 10에서 기타비상장 제외(깨진 404 차트 링크 방지)
+            const topLockups = lockItems
+                .filter(it => it && String(it.market || '').trim() !== '기타비상장')
+                .slice()
+                .sort((a, b) => (Number(b.ratioPct) || 0) - (Number(a.ratioPct) || 0))
+                .slice(0, 10);
             const topIpos = overviewActiveIpos.slice(0, 10);
             bodyHtml = `
                 ${myLockupAlertHtml}
@@ -1794,7 +1799,7 @@
                                                 <td style="white-space:nowrap;"><strong>${esc(it.date)}</strong>${dChip}</td>
                                                 <td><strong>${esc(it.name)}</strong> <span style="font-size:11px; color:var(--text-muted);">${esc(it.market)}</span></td>
                                                 <td><span class="mn-badge-risk ${cls}">${ratio.toFixed(2)}%</span></td>
-                                                <td>${it.code ? `<button type="button" class="mn-chart-btn" data-mn-scan="${esc(it.code)}" data-mn-name="${esc(it.name)}">차트</button>` : '-'}</td>
+                                                <td>${(it.code && String(it.market || '').trim() !== '기타비상장') ? `<button type="button" class="mn-chart-btn" data-mn-scan="${esc(it.code)}" data-mn-name="${esc(it.name)}">차트</button>` : '<span style="font-size:11px;color:var(--text-muted);">비상장</span>'}</td>
                                             </tr>
                                         `;
                                     }).join('') || '<tr><td colspan="4" style="text-align:center; padding:18px; color:var(--text-muted);">데이터 없음</td></tr>'}

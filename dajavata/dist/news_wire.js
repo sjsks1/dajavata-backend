@@ -522,10 +522,12 @@
     function classifyMaterialityTags(item) {
         const hay = `${item.title || ''} ${item.titleOrig || ''} ${item.summary || ''} ${item.badge || ''}`;
         const tags = [];
-        if (/(실적|잠정실적|영업이익|매출|어닝|서프라이즈|수주|공급계약|단일판매|계약체결|earnings|guidance|revenue|contract|order)/i.test(hay)) tags.push('earnings');
-        if (/(유상증자|유증|전환사채|신주인수권|CB|BW|EB|감자|관리종목|상장폐지|투자주의|거래정지|dilution|offering|bankruptcy)/i.test(hay)) tags.push('dilution');
-        if (/(자사주|자기주식|소각|배당|현금배당|중간배당|무상증자|액면분할|밸류업|buyback|repurchase|dividend|split)/i.test(hay)) tags.push('shareholder');
-        if (item.kind === 'sec_form4' || /(Form 4|내부자|임원|최대주주|대량보유|5%보고|insider|chief executive|director)/i.test(hay)) tags.push('insider');
+        // [v216 NW1] Word-bounded English & case-sensitive Korean-market bond acronyms (prevents ECB/PCB/Web/Feb/debt/rebound/border/Fed split false positives)
+        if (/(실적|잠정실적|영업이익|매출|어닝|서프라이즈|수주|공급계약|단일판매|계약체결|\bearnings\b|\bguidance\b|\brevenue\b|\bcontract\b|\bpurchase order\b|\border backlog\b)/i.test(hay)) tags.push('earnings');
+        if (/(유상증자|유증|전환사채|신주인수권|감자|관리종목|상장폐지|투자주의|거래정지|\bdilution\b|\boffering\b|\bbankruptcy\b)/i.test(hay)
+            || /(?:^|[^A-Za-z])(?:CB|BW|EB)(?:$|[^A-Za-z])/.test(hay)) tags.push('dilution');
+        if (/(자사주|자기주식|소각|배당|현금배당|중간배당|무상증자|액면분할|밸류업|\bbuyback\b|\brepurchase\b|\bdividend\b|\bstock split\b|\breverse split\b)/i.test(hay)) tags.push('shareholder');
+        if (item.kind === 'sec_form4' || /(Form 4|내부자|임원|최대주주|대량보유|5%보고|\binsider\b|\bchief executive\b|\bdirector\b)/i.test(hay)) tags.push('insider');
         return tags;
     }
 
@@ -553,7 +555,7 @@
                 if (!mTags.includes(state.materialityFilter)) return false;
             }
             if (state.highOnly && item.importance !== 'high') return false;
-            if (state.unreadOnly && state.readIdSet.has(item.id)) return false;
+            if (state.unreadOnly && state.readIdSet.has(item.id) && !(state.aiSummaries && state.aiSummaries[item.id] && state.aiSummaries[item.id].open)) return false;
             if (q) {
                 const hay = (
                     (item.title || '') + ' ' +
@@ -2009,6 +2011,8 @@
             if (!(!pushUrl && state.hasInitializedFeed && Array.isArray(state.items) && state.items.length > 0)) {
                 await loadData({ forceRefresh: false, isPoll: false });
             }
+            // [v216 NW1] Never leak 75s polling timer if user navigated away during initial fetch
+            if (!isContainerVisible()) return;
             startPolling();
         },
         hide() {

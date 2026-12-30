@@ -4174,7 +4174,7 @@
             const scannerEl = document.getElementById('chart-scanner-container');
             if (!scannerEl || scannerEl.style.display === 'none') return;
             if ((document.body && document.body.dataset && document.body.dataset.csModalOpen === '1')
-                || document.querySelector('.cql-modal-overlay, .cfs-modal-overlay, .cfs-param-pop, .dajavata-modal-overlay.active')) {
+                || document.querySelector('.cql-modal-overlay, .cfs-modal-overlay, .cfs-param-pop, .tvp-modal-overlay, .dajavata-modal-overlay.active')) {
                 return;
             }
             const activeEl = document.activeElement;
@@ -5140,7 +5140,7 @@
             } catch (e) {}
             const lineRight = Math.max(100, logicalW - sharedPriceScaleW);
 
-            const activeAlerts = loadLocalPriceAlerts().filter(a => a && !a.triggered && String(a.code || '').toUpperCase() === curCode && Number(a.price) > 0);
+            const activeAlerts = state.replayMode ? [] : loadLocalPriceAlerts().filter(a => a && !a.triggered && String(a.code || '').toUpperCase() === curCode && Number(a.price) > 0);
             if (activeAlerts.length > 0) {
                 const lineClr = isLight ? 'rgba(217, 119, 6, 0.85)' : 'rgba(251, 191, 36, 0.78)';
                 const pillBg = isLight ? 'rgba(255, 251, 235, 0.96)' : 'rgba(120, 53, 15, 0.90)';
@@ -5188,7 +5188,7 @@
 
             // 2.6. [U-3 / v106 U-1] 내 포지션 실행 오버레이 (관심종목 평단·TP·SL + 트레이더 룸 활성 계획 · TP/SL 캔버스 직접 드래그 지원)
             state._myPosLineCoords = null;
-            if (state.showMyPositionOverlay) {
+            if (state.showMyPositionOverlay && !state.replayMode) {
                 const pos = getSavedPositionLevels(curCode);
                 if (pos) {
                     const dragInfo = (state._draggingPosLine && state._draggingPosLine.code === curCode) ? state._draggingPosLine : null;
@@ -16564,6 +16564,9 @@
             if (typeof state._cancelDraggingPosLine === 'function') state._cancelDraggingPosLine();
             state._draggingPosLine = null;
             stopScannerLivePoll();
+            if (state.replayMode && typeof stopBarReplay === 'function') {
+                try { stopBarReplay(false); } catch (e) {}
+            }
             if (state.replayTimer) {
                 clearInterval(state.replayTimer);
                 state.replayTimer = null;

@@ -1343,13 +1343,21 @@
         });
     }
 
+    function getEffectiveTileHeight(box) {
+        const tileEl = box && typeof box.closest === 'function' ? box.closest('.cs-mc-tile') : null;
+        if (tileEl && tileEl.classList.contains('is-maximized')) {
+            return Math.max(520, (box && box.clientHeight) || 520);
+        }
+        return state.tileHeight;
+    }
+
     function drawTileOverlayCanvas(slotIdx) {
         const inst = state.instances[slotIdx];
         if (!inst || !inst.ovCanvas || !inst.chart || !inst.cSeries || !inst.candles) return;
         const cv = inst.ovCanvas;
         const box = inst.box;
         const cssW = Math.max(100, box.clientWidth || 320);
-        const cssH = Math.max(100, state.tileHeight);
+        const cssH = Math.max(100, getEffectiveTileHeight(box));
         const dpr = Math.min(2, window.devicePixelRatio || 1);
         if (cv.width !== Math.round(cssW * dpr) || cv.height !== Math.round(cssH * dpr)) {
             cv.width = Math.round(cssW * dpr);
@@ -2164,7 +2172,7 @@
                             const sibIdx = Number(k);
                             if (sibIdx === slotIdx) return;
                             const sib = state.instances[sibIdx];
-                            const targetSeries = sib && (sib.cSeries || sib.candleSeries);
+                            const targetSeries = sib && (sib.altSeries || sib.cSeries || sib.candleSeries);
                             if (!sib || !sib.chart || !targetSeries) return;
                             try {
                                 if (t != null && Array.isArray(sib.candles) && sib.candles.length) {
@@ -3689,7 +3697,8 @@
             if (typeof ResizeObserver !== 'undefined') {
                 const ro = new ResizeObserver(() => {
                     if (rec.chart && box.clientWidth > 80) {
-                        try { rec.chart.applyOptions({ width: box.clientWidth, height: state.tileHeight }); } catch (e) {}
+                        const effH = getEffectiveTileHeight(box);
+                        try { rec.chart.applyOptions({ width: box.clientWidth, height: effH }); } catch (e) {}
                         if (rec.overlayData) scheduleTileOverlayDraw(slotIdx);
                     }
                 });
@@ -4135,7 +4144,16 @@
                         maxBtn.textContent = '◱';
                         maxBtn.classList.add('is-active');
                     }
-                    setTimeout(() => { window.dispatchEvent(new Event('resize')); }, 50);
+                    setTimeout(() => {
+                        Object.keys(state.instances).forEach(k => {
+                            const inst = state.instances[k];
+                            if (inst && inst.chart && inst.box && inst.box.clientWidth > 80) {
+                                try { inst.chart.applyOptions({ width: inst.box.clientWidth, height: getEffectiveTileHeight(inst.box) }); } catch (e) {}
+                                if (inst.overlayData) scheduleTileOverlayDraw(Number(k));
+                            }
+                        });
+                        window.dispatchEvent(new Event('resize'));
+                    }, 50);
                 });
             }
             const exBtn = tileEl.querySelector('[data-mc-expand]');
@@ -4697,6 +4715,33 @@
             savePrefs();
             if (state.open) renderGrid();
         }
+    });
+
+    window.addEventListener('dajavata:scanner-hidden', () => {
+        if (state.open) close();
+    });
+    // [v216 CH1] ESC restores maximized tile in Multi-Chart
+    document.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape' || !state.open) return;
+        const ov = document.getElementById('cs-multichart-overlay');
+        if (!ov || ov.style.display === 'none') return;
+        const grid = ov.querySelector('.cs-mc-grid.has-maximized');
+        if (!grid) return;
+        e.preventDefault();
+        e.stopPropagation();
+        grid.classList.remove('has-maximized');
+        grid.querySelectorAll('.cs-mc-tile.is-maximized').forEach(t => t.classList.remove('is-maximized'));
+        grid.querySelectorAll('[data-mc-max]').forEach(b => { b.textContent = '⛶'; b.classList.remove('is-active'); });
+        setTimeout(() => {
+            Object.keys(state.instances).forEach(k => {
+                const inst = state.instances[k];
+                if (inst && inst.chart && inst.box && inst.box.clientWidth > 80) {
+                    try { inst.chart.applyOptions({ width: inst.box.clientWidth, height: state.tileHeight }); } catch (err) {}
+                    if (inst.overlayData) scheduleTileOverlayDraw(Number(k));
+                }
+            });
+            window.dispatchEvent(new Event('resize'));
+        }, 40);
     });
 
     window.ChartMultiChart = {

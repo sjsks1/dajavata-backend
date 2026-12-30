@@ -1997,6 +1997,12 @@
 
             blindBtn.addEventListener('click', () => {
                 state.blindReplay = !state.blindReplay;
+                if (state.blindReplay) {
+                    const _stNow = getScannerState();
+                    if (_stNow && _stNow.replayMode && Number.isFinite(Number(_stNow.replayIdx))) {
+                        state.blindStartIdx = Math.max(0, Number(_stNow.replayIdx));
+                    }
+                }
                 applyBlindReplayClass();
                 blindBtn.classList.toggle('primary', state.blindReplay);
                 blindBtn.textContent = state.blindReplay ? '👁️ 블라인드 해제' : '🙈 블라인드';
@@ -2257,11 +2263,13 @@
                 const s = stats[item.code] || { count: 1, evalCount: 0, wins: 0, sumRet: 0 };
                 const wr = s.evalCount > 0 ? Math.round((s.wins / s.evalCount) * 100) : null;
                 const avgR = s.evalCount > 0 ? (s.sumRet / s.evalCount) : null;
+                const isBlindNow = !!(document.body && document.body.classList.contains('tv2-replay-blind'));
+                const dateDisplay = isBlindNow ? 'BLIND' : candleTimeToYmd(item.time);
                 tip.innerHTML = `
                     <div class="tv2-cpat-tip-hdr">
                         <span class="tv2-cpat-pill is-${item.meta.dir}">${item.meta.dir === 'bull' ? '강세' : '약세'}</span>
                         <strong>${esc(item.meta.name)}</strong>
-                        <span>${esc(candleTimeToYmd(item.time))}</span>
+                        <span>${esc(dateDisplay)}</span>
                     </div>
                     <div class="tv2-cpat-tip-desc">${esc(item.meta.desc)}</div>
                     <div class="tv2-cpat-tip-stat">

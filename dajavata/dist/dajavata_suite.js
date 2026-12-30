@@ -173,7 +173,7 @@
         } else {
             code = String(stockOrCode).trim().toUpperCase();
         }
-        if (currency === 'KRW' || /\b(KOSPI|KOSDAQ|KONEX|KRX)\b/.test(market)) return false;
+        if (code.startsWith('KRW-') || currency === 'KRW' || /\b(KOSPI|KOSDAQ|KONEX|KRX)\b/.test(market)) return false;
         if (/^\d{6}$/.test(code) || /^[0-9][0-9A-Z]{5}$/.test(code)) return false;
         if (currency === 'USD' || /\b(NASDAQ|NYSE|AMEX|US|NMS|NYQ|ASE|ARCA|BATS)\b/.test(market)) return true;
         return /^[A-Z][A-Z0-9.\-^=]{0,11}$/.test(code);
@@ -1612,7 +1612,19 @@
             if (r.time >= startDate && r.time <= endDate) dateSet.add(r.time);
         }));
         let dates = Array.from(dateSet).sort();
-        if (dates.length > opts.days) dates = dates.slice(-opts.days);
+        // [v216 SU1] Calendar-date cutoff prevents crypto-mixed 365d/yr portfolios from truncating 1Y (252) to ~8.3 months
+        if (dates.length > opts.days) {
+            const hasCryptoAsset = normH.some(h => h.code.startsWith('KRW-') || /-USD$/.test(h.code));
+            if (hasCryptoAsset) {
+                const endMs = Date.parse(`${dates[dates.length - 1]}T00:00:00Z`);
+                const calDays = Math.round((opts.days / 252) * 365.25);
+                const cutYmd = new Date(endMs - calDays * 86400 * 1000).toISOString().slice(0, 10);
+                const byCal = dates.filter(d => d >= cutYmd);
+                dates = byCal.length >= 15 ? byCal : dates.slice(-opts.days);
+            } else {
+                dates = dates.slice(-opts.days);
+            }
+        }
         if (dates.length < 15) throw new Error('종목 간 겹치는 거래일 구간이 너무 짧습니다(최소 15거래일 필요).');
 
         const alignPrices = (arr) => {
@@ -3992,8 +4004,13 @@
         ctx.scale(DPR, DPR);
         if (mode === 'analytics') {
             const isLight = !!(document.body && document.body.classList.contains('light-theme'));
+            const isOled = !isLight && !!(document.body && document.body.classList.contains('oled-black-theme'));
+            const isFlip = !!(document.body && document.body.classList.contains('global-colors-theme'));
             if (isLight) {
                 ctx.fillStyle = '#f8fafc';
+                ctx.fillRect(0, 0, W, H);
+            } else if (isOled) {
+                ctx.fillStyle = '#000000';
                 ctx.fillRect(0, 0, W, H);
             } else {
                 const bgGrad = ctx.createLinearGradient(0, 0, W, H);
@@ -4011,8 +4028,10 @@
             ctx.fillText(`월간 매매 성과 리포트 · ${getKstNowParts().ymd}`, 44, 102);
 
             const netR = Number(payload.netR || 0);
+            const posClr = isFlip ? (isLight ? '#047857' : '#10b981') : (isLight ? '#be123c' : '#fb7185');
+            const negClr = isFlip ? (isLight ? '#b91c1c' : '#ef4444') : (isLight ? '#0369a1' : '#38bdf8');
             const kpis = [
-                { lbl: '누적 Net R', val: `${netR >= 0 ? '+' : ''}${netR.toFixed(2)} R`, clr: netR >= 0 ? (isLight ? '#047857' : '#34d399') : (isLight ? '#dc2626' : '#f87171') },
+                { lbl: '누적 Net R', val: `${netR >= 0 ? '+' : ''}${netR.toFixed(2)} R`, clr: netR >= 0 ? posClr : negClr },
                 { lbl: '승률 (Win Rate)', val: `${payload.winRate || 0}% (${payload.totalTrades || 0}건)`, clr: isLight ? '#0284c7' : '#38bdf8' },
                 { lbl: '원칙 준수율', val: `${payload.complianceRate || 100}%`, clr: isLight ? '#7c3aed' : '#a78bfa' },
                 { lbl: '기대값 / PF', val: `${payload.expectancy || '0.00'}R · PF ${payload.profitFactor || '0'}`, clr: isLight ? '#b45309' : '#fbbf24' }
@@ -4020,7 +4039,7 @@
             kpis.forEach((k, i) => {
                 const cx = 44 + i * 282, cy = 132, cw = 266, ch = 122;
                 drawRoundRect(ctx, cx, cy, cw, ch, 14);
-                ctx.fillStyle = isLight ? '#ffffff' : 'rgba(30, 41, 59, 0.85)';
+                ctx.fillStyle = isLight ? '#ffffff' : (isOled ? '#0a0a0a' : 'rgba(30, 41, 59, 0.85)');
                 ctx.fill();
                 ctx.strokeStyle = isLight ? '#cbd5e1' : 'rgba(148, 163, 184, 0.25)';
                 ctx.stroke();
@@ -4763,7 +4782,13 @@
         if (existing) existing.remove();
 
         const { canvas, filename } = renderSnapshotCanvas(mode, payload);
-        const dataUrl = canvas.toDataURL('image/png');
+        let dataUrl = '';
+        try {
+            dataUrl = canvas.toDataURL('image/png');
+        } catch (secErr) {
+            if (typeof window.showToast === 'function') window.showToast('⚠️ 이미지 렌더링 보안 제약으로 스냅샷 생성에 실패했습니다.');
+            return;
+        }
 
         const overlay = document.createElement('div');
         overlay.id = 'dj-snap-modal-overlay';
@@ -4990,7 +5015,10 @@
             const rawQty = isAvgDown
                 ? (avgCalcState.curQty * (avgCalcState.curPrice - tgt)) / (tgt - nbp)
                 : (avgCalcState.curQty * (tgt - avgCalcState.curPrice)) / (nbp - tgt);
-            const reqQty = isUsdLike ? Number(rawQty.toFixed(2)) : Math.ceil(rawQty);
+            // [v216 SU1] Pyramiding (isAvgUp) uses Math.floor so resulting avg stays <= user's target max average
+            const reqQty = isUsdLike
+                ? (isAvgUp ? Math.floor(rawQty * 100) / 100 : Number(rawQty.toFixed(2)))
+                : (isAvgUp ? Math.floor(rawQty) : Math.ceil(rawQty));
             const reqAmt = reqQty * nbp;
             const modeTag = isAvgDown ? '📉 물타기(평단 하향)' : '📈 불타기·피라미딩(평단 상향)';
             reqSharesText = `${modeTag} 필요 수량: ${fmtNum(reqQty, isUsdLike ? 2 : 0)}주 (필요 자금 약 ${fmtAvgPx(reqAmt)})`;
@@ -5712,8 +5740,10 @@
         return items.map((h, i) => ({ ...h, weight: 1 + floors[i] }));
     }
 
-    function openXrayWithHoldings(rawHoldings, label = '') {
+    function openXrayWithHoldings(rawHoldings, labelOrOpts = '') {
         try {
+            const optsObj = (labelOrOpts && typeof labelOrOpts === 'object') ? labelOrOpts : null;
+            const label = optsObj ? String(optsObj.label || '3-ETF 비교 포트폴리오') : String(labelOrOpts || '');
             const cleaned = (Array.isArray(rawHoldings) ? rawHoldings : [])
                 .map(h => {
                     const code = String(h.code || h.ticker || h.symbol || '').trim().toUpperCase();
@@ -5744,6 +5774,13 @@
                 };
             } else {
                 xrayState.compareSession.label = label || '비교 포트폴리오';
+            }
+            if (optsObj) {
+                if (Number(optsObj.years) > 0) xrayState.days = Math.round(Number(optsObj.years) * 252);
+                if (Number.isFinite(Number(optsObj.lumpMan)) && Number(optsObj.lumpMan) >= 10) xrayState.initialMan = Number(optsObj.lumpMan);
+                if (Number.isFinite(Number(optsObj.monthlyMan)) && Number(optsObj.monthlyMan) >= 0) xrayState.monthlyMan = Number(optsObj.monthlyMan);
+                if (optsObj.fxMode === 'unhedged') xrayState.fxMode = 'exposed';
+                else if (optsObj.fxMode === 'hedged') xrayState.fxMode = 'hedged';
             }
             xrayState.holdings = normalized;
             xrayState.blViews = {};

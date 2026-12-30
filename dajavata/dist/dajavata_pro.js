@@ -115,7 +115,7 @@
         } else {
             code = String(stockOrCode).trim().toUpperCase();
         }
-        if (currency === 'KRW' || /\b(KOSPI|KOSDAQ|KONEX|KRX)\b/.test(market)) return false;
+        if (code.startsWith('KRW-') || currency === 'KRW' || /\b(KOSPI|KOSDAQ|KONEX|KRX)\b/.test(market)) return false;
         if (/^\d{6}$/.test(code) || /^[0-9][0-9A-Z]{5}$/.test(code)) return false;
         if (currency === 'USD' || /\b(NASDAQ|NYSE|AMEX|US|NMS|NYQ|ASE|ARCA|BATS)\b/.test(market)) return true;
         return /^[A-Z][A-Z0-9.\-^=]{0,11}$/.test(code);
@@ -4282,8 +4282,7 @@
             });
         });
 
-        // Row click & action buttons
-        bindScreenerRows(filtered);
+        // [v216 PR1] Removed duplicate bindScreenerRows(filtered) — renderDeltaBarAndList() already binds active rows
     }
 
     // =========================================================================
@@ -5828,12 +5827,22 @@
                 ? list
                 : list.filter(it => (secState.map[String(it.code || '').toUpperCase()] || '') === (activeSec === '__UNASSIGNED__' ? '' : activeSec));
             const advRowsHtml = (() => {
+                // [v216 PR2] Index KR + US Screener + US Pool so 미국/코인 종목도 성과·밸류 탭에서 누락 없이 표시
                 const allArr = Array.isArray(window.allStocks) ? window.allStocks : [];
                 const byCode = new Map(allArr.map(s => [String(s.code || '').toUpperCase(), s]));
+                (Array.isArray(proState.usScreenerPool) ? proState.usScreenerPool : []).forEach(s => {
+                    const k = String(s && s.code || '').toUpperCase();
+                    if (k && !byCode.has(k)) byCode.set(k, s);
+                });
+                (Array.isArray(proState.usPool) ? proState.usPool : []).forEach(s => {
+                    const k = String(s && s.code || '').toUpperCase();
+                    if (k && !byCode.has(k)) byCode.set(k, s);
+                });
                 if (!visibleList.length) return '<tr><td colspan="7" class="center" style="padding:24px;">선택한 섹션에 종목이 없습니다.</td></tr>';
                 return visibleList.map(it => {
                     const cd = String(it.code || '').toUpperCase();
                     const st = byCode.get(cd) || {};
+                    const isUsAdv = isUsStockCode(cd);
                     const px = Number(it.lastPrice || st.current_price || 0);
                     const d1 = it.lastDay1 != null ? Number(it.lastDay1) : Number(st.day1 || 0);
                     const d3 = (st.day3 != null && Number.isFinite(Number(st.day3))) ? Number(st.day3) : null;
@@ -5842,22 +5851,23 @@
                         : calcOffHigh52({ ...st, current_price: px || st.current_price });
                     const off52 = (off52Raw != null && Number.isFinite(off52Raw)) ? off52Raw : null;
                     const neg52 = (st.neglect52 != null && Number.isFinite(Number(st.neglect52))) ? Number(st.neglect52) : null;
-                    const per = Number(st.PER) > 0 ? `${Number(st.PER).toFixed(1)}x` : '-';
-                    const pbr = Number(st.PBR) > 0 ? `${Number(st.PBR).toFixed(2)}x` : '-';
-                    const mc = Number(st.marcap) > 0 ? (st.marcap >= 1e12 ? `${(st.marcap / 1e12).toFixed(1)}조` : `${Math.round(st.marcap / 1e8).toLocaleString()}억`) : '-';
+                    const per = Number(st.PER ?? st.per) > 0 ? `${Number(st.PER ?? st.per).toFixed(1)}x` : '-';
+                    const pbr = Number(st.PBR ?? st.pbr) > 0 ? `${Number(st.PBR ?? st.pbr).toFixed(2)}x` : '-';
+                    const mc = Number(st.marcap) > 0
+                        ? (isUsAdv ? fmtMarcapUsd(st.marcap) : (st.marcap >= 1e12 ? `${(st.marcap / 1e12).toFixed(1)}조` : `${Math.round(st.marcap / 1e8).toLocaleString()}억`))
+                        : '-';
                     const secTag = secState.map[cd] ? `<span class="pro-wl-sec-tag">${esc(secState.map[cd])}</span>` : '';
                     const fmtAdvPx = (v) => {
                         if (!(v > 0)) return '-';
                         if (typeof window.dajavataFormatAssetPrice === 'function') return window.dajavataFormatAssetPrice(v, cd, it.market || st.market);
                         return fmtNum(v);
                     };
-                    const isUsAdv = isUsStockCode(cd);
                     const advKrwSub = (isUsAdv && proState.wlShowKrwEquiv && px > 0 && Number(proState.wlUsdKrwRate) > 500)
                         ? `<div class="pro-muted" style="font-size:10.5px;">≈${Math.round(px * Number(proState.wlUsdKrwRate)).toLocaleString()}원</div>`
                         : '';
                     if (activeTab === 'perf') {
                         return `
-                            <tr>
+                            <tr data-stock-code="${esc(cd)}" data-stock-name="${esc(it.name)}">
                                 <td><strong class="pro-strong-title" style="cursor:pointer;" data-wl-chart="${esc(cd)}">${esc(it.name)}</strong> <span class="pro-muted" style="font-size:11px;font-family:monospace;">${esc(cd)}</span> ${secTag}</td>
                                 <td class="right"><b>${esc(fmtAdvPx(px))}</b>${advKrwSub}</td>
                                 <td class="right ${d1 >= 0 ? 'pro-pos' : 'pro-neg'}"><b>${d1 >= 0 ? '+' : ''}${d1.toFixed(2)}%</b></td>
@@ -5869,7 +5879,7 @@
                         `;
                     }
                     return `
-                        <tr>
+                        <tr data-stock-code="${esc(cd)}" data-stock-name="${esc(it.name)}">
                             <td><strong class="pro-strong-title" style="cursor:pointer;" data-wl-chart="${esc(cd)}">${esc(it.name)}</strong> <span class="pro-muted" style="font-size:11px;font-family:monospace;">${esc(cd)}</span> ${secTag}</td>
                             <td class="right"><b>${esc(fmtAdvPx(px))}</b>${advKrwSub}</td>
                             <td class="right">${esc(mc)}</td>
@@ -6219,6 +6229,11 @@
     }
 
     function closeMobileSidebarIfOpen() {
+        if (typeof window.closeMobileSidebarDrawer === 'function') {
+            window.closeMobileSidebarDrawer(false);
+            if (document.body) document.body.style.overflow = '';
+            return;
+        }
         const sb = document.getElementById('sidebar');
         const ov = document.getElementById('sidebar-overlay');
         if (sb) sb.classList.remove('open');
@@ -6234,9 +6249,17 @@
         if (!box) return;
         closeMobileSidebarIfOpen();
         if (viewName === 'custom-screener') {
-            document.title = '나만의 조건검색식 (PRO) | DAJAVATA(다자바타)';
+            if (typeof window.dajavataUpdateSeoMeta === 'function') {
+                window.dajavataUpdateSeoMeta('나만의 조건검색식 (PRO)', '국내·미국 주식 다중 팩터 조건검색식, 히트맵, 미니차트 스크리너', 'https://dajavata.com/');
+            } else {
+                document.title = '나만의 조건검색식 (PRO) | DAJAVATA(다자바타)';
+            }
         } else if (viewName === 'pro-watchlist') {
-            document.title = '관심종목 워치리스트 | DAJAVATA(다자바타)';
+            if (typeof window.dajavataUpdateSeoMeta === 'function') {
+                window.dajavataUpdateSeoMeta('관심종목 워치리스트', '국내·미국·업비트 코인 실시간 시세, 목표가·손절가 알림 워치리스트', 'https://dajavata.com/');
+            } else {
+                document.title = '관심종목 워치리스트 | DAJAVATA(다자바타)';
+            }
         }
         if (!pushHistory && proState.activeView === viewName && box.style.display !== 'none') {
             return;
