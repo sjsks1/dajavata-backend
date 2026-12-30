@@ -185,7 +185,7 @@ def render_shell(title: str, desc: str, canonical: str, ld_obj: dict, active_nav
         <a href="/guide/"{nav_attr("guide")}>기능 가이드</a>
         <a href="/company/">기업분석</a>
         <a href="/books/">투자 서재</a>
-        <a href="/?view=scanner">AI 차트 스캐너</a>
+        <a href="/?view=scanner" rel="nofollow">AI 차트 스캐너</a>
       </nav>
     </div>
   </header>
@@ -313,7 +313,7 @@ def generate_theme_pages(today_ymd: str, themes_raw: list, details_map: dict) ->
                 f"<td class='{cls3}' style='font-family:monospace;'>{esc(fmt_pct(sd3))}</td>"
                 f"<td style='font-family:monospace;'>{esc(fmt_marcap(s.get('marcap')))}</td>"
                 f"<td style='font-family:monospace;'>{f'{per_v:.1f}' if per_v > 0 else '-'} / {f'{pbr_v:.2f}' if pbr_v > 0 else '-'}</td>"
-                f"<td><a class='mini-btn' href='/?view=scanner&code={esc(sc)}&tf=1D'>AI 차트 →</a></td>"
+                f"<td><a class='mini-btn' href='/?view=scanner&code={esc(sc)}&tf=1D' rel='nofollow'>AI 차트 →</a></td>"
                 f"</tr>"
             )
 
@@ -393,8 +393,8 @@ def generate_theme_pages(today_ymd: str, themes_raw: list, details_map: dict) ->
       </div>
 
       <div class="cta-row">
-        <a class="btn" href="/?view=scanner&code={esc(leader_code)}&tf=1D">대장주 {esc(leader_name)} AI 차트 열기 →</a>
-        <a class="btn sec" href="/?view=themes">실시간 전체 테마 수급판 보기</a>
+        <a class="btn" href="/?view=scanner&code={esc(leader_code)}&tf=1D" rel="nofollow">대장주 {esc(leader_name)} AI 차트 열기 →</a>
+        <a class="btn sec" href="/?view=themes" rel="nofollow">실시간 전체 테마 수급판 보기</a>
         <a class="btn sec" href="/themes/">전체 주도 테마 허브</a>
       </div>
 
@@ -438,8 +438,9 @@ def generate_theme_pages(today_ymd: str, themes_raw: list, details_map: dict) ->
         top_s = sorted(stocks, key=lambda s: -safe_float(s.get("day1", 0.0)))[:2]
         leaders_str = ", ".join(str(s.get("name") or "") for s in top_s if s.get("name"))
         d1_cls = "pos" if d1 > 0 else ("neg" if d1 < 0 else "")
+        nf_attr = '' if tid in flagship_ids else ' rel="nofollow"'
         hub_cards.append(
-            f'<a class="theme-card" href="/themes/theme-{esc(tid)}">'
+            f'<a class="theme-card" href="/themes/theme-{esc(tid)}"{nf_attr}>'
             f'<div class="theme-card-top"><span class="theme-card-name">#{rank_idx} {esc(name)}</span>'
             f'<span class="{d1_cls}" style="font-weight:900;font-family:monospace;">{esc(fmt_pct(d1))}</span></div>'
             f'<div class="theme-card-meta"><span>대장주: {esc(leaders_str)}</span><span>{len(stocks)}종목 · 3일 {esc(fmt_pct(d3))}</span></div>'
@@ -469,7 +470,7 @@ def generate_theme_pages(today_ymd: str, themes_raw: list, details_map: dict) ->
       <p class="lead">실시간 시장 수급과 종목 깊이를 기준으로 정리한 국내 증시 전체 {len(selected)}개 테마의 대장주·등락률·밸류에이션 영구 아카이브입니다. 각 테마를 클릭하면 구성 종목 전체 표와 AI 차트 스캐너 바로가기를 확인할 수 있습니다.</p>
       <div class="theme-grid">{"".join(hub_cards)}</div>
       <div class="cta-row">
-        <a class="btn" href="/?view=themes">실시간 전체 테마 대시보드 열기 →</a>
+        <a class="btn" href="/?view=themes" rel="nofollow">실시간 전체 테마 대시보드 열기 →</a>
         <a class="btn sec" href="/briefing/">데일리 증시 시황 아카이브</a>
       </div>
     </section>"""
@@ -661,7 +662,7 @@ def generate_briefing_pages(today_ymd: str, themes_raw: list, details_map: dict,
             link_cell = (
                 f'<a class="mini-btn" href="/themes/theme-{esc(tid_val)}">테마 상세 →</a>'
                 if has_theme_page
-                else '<a class="mini-btn" href="/?view=themes">테마 목록 →</a>'
+                else '<a class="mini-btn" href="/?view=themes" rel="nofollow">테마 목록 →</a>'
             )
             d1_v = safe_float(th.get("day1"))
             d1_cls = "pos" if d1_v > 0 else ("neg" if d1_v < 0 else "")

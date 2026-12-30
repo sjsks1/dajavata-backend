@@ -832,8 +832,8 @@ def _render_topbar(active: str = "company", scanner_href: str = "/?view=scanner"
       <a href="/guide/">기능 가이드</a>
       <a href="/learning/">학습 자료</a>
       <a href="/books/">투자 서재</a>
-      <a href="{_esc(scanner_href)}">AI 차트 스캐너</a>
-      <a href="/?view=quant">퀀트 허브</a>
+      <a href="{_esc(scanner_href)}" rel="nofollow">AI 차트 스캐너</a>
+      <a href="/?view=quant" rel="nofollow">퀀트 허브</a>
       <a class="cta" href="/">실시간 플랫폼</a>
     </nav>
   </div>
@@ -1152,8 +1152,8 @@ def build_post_static_html(
         <div class="meta-row">
           <span>작성일: <time datetime="{_esc(date_str)}">{_esc(date_str)}</time> · 작성: DAJAVATA 리서치 · 읽기 약 {read_min}분</span>
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
-            <a class="app-open-link" href="{_esc(scanner_url)}">실시간 AI 차트 분석 →</a>
-            <a class="app-open-link" href="{_esc(spa_url)}">앱에서 열기</a>
+            <a class="app-open-link" href="{_esc(scanner_url)}" rel="nofollow">실시간 AI 차트 분석 →</a>
+            <a class="app-open-link" href="{_esc(spa_url)}" rel="nofollow">앱에서 열기</a>
           </div>
         </div>
       </header>

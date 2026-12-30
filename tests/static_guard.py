@@ -3321,6 +3321,34 @@ def main():
         and "dajavata-static-v222" in sw_txt,
     )
 
+
+    # [v220] Plan A SEO Crawl-Budget Optimization (robots.txt SPA query disallow + 0 un-nofollowed SPA links in static HTML + themes/index.html 244 long-tail nofollow)
+    _robots_txt = (DIST / "robots.txt").read_text(encoding="utf-8")
+    _themes_idx_html = (DIST / "themes" / "index.html").read_text(encoding="utf-8")
+    _spg_py = (ROOT / "posting_bot" / "static_page_gen.py").read_text(encoding="utf-8")
+    _spa_leak_re = re.compile(
+        r"""<a\b[^>]*href=["'][^"']*\?view=(?:scanner|company-detail|trader|quant|market-note|news-wire|community|watchlist|screener|formula-vault)[^"']*["'][^>]*>""",
+        re.I,
+    )
+    _spa_leaks = 0
+    for _hf in DIST.rglob("*.html"):
+        if _hf.name == "index.html" and _hf.parent == DIST:
+            continue
+        _ht = _hf.read_text(encoding="utf-8", errors="ignore")
+        for _tag in _spa_leak_re.findall(_ht):
+            if "nofollow" not in _tag.lower():
+                _spa_leaks += 1
+    _th_nf_cnt = len(re.findall(r'<a[^>]*href="/themes/theme-\d+"[^>]*nofollow', _themes_idx_html))
+    check(
+        "v220 Plan A SEO Crawl-Budget Optimization (robots.txt SPA Disallow + 0 SPA link leaks + themes/index long-tail nofollow)",
+        "Disallow: /*?view=scanner" in _robots_txt
+        and "Disallow: /*?view=company-detail" not in _robots_txt
+        and _spa_leaks == 0
+        and _th_nf_cnt >= 200
+        and 'rel="nofollow"' in _spg_py
+        and "rel='nofollow'" in _gsp_py,
+    )
+
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")
     if errors:
         print("STATIC_GUARD_FAILED")

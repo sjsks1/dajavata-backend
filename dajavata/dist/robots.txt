@@ -1,10 +1,34 @@
 User-agent: Googlebot
 Allow: /
 Disallow: /cdn-cgi/
+Disallow: /*?view=scanner
+Disallow: /*?view=trader
+Disallow: /*?view=quant
+Disallow: /*?view=market-note
+Disallow: /*?view=market-intel
+Disallow: /*?view=news-wire
+Disallow: /*?view=community
+Disallow: /*?view=watchlist
+Disallow: /*?view=pro-watchlist
+Disallow: /*?view=screener
+Disallow: /*?view=formula-vault
+Disallow: /*?view=insights
 
 User-agent: Yeti
 Allow: /
 Disallow: /cdn-cgi/
+Disallow: /*?view=scanner
+Disallow: /*?view=trader
+Disallow: /*?view=quant
+Disallow: /*?view=market-note
+Disallow: /*?view=market-intel
+Disallow: /*?view=news-wire
+Disallow: /*?view=community
+Disallow: /*?view=watchlist
+Disallow: /*?view=pro-watchlist
+Disallow: /*?view=screener
+Disallow: /*?view=formula-vault
+Disallow: /*?view=insights
 
 User-agent: OAI-SearchBot
 Allow: /
@@ -21,5 +45,17 @@ Disallow: /cdn-cgi/
 User-agent: *
 Allow: /
 Disallow: /cdn-cgi/
+Disallow: /*?view=scanner
+Disallow: /*?view=trader
+Disallow: /*?view=quant
+Disallow: /*?view=market-note
+Disallow: /*?view=market-intel
+Disallow: /*?view=news-wire
+Disallow: /*?view=community
+Disallow: /*?view=watchlist
+Disallow: /*?view=pro-watchlist
+Disallow: /*?view=screener
+Disallow: /*?view=formula-vault
+Disallow: /*?view=insights
 
 Sitemap: https://dajavata.com/sitemap.xml
