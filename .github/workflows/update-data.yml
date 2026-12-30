@@ -155,11 +155,21 @@ jobs:
               assert float(cd_obj.get("usdt_krw") or 0) > 0, "crypto_desk_cache invalid usdt_krw"
               assert len(cd_obj.get("kimp_rows") or []) >= 20, "crypto_desk_cache kimp_rows too small"
               assert len(cd_obj.get("funding_rows") or []) >= 10, "crypto_desk_cache funding_rows too small"
+              bad_perps = [r.get("symbol") for r in (cd_obj.get("funding_rows") or []) if isinstance(r, dict) and (str(r.get("symbol") or "").upper().endswith(("STOCK", "XSTOCK", "ETF")) or str(r.get("symbol") or "").upper() in {"SOXS", "SOXL", "SQQQ", "TQQQ"})]
+              assert not bad_perps, f"Blocked push — equity/ETF perp leak in crypto_desk_cache: {bad_perps[:5]}"
+          qh_kr_p = dist / "data" / "quant_hub_kr.json"
+          if qh_kr_p.exists():
+              qh_kr_obj = json.loads(qh_kr_p.read_text(encoding="utf-8"))
+              for g in ((qh_kr_obj.get("guru") or {}).get("kr") or []):
+                  if not isinstance(g, dict):
+                      continue
+                  leaks = [h.get("nameOfIssuer") or h.get("name") for h in (g.get("holdings") or g.get("picks") or []) if any(k in str(h.get("nameOfIssuer") or h.get("name") or "") for k in ("KODEX ", "TIGER ", "RISE ", "CD금리", "머니마켓", "KOFR"))]
+                  assert not leaks, f"Blocked push — ETF leak in KR guru {g.get('id')}: {leaks[:5]}"
           for split_fn in ("quant_hub_us.json", "quant_hub_calendar.json"):
               sp = dist / "data" / split_fn
               if sp.exists():
                   assert json.loads(sp.read_text(encoding="utf-8")), f"Empty split JSON: {split_fn}"
-          print("[CI Smoke Gate] Backend AST, split JSONs, crypto desk, sitemap 0-404, RSS XML & llms-full links OK")
+          print("[CI Smoke Gate] Backend AST, split JSONs, crypto desk, 0 equity perps, 0 KR guru ETF leaks, sitemap 0-404, RSS XML & llms-full links OK")
           PY
 
       - name: Commit and push if changed
