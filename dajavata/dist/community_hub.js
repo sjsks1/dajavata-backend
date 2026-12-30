@@ -761,6 +761,9 @@
                     if (d && d.hasBackup && d.record && d.record.traderDb) {
                         setDeviceOwnerSecret(ownerSecret);
                         try {
+                            if ((!window.TraderRoom || window.TraderRoom.__isStub) && typeof window.ensureTraderRoomLoaded === 'function') {
+                                await window.ensureTraderRoomLoaded();
+                            }
                             if (window.TraderRoom && typeof window.TraderRoom.applySanitizedDb === 'function') {
                                 window.TraderRoom.applySanitizedDb(d.record.traderDb);
                             } else {

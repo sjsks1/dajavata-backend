@@ -125,6 +125,12 @@
         onlyInKrw: false,
         onlyRevFundCombo: false, // [v208 Track B-2] Reverse Kimchi (<0%) + Positive Funding Spread combo filter
         fundFeeRtPct: loadSavedFundFee(),
+        fundCapMan: (() => {
+            try {
+                const v = Number(localStorage.getItem('dajavata_crypto_fund_cap_v1'));
+                return (Number.isFinite(v) && v >= 10 && v <= 1000000) ? v : 1000;
+            } catch (e) { return 1000; }
+        })(),
         fundSortKey: 'spread_8h_pct',
         fundSortDir: 'desc',
         _reqSeq: 0,
@@ -458,6 +464,30 @@
                 }
             }
         });
+        // [v231 P2-8] Recompute live TOP20 average kimp pill respecting live WS prices & netKimpMode
+        const updateTop20KimpPill = () => {
+            const top20Pill = document.getElementById('qhp-pill-top20-kimp');
+            const rowsAll = (state.data && Array.isArray(state.data.kimp_rows)) ? state.data.kimp_rows : [];
+            if (!top20Pill || !rowsAll.length) return;
+            const top20 = rowsAll.slice().sort((a, b) => (Number(b.vol_24h_eok) || 0) - (Number(a.vol_24h_eok) || 0)).slice(0, 20);
+            let sumK = 0, cntK = 0;
+            top20.forEach(r => {
+                const sUp = String(r.symbol || '').toUpperCase();
+                const liveUp = (state.wsPrices[sUp] && state.wsPrices[sUp].price > 0) ? state.wsPrices[sUp].price : Number(r.upbit_krw || 0);
+                const gPx = Number(r.global_usdt || 0);
+                let gk = Number(r.kimp_pct);
+                if (liveUp > 0 && gPx > 0 && usdtLive > 0) gk = (liveUp / (gPx * usdtLive) - 1) * 100;
+                if (Number.isFinite(gk)) {
+                    sumK += (state.netKimpMode ? (gk - state.netFeePct) : gk);
+                    cntK++;
+                }
+            });
+            if (cntK > 0) {
+                const avgK = sumK / cntK;
+                top20Pill.textContent = `TOP20 평균 ${state.netKimpMode ? '순김프' : '김프'}: ${avgK >= 0 ? '+' : ''}${avgK.toFixed(2)}%`;
+            }
+        };
+        updateTop20KimpPill();
         // [v178 B-06] Keep provenance WS clock & snapshot delta live on every tick
         const provClockEl = document.getElementById('qhp-prov-ws-clock');
         if (provClockEl) {
@@ -853,7 +883,14 @@
                 <label class="qhp-chk"><input type="checkbox" id="qhp-fund-krw"${state.onlyInKrw ? ' checked' : ''}>🇰🇷 업비트 원화 상장 코인만</label>
                 <label class="qhp-chk" title="업비트 역프(<0%)와 선물 펀딩비 양(+) 스프레드가 동시에 포착된 코인만 필터링"><input type="checkbox" id="qhp-fund-rev-combo"${state.onlyRevFundCombo ? ' checked' : ''}>⚡ 역프+펀딩 동시</label>
                 <label class="qhp-chk" title="양쪽 거래소 진입+청산 왕복 수수료 합계(%) — 손익분기 정산 횟수·7일 순캐리 계산 기준">왕복 수수료 <input type="number" id="qhp-fund-fee-inp" class="qhp-inp" step="0.02" min="0" max="5" value="${((state.fundFeeRtPct != null && Number.isFinite(Number(state.fundFeeRtPct))) ? Number(state.fundFeeRtPct) : 0.2).toFixed(2)}" style="width:66px;padding:3px 6px;font-size:12px;">%</label>
-                <label class="qhp-chk" title="펀딩비 차익 투입 자본금(만 원) — 행별 7일·30일 예상 원화 순수익 계산">투입금 <input type="number" id="qhp-fund-cap-inp" class="qhp-inp" step="100" min="10" max="1000000" value="${(state.fundCapMan != null && Number(state.fundCapMan) > 0) ? Number(state.fundCapMan) : 1000}" style="width:74px;padding:3px 6px;font-size:12px;">만원</label>
+                <label class="qhp-chk" title="양 레그(숏+롱 각 레그별 명목 원금 기준, 1배 헤지) 투입 자본금(만 원) — 행별 7일·30일 예상 원화 순수익 계산">투입금(레그당) <input type="number" id="qhp-fund-cap-inp" class="qhp-inp" step="100" min="10" max="1000000" value="${(state.fundCapMan != null && Number(state.fundCapMan) > 0) ? Number(state.fundCapMan) : 1000}" style="width:74px;padding:3px 6px;font-size:12px;">만원</label>
+                <span style="display:inline-flex;gap:4px;align-items:center;" aria-label="투입금 프리셋">
+                    ${[
+                        { v: 100, lbl: '100만' },
+                        { v: 1000, lbl: '1,000만' },
+                        { v: 5000, lbl: '5,000만' }
+                    ].map(cp => `<button type="button" class="qhp-action-btn${Number(state.fundCapMan || 1000) === cp.v ? ' is-active' : ''}" data-fund-cap-preset="${cp.v}" style="padding:3px 7px;font-size:11px;">${cp.lbl}</button>`).join('')}
+                </span>
                 <span style="display:inline-flex;gap:4px;align-items:center;" aria-label="왕복 수수료 프리셋">
                     ${[
                         { v: 0.04, lbl: 'Maker 0.04%' },
@@ -1250,15 +1287,34 @@
         }
         const fCap = root.querySelector('#qhp-fund-cap-inp');
         if (fCap) {
-            const onCapUpdate = () => {
-                const v = Number(fCap.value);
-                if (Number.isFinite(v) && v >= 10 && v <= 1000000) {
+            const syncCapPresets = (val) => {
+                root.querySelectorAll('[data-fund-cap-preset]').forEach(b => {
+                    b.classList.toggle('is-active', Number(b.getAttribute('data-fund-cap-preset')) === val);
+                });
+            };
+            const applyCapVal = (rawVal, clampInput) => {
+                let v = Number(rawVal);
+                if (!Number.isFinite(v)) {
+                    if (!clampInput) return;
+                    v = 1000;
+                }
+                if (clampInput) {
+                    v = Math.max(10, Math.min(1000000, Math.round(v)));
+                    fCap.value = String(v);
+                }
+                if (v >= 10 && v <= 1000000) {
                     state.fundCapMan = v;
+                    try { localStorage.setItem('dajavata_crypto_fund_cap_v1', String(v)); } catch (e) {}
+                    syncCapPresets(v);
                     patchSubTabBodyOnly();
                 }
             };
-            fCap.addEventListener('change', onCapUpdate);
-            fCap.addEventListener('input', onCapUpdate);
+            fCap.addEventListener('change', () => applyCapVal(fCap.value, true));
+            fCap.addEventListener('blur', () => applyCapVal(fCap.value, true));
+            fCap.addEventListener('input', () => applyCapVal(fCap.value, false));
+            root.querySelectorAll('[data-fund-cap-preset]').forEach(btn => {
+                btn.addEventListener('click', () => applyCapVal(btn.getAttribute('data-fund-cap-preset'), true));
+            });
         }
 
         root.querySelectorAll('[data-kimp-sort]').forEach(th => {

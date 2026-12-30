@@ -2630,7 +2630,7 @@
                         <button type="button" class="${xrFxMode === 'hedged' ? 'dj-btn-primary' : 'dj-btn-secondary'}" data-xr-fxmode="hedged" style="padding:5px 11px; font-size:11.5px;">환헤지 로컬 (환율 제외)</button>
                     </div>
                     <span style="font-size:11px; color:${isLightMode ? '#64748b' : '#94a3b8'};">${xrFxMode === 'exposed' ? '미국 종목에 역사적 원/달러 일봉 환율을 실제 반영' : '원화 환율 변동을 배제한 현지 통화 수익률 기준'}</span>
-                    <label style="margin-left:auto; display:inline-flex; align-items:center; gap:6px; font-size:11.5px; font-weight:700; cursor:pointer; color:${isLightMode ? '#334155' : '#cbd5e1'};" title="리밸런싱 매매 회전금액에 거래비용·세금(국내 0.25% / 미국·코인 0.10%)을 반영합니다">
+                    <label style="margin-left:auto; display:inline-flex; align-items:center; gap:6px; font-size:11.5px; font-weight:700; cursor:pointer; color:${isLightMode ? '#334155' : '#cbd5e1'};" title="리밸런싱 매매 회전금액에 매매 수수료·제세금(국내 0.25% · 미국/코인 0.10% 추정, 미국 양도세 별도 안내)을 반영합니다">
                         <input type="checkbox" id="dj-xray-fee-toggle"${xrayState.includeFees ? ' checked' : ''}>
                         <span>💸 리밸런싱 거래비용 반영</span>
                     </label>
@@ -3014,10 +3014,31 @@
                                             </tbody>
                                         </table>
                                     </div>
-                                    <div style="margin-top:6px; font-size:11.5px; color:${isLightMode ? '#475569' : '#94a3b8'}; display:flex; justify-content:space-between; flex-wrap:wrap; gap:6px;">
+                                    <div style="margin-top:6px; font-size:11.5px; color:${isLightMode ? '#475569' : '#94a3b8'}; display:flex; justify-content:space-between; flex-wrap:wrap; gap:6px; align-items:center;">
                                         <span>총 실매수 투입: <b>${fmtNum(Math.round(alloc.totalSpentKrw))}원</b></span>
                                         <span>잔여 현금 (예수금): <b>${fmtNum(Math.round(alloc.leftoverKrw))}원</b> (${budgetKrw > 0 ? ((alloc.leftoverKrw / budgetKrw) * 100).toFixed(1) : '0.0'}%)</span>
+                                        <button type="button" id="dj-xr-sync-tr-cap" class="dj-btn-secondary" style="padding:2px 8px; font-size:11px;" title="트레이더 룸 계좌 설정의 원화 예수금을 X-Ray 리밸런싱 예산으로 즉시 불러옵니다">🔗 트레이더룸 자본금 동기화</button>
                                     </div>
+                                    ${(() => {
+                                        let sellTurnKr = 0, sellTurnUs = 0, buyTurnAll = 0;
+                                        rebalRows.forEach(r => {
+                                            const pxKrw = Number(r.pxKrw || (r.isUs ? (Number(r.lastPrice || 0) * alloc.fx) : Number(r.lastPrice || 0)));
+                                            const dSh = Number(r.deltaShares || 0);
+                                            const amt = Math.abs(dSh) * pxKrw;
+                                            if (dSh < 0) {
+                                                if (r.isUs) sellTurnUs += amt;
+                                                else sellTurnKr += amt;
+                                            } else if (dSh > 0) {
+                                                buyTurnAll += amt;
+                                            }
+                                        });
+                                        const estFeeKrw = Math.round(sellTurnKr * 0.00215 + sellTurnUs * 0.001 + buyTurnAll * 0.0005);
+                                        const totalTurn = sellTurnKr + sellTurnUs + buyTurnAll;
+                                        const usNote = sellTurnUs > 0 ? ` · 미국 매도분(${fmtNum(Math.round(sellTurnUs))}원) 실현차익 연 250만원 초과 시 22% 양도세 별도 확인` : '';
+                                        return totalTurn > 0
+                                            ? `<div id="dj-xr-friction-strip" style="margin-top:8px; padding:7px 10px; border-radius:8px; border:1px dashed ${isLightMode ? '#cbd5e1' : 'rgba(251,191,36,0.35)'}; background:${isLightMode ? '#fffbeb' : 'rgba(251,191,36,0.08)'}; font-size:11.5px; color:${isLightMode ? '#92400e' : '#fde68a'};">💸 <strong>리밸런싱 마찰비용·세무 프리뷰:</strong> 총 매매회전 <b>${fmtNum(Math.round(totalTurn))}원</b> · 추정 수수료/거래세 약 <b>${fmtNum(estFeeKrw)}원</b>${usNote}</div>`
+                                            : '';
+                                    })()}
                                     <details id="dj-xr-rebal-basis" style="margin-top:8px; padding:8px 10px; border-radius:8px; border:1px solid ${isLightMode ? '#cbd5e1' : 'rgba(148,163,184,0.22)'}; background:${isLightMode ? '#f8fafc' : 'rgba(15,23,42,0.38)'}; font-size:11.5px;">
                                         <summary style="cursor:pointer; font-weight:700; color:${isLightMode ? '#0f172a' : '#e2e8f0'}; user-select:none;">📑 리밸런싱 산출 근거표 펼치기 (보유기준 · 통화 · 환율 · 잔여 현금 근거)</summary>
                                         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin:8px 0 6px; font-size:11px; color:${isLightMode ? '#475569' : '#94a3b8'};">
@@ -3770,6 +3791,23 @@
                 } catch (e) { ok = false; }
                 copyRebalBtn.textContent = ok ? '✅ 복사됨' : '⚠️ 복사 권한 확인';
                 setTimeout(() => { copyRebalBtn.textContent = '📋 주문표 복사'; }, 1600);
+            });
+        }
+
+        const syncCapBtn = targetEl.querySelector('#dj-xr-sync-tr-cap');
+        if (syncCapBtn) {
+            syncCapBtn.addEventListener('click', () => {
+                try {
+                    const tdb = JSON.parse(localStorage.getItem(TRADER_DB_KEY) || '{}');
+                    const bal = Number(tdb && tdb.profile && tdb.profile.accountBalance);
+                    if (Number.isFinite(bal) && bal >= 100000) {
+                        xrayState.budgetMan = Math.round(bal / 10000);
+                        saveXrayState();
+                        renderPortfolioXRay(targetEl);
+                    } else {
+                        alert('트레이더 룸 계좌 설정에 유효한 원화 예수금(10만 원 이상)이 없습니다.');
+                    }
+                } catch (e) {}
             });
         }
 
@@ -5078,13 +5116,15 @@
             const rawQty = isAvgDown
                 ? (avgCalcState.curQty * (avgCalcState.curPrice - tgt)) / (tgt - nbp)
                 : (avgCalcState.curQty * (tgt - avgCalcState.curPrice)) / (nbp - tgt);
-            // [v216 SU1] Pyramiding (isAvgUp) uses Math.floor so resulting avg stays <= user's target max average
+            // [v216 SU1 / v231 P2-14] Pyramiding (isAvgUp) uses floor (<= target); Avg-down uses ceil (<= target) incl. USD 0.01 precision
             const reqQty = isUsdLike
-                ? (isAvgUp ? Math.floor(rawQty * 100) / 100 : Number(rawQty.toFixed(2)))
+                ? (isAvgUp ? Math.floor(rawQty * 100) / 100 : Math.ceil(rawQty * 100) / 100)
                 : (isAvgUp ? Math.floor(rawQty) : Math.ceil(rawQty));
             const reqAmt = reqQty * nbp;
             const modeTag = isAvgDown ? '📉 물타기(평단 하향)' : '📈 불타기·피라미딩(평단 상향)';
-            reqSharesText = `${modeTag} 필요 수량: ${fmtNum(reqQty, isUsdLike ? 2 : 0)}주 (필요 자금 약 ${fmtAvgPx(reqAmt)})`;
+            reqSharesText = reqQty > 0
+                ? `${modeTag} 필요 수량: ${fmtNum(reqQty, isUsdLike ? 2 : 0)}주 (필요 자금 약 ${fmtAvgPx(reqAmt)})`
+                : `⚠️ ${modeTag} 목표 평단가 간격이 너무 좁아 최소 주문 수량(1${isUsdLike ? '센트/0.01주' : '주'}) 미만입니다.`;
         }
 
         el.innerHTML = `
@@ -5148,9 +5188,9 @@
                             <span class="k-sub">총 ${fmtAvgPx(finalTot)} (추가 ${fmtAvgPx(addTot)})</span>
                         </div>
                         <div class="dj-kpi-card">
-                            <span class="k-lbl">최종 매수가 기준 본전 필요 상승률</span>
-                            <span class="k-val ${needRecov > 20 ? 'dj-pos' : 'dj-amb'}">${fmtPct(needRecov)}</span>
-                            <span class="k-sub">기존 ${fmtPct(oldRecov)} → 부담 ${(oldRecov - needRecov).toFixed(1)}%p 경감</span>
+                            <span class="k-lbl">${needRecov > 0 ? '최종 매수가 기준 본전 필요 상승률' : '현재가 대비 평단 여유 버퍼'}</span>
+                            <span class="k-val ${needRecov > 20 ? 'dj-pos' : (needRecov <= 0 ? 'dj-neg' : 'dj-amb')}">${needRecov > 0 ? fmtPct(needRecov) : `+${Math.abs(needRecov).toFixed(1)}%`}</span>
+                            <span class="k-sub">${needRecov > 0 ? `기존 ${fmtPct(oldRecov)} → 부담 ${(oldRecov - needRecov).toFixed(1)}%p 경감` : '최종 매수가가 평단가 이상 (수익/여유 구간)'}</span>
                         </div>
                         <div class="dj-kpi-card">
                             <span class="k-lbl">추가 자금 투입 비중</span>
@@ -5159,7 +5199,9 @@
                         </div>
                     </div>
                     <div class="dj-warn-banner">
-                        💡 <strong>리스크 점검:</strong> 물타기 후 본전 회복 필요 상승률이 <strong>${needRecov.toFixed(1)}%</strong>입니다. 펀더멘털 훼손 종목은 평단가 인하보다 손절 후 주도주 교체가 유리합니다.
+                        ${needRecov > 0
+                            ? `💡 <strong>리스크 점검:</strong> 물타기 후 본전 회복 필요 상승률이 <strong>${needRecov.toFixed(1)}%</strong>입니다. 펀더멘털 훼손 종목은 평단가 인하보다 손절 후 주도주 교체가 유리합니다.`
+                            : `✅ <strong>여유 버퍼 점검:</strong> 최종 매수가 기준 평단 여유 버퍼가 <strong>+${Math.abs(needRecov).toFixed(1)}%</strong>입니다. 불타기 시 추격 비중 과집중만 유의하세요.`}
                     </div>
                 </div>
             </div>
@@ -5493,7 +5535,7 @@
                     const tdb = JSON.parse(localStorage.getItem(TRADER_DB_KEY) || '{}');
                     const curYear = getKstNowParts().ymd.slice(0, 4);
                     const list = (Array.isArray(tdb.journal) ? tdb.journal : []).filter(j => {
-                        if (!j || j.isSample || j.id === 'journal-sample-1') return false;
+                        if (!j || j.isSample || j.isReplay || j.id === 'journal-sample-1' || String(j.id || '').startsWith('blind_') || String(j.id || '').startsWith('journal-replay-')) return false;
                         if (j.status === 'snapshot' || Number(j.shares || 0) <= 0) return false;
                         // 해외선물(CME Futures) 및 가상자산(Crypto)은 미국주식 양도세 집계에서 명시 제외
                         const mkt = String(j.market || '').trim();
@@ -5896,6 +5938,10 @@
                     } else {
                         xrayWrap.dataset.rendered = '';
                     }
+                }
+                const divPane = document.querySelector('[data-suite-pane="div"], #dj-calc-div-pane');
+                if (divPane && divPane.offsetParent !== null && typeof renderDividendCompoundCalculator === 'function') {
+                    renderDividendCompoundCalculator(divPane);
                 }
             } catch (e) {}
         });

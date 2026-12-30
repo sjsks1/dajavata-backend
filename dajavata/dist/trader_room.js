@@ -668,13 +668,35 @@
             && String(s.intendedSetup || '').trim() === '시초가 갭상승 추격';
     }
 
+    function isReplayJournal(j) {
+        if (!j || typeof j !== 'object') return false;
+        const idStr = String(j.id || '');
+        return j.isReplay === true || idStr.startsWith('blind_') || idStr.startsWith('journal-replay-');
+    }
+
+    function normalizeLegacyReplayJournal(j) {
+        if (!isReplayJournal(j)) return j;
+        const out = { ...j, isReplay: true, status: 'snapshot', shares: 0, pnlAmount: 0 };
+        if (!out.stockName && out.ticker) {
+            out.stockName = String(out.ticker).replace(/\s*\([^)]*\)\s*$/, '').trim() || String(out.ticker);
+        }
+        if (!out.stockCode && out.code) out.stockCode = String(out.code).trim();
+        if (!out.notes && out.memo) out.notes = String(out.memo);
+        if (!out.entryDate && out.date) out.entryDate = String(out.date);
+        if (!out.exitDate && out.date) out.exitDate = String(out.date);
+        if (!out.setup) out.setup = '블라인드 드릴 복기';
+        if (out.realizedR === undefined || out.realizedR === 0) out.realizedR = null;
+        return out;
+    }
+
     function getRealJournal(db) {
-        return ((db && db.journal) || []).filter(j => !isUntouchedSampleJournal(j));
+        return ((db && db.journal) || []).filter(j => !isUntouchedSampleJournal(j)).map(normalizeLegacyReplayJournal);
     }
 
     function isClosedTrade(j) {
         return !!j
             && !isUntouchedSampleJournal(j)
+            && !isReplayJournal(j)
             && j.status !== 'snapshot'
             && Number(j.shares || 0) > 0
             && String(j.exitDate || '').trim() !== '';
@@ -1035,7 +1057,7 @@
             return Object.assign(base, rawObj, {
                 profile: Object.assign(base.profile || {}, (rawObj.profile && typeof rawObj.profile === 'object' && !Array.isArray(rawObj.profile)) ? rawObj.profile : {}),
                 plans: rawObj.plans !== undefined ? filterObjs(rawObj.plans, 'plan') : base.plans,
-                journal: rawObj.journal !== undefined ? filterObjs(rawObj.journal, 'jrn') : base.journal,
+                journal: rawObj.journal !== undefined ? filterObjs(rawObj.journal, 'jrn').map(normalizeLegacyReplayJournal) : base.journal,
                 skipLogs: rawObj.skipLogs !== undefined ? filterObjs(rawObj.skipLogs, 'skip') : base.skipLogs,
                 focusList: rawObj.focusList !== undefined ? filterObjs(rawObj.focusList, 'chk') : base.focusList,
             });
@@ -1831,7 +1853,7 @@
         },
         exportCSV() {
             const data = this.load();
-            const list = getRealJournal(data);
+            const list = getRealJournal(data).filter(j => !isReplayJournal(j));
             if (list.length === 0) {
                 alert("내보낼 매매일지 기록이 없습니다.");
                 return;
@@ -2737,8 +2759,9 @@
         const cur = detectTradeCurrency(tradeOrMarket);
         const sign = withSign ? (num > 0 ? '+' : (num < 0 ? '-' : '')) : (num < 0 ? '-' : '');
         const abs = Math.abs(num);
-        if (cur === 'USDT') return `${sign}${abs.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDT`;
-        if (cur === 'USD') return `${sign}$${abs.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+        const usdDec = (abs > 0 && abs < 1) ? 4 : 2;
+        if (cur === 'USDT') return `${sign}${abs.toLocaleString('en-US', { minimumFractionDigits: usdDec, maximumFractionDigits: usdDec })} USDT`;
+        if (cur === 'USD') return `${sign}$${abs.toLocaleString('en-US', { minimumFractionDigits: usdDec, maximumFractionDigits: usdDec })}`;
         if (abs > 0 && abs < 1000 && (String((tradeOrMarket && (tradeOrMarket.stockCode || tradeOrMarket.code)) || '').toUpperCase().startsWith('KRW-') || String((tradeOrMarket && tradeOrMarket.market) || '').toUpperCase().includes('UPBIT'))) {
             const dec = abs < 0.1 ? 5 : (abs < 10 ? 4 : 2);
             return `${sign}${abs.toFixed(dec)}원`;
@@ -6616,7 +6639,8 @@
             const db = Storage.load();
             const journal = getRealJournal(db);
             const closedJournal = journal.filter(isClosedTrade);
-            const snapshotJournal = journal.filter(j => !isClosedTrade(j));
+            const replayJournal = journal.filter(isReplayJournal);
+            const snapshotJournal = journal.filter(j => !isClosedTrade(j) && !isReplayJournal(j));
             const skipLogs = getRealSkipLogs(db);
 
             if (options.action === 'new' || options.action === 'newFromPlan') {
@@ -6632,7 +6656,7 @@
             this.currentJournalFilter = filterMode;
             const visibleJournal = filterMode === 'closed'
                 ? closedJournal
-                : (filterMode === 'snapshot' ? snapshotJournal : journal);
+                : (filterMode === 'snapshot' ? snapshotJournal : (filterMode === 'replay' ? replayJournal : journal));
 
             container.innerHTML = `
                 <div class="tw-header">
@@ -6689,6 +6713,7 @@
                                 <button type="button" class="tw-jf-pill ${filterMode === 'all' ? 'active' : ''}" data-jfilter="all">전체 (${journal.length})</button>
                                 <button type="button" class="tw-jf-pill ${filterMode === 'closed' ? 'active' : ''}" data-jfilter="closed">✅ 완료 매매 (${closedJournal.length})</button>
                                 <button type="button" class="tw-jf-pill ${filterMode === 'snapshot' ? 'active' : ''}" data-jfilter="snapshot">📸 차트 스냅샷 (${snapshotJournal.length})</button>
+                                <button type="button" class="tw-jf-pill ${filterMode === 'replay' ? 'active' : ''}" data-jfilter="replay">⏪ 모의/블라인드 드릴 (${replayJournal.length})</button>
                             </div>
                         ` : ''}
                         ${visibleJournal.length === 0 ? `
@@ -6717,28 +6742,31 @@
                                 </thead>
                                 <tbody>
                                     ${visibleJournal.map(j => {
-                                        const isSnap = j.status === 'snapshot' || !isClosedTrade(j);
+                                        const isRep = isReplayJournal(j);
+                                        const isSnap = !isRep && (j.status === 'snapshot' || !isClosedTrade(j));
+                                        const isNonReal = isRep || isSnap;
+                                        const repRetStr = Number.isFinite(Number(j.pnlPct)) ? `${Number(j.pnlPct) >= 0 ? '+' : ''}${Number(j.pnlPct).toFixed(2)}%` : '-';
                                         return `
                                         <tr>
                                             <td>${escHtml(j.entryDate)} ~ ${escHtml(j.exitDate || '-')}</td>
                                             <td>
                                                 <strong style="color:#fff;">${escHtml(j.stockName)}</strong>
-                                                ${isSnap ? `<div style="margin-top:4px;"><span class="tw-badge tw-badge-snapshot">📸 차트 스냅샷 (통계 미포함)</span></div>` : ''}
+                                                ${isRep ? `<div style="margin-top:4px;"><span class="tw-badge tw-badge-snapshot" style="border-color:rgba(168,85,247,0.45); color:#c084fc;">🙈 블라인드/리플레이 (실매매 격리)</span></div>` : (isSnap ? `<div style="margin-top:4px;"><span class="tw-badge tw-badge-snapshot">📸 차트 스냅샷 (통계 미포함)</span></div>` : '')}
                                             </td>
                                             <td>${escHtml(j.setup || '-')}</td>
                                             <td>${formatTradeMoney(j.entryPrice, j)} → ${isSnap && !j.exitDate ? '-' : formatTradeMoney(j.exitPrice, j)}</td>
-                                            <td>${(j.shares || 0).toLocaleString()}${getTradeQtyUnit(j.market)}</td>
-                                            <td class="${isSnap ? '' : (j.pnlAmount >= 0 ? 'pos' : 'neg')}">${isSnap ? '<span style="color:var(--text-muted); font-size:11.5px;">미체결/스냅샷</span>' : `<strong>${formatTradeMoney(j.pnlAmount, j, true)}</strong>`}</td>
-                                            <td class="${isSnap ? '' : (j.realizedR >= 0 ? 'pos' : 'neg')}">${isSnap ? '<span style="color:var(--text-muted); font-size:11.5px;">-</span>' : `<strong>${j.realizedR >= 0 ? '+' : ''}${formatNumber(j.realizedR, 2)}R</strong>`}</td>
+                                            <td>${isRep ? '<span style="color:var(--text-muted);">모의</span>' : `${(j.shares || 0).toLocaleString()}${getTradeQtyUnit(j.market)}`}</td>
+                                            <td class="${isNonReal ? '' : (j.pnlAmount >= 0 ? 'pos' : 'neg')}">${isRep ? `<span style="color:#c084fc; font-weight:700;">모의 ${repRetStr}</span>` : (isSnap ? '<span style="color:var(--text-muted); font-size:11.5px;">미체결/스냅샷</span>' : `<strong>${formatTradeMoney(j.pnlAmount, j, true)}</strong>`)}</td>
+                                            <td class="${isNonReal ? '' : (j.realizedR >= 0 ? 'pos' : 'neg')}">${isNonReal ? '<span style="color:var(--text-muted); font-size:11.5px;">-</span>' : `<strong>${j.realizedR >= 0 ? '+' : ''}${formatNumber(j.realizedR, 2)}R</strong>`}</td>
                                             <td>
-                                                ${isSnap ? '<span class="tw-badge tw-badge-status-draft">관찰 기록</span>' : renderComplianceBadge(j.ruleCompliance, true)}
+                                                ${isRep ? '<span class="tw-badge tw-badge-status-draft">훈련 복기</span>' : (isSnap ? '<span class="tw-badge tw-badge-status-draft">관찰 기록</span>' : renderComplianceBadge(j.ruleCompliance, true))}
                                             </td>
                                             <td style="white-space:nowrap;">
                                                 <button class="tw-btn tw-btn-secondary tw-btn-sm btn-open-journal-chart" data-id="${j.id}" title="AI 차트 스캐너에서 종목 열기">📈 차트</button>
                                                 <button class="tw-btn tw-btn-secondary tw-btn-sm btn-view-review" data-id="${j.id}">
                                                     ${j.reviewed ? '복기 보기' : '복기 작성'}
                                                 </button>
-                                                <button class="tw-btn tw-btn-secondary tw-btn-sm btn-edit-journal" data-id="${j.id}" title="${isSnap ? '수량·청산가 입력 후 완료 매매로 전환' : '매매일지 수정'}">${isSnap ? '✏️ 거래로 전환' : '✏️ 수정'}</button>
+                                                ${isRep ? '' : `<button class="tw-btn tw-btn-secondary tw-btn-sm btn-edit-journal" data-id="${j.id}" title="${isSnap ? '수량·청산가 입력 후 완료 매매로 전환' : '매매일지 수정'}">${isSnap ? '✏️ 거래로 전환' : '✏️ 수정'}</button>`}
                                                 <button class="tw-btn tw-btn-danger tw-btn-sm btn-del-journal" data-id="${j.id}" title="매매일지 삭제">🗑️ 삭제</button>
                                             </td>
                                         </tr>
@@ -8658,6 +8686,19 @@
                     </div>
                 </div>
 
+                ${(() => {
+                    const drills = getRealJournal(db).filter(isReplayJournal);
+                    if (!drills.length) return '';
+                    const dCnt = drills.length;
+                    const dWins = drills.filter(x => Number(x.pnlPct || 0) > 0).length;
+                    const dWr = Math.round((dWins / dCnt) * 100);
+                    const avgAlpha = drills.reduce((s, x) => s + (Number.isFinite(Number(x.alphaPct)) ? Number(x.alphaPct) : Number(x.pnlPct || 0)), 0) / dCnt;
+                    const gapTxt = totalTrades > 0 ? ` · 실전 승률(${winRate}%) vs 드릴(${dWr}%) 격차 <b>${winRate - dWr >= 0 ? '+' : ''}${winRate - dWr}%p</b>` : '';
+                    return `<div id="tw-analytics-drill-strip" style="display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:9px 14px; margin-bottom:14px; border-radius:10px; border:1px solid rgba(168,85,247,0.35); background:rgba(168,85,247,0.09); font-size:12px;">
+                        <span>🙈 <strong>블라인드 드릴 훈련 요약 (실매매 손익 격리):</strong> 누적 <b>${dCnt}회</b> · 드릴 승률 <b>${dWr}%</b> · 평균 알파 <b>${avgAlpha >= 0 ? '+' : ''}${avgAlpha.toFixed(2)}%p</b>${gapTxt}</span>
+                    </div>`;
+                })()}
+
                 <!-- 6대 고정 KPI 카드 -->
                 <div class="tw-analytics-grid-6">
                     <div class="tw-analytics-card">
@@ -9688,17 +9729,23 @@
                 if (typeof Storage.saveRollbackSnapshot === 'function') Storage.saveRollbackSnapshot('cloud-sync-pull', preStores);
             } catch (e) {}
             const clean = typeof Storage.sanitizeTraderDb === 'function' ? Storage.sanitizeTraderDb(rawDb) : rawDb;
-            try {
-                localStorage.setItem('dajavata_trader_db_v1', JSON.stringify(clean));
-            } catch (e) {}
+            localStorage.setItem('dajavata_trader_db_v1', JSON.stringify(clean));
             return clean;
         },
         _RiskEngine: Calculator
     };
-    window.addEventListener('dajavata:vault-restored', () => {
+    const _refreshVisibleTraderView = () => {
         const ws = document.getElementById('trader-workspace-container');
         if (ws && ws.style.display !== 'none' && window.TraderRoom && window.TraderRoom.currentView) {
             window.TraderRoom.navigate(window.TraderRoom.currentView, {}, { skipUrlPush: true });
+        }
+    };
+    window.addEventListener('dajavata:vault-restored', _refreshVisibleTraderView);
+    window.addEventListener('dajavata:trader-db-updated', _refreshVisibleTraderView);
+    window.addEventListener('dajavata:theme-changed', () => {
+        const ws = document.getElementById('trader-workspace-container');
+        if (ws && ws.style.display !== 'none' && window.TraderRoom && window.TraderRoom.currentView === 'trader-analytics') {
+            window.TraderRoom.navigate('trader-analytics', {}, { skipUrlPush: true });
         }
     });
 

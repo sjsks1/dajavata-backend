@@ -737,6 +737,8 @@ body.light-theme .mh-idx-yaxis {
 
 .mh-idx-meta-line b.up { color: #f43f5e; }
 .mh-idx-meta-line b.down { color: #38bdf8; }
+body.light-theme .mh-idx-meta-line b.up { color: #be123c; }
+body.light-theme .mh-idx-meta-line b.down { color: #1d4ed8; }
 body.global-colors-theme .mh-idx-meta-line b.up { color: #10b981; }
 body.global-colors-theme .mh-idx-meta-line b.down { color: #ef4444; }
 body.light-theme.global-colors-theme .mh-idx-meta-line b.up { color: #047857; }

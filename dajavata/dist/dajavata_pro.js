@@ -3592,7 +3592,7 @@
                 Number(s.PER) > 0 ? Number(s.PER).toFixed(2) : '',
                 Number(s.PBR) > 0 ? Number(s.PBR).toFixed(2) : '',
                 s._offHigh52 !== null ? s._offHigh52.toFixed(2) : '',
-                s.neglect52 !== undefined ? Math.round(s.neglect52) : ''
+                (s.neglect52 !== undefined && s.neglect52 !== null && s.neglect52 !== '' && Number.isFinite(Number(s.neglect52))) ? Math.round(Number(s.neglect52)) : ''
             ].join(','));
         });
         const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
@@ -3636,6 +3636,16 @@
                 const upC = String(s.code || '').toUpperCase();
                 const hasDraw = drawnSet.has(upC);
                 const inWatch = watchSet.has(upC);
+                let scrScoreTag = '';
+                if (proState.screenerShowScore && window.DajavataScorecard && typeof window.DajavataScorecard.compute === 'function') {
+                    try {
+                        const sc = window.DajavataScorecard.compute(s, {});
+                        if (sc && Number.isFinite(sc.total)) {
+                            const tip = (sc.axes || []).map(a => `${a.label}: ${a.score}/20 (${a.reason})`).join(' | ');
+                            scrScoreTag = `<span class="pro-inline-tag draw" title="${esc(tip)}">🏆 ${sc.total}점(${esc(sc.grade)})</span>`;
+                        }
+                    } catch (e) {}
+                }
                 return `
                     <tr data-scr-code="${esc(s.code)}" style="cursor:pointer;">
                         <td style="text-align:center;"><input type="checkbox" class="pro-scr-chk" data-chk-code="${esc(s.code)}" data-chk-name="${esc(s.name)}" aria-label="${esc(s.name)} 선택"></td>
@@ -3644,6 +3654,7 @@
                             <span style="font-size:11px; color:#64748b; margin-left:4px; font-family:monospace;">${esc(s.code)}</span>
                             ${hasDraw ? `<span title="차트 작도 저장됨" class="pro-inline-tag draw">✏️ 작도</span>` : ''}
                             ${inWatch ? `<span title="워치리스트 감시 중" class="pro-inline-tag watch">⭐ 감시</span>` : ''}
+                            ${scrScoreTag}
                         </td>
                         <td class="right">${fmtScrPx(s.current_price, s)}</td>
                         <td class="right ${d1 >= 0 ? 'pro-pos' : 'pro-neg'}">${d1 >= 0 ? '+' : ''}${d1.toFixed(2)}%</td>
@@ -3698,6 +3709,7 @@
                     <span class="pro-muted" style="font-size:12px; font-weight:800; margin-right:4px;">🔍 개인화 빠른 필터:</span>
                     <button type="button" class="pro-preset-chip pro-quick-toggle ${proState.screenerOnlyDrawn ? 'active' : ''}" id="pro-scr-toggle-drawn">✏️ 작도 종목만</button>
                     <button type="button" class="pro-preset-chip pro-quick-toggle ${proState.screenerOnlyWatch ? 'active' : ''}" id="pro-scr-toggle-watch">⭐ 워치리스트만</button>
+                    <button type="button" class="pro-preset-chip pro-quick-toggle ${proState.screenerShowScore ? 'active' : ''}" id="pro-scr-toggle-score" title="상위 150종목에 0-API 5축 정량 점수를 즉시 표시합니다">🏆 5축 점수</button>
                     ${proState.activeAutoIndicators.length ? `<span class="pro-inline-tag draw" style="font-size:11px; padding:4px 9px;">⚡ 차트 자동 지표 연동: <b>${esc(proState.activeAutoIndicators.map(x => x.toUpperCase()).join(' · '))}</b></span>` : ''}
                 </div>
 
@@ -3783,8 +3795,8 @@
                     </div>
                 </div>
             </div>
-            <!-- [v200 M1] 조건검색 직전 대비 변화함 (로컬 스냅샷 비교: 신규 진입 · 유지 · 이탈) -->
-            <div id="pro-scr-delta-bar" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-top:8px; padding:7px 10px; border-radius:8px; background:rgba(15,23,42,0.45); border:1px solid rgba(148,163,184,0.18);">
+            <!-- [v200 M1 / v231 P2-12] 조건검색 직전 대비 변화함 (Dark/Light/OLED 테마 대응 클래스화) -->
+            <div id="pro-scr-delta-bar" class="pro-scr-delta-bar">
                 <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;" id="pro-scr-delta-pills"></div>
                 <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
                     <span id="pro-scr-delta-meta" class="pro-muted" style="font-size:11px;"></span>
@@ -4087,6 +4099,8 @@
                 const live = (typeof resolveLivePriceChg === 'function') ? resolveLivePriceChg(raw.code, raw.current_price, raw.day1) : null;
                 const merged = live ? { ...raw, current_price: live.price, day1: live.chg } : { ...raw };
                 merged._offHigh52 = calcOffHigh52(merged);
+                const mcRaw = Number(merged.marcap || 0);
+                merged._mcEok = isUsMkt ? mcRaw : (mcRaw >= 1e8 ? mcRaw / 1e8 : mcRaw);
                 return merged;
             }).filter(Boolean);
             return { hasPrev: true, savedAt: prev.savedAt || '', newItems, keptItems, leftItems };
@@ -4142,7 +4156,11 @@
         const bMcBtn = container.querySelector('#pro-scr-batch-multichart');
         if (bMcBtn) {
             bMcBtn.addEventListener('click', () => {
-                // [v223 Wave 4-3] Preserve exact current screener sort order & pick matching multi-chart layout (1+2 / 2x2 / 2+3 / 3x2)
+                // [v223 Wave 4-3 / v231 P2-12] Preserve exact current screener sort order & show honest toast on empty delta subset
+                if (deltaMode !== 'all' && selectedScrCodes.size === 0 && (!Array.isArray(currentViewListRef) || currentViewListRef.length === 0)) {
+                    showProToast('현재 선택한 변화함 하위 목록에 표시할 종목이 없습니다.');
+                    return;
+                }
                 const srcList = (Array.isArray(currentViewListRef) && currentViewListRef.length) ? currentViewListRef : currentFilteredRef;
                 const picked = selectedScrCodes.size > 0
                     ? srcList.filter(s => selectedScrCodes.has(s.code)).slice(0, 6)
@@ -4305,7 +4323,15 @@
             renderCustomScreenerView(container);
         });
 
-        container.querySelector('#pro-scr-csv').addEventListener('click', () => exportScreenerCsv(currentFilteredRef));
+        const scrScoreBtn = container.querySelector('#pro-scr-toggle-score');
+        if (scrScoreBtn) {
+            scrScoreBtn.addEventListener('click', () => {
+                proState.screenerShowScore = !proState.screenerShowScore;
+                scrScoreBtn.classList.toggle('active', proState.screenerShowScore);
+                renderDeltaBarAndList(currentFilteredRef);
+            });
+        }
+        container.querySelector('#pro-scr-csv').addEventListener('click', () => exportScreenerCsv(currentViewListRef));
         container.querySelector('#pro-scr-reset').addEventListener('click', () => {
             Object.keys(proState.screenerFilters).forEach(k => { proState.screenerFilters[k] = ''; });
             proState.activePresetName = '';
@@ -4856,12 +4882,15 @@
                     </div>
                 </div>`;
 
-        // [v162 U-09] 5-Axis Quantitative Score + 4-Masters summary per row & optional score sort
+        // [v162 U-09 / v231 P2-13 + UP-8] 5-Axis Quantitative Score (KR+US pool merged) + rich 5-axis hover breakdown
         const computeWlScore = (it) => {
             try {
                 const SC = window.DajavataScorecard;
                 if (!SC || typeof SC.compute !== 'function') return null;
-                const stockRef = (window.allStocks || []).find(s => String(s.code).toUpperCase() === String(it.code).toUpperCase()) || {};
+                const upC = String(it.code || '').toUpperCase();
+                const stockRef = (window.allStocks || []).find(s => s && String(s.code || '').toUpperCase() === upC)
+                    || (proState.usScreenerPool || []).find(s => s && String(s.code || '').toUpperCase() === upC)
+                    || {};
                 const res = SC.compute({
                     code: it.code,
                     name: it.name,
@@ -4873,7 +4902,10 @@
                     market: stockRef.market || (isUsStockCode(it.code) ? 'US' : 'KRX')
                 }, {});
                 const ms = typeof SC.evaluateMastersSummary === 'function' ? SC.evaluateMastersSummary(res) : { passCount: 0, total: 4 };
-                return { total: res.total, grade: res.grade, passCount: ms.passCount };
+                const axesTip = Array.isArray(res.axes)
+                    ? res.axes.map(a => `${a.label}: ${a.score}/20 (${a.reason})`).join('\n')
+                    : '';
+                return { total: res.total, grade: res.grade, passCount: ms.passCount, axesTip };
             } catch (e) { return null; }
         };
         const baseDisplayList = proState.watchlistOnlyTriggered
@@ -5003,7 +5035,7 @@
 
             const scInfo = scoreByCode.get(String(it.code).toUpperCase());
             const scCellHtml = scInfo
-                ? `<div style="font-weight:800; font-size:12px;">${scInfo.total}점 <span style="opacity:0.8;">(${scInfo.grade})</span></div><div class="pro-wl-sc-masters ${scInfo.passCount >= 3 ? 'is-pass' : ''}">대가 ${scInfo.passCount}/4</div>`
+                ? `<div title="${esc(scInfo.axesTip || '')}" style="cursor:help;"><div style="font-weight:800; font-size:12px;">${scInfo.total}점 <span style="opacity:0.8;">(${scInfo.grade})</span></div><div class="pro-wl-sc-masters ${scInfo.passCount >= 3 ? 'is-pass' : ''}">대가 ${scInfo.passCount}/4</div></div>`
                 : '-';
 
             const isEditing = proState.editingWatchCode === it.code;
@@ -5184,10 +5216,26 @@
                     </div>
                 </div>
             `;
+            const prevFocusEl = document.activeElement;
             document.body.appendChild(ov);
-            const closeSheet = () => ov.remove();
+            const onMobEsc = (ke) => {
+                if (ke.key === 'Escape') {
+                    ke.preventDefault();
+                    closeSheet();
+                }
+            };
+            const closeSheet = () => {
+                document.removeEventListener('keydown', onMobEsc, true);
+                ov.remove();
+                try { if (prevFocusEl && typeof prevFocusEl.focus === 'function') prevFocusEl.focus(); } catch (e) {}
+            };
+            document.addEventListener('keydown', onMobEsc, true);
             ov.addEventListener('click', (ev) => { if (ev.target === ov) closeSheet(); });
-            ov.querySelector('#pro-wl-mob-close').addEventListener('click', closeSheet);
+            const mobCloseBtn = ov.querySelector('#pro-wl-mob-close');
+            if (mobCloseBtn) {
+                mobCloseBtn.addEventListener('click', closeSheet);
+                try { mobCloseBtn.focus(); } catch (e) {}
+            }
             ov.querySelector('#pro-wl-mob-cancel').addEventListener('click', closeSheet);
             ov.querySelectorAll('[data-mwe-chip]').forEach(ch => {
                 ch.addEventListener('click', () => {
@@ -5853,6 +5901,10 @@
 
     function updateWatchlistPartial(container, list) {
         if (proState.editingWatchCode) return true; // 인라인 편집 중 60초 폴링 덮어쓰기 방지
+        // [v231 P2-13] Defer DOM replacement while user is interacting with a section <select> dropdown
+        if (document.activeElement && document.activeElement.classList && document.activeElement.classList.contains('pro-wl-sec-sel')) {
+            return true;
+        }
         const kpiEl = container.querySelector('#pro-wl-kpi-grid');
         const tbodyEl = container.querySelector('#pro-wl-tbody');
         if (!kpiEl || !tbodyEl) return false;
@@ -5863,6 +5915,36 @@
         }
         kpiEl.innerHTML = kpiHtml;
         tbodyEl.innerHTML = rowsHtml;
+        // [v231 P2-13] Keep Advanced Perf/Val tab prices & 1D % live in-place when active
+        if (proState.wlViewTab && proState.wlViewTab !== 'overview') {
+            const advBody = container.querySelector('#pro-wl-adv-wrap tbody');
+            if (advBody) {
+                const byCode = new Map((list || []).map(x => [String(x && x.code || '').toUpperCase(), x]));
+                const fxLive = Number(proState.wlUsdKrwRate || getLiveUsdKrw());
+                advBody.querySelectorAll('tr[data-stock-code]').forEach(tr => {
+                    const cd = String(tr.getAttribute('data-stock-code') || '').toUpperCase();
+                    const it = byCode.get(cd);
+                    if (!it) return;
+                    const tds = tr.querySelectorAll('td');
+                    const px = Number(it.lastPrice || 0);
+                    const d1 = Number(it.lastDay1 || 0);
+                    const isUsAdv = isUsStockCode(cd);
+                    const isCrAdv = cd.startsWith('KRW-');
+                    const pxStr = px > 0
+                        ? (isUsAdv ? `$${fmtNum(px, px < 1 ? 4 : 2)}` : (isCrAdv && px < 1000 ? `${px.toFixed(px < 0.1 ? 5 : (px < 10 ? 4 : 2))}원` : `${fmtNum(px)}원`))
+                        : '-';
+                    if (tds[1]) {
+                        const krwSub = (isUsAdv && proState.wlShowKrwEquiv && px > 0 && fxLive > 500)
+                            ? `<div class="pro-muted" style="font-size:10.5px;">≈${Math.round(px * fxLive).toLocaleString('ko-KR')}원</div>` : '';
+                        tds[1].innerHTML = `<b>${esc(pxStr)}</b>${krwSub}`;
+                    }
+                    if (proState.wlViewTab === 'perf' && tds[2]) {
+                        tds[2].className = `right ${d1 >= 0 ? 'pro-pos' : 'pro-neg'}`;
+                        tds[2].innerHTML = `<b>${d1 >= 0 ? '+' : ''}${d1.toFixed(2)}%</b>`;
+                    }
+                });
+            }
+        }
         // [v206 P1-6] Re-apply active Watchlist section filter after partial live refresh via data-wl-sec
         const activeSecNow = proState.wlActiveSection || 'ALL';
         if (activeSecNow !== 'ALL') {
@@ -6055,9 +6137,11 @@
                     <div class="pro-wl-sec-chips" role="tablist" aria-label="워치리스트 섹션 필터">
                         <span class="pro-muted" style="font-size:11.5px;font-weight:800;">📂 섹션:</span>
                         <button type="button" class="pro-preset-chip ${activeSec === 'ALL' ? 'active' : ''}" data-wl-sec-filter="ALL">전체 (${list.length})</button>
-                        ${secState.sections.map(sn => {
+                        ${secState.sections.map((sn, sIdx) => {
                             const cnt = list.filter(x => secState.map[String(x.code || '').toUpperCase()] === sn).length;
-                            return `<span style="display:inline-flex;align-items:center;gap:2px;"><button type="button" class="pro-preset-chip ${activeSec === sn ? 'active' : ''}" data-wl-sec-filter="${esc(sn)}">${esc(sn)} (${cnt})</button><button type="button" class="pro-preset-chip" data-wl-sec-del="${esc(sn)}" title="${esc(sn)} 섹션 삭제" aria-label="${esc(sn)} 섹션 삭제" style="padding:3px 6px;min-width:22px;">×</button></span>`;
+                            const moveL = sIdx > 0 ? `<button type="button" class="pro-preset-chip pro-wl-sec-move" data-wl-sec-move="prev" data-wl-sec-name="${esc(sn)}" title="왼쪽으로 이동" aria-label="${esc(sn)} 왼쪽 이동">◀</button>` : '';
+                            const moveR = sIdx < secState.sections.length - 1 ? `<button type="button" class="pro-preset-chip pro-wl-sec-move" data-wl-sec-move="next" data-wl-sec-name="${esc(sn)}" title="오른쪽으로 이동" aria-label="${esc(sn)} 오른쪽 이동">▶</button>` : '';
+                            return `<span style="display:inline-flex;align-items:center;gap:2px;">${moveL}<button type="button" class="pro-preset-chip ${activeSec === sn ? 'active' : ''}" data-wl-sec-filter="${esc(sn)}">${esc(sn)} (${cnt})</button>${moveR}<button type="button" class="pro-preset-chip" data-wl-sec-del="${esc(sn)}" title="${esc(sn)} 섹션 삭제" aria-label="${esc(sn)} 섹션 삭제" style="padding:3px 6px;min-width:22px;">×</button></span>`;
                         }).join('')}
                         <button type="button" class="pro-preset-chip" id="pro-wl-add-sec-btn">+ 섹션 추가</button>
                         <span id="pro-wl-add-sec-form" style="display:none; align-items:center; gap:4px;">
@@ -6066,6 +6150,8 @@
                         </span>
                     </div>
                     <div class="pro-wl-view-tabs" role="tablist" aria-label="워치리스트 어드밴스드 탭">
+                        <button type="button" class="pro-preset-chip" id="pro-wl-sec-multichart" title="현재 섹션(또는 전체) 상위 6종목을 6분할 멀티차트에서 즉시 열기">📺 섹션 멀티차트</button>
+                        <button type="button" class="pro-preset-chip" id="pro-wl-sec-xray" title="현재 섹션(또는 전체) 종목을 포트폴리오 X-Ray로 즉시 분석">🧬 섹션 X-Ray</button>
                         <button type="button" class="pro-preset-chip ${activeTab === 'overview' ? 'active' : ''}" data-wl-viewtab="overview">📋 기본 시세·손익</button>
                         <button type="button" class="pro-preset-chip ${activeTab === 'perf' ? 'active' : ''}" data-wl-viewtab="perf">📈 성과·52주</button>
                         <button type="button" class="pro-preset-chip ${activeTab === 'val' ? 'active' : ''}" data-wl-viewtab="val">💎 밸류에이션</button>
@@ -6131,6 +6217,66 @@
                 tr.style.display = (tr.getAttribute('data-wl-sec') === activeSecFilter) ? '' : 'none';
             });
         }
+        container.querySelectorAll('[data-wl-sec-move]').forEach(mBtn => {
+            mBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const dir = mBtn.getAttribute('data-wl-sec-move');
+                const nm = mBtn.getAttribute('data-wl-sec-name');
+                const cfg = loadWlSections();
+                const idx = cfg.sections.indexOf(nm);
+                if (idx < 0) return;
+                const swapIdx = dir === 'prev' ? idx - 1 : idx + 1;
+                if (swapIdx < 0 || swapIdx >= cfg.sections.length) return;
+                const tmp = cfg.sections[idx];
+                cfg.sections[idx] = cfg.sections[swapIdx];
+                cfg.sections[swapIdx] = tmp;
+                saveWlSections(cfg);
+                renderWatchlistView(container, false);
+            });
+        });
+        const getActiveSectionItems = () => {
+            const cfg = loadWlSections();
+            const curS = proState.wlActiveSection || 'ALL';
+            return curS === 'ALL'
+                ? list.slice()
+                : list.filter(x => (cfg.map[String(x.code || '').toUpperCase()] || '') === curS);
+        };
+        const secMcBtn = container.querySelector('#pro-wl-sec-multichart');
+        if (secMcBtn) {
+            secMcBtn.addEventListener('click', () => {
+                const picked = getActiveSectionItems().slice(0, 6);
+                if (!picked.length) { showProToast('현재 섹션에 멀티차트로 열 종목이 없습니다.'); return; }
+                const mcLayout = picked.length === 3 ? '1+2' : (picked.length <= 4 ? '2x2' : (picked.length === 5 ? '2+3' : '3x2'));
+                const openPayload = { customStocks: picked.map(x => ({ code: String(x.code).toUpperCase(), name: x.name || x.code })), layout: mcLayout };
+                const li = document.querySelector('#scanner-menu-list li[data-action="chart-scanner"]');
+                if (li) li.click();
+                const launch = () => {
+                    let tries = 0;
+                    const waitMc = setInterval(() => {
+                        tries++;
+                        if (window.ChartMultiChart && typeof window.ChartMultiChart.open === 'function') {
+                            clearInterval(waitMc);
+                            window.ChartMultiChart.open(openPayload);
+                        } else if (tries >= 35) clearInterval(waitMc);
+                    }, 220);
+                };
+                if (typeof window.ensureChartScannerLoaded === 'function') window.ensureChartScannerLoaded().then(launch).catch(launch);
+                else launch();
+            });
+        }
+        const secXrayBtn = container.querySelector('#pro-wl-sec-xray');
+        if (secXrayBtn) {
+            secXrayBtn.addEventListener('click', () => {
+                const picked = getActiveSectionItems().slice(0, 8);
+                if (picked.length < 2) { showProToast('X-Ray 포트폴리오 분석에는 최소 2개 이상 종목이 필요합니다.'); return; }
+                const eq = Math.floor(100 / picked.length);
+                const holdings = picked.map((x, i) => ({ code: String(x.code).toUpperCase(), name: x.name || x.code, weight: i === 0 ? (100 - eq * (picked.length - 1)) : eq }));
+                if (window.DajavataSuite && typeof window.DajavataSuite.openXrayWithHoldings === 'function') {
+                    window.DajavataSuite.openXrayWithHoldings(holdings, `워치리스트 ${proState.wlActiveSection || '전체'}`);
+                }
+            });
+        }
+
         container.querySelectorAll('[data-wl-sec-del]').forEach(xEl => {
             xEl.addEventListener('click', (e) => {
                 e.stopPropagation();
@@ -6194,6 +6340,10 @@
                     const rate = fx ? Number(String(fx.price ?? fx.value ?? fx.close ?? '').replace(/,/g, '')) : 0;
                     return (Number.isFinite(rate) && rate > 500) ? rate : 0;
                 };
+                if (proState.wlShowKrwEquiv) {
+                    const liveNow = getLiveUsdKrw();
+                    if (liveNow > 500) proState.wlUsdKrwRate = liveNow;
+                }
                 if (proState.wlShowKrwEquiv && !(Number(proState.wlUsdKrwRate) > 500)) {
                     const cachedRate = extractUsdKrw(window._dajavataMarketIndicesCache);
                     if (cachedRate > 500) {
@@ -6509,6 +6659,21 @@
                 window.ChartScanner.selectStock = wrappedSel;
             }
         } catch (e) {}
+    }
+
+    // [v231 P2-13] Sync official USD/KRW FX rate live into Watchlist KRW equivalent toggle
+    if (!window._proFxListenerBound) {
+        window._proFxListenerBound = true;
+        window.addEventListener('dajavata:fx-updated', (ev) => {
+            const r = Number(ev && ev.detail && ev.detail.rate);
+            if (Number.isFinite(r) && r > 500) {
+                proState.wlUsdKrwRate = r;
+                const box = document.getElementById('pro-workspace-container');
+                if (proState.activeView === 'pro-watchlist' && proState.wlShowKrwEquiv && box && box.style.display !== 'none') {
+                    updateWatchlistPartial(box, loadWatchlist());
+                }
+            }
+        });
     }
 
     // [v149 S2] 종목별 통합 경보 근거 요약 (홈 · Ctrl+K · 리스크 계산기 단일 판정 원천)

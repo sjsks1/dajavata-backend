@@ -3659,8 +3659,14 @@
         });
         const ycLatestVals = (mf.treasuryYieldCurve && mf.treasuryYieldCurve.latest && Array.isArray(mf.treasuryYieldCurve.latest.values))
             ? mf.treasuryYieldCurve.latest.values : [];
-        const latest10YVal = latestTy[3] != null ? latestTy[3] : (ycLatestVals[8] != null ? ycLatestVals[8] : (latestTy[2] || '-'));
-        const latest30YVal = ycLatestVals[10] != null ? ycLatestVals[10] : '-';
+        const ycMats = (mf.treasuryYieldCurve && Array.isArray(mf.treasuryYieldCurve.maturities))
+            ? mf.treasuryYieldCurve.maturities : [];
+        const yc10Idx = ycMats.length ? ycMats.indexOf('10Y') : 8;
+        const yc30Idx = ycMats.length ? ycMats.indexOf('30Y') : 10;
+        const yc10Val = (yc10Idx >= 0 && ycLatestVals[yc10Idx] != null) ? ycLatestVals[yc10Idx] : null;
+        const yc30Val = (yc30Idx >= 0 && ycLatestVals[yc30Idx] != null) ? ycLatestVals[yc30Idx] : null;
+        const latest10YVal = latestTy[3] != null ? latestTy[3] : (yc10Val != null ? yc10Val : (latestTy[2] || '-'));
+        const latest30YVal = yc30Val != null ? yc30Val : '-';
         const latestSpread10Y3M = spread10Y3M.length ? spread10Y3M[spread10Y3M.length - 1][1] : 0;
         const latestSpread10Y3MStr = `${latestSpread10Y3M >= 0 ? '+' : ''}${Number(latestSpread10Y3M).toFixed(2)}`;
 

@@ -1886,3 +1886,34 @@ body.light-theme .pro-wiki-ac-item.active {
 body.light-theme .pro-wiki-ac-badge.kr { background: #dbeafe; color: #1d4ed8; }
 body.light-theme .pro-wiki-ac-badge.us { background: #d1fae5; color: #047857; }
 body.light-theme .pro-wiki-ac-code { color: #64748b; }
+
+/* [v231 P2-12 + UP-8] Screener Delta Bar (Dark/Light/OLED) & Watchlist Section Reorder */
+.pro-scr-delta-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 8px;
+    padding: 7px 10px;
+    border-radius: 8px;
+    background: rgba(15, 23, 42, 0.45);
+    border: 1px solid rgba(148, 163, 184, 0.18);
+}
+
+body.light-theme .pro-scr-delta-bar {
+    background: #f8fafc;
+    border-color: #cbd5e1;
+    color: #0f172a;
+}
+
+body.oled-black-theme .pro-scr-delta-bar {
+    background: #000000;
+    border-color: rgba(148, 163, 184, 0.28);
+}
+
+.pro-wl-sec-move {
+    padding: 2px 5px !important;
+    min-width: 20px !important;
+    font-size: 10px !important;
+}

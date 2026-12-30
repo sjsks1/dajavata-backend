@@ -68,11 +68,17 @@
                     const sub = closes.slice(-Math.min(len, closes.length));
                     return sub.reduce((a, b) => a + b, 0) / sub.length;
                 };
-                const ma5 = sma(5), ma20 = sma(20), ma60 = sma(Math.min(60, n));
+                const ma5 = sma(5), ma20 = sma(20);
                 let s = 8;
                 if (last.close > ma20) { s += 3; trendNotes.push('20일선 상회'); } else { s -= 2; trendNotes.push('20일선 하회'); }
-                if (ma5 > ma20 && ma20 > ma60) { s += 4; trendNotes.push('5·20·60 정배열'); }
-                else if (ma5 < ma20 && ma20 < ma60) { s -= 3; trendNotes.push('역배열'); }
+                if (n >= 60) {
+                    const ma60 = sma(60);
+                    if (ma5 > ma20 && ma20 > ma60) { s += 4; trendNotes.push('5·20·60 정배열'); }
+                    else if (ma5 < ma20 && ma20 < ma60) { s -= 3; trendNotes.push('역배열'); }
+                } else {
+                    if (ma5 > ma20) { s += 2; trendNotes.push('5·20 단기 정배열'); }
+                    else if (ma5 < ma20) { s -= 2; trendNotes.push('5·20 단기 역배열'); }
+                }
                 const rsi = calcWilderRsi14(candles);
                 if (rsi != null) {
                     if (rsi >= 48 && rsi <= 68) { s += 3; trendNotes.push(`RSI ${rsi.toFixed(0)} 건전`); }
@@ -162,7 +168,8 @@
         const leadNotes = [];
         const details = window.globalThemeDetailsStore || {};
         const _dKeys = Object.keys(details);
-        if (!compute._leadIdx || compute._leadRef !== details || compute._leadLen !== _dKeys.length) {
+        const _leadNow = Date.now();
+        if (!compute._leadIdx || compute._leadRef !== details || compute._leadLen !== _dKeys.length || (_leadNow - (compute._leadTs || 0) > 30000)) {
             const idxMap = new Map();
             _dKeys.forEach(tName => {
                 const arr = details[tName];
@@ -182,6 +189,7 @@
             compute._leadIdx = idxMap;
             compute._leadRef = details;
             compute._leadLen = _dKeys.length;
+            compute._leadTs = _leadNow;
         }
         const _leadHit = compute._leadIdx.get(code);
         let bestRank = _leadHit ? _leadHit.bestRank : 999;
@@ -507,6 +515,11 @@
         return res;
     }
 
+    function invalidateLeadCache() {
+        compute._leadIdx = null;
+        compute._leadTs = 0;
+    }
+
     function evaluateForCode(code, stockOpt = null) {
         try {
             const up = String(code || '').trim().toUpperCase();
@@ -515,6 +528,14 @@
             if (!st && Array.isArray(window.allStocks)) {
                 st = window.allStocks.find(s => s && String(s.code || '').toUpperCase() === up) || null;
             }
+            if (!st && window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.getAllQuotes === 'function') {
+                const qMap = window.DajavataLiveQuotes.getAllQuotes();
+                const q = qMap && (qMap[up] || qMap[code]);
+                if (q) st = { code: up, name: q.name || up, current_price: Number(q.price || q.current_price || 0), day1: Number(q.chg ?? q.day1 ?? 0) };
+            }
+            if (!st && (up.startsWith('KRW-') || (typeof window.dajavataIsUsStock === 'function' && window.dajavataIsUsStock(up)))) {
+                st = { code: up, name: up };
+            }
             if (!st) return null;
             return compute(st, {});
         } catch (e) {
@@ -522,9 +543,10 @@
         }
     }
 
-    // [v167 P2-08] Sync open Scorecard radar SVG colors when Dark/Light theme toggles
+    // [v167 P2-08 / v231 P1-14] Sync open Scorecard radar SVG colors & invalidate leadership cache on live quote ticks
     if (!window._djScorecardThemeBound) {
         window._djScorecardThemeBound = true;
+        window.addEventListener('dajavata:live-quotes-updated', invalidateLeadCache);
         window.addEventListener('dajavata:theme-changed', () => {
             try {
                 const isLt = !!(document.body && document.body.classList.contains('light-theme'));
@@ -543,8 +565,9 @@
     }
 
     window.DajavataScorecard = {
-        VERSION: '1.1.0',
+        VERSION: '1.2.0',
         compute,
+        invalidateLeadCache,
         evaluateForCode,
         evaluateMastersSummary,
         buildSvgRadar,
