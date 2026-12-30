@@ -511,13 +511,14 @@
         const regEtfBtn = card.querySelector('#qhp-yc-regime-etf-btn');
         if (regEtfBtn && regime) {
             regEtfBtn.addEventListener('click', () => {
+                const rCode = String(regime.code || '').toLowerCase();
                 const lbl = String(regime.label || '').toLowerCase();
                 let presetSyms = ['SPY', 'QQQ', 'IEF'];
-                if (isInv || lbl.includes('역전') || lbl.includes('inversion')) presetSyms = ['SHY', 'IEF', 'XLP'];
-                else if (lbl.includes('불 스티프닝') || lbl.includes('bull steep')) presetSyms = ['TLT', 'QQQ', 'GLD'];
-                else if (lbl.includes('베어 스티프닝') || lbl.includes('bear steep')) presetSyms = ['SHY', 'XLE', 'XLF'];
-                else if (lbl.includes('플래트닝') || lbl.includes('flat')) presetSyms = ['IEF', 'QQQ', 'XLV'];
-                state.etfCodes = presetSyms;
+                if (isInv || rCode === 'inversion' || lbl.includes('역전') || lbl.includes('inversion')) presetSyms = ['SHY', 'IEF', 'XLP'];
+                else if (rCode === 'bull_steepening' || lbl.includes('강세 스티프닝') || lbl.includes('불 스티프닝') || lbl.includes('bull steep')) presetSyms = ['TLT', 'QQQ', 'GLD'];
+                else if (rCode === 'bear_steepening' || lbl.includes('약세 스티프닝') || lbl.includes('베어 스티프닝') || lbl.includes('bear steep')) presetSyms = ['SHY', 'XLE', 'XLF'];
+                else if (rCode === 'bull_flattening' || rCode === 'bear_flattening' || lbl.includes('플래트닝') || lbl.includes('flat')) presetSyms = ['IEF', 'QQQ', 'XLV'];
+                state.etfTickers = presetSyms.slice();
                 if (window.QuantHub && typeof window.QuantHub.navigate === 'function') {
                     window.QuantHub.navigate('quant-etf-finder');
                     setTimeout(() => {

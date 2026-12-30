@@ -407,7 +407,7 @@
         await init();
         if (mem.libraryLoaded && mem.library.length) return mem.library;
         try {
-            const res = await fetch('data/formula_library.json?v=10', { cache: 'default' });
+            const res = await fetch('data/formula_library.json?v=224', { cache: 'default' });
             if (res.ok) {
                 const data = await res.json();
                 const items = Array.isArray(data) ? data : (Array.isArray(data.items) ? data.items : []);

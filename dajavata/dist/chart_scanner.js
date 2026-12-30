@@ -8735,10 +8735,14 @@
                 state.dayRangeBars = isNaN(bars) ? 135 : bars;
                 rangeBtns.forEach(b => b.classList.toggle('active', b === btn));
                 if (reqExt === '10y' && !isCryptoNow && state.activeTimeframe === '1D' && state.currentStock) {
-                    state.dailyRangeExt = '10y';
-                    if (!state.currentCandles || state.currentCandles.length < 1500) {
-                        selectStock(state.currentStock.code, state.currentStock.name, { keepRangeExt: true, skipUrlSync: true });
-                        return;
+                    if (state.replayMode) {
+                        showScannerToast('⏪ 리플레이 진행 중에는 현재 인과 구간 내에서만 줌을 변경합니다.');
+                    } else {
+                        state.dailyRangeExt = '10y';
+                        if (!state.currentCandles || state.currentCandles.length < 1500) {
+                            selectStock(state.currentStock.code, state.currentStock.name, { keepRangeExt: true, skipUrlSync: true });
+                            return;
+                        }
                     }
                 }
                 if (state.chartInstance && state.currentCandles && state.currentCandles.length > 0) {
@@ -10097,11 +10101,16 @@
             }
             const ctrl = new AbortController();
             const tid = setTimeout(() => ctrl.abort(), 28000);
-            const res = await fetch(`${apiHost}/api/chart/${encodeURIComponent(compareSym)}?periodType=${periodType}`, { signal: ctrl.signal });
+            const cmpRangeQ = (periodType === 'dayCandle' && state.dailyRangeExt === '10y' && !String(compareSym).toUpperCase().startsWith('KRW-')) ? '&range=10y' : '';
+            const res = await fetch(`${apiHost}/api/chart/${encodeURIComponent(compareSym)}?periodType=${periodType}${cmpRangeQ}`, { signal: ctrl.signal });
             clearTimeout(tid);
             if (myCompareSeq !== compareReqSeq) return;
             if (!res.ok) {
-                if (badge) badge.textContent = `${niceLabel} 비교 조회 실패`;
+                if (badge) {
+                    badge.className = 'cs-compare-alpha-badge is-warn';
+                    badge.textContent = `${niceLabel} 비교 조회 실패`;
+                }
+                if (duelBar) duelBar.style.display = 'none';
                 return;
             }
             const data = await res.json();
@@ -10204,8 +10213,9 @@
             if (matched.length < 3) {
                 if (badge) {
                     badge.style.display = 'inline-block';
-                    badge.style.background = 'rgba(148,163,184,0.18)';
-                    badge.style.color = '#cbd5e1';
+                    badge.className = 'cs-compare-alpha-badge is-warn';
+                    badge.style.background = '';
+                    badge.style.color = '';
                     badge.textContent = `${niceLabel} 공통 봉 부족 (${matched.length}/${baseCandles.length}봉)`;
                 }
                 if (duelBar) duelBar.style.display = 'none';
@@ -15652,7 +15662,11 @@
 
     // 라이트/다크 테마 전환 시 실행 중인 LightweightCharts 캔버스 배경·축 즉시 동기화
     if (!window._csThemeObserver) {
+        let _lastCsThemeSig = '';
         window._csThemeObserver = new MutationObserver(() => {
+            const _curThemeSig = `${document.body.classList.contains('light-theme')}|${document.body.classList.contains('oled-black-theme')}|${document.body.classList.contains('global-colors-theme')}`;
+            if (_curThemeSig === _lastCsThemeSig) return;
+            _lastCsThemeSig = _curThemeSig;
             if (state.chartInstance) {
                 try {
                     const tOpts = getLightweightChartThemeOpts();
@@ -15701,7 +15715,6 @@
                             bindSignalBacktestEvents(state.currentStock);
                         }
                     }
-                    redrawDrawings();
                 } catch (e) {}
             }
         });
@@ -16340,14 +16353,31 @@
         ctx.font = '800 13px Pretendard, system-ui, sans-serif';
         ctx.fillText('DAJAVATA · AI CHART SCANNER SNAPSHOT', 48, 52);
 
+        const isBlindPng = !!(document.body && document.body.classList.contains('tv2-replay-blind'));
+        const isReplayPng = !!state.replayMode;
+        const activePngCandles = Array.isArray(state.currentCandles) ? state.currentCandles : [];
+        const lastPngBar = activePngCandles.length ? activePngCandles[activePngCandles.length - 1] : null;
+        const prevPngBar = activePngCandles.length >= 2 ? activePngCandles[activePngCandles.length - 2] : null;
+        const rawNmPng = String(stock.name || stock.code || '').trim();
+        const codePng = String(stock.code || '').trim();
+        const cleanDispName = (codePng && rawNmPng.toUpperCase().includes(`(${codePng.toUpperCase()})`))
+            ? rawNmPng : `${rawNmPng} (${codePng})`;
+
         ctx.fillStyle = pal.text;
         ctx.font = '800 26px Pretendard, system-ui, sans-serif';
-        const titleStr = `${stock.name || stock.code} (${stock.code})  ·  ${tfLabel}`;
+        const titleStr = isBlindPng
+            ? `🙈 블라인드 차트 훈련  ·  ${tfLabel}`
+            : `${cleanDispName}  ·  ${tfLabel}${isReplayPng ? ' [리플레이]' : ''}`;
         ctx.fillText(titleStr, 48, 88);
 
-        // Price & Change (Right aligned)
-        const pxStr = stock.price != null ? formatPrice(stock.price, isOv) : '-';
-        const chgVal = Number(stock.dailyChangeRate != null ? stock.dailyChangeRate : stock.changeRate);
+        // Price & Change (Right aligned — causal bar in Replay/Blind)
+        const effPx = (isBlindPng || isReplayPng) && lastPngBar ? Number(lastPngBar.close) : stock.price;
+        const pxStr = effPx != null && Number.isFinite(Number(effPx)) ? formatPrice(effPx, isOv) : '-';
+        let chgVal = Number(stock.dailyChangeRate != null ? stock.dailyChangeRate : stock.changeRate);
+        if ((isBlindPng || isReplayPng) && lastPngBar) {
+            const bBase = prevPngBar && Number(prevPngBar.close) > 0 ? Number(prevPngBar.close) : Number(lastPngBar.open || 0);
+            chgVal = bBase > 0 ? ((Number(lastPngBar.close) - bBase) / bBase) * 100 : 0;
+        }
         const hasChg = Number.isFinite(chgVal);
         const chgStr = hasChg ? `${chgVal >= 0 ? '+' : ''}${chgVal.toFixed(2)}%` : '';
         ctx.textAlign = 'right';
@@ -16357,7 +16387,10 @@
         ctx.fillStyle = hasChg ? (chgVal >= 0 ? pal.up : pal.down) : pal.muted;
         ctx.font = '700 15px ui-monospace, SFMono-Regular, monospace';
         const dsMeta = state.currentDatasetMeta || {};
-        ctx.fillText(`${chgStr}  ·  ${dsMeta.lastBarKst || new Date().toLocaleDateString('ko-KR')}`, W - 48, 92);
+        const dateStampPng = isBlindPng
+            ? `Bar #${activePngCandles.length}`
+            : (isReplayPng ? `리플레이 #${activePngCandles.length}봉` : (dsMeta.lastBarKst || new Date().toLocaleDateString('ko-KR')));
+        ctx.fillText(`${chgStr}  ·  ${dateStampPng}`, W - 48, 92);
         ctx.textAlign = 'left';
 
         // Main Chart Box
@@ -16458,9 +16491,9 @@
                     : `${dsMeta.provider || (isOv ? 'US API' : 'KRX API')} · MFE ${tlSum.avgMfe !== null ? `+${tlSum.avgMfe.toFixed(1)}%` : '-'}`));
         const kpis = [
             {
-                k: '시나리오 기준가 (손절 / 1차 목표)',
-                v: stock.stopPrice ? `${formatPrice(stock.stopPrice, isOv)}` : '-',
-                sub: `목표가 ${stock.targetPrice ? formatPrice(stock.targetPrice, isOv) : '-'} · RSI(14) ${rsiVal}`
+                k: (isBlindPng || isReplayPng) ? '훈련 시점 인과 지표' : '시나리오 기준가 (손절 / 1차 목표)',
+                v: (isBlindPng || isReplayPng) ? `RSI(14) ${rsiVal}` : (stock.stopPrice ? `${formatPrice(stock.stopPrice, isOv)}` : '-'),
+                sub: (isBlindPng || isReplayPng) ? '미래 정보 차단 · 인과 검증 모드' : `목표가 ${stock.targetPrice ? formatPrice(stock.targetPrice, isOv) : '-'} · RSI(14) ${rsiVal}`
             },
             {
                 k: 'ICT·SMC 활성 구름대',
@@ -16516,11 +16549,13 @@
             const a = document.createElement('a');
             const ymd = new Date().toISOString().slice(0, 10).replace(/-/g, '');
             a.href = dataUrl;
-            a.download = `dajavata_chart_${stock.code}_${state.activeTimeframe || '1D'}_${ymd}.png`;
+            a.download = isBlindPng
+                ? `dajavata_blind_drill_${state.activeTimeframe || '1D'}_${ymd}.png`
+                : `dajavata_chart_${stock.code}_${state.activeTimeframe || '1D'}_${ymd}.png`;
             document.body.appendChild(a);
             a.click();
             setTimeout(() => a.remove(), 100);
-            showScannerToast(`📸 ${stock.name || stock.code} 분석 요약 카드 PNG 저장 완료!`);
+            showScannerToast(isBlindPng ? '📸 블라인드 훈련 차트 카드 PNG 저장 완료!' : `📸 ${stock.name || stock.code} 분석 요약 카드 PNG 저장 완료!`);
         }
         return { width: W, height: H, dataUrlLen: dataUrl.length, isLight };
     }

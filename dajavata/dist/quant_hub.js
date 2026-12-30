@@ -3003,8 +3003,8 @@
             ${(() => {
                 if (mkt !== 'US' || state.calCategory !== 'earnings') return '';
                 const beatScope = basePreSurpFiltered.filter(e => {
-                    if (!state.calListMode && selectedDate) {
-                        if (e.date !== selectedDate) return false;
+                    if (!state.calListMode && activeDate) {
+                        if (e.date !== activeDate) return false;
                     } else if (e.date && !e.date.startsWith(ym)) {
                         return false;
                     }

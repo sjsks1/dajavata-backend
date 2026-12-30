@@ -265,7 +265,8 @@
                         code: String(x.code).trim().toUpperCase(),
                         name: String(x.name || x.code),
                         tf: normalizeTf(x.tf, state.timeframe),
-                        indOverride: (x.indOverride && typeof x.indOverride === 'object') ? x.indOverride : null
+                        indOverride: (x.indOverride && typeof x.indOverride === 'object') ? x.indOverride : null,
+                        compare: (x.compare && x.compare.code) ? { code: String(x.compare.code).trim().toUpperCase(), name: String(x.compare.name || x.compare.code) } : null
                     }));
                 state.source = parsed.source || 'custom';
             }
@@ -290,7 +291,8 @@
                     code: x.code,
                     name: x.name,
                     tf: normalizeTf(x.tf, state.timeframe),
-                    indOverride: x.indOverride || null
+                    indOverride: x.indOverride || null,
+                    compare: (x.compare && x.compare.code) ? { code: x.compare.code, name: x.compare.name || x.compare.code } : null
                 }))
             }));
         } catch (e) {}
@@ -2246,7 +2248,8 @@
                             badgeEl.className = 'cs-mc-sig-badge';
                             badgeEl.addEventListener('click', (ev) => {
                                 ev.stopPropagation();
-                                renderTileAnalysisPanel(slotIdx);
+                                state.analyzedSlot = slotIdx;
+                renderTileAnalysisPanel(slotIdx);
                             });
                             metaEl.appendChild(badgeEl);
                         }
@@ -2820,6 +2823,8 @@
         if (ov) {
             ov.style.setProperty('--cs-mc-tile-h', `${h}px`);
             ov.querySelectorAll('.cs-mc-chart-box').forEach(box => {
+                const tile = box.closest('.cs-mc-tile');
+                if (tile && tile.classList.contains('is-maximized')) return;
                 box.style.height = `${h}px`;
             });
         }
@@ -2828,13 +2833,60 @@
             state.resizeRaf = 0;
             state.instances.forEach((inst, idx) => {
                 if (inst && inst.chart && inst.box && inst.box.clientWidth > 60) {
-                    try { inst.chart.applyOptions({ width: inst.box.clientWidth, height: state.tileHeight }); } catch (e) {}
+                    const tile = inst.box.closest('.cs-mc-tile');
+                    const isMax = !!(tile && tile.classList.contains('is-maximized'));
+                    const effH = isMax ? Math.max(520, Math.min(820, window.innerHeight - 205)) : state.tileHeight;
+                    try { inst.chart.applyOptions({ width: inst.box.clientWidth, height: effH }); } catch (e) {}
                     if (inst.overlayData) scheduleTileOverlayDraw(idx);
                 }
             });
         });
         updateHeightPresetHighlights();
         if (persist) savePrefs();
+    }
+
+    // [v224 P1-06] Unified mouse & keyboard maximize helper syncing DOM box height and chart height (0 X-axis clipping)
+    function applyMcMaximizeSlot(grid, slotIdx) {
+        if (!grid) return;
+        const tiles = Array.from(grid.querySelectorAll('.cs-mc-tile'));
+        if (!tiles.length) return;
+        const maxH = Math.max(520, Math.min(820, window.innerHeight - 205));
+        if (slotIdx == null || slotIdx < 0) {
+            grid.classList.remove('has-maximized');
+            tiles.forEach(t => {
+                t.classList.remove('is-maximized');
+                const bx = t.querySelector('.cs-mc-chart-box');
+                if (bx) bx.style.height = `${state.tileHeight}px`;
+            });
+            grid.querySelectorAll('[data-mc-max]').forEach(b => { b.textContent = '⛶'; b.classList.remove('is-active'); });
+        } else {
+            const wrapped = ((slotIdx % tiles.length) + tiles.length) % tiles.length;
+            grid.classList.add('has-maximized');
+            tiles.forEach((t, idx) => {
+                const on = idx === wrapped;
+                t.classList.toggle('is-maximized', on);
+                const bx = t.querySelector('.cs-mc-chart-box');
+                if (bx) bx.style.height = `${on ? maxH : state.tileHeight}px`;
+                const mb = t.querySelector('[data-mc-max]');
+                if (mb) {
+                    mb.textContent = on ? '◱' : '⛶';
+                    mb.classList.toggle('is-active', on);
+                }
+            });
+        }
+        setTimeout(() => {
+            Object.keys(state.instances).forEach(k => {
+                const inst = state.instances[k];
+                if (inst && inst.chart && inst.box && inst.box.clientWidth > 80) {
+                    const tileEl = inst.box.closest('.cs-mc-tile');
+                    const isMax = !!(tileEl && tileEl.classList.contains('is-maximized'));
+                    const h = isMax ? maxH : state.tileHeight;
+                    try { inst.chart.applyOptions({ width: inst.box.clientWidth, height: h }); } catch (err) {}
+                    if (inst.overlayData) scheduleTileOverlayDraw(Number(k));
+                }
+            });
+            window.dispatchEvent(new Event('resize'));
+        }, 45);
     }
 
     function getVisibleRowCount() {
@@ -4134,26 +4186,7 @@
                     const grid = ov.querySelector('.cs-mc-grid');
                     if (!grid) return;
                     const wasMax = tileEl.classList.contains('is-maximized');
-                    grid.querySelectorAll('.cs-mc-tile.is-maximized').forEach(t => t.classList.remove('is-maximized'));
-                    grid.querySelectorAll('[data-mc-max]').forEach(b => { b.textContent = '⛶'; b.classList.remove('is-active'); });
-                    if (wasMax) {
-                        grid.classList.remove('has-maximized');
-                    } else {
-                        grid.classList.add('has-maximized');
-                        tileEl.classList.add('is-maximized');
-                        maxBtn.textContent = '◱';
-                        maxBtn.classList.add('is-active');
-                    }
-                    setTimeout(() => {
-                        Object.keys(state.instances).forEach(k => {
-                            const inst = state.instances[k];
-                            if (inst && inst.chart && inst.box && inst.box.clientWidth > 80) {
-                                try { inst.chart.applyOptions({ width: inst.box.clientWidth, height: getEffectiveTileHeight(inst.box) }); } catch (e) {}
-                                if (inst.overlayData) scheduleTileOverlayDraw(Number(k));
-                            }
-                        });
-                        window.dispatchEvent(new Event('resize'));
-                    }, 50);
+                    applyMcMaximizeSlot(grid, wasMax ? null : idx);
                 });
             }
             const exBtn = tileEl.querySelector('[data-mc-expand]');
@@ -4593,7 +4626,7 @@
 
     function open(opts = {}) {
         loadPrefs();
-        if (opts && (opts.layout === 4 || opts.layout === 6)) state.layout = opts.layout;
+        if (opts && [3, 4, 5, 6].includes(Number(opts.layout))) state.layout = Number(opts.layout);
         // [v153 U-05 / v162 U-01] Direct source or customTickers open support
         if (opts && Array.isArray(opts.customTickers) && opts.customTickers.length > 0) {
             state.source = 'custom';
@@ -4730,45 +4763,7 @@
         const grid = ov.querySelector('.cs-mc-grid');
         if (!grid) return;
 
-        const resizeMcTiles = () => {
-            setTimeout(() => {
-                Object.keys(state.instances).forEach(k => {
-                    const inst = state.instances[k];
-                    if (inst && inst.chart && inst.box && inst.box.clientWidth > 80) {
-                        const tileEl = inst.box.closest('.cs-mc-tile');
-                        const isMax = !!(tileEl && tileEl.classList.contains('is-maximized'));
-                        const h = isMax ? Math.max(460, Math.min(820, window.innerHeight - 205)) : state.tileHeight;
-                        try { inst.chart.applyOptions({ width: inst.box.clientWidth, height: h }); } catch (err) {}
-                        if (inst.overlayData) scheduleTileOverlayDraw(Number(k));
-                    }
-                });
-                window.dispatchEvent(new Event('resize'));
-            }, 40);
-        };
-
-        const setMaximizedSlot = (slotIdx) => {
-            const tiles = Array.from(grid.querySelectorAll('.cs-mc-tile'));
-            if (!tiles.length) return;
-            if (slotIdx == null || slotIdx < 0) {
-                grid.classList.remove('has-maximized');
-                tiles.forEach(t => t.classList.remove('is-maximized'));
-                grid.querySelectorAll('[data-mc-max]').forEach(b => { b.textContent = '⛶'; b.classList.remove('is-active'); });
-                resizeMcTiles();
-                return;
-            }
-            const wrapped = ((slotIdx % tiles.length) + tiles.length) % tiles.length;
-            grid.classList.add('has-maximized');
-            tiles.forEach((t, idx) => {
-                const on = idx === wrapped;
-                t.classList.toggle('is-maximized', on);
-                const mb = t.querySelector('[data-mc-max]');
-                if (mb) {
-                    mb.textContent = on ? '🗗' : '⛶';
-                    mb.classList.toggle('is-active', on);
-                }
-            });
-            resizeMcTiles();
-        };
+        const setMaximizedSlot = (slotIdx) => applyMcMaximizeSlot(grid, slotIdx);
 
         if (e.key === 'Escape') {
             if (!grid.classList.contains('has-maximized')) return;

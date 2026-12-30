@@ -500,14 +500,20 @@
             const noisyRe = /(\bn\.s\.a\b|\bs\.a\b|Cleveland\s+CPI|Index\b)/i;
             const todayIso = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
             if (cal && cal.calendar) {
-                (cal.calendar.us_economic || []).forEach(it => {
-                    if (!it || !it.t || !it.event) return;
+                // [v224 P1-02] Merge us_economic + all months[ym].economic (deduped) so 2027-01+ macro rollover never goes blank
+                const macroSeen = new Set();
+                const pushMacroEv = (it) => {
+                    if (!it || !it.event) return;
+                    const rawT = it.t || it.date || '';
+                    if (!rawT) return;
                     if (!highMacroRe.test(it.event) || noisyRe.test(it.event)) return;
-                    // [v206 P1-8] Convert UTC ISO timestamp to KST (+9h) so late-US events like FOMC (19:00Z = next day 04:00 KST) match KST calendar
-                    const tsMs = Date.parse(String(it.t));
+                    const tsMs = Date.parse(String(rawT));
                     const kstDate = Number.isFinite(tsMs)
                         ? new Date(tsMs + 9 * 3600000).toISOString().slice(0, 10)
-                        : String(it.t).slice(0, 10);
+                        : String(rawT).slice(0, 10);
+                    const mk = `${kstDate}|${String(it.event).trim().toLowerCase()}`;
+                    if (macroSeen.has(mk)) return;
+                    macroSeen.add(mk);
                     events.push({
                         date: kstDate,
                         badge: '🏛️',
@@ -515,7 +521,15 @@
                         sub: [it.estimate != null ? `예상 ${it.estimate}` : '', it.actual != null ? `실제 ${it.actual}` : '발표 예정'].filter(Boolean).join(' · '),
                         code: ''
                     });
-                });
+                };
+                (cal.calendar.us_economic || []).forEach(pushMacroEv);
+                if (cal.calendar.months && typeof cal.calendar.months === 'object') {
+                    Object.keys(cal.calendar.months).sort().forEach(ym => {
+                        const mObj = cal.calendar.months[ym];
+                        const eList = (mObj && Array.isArray(mObj.economic)) ? mObj.economic : [];
+                        eList.forEach(pushMacroEv);
+                    });
+                }
                 // [v206 P1-8] Gather upcoming key US earnings across all cached months (avoid slicing past Dec-01 items first)
                 const earnSeen = new Set();
                 const allEarn = [];
@@ -1488,7 +1502,7 @@
                 e.preventDefault();
                 if (dockState.railHidden) {
                     dockState.railHidden = false;
-                    try { localStorage.setItem(RAIL_HIDDEN_KEY, '0'); } catch (err) {}
+                    try { localStorage.setItem(DOCK_HIDDEN_KEY, '0'); } catch (err) {}
                     syncDockVisibility();
                     toggleTab('watch');
                 } else if (dockState.activeTab) {

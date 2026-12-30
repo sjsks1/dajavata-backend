@@ -5717,21 +5717,15 @@
         // 주말(토·일) 및 평일 장전(09:00 이전)에는 생성 시각과 실제 거래일(직전 거래일 주도 테마)을 구분 표기
         const kstNowForBrief = (() => {
             try {
-                const now = new Date();
-                const parts = new Intl.DateTimeFormat('en-US', {
-                    timeZone: 'Asia/Seoul',
-                    weekday: 'short',
-                    hour: '2-digit',
-                    hour12: false
-                }).formatToParts(now);
-                const wd = parts.find(p => p.type === 'weekday')?.value || '';
-                const hr = parseInt(parts.find(p => p.type === 'hour')?.value || '12', 10);
-                return { isWeekend: wd === 'Sat' || wd === 'Sun', isPreMarket: hr < 9 };
+                const t = getTzParts('Asia/Seoul');
+                const isHol = !!(t.ymd && KRX_HOLIDAYS_2026_2027.has(t.ymd));
+                const openMin = (t.ymd && KRX_DELAYED_OPEN_10AM.has(t.ymd)) ? 600 : 540;
+                return { isWeekend: !!t.isWeekend, isHoliday: isHol, isPreMarket: t.mins < openMin };
             } catch (e) {
-                return { isWeekend: false, isPreMarket: false };
+                return { isWeekend: false, isHoliday: false, isPreMarket: false };
             }
         })();
-        const isOffSession = kstNowForBrief.isWeekend || kstNowForBrief.isPreMarket;
+        const isOffSession = kstNowForBrief.isWeekend || kstNowForBrief.isHoliday || kstNowForBrief.isPreMarket;
         const themeDayLabel = isOffSession ? '직전 거래일 주도 테마' : '당일 주도 테마';
 
         let dispHeadline = b.headline || (isOffSession ? '직전 거래일 증시 마감 핵심 요약' : '오늘의 증시 마감 핵심 요약');

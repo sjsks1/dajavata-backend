@@ -9677,11 +9677,16 @@
             }
         },
         applySanitizedDb(rawDb) {
+            // [v224 P1-14] Capture pre-pull snapshot synchronously BEFORE overwriting localStorage
+            let preStores = null;
             try {
-                if (typeof Storage.saveRollbackSnapshot === 'function') Storage.saveRollbackSnapshot('cloud-sync-pull');
+                if (typeof Storage.collectWorkspaceStores === 'function') preStores = Storage.collectWorkspaceStores();
+                if (typeof Storage.saveRollbackSnapshot === 'function') Storage.saveRollbackSnapshot('cloud-sync-pull', preStores);
             } catch (e) {}
             const clean = typeof Storage.sanitizeTraderDb === 'function' ? Storage.sanitizeTraderDb(rawDb) : rawDb;
-            localStorage.setItem('dajavata_trader_db_v1', JSON.stringify(clean));
+            try {
+                localStorage.setItem('dajavata_trader_db_v1', JSON.stringify(clean));
+            } catch (e) {}
             return clean;
         },
         _RiskEngine: Calculator

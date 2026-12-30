@@ -464,12 +464,13 @@
             ctx.fillRect(leftX, boxTop, rightX - leftX, boxBot - boxTop);
             ctx.strokeStyle = isLight ? 'rgba(2, 132, 199, 0.35)' : 'rgba(56, 189, 248, 0.35)';
             ctx.lineWidth = 1;
-            // [v219 Track B-3] Record FRVP left/right edge drag handles
+            // [v219 Track B-3 / v224 P0-2] Record FRVP left/right edge drag handles aligned to actual start/end order
             if (pr.mode !== 'avp') {
                 const midY = (boxTop + boxBot) * 0.5;
+                const swapped = sIdx > eIdx;
                 state._dragHandles.push(
-                    { kind: 'frvp', id: pr.id, code: meta.code, handle: 'start', x: leftX, y: midY },
-                    { kind: 'frvp', id: pr.id, code: meta.code, handle: 'end', x: rightX, y: midY }
+                    { kind: 'frvp', id: pr.id, code: meta.code, handle: swapped ? 'end' : 'start', x: leftX, y: midY },
+                    { kind: 'frvp', id: pr.id, code: meta.code, handle: swapped ? 'start' : 'end', x: rightX, y: midY }
                 );
                 ctx.fillStyle = '#38bdf8';
                 ctx.beginPath(); ctx.arc(leftX, midY, 4.5, 0, Math.PI * 2); ctx.fill();
@@ -2557,6 +2558,10 @@
         const codes = [curMeta.code].concat(state.multiCmpCodes.filter(c => c !== curMeta.code)).slice(0, 4);
         const colors = ['#38bdf8', '#f59e0b', '#a855f7', '#10b981'];
 
+        if (document.body && document.body.classList.contains('tv2-replay-blind')) {
+            body.innerHTML = '<div class="tvp-empty" style="padding:28px 16px;">🙈 <b>블라인드 훈련 모드 활성 중</b><br><span style="font-size:12px;opacity:.85;">종목명·티커·날짜 스포일러 방지를 위해 4종목 수익률 비교가 보호됩니다. 정답 공개 후 이용하세요.</span></div>';
+            return;
+        }
         body.innerHTML = `
             <div class="tv2-mc-toolbar">
                 <div class="tv2-mc-chips">
@@ -3294,9 +3299,9 @@
                             <tr class="tv2-st-trow" data-st-jump="${esc(tr.entryDate)}" data-st-jump-idx="${Number.isInteger(tr.entryIdx) ? tr.entryIdx : ''}" style="cursor:pointer;">
                                 <td>${enriched.length - idx}</td>
                                 <td><span style="font-size:10px;padding:1px 5px;border-radius:4px;font-weight:700;background:${tr.isOosTr ? 'rgba(56,189,248,0.18)' : 'rgba(148,163,184,0.16)'};color:${tr.isOosTr ? '#38bdf8' : '#94a3b8'};">${candles.length < 60 ? '전체' : (tr.isOosTr ? 'OOS' : 'IS')}</span></td>
-                                <td><b>${esc(tr.entryDate)}</b></td>
+                                <td><b>${(document.body && document.body.classList.contains('tv2-replay-blind')) ? `Bar #${(tr.entryIdx != null ? tr.entryIdx + 1 : idx + 1)}` : esc(tr.entryDate)}</b></td>
                                 <td>${esc(fmtPx(tr.entryPx, meta.code))}</td>
-                                <td>${esc(tr.exitDate)}</td>
+                                <td>${(document.body && document.body.classList.contains('tv2-replay-blind')) ? `Bar #${(tr.exitIdx != null ? tr.exitIdx + 1 : idx + 1 + (tr.bars || 1))}` : esc(tr.exitDate)}</td>
                                 <td>${esc(fmtPx(tr.exitPx, meta.code))}</td>
                                 <td>${tr.bars}봉</td>
                                 <td class="${tr.pnlPct >= 0 ? 'tv2-pos' : 'tv2-neg'}"><b>${tr.pnlPct >= 0 ? '+' : ''}${tr.pnlPct.toFixed(2)}%</b></td>
@@ -3492,12 +3497,22 @@
                 const bar = candlesNow[idx];
                 if (!bar) return;
                 if (activeDrag.kind === 'frvp') {
-                    const list = getProfilesForCode(activeDrag.code);
-                    const tgt = list.find(p => p.id === activeDrag.id);
+                    const store = loadAllVpStore();
+                    const list = Array.isArray(store[activeDrag.code]) ? store[activeDrag.code] : [];
+                    const tgt = list.find(p => p && p.id === activeDrag.id);
                     if (tgt) {
                         if (activeDrag.handle === 'start') tgt.startTime = bar.time;
                         else tgt.endTime = bar.time;
-                        saveProfilesStore();
+                        const si = findBarIndexByTime(candlesNow, tgt.startTime);
+                        const ei = findBarIndexByTime(candlesNow, tgt.endTime);
+                        if (si >= 0 && ei >= 0 && si > ei) {
+                            const tmpT = tgt.startTime;
+                            tgt.startTime = tgt.endTime;
+                            tgt.endTime = tmpT;
+                            activeDrag.handle = (activeDrag.handle === 'start') ? 'end' : 'start';
+                        }
+                        store[activeDrag.code] = list;
+                        saveAllVpStore(store);
                         scheduleVpRender();
                     }
                 } else if (activeDrag.kind === 'pitchfork') {
@@ -3632,6 +3647,22 @@
                 const candidates = liquidPool.filter(x => x.code !== curCode);
                 const pick = candidates[Math.floor(Math.random() * candidates.length)] || liquidPool[0];
                 showToast('🎲 완전 블라인드 드릴 준비 중... (종목·시점 무작위 배정)');
+                // [v224 P1-07d] Engage pre-fetch blind veil BEFORE selectStock so ticker/future bars have 0ms exposure
+                state.blindReplay = true;
+                applyBlindReplayClass();
+                const chartHost = document.getElementById('cs-chart-canvas-box') || document.getElementById('cs-chart-wrapper');
+                let veil = document.getElementById('tv2-blind-prep-veil');
+                if (chartHost && !veil) {
+                    veil = document.createElement('div');
+                    veil.id = 'tv2-blind-prep-veil';
+                    veil.style.cssText = 'position:absolute;inset:0;z-index:85;display:flex;align-items:center;justify-content:center;background:rgba(9,13,24,0.96);color:#e2e8f0;font-weight:800;font-size:14px;letter-spacing:-0.01em;';
+                    veil.textContent = '🙈 블라인드 종목·과거 시점 무작위 세팅 중...';
+                    chartHost.appendChild(veil);
+                }
+                const removeVeil = () => {
+                    const vEl = document.getElementById('tv2-blind-prep-veil');
+                    if (vEl) vEl.remove();
+                };
                 try {
                     if (window.ChartScanner && typeof window.ChartScanner.selectStock === 'function') {
                         await window.ChartScanner.selectStock(pick.code, pick.name);
@@ -3648,13 +3679,20 @@
                             state.blindStartIdx = randIdx;
                             window.ChartScanner.startBarReplay(randIdx);
                             applyBlindReplayClass();
+                            removeVeil();
                             showToast(`🙈 완전 블라인드 드릴 시작! (총 ${rawC.length}봉 중 #${randIdx + 1}봉부터 실전 훈련)`);
                             return;
                         }
-                        if (++tries < 30) setTimeout(waitCandles, 250);
+                        if (++tries < 30) {
+                            setTimeout(waitCandles, 180);
+                        } else {
+                            removeVeil();
+                        }
                     };
-                    setTimeout(waitCandles, 300);
-                } catch (e) {}
+                    waitCandles();
+                } catch (e) {
+                    removeVeil();
+                }
             });
 
             inlineCtrl.appendChild(frvpBtn);

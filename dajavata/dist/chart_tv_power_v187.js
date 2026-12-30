@@ -677,9 +677,10 @@
 
         const st = getScannerState();
         const candles = getActiveCausalCandles();
-        const code = (st && st.selectedStockCode) || '';
-        const titleEl = document.querySelector('.cs-stock-title, #cs-active-stock-name');
-        const stockName = titleEl ? titleEl.textContent.trim() : code;
+        const isBlind = !!(document.body && document.body.classList.contains('tv2-replay-blind'));
+        const code = isBlind ? 'BLIND' : ((st && st.selectedStockCode) || '');
+        const titleEl = document.querySelector('#cs-stock-header .cs-sh-name, .cs-stock-title, #cs-active-stock-name');
+        const stockName = isBlind ? '🙈 블라인드 종목' : ((st && st.currentStock && st.currentStock.name) || (titleEl ? titleEl.textContent.trim() : '') || code);
         const body = document.getElementById('tvp-gauge-body');
         if (body) {
             body.innerHTML = renderGaugeWidgetHtml(candles, {
@@ -915,7 +916,7 @@
         let strip = document.getElementById('tvp-event-strip');
         if (!state.eventsEnabled || document.body.classList.contains('tv2-replay-blind')) {
             if (strip) strip.innerHTML = '';
-            hideEventTooltip();
+            hideEventTooltip(true);
             return;
         }
         const st = getScannerState();
@@ -1802,8 +1803,9 @@
         if (!st) return null;
         const code = String((st.currentStock && st.currentStock.code) || st.selectedStockCode || '').trim().toUpperCase();
         if (!code) return null;
-        const titleEl = document.querySelector('.cs-stock-title, #cs-active-stock-name');
-        const name = (st.currentStock && st.currentStock.name) || (titleEl ? titleEl.textContent.trim() : '') || code;
+        const titleEl = document.querySelector('#cs-stock-header .cs-sh-name, .cs-stock-title, #cs-active-stock-name');
+        const isBlindMeta = !!(document.body && document.body.classList.contains('tv2-replay-blind'));
+        const name = isBlindMeta ? '🙈 블라인드 종목' : ((st.currentStock && st.currentStock.name) || (titleEl ? titleEl.textContent.trim() : '') || code);
         return { code, name };
     }
 
@@ -2045,6 +2047,16 @@
             scheduleSessionBreaksRender();
             if (state.gaugeOpen) openOrRefreshGaugeModal(false);
             if (state.seasonalsOpen) openOrRefreshSeasonalsModal(false);
+        });
+        window.addEventListener('dajavata:blind-changed', () => {
+            hideEventTooltip(true);
+            if (state.eventsEnabled) scheduleEventRender();
+            scheduleSessionBreaksRender();
+            if (state.gaugeOpen) openOrRefreshGaugeModal(false);
+            if (state.seasonalsOpen) {
+                if (document.body && document.body.classList.contains('tv2-replay-blind')) closeSeasonalsModal();
+                else openOrRefreshSeasonalsModal(false);
+            }
         });
         window.addEventListener('dajavata:candle-colors-changed', () => {
             if (state.gaugeOpen) openOrRefreshGaugeModal(false);

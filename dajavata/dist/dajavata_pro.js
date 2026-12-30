@@ -6386,6 +6386,7 @@
     function navigateProView(viewName, pushHistory = true) {
         const box = document.getElementById('pro-workspace-container');
         if (!box) return;
+        if (typeof window._dajavataBumpNavSeq === 'function') window._dajavataBumpNavSeq();
         closeMobileSidebarIfOpen();
         if (viewName === 'custom-screener') {
             if (typeof window.dajavataUpdateSeoMeta === 'function') {

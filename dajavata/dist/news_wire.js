@@ -186,7 +186,7 @@
         const idsToMark = [id];
         // [v217 P2] Cluster-aware read: if dismissing a collapsed cluster card in unreadOnly mode, mark its hidden dupes read too
         if (state.dedupeEnabled && !state.expandedClusters.has(id) && Array.isArray(state._lastClusters)) {
-            const cl = state._lastClusters.find((c) => c && c.rep && String(c.rep.id) === id);
+            const cl = state._lastClusters.find((c) => c && c.item && String(c.item.id) === id);
             if (cl && Array.isArray(cl.dupes)) {
                 cl.dupes.forEach((d) => { if (d && d.id) idsToMark.push(String(d.id)); });
             }

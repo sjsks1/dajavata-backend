@@ -99,6 +99,8 @@
     }
 
     function isScannerVisible() {
+        const fv = document.getElementById('formula-vault-container');
+        if (fv && fv.style.display !== 'none' && fv.offsetParent !== null) return false;
         const el = document.getElementById('chart-scanner-container');
         return !!(el && el.style.display !== 'none' && el.offsetParent !== null);
     }
@@ -515,7 +517,7 @@
     }
 
     // [v193 TV2-03 / v197 V01] Strictly causal ATR-14 Renko brick builder (emits bricks only after ATR-14 is established)
-    function computeRenkoCandles(candles) {
+    function computeRenkoCandles(candles, mutateState = true) {
         if (!Array.isArray(candles) || candles.length < 16) return candles || [];
         let trSum = 0;
         const atrLen = Math.min(14, candles.length - 2);
@@ -547,12 +549,16 @@
             }
         }
         if (out.length >= 2) {
-            ws.renkoFallbackActive = false;
-            ws.renkoBrickCount = out.length;
+            if (mutateState) {
+                ws.renkoFallbackActive = false;
+                ws.renkoBrickCount = out.length;
+            }
             return out;
         }
-        ws.renkoFallbackActive = true;
-        ws.renkoBrickCount = out.length;
+        if (mutateState) {
+            ws.renkoFallbackActive = true;
+            ws.renkoBrickCount = out.length;
+        }
         return candles;
     }
 
@@ -626,7 +632,7 @@
         if (t === 'candle' || t === 'heikin' || t === 'renko') {
             const rawPlot = (t === 'heikin')
                 ? computeHeikinAshi(baseCandles)
-                : (t === 'renko' ? computeRenkoCandles(baseCandles) : baseCandles);
+                : (t === 'renko' ? computeRenkoCandles(baseCandles, false) : baseCandles);
             const plotData = decoratePrevCloseColors(rawPlot, colors, isHollow);
             try {
                 cSer.applyOptions({
@@ -996,11 +1002,20 @@
         const lr = ts.getVisibleLogicalRange();
         if (!lr) return;
 
-        // [v202 P0-1 / P1-10] Use computeHeikinAshi (fixed ReferenceError) & computeRenkoCandles for Renko H/L indexing
+        // [v202 P0-1 / P1-10 / v224 P3-3] Cache transformed HA/Renko per candle version for 60fps pan/zoom
         const isLineLike = (ws.chartType === 'line' || ws.chartType === 'area' || ws.chartType === 'baseline');
-        const plotCandles = (ws.chartType === 'heikin')
-            ? computeHeikinAshi(candles)
-            : (ws.chartType === 'renko' ? computeRenkoCandles(candles) : candles);
+        let plotCandles = candles;
+        if (ws.chartType === 'heikin' || ws.chartType === 'renko') {
+            const lastC = candles[candles.length - 1];
+            const cacheKey = `${ws.chartType}|${candles.length}|${lastC ? lastC.time : ''}|${lastC ? lastC.close : ''}`;
+            if (ws._hlTransformKey === cacheKey && Array.isArray(ws._hlTransformBars)) {
+                plotCandles = ws._hlTransformBars;
+            } else {
+                plotCandles = ws.chartType === 'heikin' ? computeHeikinAshi(candles) : computeRenkoCandles(candles, false);
+                ws._hlTransformKey = cacheKey;
+                ws._hlTransformBars = plotCandles;
+            }
+        }
         const fromIdx = Math.max(0, Math.floor(lr.from));
         const toIdx = Math.min(plotCandles.length - 1, Math.ceil(lr.to));
         if (toIdx - fromIdx < 3) return;
@@ -1121,8 +1136,8 @@
         const volNum = Number(b.volume || 0);
         const volTxt = volNum >= 1e8 ? `${(volNum / 1e8).toFixed(2)}억` : (volNum >= 1e4 ? `${(volNum / 1e4).toFixed(1)}만` : (volNum > 0 ? Math.round(volNum).toLocaleString() : '-'));
         const cls = chgPct >= 0 ? 'is-up' : 'is-down';
-        // [v223 Wave 4-1] Data freshness / reliability chip (확정 / 진행중 / 일부 누락 / 리플레이) with 1-click metadata popover (Blind-mode safe)
-        const dsMeta = (st && st.currentDataMeta) || {};
+        // [v223 Wave 4-1 / v224 P1-05] Data freshness / reliability chip (확정 / 진행중 / 일부 누락 / 리플레이)
+        const dsMeta = (st && (st.currentDatasetMeta || st.currentDataMeta)) || {};
         const isPartial = !!dsMeta.partial;
         const isReplayNow = !!(st && st.replayMode);
         const isForming = !!(st && st.lastCandleIsForming);
@@ -1976,6 +1991,11 @@
             };
             applyLivePriceToActiveChart(cd, px, chg, tick.tsMs, true, tick.tradeVol, tick.seqId || null);
             updateCryptoMicroStrip(cd);
+            const _nowLeg = Date.now();
+            if (!ws.lastHoverBar && (_nowLeg - (ws._lastWsLegTs || 0) > 250)) {
+                ws._lastWsLegTs = _nowLeg;
+                updateOhlcvLegendBar(null, getActiveSourceCandles());
+            }
         }
     }
 
@@ -2795,8 +2815,18 @@
             updateOhlcvLegendBar(null, getActiveSourceCandles());
         });
 
+        window.addEventListener('dajavata:blind-changed', () => {
+            ws.lastHoverBar = null;
+            const dsPop = document.getElementById('cwp-data-status-pop');
+            if (dsPop) dsPop.remove();
+            updateOhlcvLegendBar(null, getActiveSourceCandles());
+            if (ws.drawerOpen) renderDrawerBody();
+        });
+
         window.addEventListener('dajavata:replay-step', () => {
             ws.lastHoverBar = null;
+            const dsPop = document.getElementById('cwp-data-status-pop');
+            if (dsPop) dsPop.remove();
             const st = getScannerState();
             if (st && st.replayMode) {
                 closeUpbitCandleWs();
@@ -2806,6 +2836,7 @@
                 syncUpbitCandleWs();
             }
             updateOhlcvLegendBar(null, getActiveSourceCandles());
+            if (ws.drawerOpen) renderDrawerBody();
             // [v180 D-08] Keep #cwp-ratio-banner strictly causal on the sliced replay range (0 future ratio leak)
             if (ws.ratioActive) {
                 const bEl = document.getElementById('cwp-ratio-banner');

@@ -5226,6 +5226,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const stockMenus = document.querySelectorAll('#stock-menu-list li');
     stockMenus.forEach(menu => {
         menu.addEventListener('click', async (e) => {
+            const _actStock = menu.getAttribute('data-action');
+            if (_actStock === 'custom-screener') return; // [v224 P1-01] Handled exclusively by dajavata_pro.js
             e.preventDefault();
             showDefaultView();
             document.querySelectorAll('.menu-section li').forEach(li => li.classList.remove('active'));
@@ -5575,10 +5577,11 @@ document.addEventListener('DOMContentLoaded', () => {
     const traderMenus = document.querySelectorAll('#trader-menu-list li');
     traderMenus.forEach(menu => {
         menu.addEventListener('click', (e) => {
+            const action = menu.getAttribute('data-action');
+            if (action === 'pro-watchlist') return; // [v224 P1-01] Handled exclusively by dajavata_pro.js
             e.preventDefault();
             currentMode = 'trader';
             if (window.updateAdminUI) window.updateAdminUI();
-            const action = menu.getAttribute('data-action');
             updateUrlState({ view: 'trader', tab: action, id: null, name: null, action: null });
             setPageSeo("트레이더 룸", "다자바타 트레이더 맞춤형 매매 시나리오 및 리스크 관리 도구");
             if (window.ChartScanner) {
