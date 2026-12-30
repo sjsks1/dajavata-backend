@@ -280,20 +280,26 @@
         } catch (e) {}
     }
 
-    // [v226 U2] Highlight Calendar rail icon when Watchlist/Plan stock has an earnings/lockup event within D-3 (0 extra API)
-    function updateRailCalBadge() {
-        const badge = document.getElementById('tvd-rail-cal-badge');
-        const pool = Array.isArray(dockState.calendarFullCache) ? dockState.calendarFullCache : dockState.calendarCache;
-        if (!badge || !Array.isArray(pool)) return;
+    // [v226 U2 / v229 P1-03] Collect all user-tracked codes (Watchlist + Trader Plans + X-Ray + News Watch)
+    function collectUserUniverseCodes() {
         const myCodes = new Set();
         try {
-            if (window.DajavataUserUniverse && typeof window.DajavataUserUniverse.getCodes === 'function') {
-                window.DajavataUserUniverse.getCodes().forEach(c => myCodes.add(String(c || '').toUpperCase()));
+            if (window.DajavataUserUniverse && typeof window.DajavataUserUniverse.getUniverse === 'function') {
+                const uni = window.DajavataUserUniverse.getUniverse();
+                if (uni && uni.codes) uni.codes.forEach(c => myCodes.add(String(c || '').toUpperCase()));
             }
             const wl = JSON.parse(localStorage.getItem(WATCHLIST_KEY) || '[]');
             if (Array.isArray(wl)) wl.forEach(x => { if (x && x.code) myCodes.add(String(x.code).toUpperCase()); });
         } catch (e) {}
-        if (!myCodes.size) { badge.style.display = 'none'; return; }
+        return myCodes;
+    }
+
+    function updateRailCalBadge() {
+        const badge = document.getElementById('tvd-rail-cal-badge');
+        const pool = Array.isArray(dockState.calendarFullCache) ? dockState.calendarFullCache : dockState.calendarCache;
+        if (!badge || !Array.isArray(pool)) return;
+        const myCodes = collectUserUniverseCodes();
+        if (!myCodes.size) { badge.style.display = 'none'; dockState.calD3Hits = 0; return; }
         const todayMs = Date.parse(new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10) + 'T00:00:00Z');
         const hits = [];
         pool.forEach(ev => {
@@ -304,6 +310,7 @@
             const diffD = Math.round((evMs - todayMs) / 86400000);
             if (diffD >= 0 && diffD <= 3) hits.push(`${c}(D-${diffD})`);
         });
+        dockState.calD3Hits = hits.length;
         if (hits.length > 0) {
             badge.textContent = String(Math.min(9, hits.length));
             badge.title = `D-3 내 종목 임박 일정: ${hits.slice(0, 4).join(', ')}`;
@@ -638,6 +645,7 @@
             dockState.calendarCache = finalEvs.slice(0, 45);
             const fullUp = dedup((dockState.calendarAllEvents || events).filter(ev => ev.date && ev.date >= todayIso)).sort((a, b) => a.date.localeCompare(b.date));
             dockState.calendarFullCache = fullUp.length ? fullUp : finalEvs;
+            dockState.calendarCacheDate = todayIso;
             updateRailCalBadge();
         } catch (e) {
             dockState.calendarCache = [];
@@ -1038,6 +1046,9 @@
             try { localStorage.setItem(DOCK_HIDDEN_KEY, '0'); } catch (e) {}
         }
         dockState.activeTab = (dockState.activeTab === tabId) ? null : tabId;
+        if (dockState.activeTab === 'calendar' && dockState.calD3Hits > 0) {
+            dockState.calendarFilter = 'mine';
+        }
         if (dockState.activeTab === 'notes') {
             const cur = getCurrentScannerStock();
             if (cur && cur.code) dockState.noteSelectedCode = cur.code;
@@ -1281,7 +1292,31 @@
         window.addEventListener('storage', () => refreshIfOpen(null));
 
         updateRailAlertBadge();
+        updateRailCalBadge();
         syncDockVisibility();
+        // [v229 P1-03 / U-C] Proactively load D-3 calendar badge on idle ONLY when user has saved stocks (0KB cost for new visitors)
+        const scheduleProactiveCalBadge = () => {
+            if (!isDesktopDockViewport()) return;
+            if (collectUserUniverseCodes().size > 0 && !dockState.calendarCache && !dockState.calendarLoading) {
+                ensureCalendarCache();
+            }
+        };
+        if (typeof window.requestIdleCallback === 'function') {
+            window.requestIdleCallback(() => setTimeout(scheduleProactiveCalBadge, 1800), { timeout: 4000 });
+        } else {
+            setTimeout(scheduleProactiveCalBadge, 2200);
+        }
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) return;
+            const todayNow = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+            if (dockState.calendarCacheDate && dockState.calendarCacheDate !== todayNow) {
+                dockState.calendarCache = null;
+                dockState.calendarFullCache = null;
+                if (collectUserUniverseCodes().size > 0 || dockState.activeTab === 'calendar') ensureCalendarCache();
+            } else {
+                updateRailCalBadge();
+            }
+        });
     }
 
     function boot() {
@@ -1569,6 +1604,7 @@
         close: closeDrawer,
         refresh: () => {
             updateRailAlertBadge();
+            updateRailCalBadge();
             if (dockState.activeTab) renderDrawerBody();
         },
         getState: () => ({ ...dockState }),

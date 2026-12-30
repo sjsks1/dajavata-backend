@@ -757,8 +757,10 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         toast.textContent = message;
         toast.style.opacity = '1';
-        setTimeout(() => {
+        if (toast._hideTimer) clearTimeout(toast._hideTimer);
+        toast._hideTimer = setTimeout(() => {
             toast.style.opacity = '0';
+            toast._hideTimer = null;
         }, 2200);
     }
 
@@ -2086,14 +2088,23 @@ document.addEventListener('DOMContentLoaded', () => {
                     const dispatched = await dispatchRouteFromUrl(true);
                     if (!dispatched) {
                         renderTable(window.allThemes, 'themes');
-                        showMainHomeView(false);
+                        const mhAlready = document.querySelector('#main-home-dashboard .mh-idx-grid');
+                        if (!mhAlready || currentMode !== 'home') {
+                            showMainHomeView(false);
+                        } else if (window.MainHome && typeof window.MainHome.refreshBriefing === 'function') {
+                            window.MainHome.refreshBriefing();
+                        }
                     }
                 }
             } else if (currentMode === 'home') {
                 const defViewEl = document.getElementById('default-view-container');
                 const mhDash = document.getElementById('main-home-dashboard');
-                if (mhDash && mhDash.style.display !== 'none' && (!defViewEl || defViewEl.style.display !== 'none') && window.MainHome && typeof window.MainHome.render === 'function') {
-                    window.MainHome.render();
+                if (mhDash && mhDash.style.display !== 'none' && (!defViewEl || defViewEl.style.display !== 'none') && window.MainHome) {
+                    const hmTab = (typeof window.MainHome.getHeatmapTab === 'function') ? window.MainHome.getHeatmapTab() : '';
+                    if (hmTab === 'THEME' || hmTab === 'RRG') {
+                        if (typeof window.MainHome.renderSafe === 'function') window.MainHome.renderSafe(true);
+                        else if (typeof window.MainHome.render === 'function') window.MainHome.render();
+                    }
                 }
             } else if (currentMode === 'themes' && !isThemeDetail) {
                 currentDataList = filterThemesByAction(window.allThemes, previousState && previousState.themeAction ? previousState.themeAction : 'all');
@@ -2141,7 +2152,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 'quant-etf-finder', 'quant-calendar', 'quant-guru', 'quant-money-flow', 'quant-crypto-desk',
                 'market-note', 'market-intel',
                 'news-wire', 'news',
-                'community',
+                'community', 'community-hub',
                 'formula-vault', 'scanner', 'screener', 'watchlist', 'pro-watchlist', 'crypto-desk'
             ]);
             if (v && fastViews.has(v)) {
@@ -8865,27 +8876,34 @@ document.addEventListener('DOMContentLoaded', () => {
         syncThemeIcon();
         new MutationObserver(syncThemeIcon).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 
-        // [v226 U1] PC Topbar Quick Display Popover (Light/Dark · OLED Pure Black · Global Color Flip)
+        // [v226 U1 / v229 P1-01] PC Topbar Quick Display Popover (Light/Dark · OLED Pure Black · Global Color Flip)
         const tnUxBtn = document.getElementById('dj-topnav-ux-btn');
         if (tnUxBtn && !tnUxBtn.dataset.uxPopBound) {
             tnUxBtn.dataset.uxPopBound = '1';
+            let activeOutHandler = null;
+            let activeEscHandler = null;
             const closeUxPop = () => {
                 const p = document.getElementById('dj-topnav-ux-pop');
                 if (p) p.remove();
+                if (activeOutHandler) { document.removeEventListener('click', activeOutHandler); activeOutHandler = null; }
+                if (activeEscHandler) { document.removeEventListener('keydown', activeEscHandler); activeEscHandler = null; }
                 tnUxBtn.setAttribute('aria-expanded', 'false');
             };
             tnUxBtn.addEventListener('click', (ev) => {
                 ev.stopPropagation();
                 if (document.getElementById('dj-topnav-ux-pop')) { closeUxPop(); return; }
+                if (typeof closeAllDropdowns === 'function') closeAllDropdowns();
                 const isLight = document.body.classList.contains('light-theme');
-                const isOled = document.body.classList.contains('oled-black-theme');
+                const isOled = document.body.classList.contains('oled-black-theme') && !isLight;
                 const isGlobal = document.body.classList.contains('global-colors-theme');
+                const rightOffset = document.body.classList.contains('tvd-rail-visible') ? '52px' : '14px';
+                const popBg = isLight ? '#ffffff' : (isOled ? '#000000' : '#0f172a');
                 const pop = document.createElement('div');
                 pop.id = 'dj-topnav-ux-pop';
                 pop.setAttribute('role', 'dialog');
                 pop.setAttribute('aria-label', '화면 테마·색상 빠른 설정');
-                pop.style.cssText = `position:fixed;top:56px;right:14px;z-index:1200;width:252px;padding:12px;border-radius:12px;background:${isLight ? '#ffffff' : '#0f172a'};color:${isLight ? '#0f172a' : '#f1f5f9'};border:1px solid ${isLight ? '#cbd5e1' : 'rgba(56,189,248,0.34)'};box-shadow:0 14px 36px rgba(0,0,0,0.35);font-size:12.5px;`;
-                const rowStyle = `display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;padding:8px 10px;border-radius:8px;border:1px solid ${isLight ? '#e2e8f0' : 'rgba(148,163,184,0.2)'};background:${isLight ? '#f8fafc' : 'rgba(30,41,59,0.55)'};color:inherit;cursor:pointer;font-size:12px;font-weight:700;margin-top:6px;text-align:left;`;
+                pop.style.cssText = `position:fixed;top:56px;right:${rightOffset};z-index:2100;width:256px;padding:12px;border-radius:12px;background:${popBg};color:${isLight ? '#0f172a' : '#f1f5f9'};border:1px solid ${isLight ? '#cbd5e1' : 'rgba(56,189,248,0.36)'};box-shadow:0 14px 36px rgba(0,0,0,0.42);font-size:12.5px;`;
+                const rowStyle = `display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;padding:8px 10px;border-radius:8px;border:1px solid ${isLight ? '#e2e8f0' : 'rgba(148,163,184,0.2)'};background:${isLight ? '#f8fafc' : (isOled ? '#0a0a0a' : 'rgba(30,41,59,0.55)')};color:inherit;cursor:pointer;font-size:12px;font-weight:700;margin-top:6px;text-align:left;`;
                 pop.innerHTML = `
                     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
                         <strong style="font-size:12.5px;">🎨 화면 빠른 설정</strong>
@@ -8904,9 +8922,13 @@ document.addEventListener('DOMContentLoaded', () => {
                     closeUxPop();
                 });
                 pop.querySelector('#dj-ux-pop-oled').addEventListener('click', () => {
-                    if (window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.toggleOledBlack === 'function') {
-                        window.DajavataWorkspaceUX.toggleOledBlack();
+                    if (window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.toggleOled === 'function') {
+                        window.DajavataWorkspaceUX.toggleOled();
                     } else {
+                        if (document.body.classList.contains('light-theme')) {
+                            const orig = document.getElementById('footer-theme-toggle');
+                            if (orig) orig.click();
+                        }
                         document.body.classList.toggle('oled-black-theme');
                     }
                     closeUxPop();
@@ -8919,14 +8941,19 @@ document.addEventListener('DOMContentLoaded', () => {
                     }
                     closeUxPop();
                 });
-                const onOut = (e2) => {
-                    if (!pop.isConnected) { document.removeEventListener('click', onOut); return; }
+                activeOutHandler = (e2) => {
+                    if (!pop.isConnected) { closeUxPop(); return; }
                     if (!pop.contains(e2.target) && !tnUxBtn.contains(e2.target)) {
                         closeUxPop();
-                        document.removeEventListener('click', onOut);
                     }
                 };
-                setTimeout(() => document.addEventListener('click', onOut), 0);
+                activeEscHandler = (e2) => {
+                    if (e2.key === 'Escape') closeUxPop();
+                };
+                setTimeout(() => {
+                    if (activeOutHandler) document.addEventListener('click', activeOutHandler);
+                    if (activeEscHandler) document.addEventListener('keydown', activeEscHandler);
+                }, 0);
             });
         }
 

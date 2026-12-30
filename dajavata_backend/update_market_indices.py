@@ -62,158 +62,16 @@ def _pnum(v, default=0.0):
 
 
 def fetch_yahoo_index(item_pair):
-    k, sym = item_pair
-    enc = urllib.parse.quote(sym)
-    for host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
-        url = f"https://{host}/v8/finance/chart/{enc}?interval=15m&range=1d"
-        try:
-            r = requests.get(url, headers={"User-Agent": HEADERS["User-Agent"]}, timeout=4)
-            if r.status_code != 200:
-                continue
-            res = (r.json().get("chart") or {}).get("result")
-            if not res:
-                continue
-            m = res[0].get("meta") or {}
-            q = ((res[0].get("indicators") or {}).get("quote") or [{}])[0]
-            ts_raw = res[0].get("timestamp") or []
-            cl_raw = q.get("close") or []
-            pts_pair = [
-                (int(t), round(float(c), 2))
-                for t, c in zip(ts_raw, cl_raw)
-                if t is not None and c is not None
-            ]
-            closes = [p[1] for p in pts_pair]
-            highs = [float(x) for x in (q.get("high") or []) if x is not None]
-            lows = [float(x) for x in (q.get("low") or []) if x is not None]
-            price = float(m.get("regularMarketPrice") or (closes[-1] if closes else 0))
-            if price <= 0:
-                continue
-            prev = float(m.get("chartPreviousClose") or m.get("previousClose") or (closes[0] if closes else price))
-            # [v165 P1-16] On weekends/holidays Yahoo sets previousClose == regularMarketPrice for futures/rates -> fetch 5d daily last-2-closes
-            if prev > 0 and abs(price - prev) < 1e-6 and ("=F" in sym or sym in ("^TNX", "^VIX", "DX-Y.NYB")):
-                try:
-                    r5 = requests.get(f"https://{host}/v8/finance/chart/{enc}?interval=1d&range=5d", headers={"User-Agent": HEADERS["User-Agent"]}, timeout=4)
-                    if r5.status_code == 200:
-                        res5 = (r5.json().get("chart") or {}).get("result") or []
-                        if res5:
-                            dc = [float(x) for x in (((res5[0].get("indicators") or {}).get("quote") or [{}])[0].get("close") or []) if x is not None and float(x) > 0]
-                            for c_prev in reversed(dc[:-1]):
-                                if abs(price - c_prev) > 1e-6:
-                                    prev = c_prev
-                                    break
-                except Exception:
-                    pass
-            chg = round(price - prev, 2)
-            chg_pct = round((chg / prev) * 100, 2) if prev else 0.0
-            day_high = float(m.get("regularMarketDayHigh") or (max(highs) if highs else price))
-            day_low = float(m.get("regularMarketDayLow") or (min(lows) if lows else price))
-            h52 = float(m.get("fiftyTwoWeekHigh") or max(price, day_high))
-            l52 = float(m.get("fiftyTwoWeekLow") or min(price, day_low))
-
-            # [v228 Plan A] Extract exact regular-session bounds & bar timestamps for honest proportional X-axis rendering
-            reg_p = (m.get("currentTradingPeriod") or {}).get("regular") or {}
-            sess_start = int(reg_p.get("start") or 0)
-            sess_end = int(reg_p.get("end") or 0)
-            # Yahoo legacy metadata reports KRX close as 15:00 (21600s); normalize to official 15:30 KST (23400s)
-            if k in ("KOSPI", "KOSDAQ") and sess_start > 0 and (sess_end - sess_start) == 21600:
-                sess_end = sess_start + 23400
-            now_epoch = int(datetime.datetime.now(datetime.timezone.utc).timestamp())
-            rmt = int(m.get("regularMarketTime") or 0)
-
-            # Early-session (<6 15m bars): fetch 1m real intraday bars so even minute 2 after open renders true curve
-            if len(pts_pair) < 6:
-                try:
-                    r1m = requests.get(f"https://{host}/v8/finance/chart/{enc}?interval=1m&range=1d", headers={"User-Agent": HEADERS["User-Agent"]}, timeout=4)
-                    if r1m.status_code == 200:
-                        res1m = (r1m.json().get("chart") or {}).get("result") or []
-                        if res1m:
-                            t1m = res1m[0].get("timestamp") or []
-                            c1m = (((res1m[0].get("indicators") or {}).get("quote") or [{}])[0].get("close")) or []
-                            p1m = [(int(t), round(float(c), 2)) for t, c in zip(t1m, c1m) if t is not None and c is not None]
-                            if len(p1m) > len(pts_pair):
-                                pts_pair = p1m
-                except Exception:
-                    pass
-
-            # Keep points inside the active regular session when bounds are valid
-            if sess_start > 0 and sess_end > sess_start:
-                in_sess = [p for p in pts_pair if sess_start - 300 <= p[0] <= sess_end + 300]
-                if in_sess:
-                    pts_pair = in_sess
-
-            # Non-live fallback only when session is closed/missing and still <2 bars
-            in_live_sess = (sess_start > 0 and sess_end > sess_start and sess_start <= now_epoch < sess_end)
-            if len(pts_pair) < 2 and not in_live_sess:
-                try:
-                    r5m = requests.get(f"https://{host}/v8/finance/chart/{enc}?interval=15m&range=5d", headers={"User-Agent": HEADERS["User-Agent"]}, timeout=4)
-                    if r5m.status_code == 200:
-                        res5m = (r5m.json().get("chart") or {}).get("result") or []
-                        if res5m:
-                            t5m = res5m[0].get("timestamp") or []
-                            c5m = (((res5m[0].get("indicators") or {}).get("quote") or [{}])[0].get("close")) or []
-                            p5m = [(int(t), round(float(c), 2)) for t, c in zip(t5m, c5m) if t is not None and c is not None]
-                            if len(p5m) >= 4:
-                                pts_pair = p5m[-12:]
-                                sess_start, sess_end = pts_pair[0][0], pts_pair[-1][0]
-                except Exception:
-                    pass
-
-            # Anchor terminal live/close point accurately
-            if sess_start > 0 and sess_end > sess_start:
-                if k in ("KOSPI", "KOSDAQ") and now_epoch >= sess_end:
-                    last_ts = sess_end
-                elif sess_start <= rmt <= sess_end:
-                    last_ts = rmt
-                elif pts_pair:
-                    last_ts = min(sess_end, max(pts_pair[-1][0], min(now_epoch, sess_end)))
-                else:
-                    last_ts = max(sess_start + 60, min(now_epoch, sess_end))
-            else:
-                last_ts = rmt or (pts_pair[-1][0] if pts_pair else now_epoch)
-
-            px_r = round(price, 2)
-            if pts_pair:
-                if abs(last_ts - pts_pair[-1][0]) <= 60:
-                    pts_pair[-1] = (max(pts_pair[-1][0], last_ts), px_r)
-                elif last_ts > pts_pair[-1][0]:
-                    pts_pair.append((last_ts, px_r))
-                else:
-                    pts_pair[-1] = (pts_pair[-1][0], px_r)
-            elif sess_start > 0 and sess_end > sess_start:
-                pts_pair = [(sess_start, round(prev, 2)), (max(sess_start + 60, min(last_ts, sess_end)), px_r)]
-            else:
-                pts_pair = [(now_epoch - 60, round(prev, 2)), (now_epoch, px_r)]
-
-            # Downsample evenly to at most 16 points, preserving first and terminal point
-            if len(pts_pair) > 16:
-                idxs = [round(i * (len(pts_pair) - 1) / 15) for i in range(16)]
-                seen_i = []
-                for ix in idxs:
-                    if not seen_i or ix != seen_i[-1]:
-                        seen_i.append(ix)
-                pts_pair = [pts_pair[ix] for ix in seen_i]
-
-            series = [p[1] for p in pts_pair]
-            series_ts = [p[0] for p in pts_pair]
-            out_obj = {
-                "price": px_r,
-                "prev": round(prev, 2),
-                "chg": chg,
-                "chgPct": chg_pct,
-                "high": round(day_high, 2),
-                "low": round(day_low, 2),
-                "high52": round(h52, 2),
-                "low52": round(l52, 2),
-                "series": series,
-                "seriesTs": series_ts,
-            }
-            if sess_start > 0 and sess_end > sess_start:
-                out_obj["sessionStart"] = sess_start
-                out_obj["sessionEnd"] = sess_end
-            return k, out_obj
-        except Exception:
-            continue
-    return k, None
+    try:
+        from market_indices_core import fetch_yahoo_index_canonical
+    except ImportError:
+        from dajavata_backend.market_indices_core import fetch_yahoo_index_canonical
+    return fetch_yahoo_index_canonical(
+        item_pair,
+        http_get=requests.get,
+        user_agent=HEADERS["User-Agent"],
+        timeout=4.0,
+    )
 
 
 def overlay_naver_kr_index(idx_code, existing=None):

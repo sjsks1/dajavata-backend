@@ -1170,13 +1170,21 @@
 
         const maxYoyAbs = Math.max(50, ...allHs.map(x => Math.abs(Number(x.yoyPct) || 0)));
 
-        // [v226 U3] Aggregate up to 6 distinct leader stocks from top accelerating / high-YoY K-Export HS items
+        // [v226 U3 / v229 P3-6] Aggregate up to 6 distinct leader stocks from top accelerating / high-YoY K-Export HS items (prioritizing active category & excluding null YoY)
         const _accelBatchPairs = (() => {
             const seen = new Set();
             const out = [];
-            const sorted = allHs.slice().sort((a, b) => (Number(b.yoyPct) || 0) - (Number(a.yoyPct) || 0));
-            sorted.forEach(h => {
-                if (!h || !h.related || Number(h.yoyPct) < 0) return;
+            const scoreHs = (h) => {
+                const yoy = (h && h.yoyPct != null && Number.isFinite(Number(h.yoyPct))) ? Number(h.yoyPct) : -999;
+                const mom3 = (h && h.accel3mPct != null && Number.isFinite(Number(h.accel3mPct))) ? Number(h.accel3mPct) : 0;
+                return (mom3 > 0 ? 1000 + mom3 : 0) + yoy;
+            };
+            const primary = (state.hsCategory && state.hsCategory !== 'all' && Array.isArray(filteredHs) && filteredHs.length)
+                ? filteredHs.slice().sort((a, b) => scoreHs(b) - scoreHs(a))
+                : [];
+            const rest = allHs.slice().sort((a, b) => scoreHs(b) - scoreHs(a));
+            primary.concat(rest).forEach(h => {
+                if (!h || !h.related || h.yoyPct == null || !Number.isFinite(Number(h.yoyPct)) || Number(h.yoyPct) <= 0) return;
                 String(h.related).split('·').map(s => s.trim()).forEach(nm => {
                     const cd = RELATED_STOCK_CODES[nm];
                     if (cd && !seen.has(cd) && out.length < 6) {
@@ -1742,10 +1750,16 @@
                 if (state.lockupMarket === '코스닥' || state.lockupMarket === 'kosdaq') return m.includes('코스닥') || m.includes('KOSDAQ');
                 return !m.includes('코스피') && !m.includes('KOSPI') && !m.includes('유가') && !m.includes('코스닥') && !m.includes('KOSDAQ');
             };
+            const ddayF = state.lockupDdayFilter || 'all';
             const list = upcomingEst.filter(it => {
                 if (ignoreFilters) return true;
                 if (!matchLockupMarket(it)) return false;
                 if (state.lockupMineOnly && !isUserLockupStock(it, uSet)) return false;
+                if (ddayF === 'd7' || ddayF === 'd30') {
+                    const dd = diffDaysFromToday(it.date);
+                    const maxD = ddayF === 'd7' ? 7 : 30;
+                    if (dd == null || dd < 0 || dd > maxD) return false;
+                }
                 const q = (state.lockupQuery || '').trim().toLowerCase();
                 if (q && !(String(it.name || '').toLowerCase().includes(q) || String(it.code || '').toLowerCase().includes(q) || String(it.date || '').includes(q) || String(it.milestone || '').toLowerCase().includes(q))) return false;
                 return true;
@@ -2534,9 +2548,15 @@
                         if (state.lockupMarket === '코스닥' || state.lockupMarket === 'kosdaq') return m.includes('코스닥') || m.includes('KOSDAQ');
                         return !m.includes('코스피') && !m.includes('KOSPI') && !m.includes('유가') && !m.includes('코스닥') && !m.includes('KOSDAQ');
                     };
+                    const ddayIcs = state.lockupDdayFilter || 'all';
                     const estRows = (lockObj.upcomingEstimated || []).filter(it => {
                         if (!matchLockupMktIcs(it)) return false;
                         if (state.lockupMineOnly && !isUserLockupStock(it, uSet)) return false;
+                        if (ddayIcs === 'd7' || ddayIcs === 'd30') {
+                            const dd = diffDaysFromToday(it.date);
+                            const maxD = ddayIcs === 'd7' ? 7 : 30;
+                            if (dd == null || dd < 0 || dd > maxD) return false;
+                        }
                         if (qLock && !(String(it.name || '').toLowerCase().includes(qLock) || String(it.code || '').toLowerCase().includes(qLock) || String(it.date || '').includes(qLock) || String(it.milestone || '').toLowerCase().includes(qLock))) return false;
                         return true;
                     }).map(it => ({

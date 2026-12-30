@@ -489,9 +489,58 @@
         });
     }
 
+    // [v229 UP-3] Mobile 1-tap Display Quick Bar (Light/Dark · OLED Pure Black · Global Color Flip) inside mobile sidebar drawer
+    function mountMobileSidebarUxBar() {
+        const sb = document.getElementById('sidebar');
+        if (!sb || document.getElementById('dj-mob-ux-bar')) return;
+        const bar = document.createElement('div');
+        bar.id = 'dj-mob-ux-bar';
+        bar.style.display = 'none';
+        bar.innerHTML = `
+            <button type="button" class="dj-mob-ux-chip" id="dj-mob-ux-theme">☀️ 라이트</button>
+            <button type="button" class="dj-mob-ux-chip" id="dj-mob-ux-oled">🖤 OLED</button>
+            <button type="button" class="dj-mob-ux-chip" id="dj-mob-ux-flip">🌐 녹↑적↓</button>
+        `;
+        const hdr = sb.querySelector('.sidebar-header');
+        if (hdr && hdr.nextSibling) sb.insertBefore(bar, hdr.nextSibling);
+        else sb.insertBefore(bar, sb.firstChild);
+
+        const syncBar = () => {
+            const isL = document.body.classList.contains('light-theme');
+            const isO = document.body.classList.contains('oled-black-theme') && !isL;
+            const isG = document.body.classList.contains('global-colors-theme');
+            const bT = document.getElementById('dj-mob-ux-theme');
+            const bO = document.getElementById('dj-mob-ux-oled');
+            const bG = document.getElementById('dj-mob-ux-flip');
+            if (bT) bT.textContent = isL ? '🌙 다크' : '☀️ 라이트';
+            if (bO) bO.classList.toggle('is-on', isO);
+            if (bG) bG.classList.toggle('is-on', isG);
+        };
+        bar.querySelector('#dj-mob-ux-theme').addEventListener('click', () => {
+            const orig = document.getElementById('footer-theme-toggle');
+            if (orig) orig.click();
+            setTimeout(syncBar, 30);
+        });
+        bar.querySelector('#dj-mob-ux-oled').addEventListener('click', () => {
+            if (window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.toggleOled === 'function') {
+                window.DajavataWorkspaceUX.toggleOled();
+            }
+            setTimeout(syncBar, 30);
+        });
+        bar.querySelector('#dj-mob-ux-flip').addEventListener('click', () => {
+            if (window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.toggleGlobalColors === 'function') {
+                window.DajavataWorkspaceUX.toggleGlobalColors();
+            }
+            setTimeout(syncBar, 30);
+        });
+        syncBar();
+        new MutationObserver(syncBar).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+    }
+
     if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', boot);
+        document.addEventListener('DOMContentLoaded', () => { boot(); mountMobileSidebarUxBar(); });
     } else {
         boot();
+        mountMobileSidebarUxBar();
     }
 })();

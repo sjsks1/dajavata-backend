@@ -1762,13 +1762,62 @@ body.light-theme .cs-mob-fs-title {
         box-shadow: 0 6px 20px rgba(15, 23, 42, 0.16);
     }
 
-    /* [v212 P2-2 & P3-1] Lift PWA/lazy toasts above mobile bottom nav & clear 360px calc sticky bar */
+    /* [v212 P2-2 & P3-1 / v229 P2-4] Lift PWA/lazy/global toasts above mobile bottom nav & clear 360px calc sticky bar */
     #dj-sw-update-toast,
-    #dajavata-lazy-err-toast {
+    #dajavata-lazy-err-toast,
+    #dajavata-toast {
         bottom: calc(70px + env(safe-area-inset-bottom, 0px)) !important;
         max-width: calc(100vw - 24px) !important;
         flex-wrap: wrap !important;
         justify-content: center !important;
+    }
+
+    /* [v229 UP-3] Mobile 1-tap Display Quick Bar inside mobile sidebar drawer */
+    #dj-mob-ux-bar {
+        display: flex !important;
+        align-items: center;
+        gap: 6px;
+        padding: 8px 12px;
+        margin: 0 10px 8px;
+        border-radius: 10px;
+        background: rgba(15, 23, 42, 0.72);
+        border: 1px solid rgba(56, 189, 248, 0.25);
+    }
+    body.light-theme #dj-mob-ux-bar {
+        background: #f1f5f9;
+        border-color: #cbd5e1;
+    }
+    body.oled-black-theme #dj-mob-ux-bar {
+        background: #000000;
+        border-color: rgba(56, 189, 248, 0.35);
+    }
+    #dj-mob-ux-bar .dj-mob-ux-chip {
+        flex: 1;
+        min-height: 32px;
+        padding: 4px 6px;
+        border-radius: 8px;
+        border: 1px solid rgba(148, 163, 184, 0.26);
+        background: rgba(30, 41, 59, 0.65);
+        color: #e2e8f0;
+        font-size: 11px;
+        font-weight: 700;
+        cursor: pointer;
+        white-space: nowrap;
+        text-align: center;
+    }
+    body.light-theme #dj-mob-ux-bar .dj-mob-ux-chip {
+        background: #ffffff;
+        color: #0f172a;
+        border-color: #cbd5e1;
+    }
+    #dj-mob-ux-bar .dj-mob-ux-chip.is-on {
+        border-color: #10b981;
+        color: #34d399;
+    }
+    body.light-theme #dj-mob-ux-bar .dj-mob-ux-chip.is-on {
+        border-color: #059669;
+        color: #047857;
+        background: #ecfdf5;
     }
 
     .trader-workspace-container:has(#tw-mob-calc-sticky) {

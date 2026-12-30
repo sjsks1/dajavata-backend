@@ -161,9 +161,9 @@
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.2/src/fill/style.css" />
     <!-- Styles (Core Home/Mobile synchronous; Off-screen modules non-blocking -240KB on first paint, deep-link promoted immediately) -->
     <link rel="stylesheet" href="style.css?v=36">
-    <link rel="stylesheet" href="community_hub.css?v=31">
+    <link rel="stylesheet" href="community_hub.css?v=32">
     <link rel="stylesheet" href="dajavata_pro.css?v=13">
-    <link rel="stylesheet" href="mobile.css?v=21">
+    <link rel="stylesheet" href="mobile.css?v=22">
     <link rel="stylesheet" href="design_tokens_v154.css?v=11">
     <link rel="stylesheet" href="chart_workspace_pro.css?v=198">
     <link rel="stylesheet" href="dajavata_suite.css?v=12" media="print" onload="this.media='all'">
@@ -269,7 +269,7 @@
 </head>
 
 <body>
-    <script>try{if(window.innerWidth>=1280&&localStorage.getItem('dajavata_tv_dock_hidden_v1')!=='1'){document.body.classList.add('tvd-rail-visible');}}catch(e){}</script>
+    <script>try{var _b=document.body,_t=localStorage.getItem('dajavata_theme'),_p=JSON.parse(localStorage.getItem('dajavata_workspace_prefs_v1')||'{}');if(_t==='light'){_b.classList.add('light-theme');document.documentElement.setAttribute('data-theme','light');}else if(_p&&_p.oledBlack){_b.classList.add('oled-black-theme');}if(_p&&_p.globalColors){_b.classList.add('global-colors-theme');}if(window.innerWidth>=1280&&localStorage.getItem('dajavata_tv_dock_hidden_v1')!=='1'){_b.classList.add('tvd-rail-visible');}}catch(e){}</script>
     <a href="#main-content" class="sr-skip-link" style="position:absolute;left:-9999px;top:8px;z-index:20000;background:#0f172a;color:#f8fafc;padding:8px 14px;border-radius:8px;border:1px solid #38bdf8;font-size:13px;font-weight:700;text-decoration:none;" onfocus="this.style.left='12px'" onblur="this.style.left='-9999px'">본문으로 바로가기</a>
     <!-- 모바일 전용 상단바 (PC에서는 CSS로 숨김) -->
     <div class="mobile-topbar">
@@ -1271,11 +1271,11 @@
             };
             window.ensureMarketNoteLoaded = function () {
                 if (window.MarketNote && !window.MarketNote.__isStub) return Promise.resolve(window.MarketNote);
-                return loadModuleOnce('marketNote', ['market_note.js?v=50'], function () { return window.MarketNote; });
+                return loadModuleOnce('marketNote', ['market_note.js?v=51'], function () { return window.MarketNote; });
             };
             window.ensureNewsWireLoaded = function () {
                 if (window.NewsWire && !window.NewsWire.__isStub) return Promise.resolve(window.NewsWire);
-                return loadModuleOnce('newsWire', ['news_wire.js?v=47'], function () { return window.NewsWire; });
+                return loadModuleOnce('newsWire', ['news_wire.js?v=48'], function () { return window.NewsWire; });
             };
             if (!window.TraderRoom) {
                 window.TraderRoom = {
@@ -1389,7 +1389,6 @@
                     bindPref('[data-tn-group="quant"], [data-tn-action^="quant-"], [data-tn-action="crypto-desk"]', window.ensureQuantHubLoaded);
                     bindPref('[data-tn-group="trader"], [data-tn-action^="trader-"]', window.ensureTraderRoomLoaded);
                     bindPref('[data-action="chart-scanner"], [data-action="formula-vault"], [data-tn-group="chart"], [data-tn-action="chart-scanner"], [data-tn-action="formula-vault"]', function () {
-                        window.ensureTraderRoomLoaded().catch(function () {});
                         return window.ensureChartScannerLoaded();
                     });
                     // [v135 U-05 / v140 / v149 A2 / v199 P02] Respect Save-Data / 2G & keep 1.15MB chart_scanner.js out of cold home idle queue unless returning scanner user (hover/focus prefetch & deep-link stay instant!)
@@ -1422,14 +1421,14 @@
     <script defer src="vendor/dajavata-floating.min.js?v=1"></script>
     <script defer src="vendor/lucide-icons.js?v=1"></script>
     <script defer src="vendor/uPlot.iife.min.js?v=1"></script>
-    <script defer src="dajavata_visual_v157.js?v=8"></script>
+    <script defer src="dajavata_visual_v157.js?v=9"></script>
     <script defer src="dajavata_scorecard.js?v=14"></script>
-    <script defer src="community_hub.js?v=99"></script>
-    <script defer src="app.js?v=139"></script>
+    <script defer src="community_hub.js?v=100"></script>
+    <script defer src="app.js?v=140"></script>
     <script defer src="dajavata_pro.js?v=69"></script>
-    <script defer src="workspace_global_ux.js?v=191"></script>
-    <script defer src="tv_right_dock_v190.js?v=16"></script>
-    <script defer src="mobile_ux.js?v=15"></script>
+    <script defer src="workspace_global_ux.js?v=192"></script>
+    <script defer src="tv_right_dock_v190.js?v=17"></script>
+    <script defer src="mobile_ux.js?v=16"></script>
 
     <!-- PWA Service Worker (정적 파일 경량 캐싱 · API/JSON은 항상 Network-First + 비침해형 새 버전 토스트) -->
     <script>

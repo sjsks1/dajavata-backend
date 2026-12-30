@@ -156,7 +156,7 @@
             const tsPts = rawTs ? rawTs.split(',').map(Number).filter(v => Number.isFinite(v) && v > 0) : [];
             const sStart = Number(wrap.getAttribute('data-uplot-sstart') || '');
             const sEnd = Number(wrap.getAttribute('data-uplot-send') || '');
-            const hasSessionScale = tsPts.length === pts.length && Number.isFinite(sStart) && Number.isFinite(sEnd) && sEnd > sStart;
+            const hasSessionScale = tsPts.length === pts.length && Number.isFinite(sStart) && sStart > 0 && Number.isFinite(sEnd) && sEnd > sStart;
             if (pts.length < (hasSessionScale ? 2 : 3)) return;
             const isUp = wrap.getAttribute('data-uplot-up') === '1';
             const strokeColor = isGl
@@ -771,12 +771,15 @@
         _themeObserverBound = true;
         let lastLight = isLight();
         let lastGlobal = document.body.classList.contains('global-colors-theme');
+        let lastOled = document.body.classList.contains('oled-black-theme');
         const obs = new MutationObserver(() => {
             const nowLight = isLight();
             const nowGlobal = document.body.classList.contains('global-colors-theme');
-            if (nowLight === lastLight && nowGlobal === lastGlobal) return;
+            const nowOled = document.body.classList.contains('oled-black-theme');
+            if (nowLight === lastLight && nowGlobal === lastGlobal && nowOled === lastOled) return;
             lastLight = nowLight;
             lastGlobal = nowGlobal;
+            lastOled = nowOled;
             const homeRoot = document.getElementById('main-home-dashboard') || document;
             hydrateIndexSparklines(homeRoot);
             if (_rrgModeEcharts) {

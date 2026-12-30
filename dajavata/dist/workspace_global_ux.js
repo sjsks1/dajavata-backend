@@ -358,7 +358,7 @@
         const homeAnchor = document.getElementById('mh-session-countdown-pill');
         const qhAnchor = document.querySelector('#quant-hub-container .qh-market-switch, #quant-hub-container .qh-controls-right');
 
-        if (homeAnchor && (!document.getElementById('dj-home-kimp-pill') || !document.getElementById('dj-home-yc-pill'))) {
+        if (homeAnchor && !document.getElementById('dj-home-yc-pill') && !document.getElementById('dj-home-regime-pill')) {
             mountHomeCrossAssetChips();
         }
 
@@ -393,11 +393,17 @@
             if (timeEl && timeEl.textContent !== cdStr) timeEl.textContent = cdStr;
         };
 
-        if (homeAnchor && homeAnchor.offsetParent !== null) {
+        const isVisibleFast = (el) => {
+            if (!el || !el.isConnected) return false;
+            const host = el.closest('#default-view-container, #quant-hub-container');
+            return !host || host.style.display !== 'none';
+        };
+
+        if (homeAnchor && isVisibleFast(homeAnchor)) {
             const p = mountMacroPillNextTo(homeAnchor, 'dj-macro-cd-home');
             syncPillDom(p);
         }
-        if (qhAnchor && qhAnchor.offsetParent !== null) {
+        if (qhAnchor && isVisibleFast(qhAnchor)) {
             const p = mountMacroPillNextTo(qhAnchor, 'dj-macro-cd-qh');
             syncPillDom(p);
         }
@@ -410,6 +416,15 @@
                 _macroCountdownTimer = setInterval(updateMacroCountdownPills, 1000);
             }
         });
+        if (!window._djMainHomeRenderedChipBound) {
+            window._djMainHomeRenderedChipBound = true;
+            window.addEventListener('dajavata:main-home-rendered', () => {
+                try {
+                    mountHomeCrossAssetChips();
+                    updateMacroCountdownPills();
+                } catch (e) {}
+            });
+        }
     }
 
     // ---------- CS-06: Footer Workspace Prefs & Quick Bookmarks Popover ----------
@@ -1220,6 +1235,7 @@
         getPrefs,
         setPrefs,
         toggleOled,
+        toggleOledBlack: toggleOled,
         toggleGlobalColors,
         getCandleColors,
         getBookmarks,

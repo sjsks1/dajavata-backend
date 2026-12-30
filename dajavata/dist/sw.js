@@ -1,5 +1,5 @@
 /* DAJAVATA Lightweight PWA Service Worker (Cache-First for ?v= Static Assets, Network-First + Bounded Runtime Cache for HTML/Pages) */
-const SW_CACHE = 'dajavata-static-v232';
+const SW_CACHE = 'dajavata-static-v233';
 const SW_RUNTIME_CACHE = 'dajavata-runtime-v1';
 const SW_DATA_OFFLINE_CACHE = 'dajavata-data-offline-v1';
 const SW_RUNTIME_MAX = 80;
@@ -99,6 +99,10 @@ self.addEventListener('fetch', (event) => {
                         event.waitUntil(
                             caches.open(SW_DATA_OFFLINE_CACHE).then((c) => c.put(cleanKey, clone)).catch(() => { })
                         );
+                        return res;
+                    }
+                    if (res && res.status >= 500) {
+                        return caches.match(cleanKey).then((hit) => hit || res);
                     }
                     return res;
                 })

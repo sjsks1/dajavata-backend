@@ -3562,22 +3562,27 @@
 
             if (live.high52) item.high52 = fmtN(live.high52);
             if (live.low52) item.low52 = fmtN(live.low52);
-            // [v227/v228 Plan A] Preserve rich curve & sync real session timestamps/bounds for honest proportional X-axis
+            // [v227/v228/v229 P2-1] Preserve rich curve & sync real session timestamps/bounds without stale metadata skew
             const hasLiveTs = Array.isArray(live.seriesTs) && Array.isArray(live.series) && live.seriesTs.length === live.series.length;
             const liveS0 = Number(live.sessionStart);
             const liveS1 = Number(live.sessionEnd);
+            const hasLiveBounds = Number.isFinite(liveS0) && liveS0 > 0 && Number.isFinite(liveS1) && liveS1 > liveS0;
             if (Array.isArray(live.series) && live.series.length >= 2) {
-                if (live.series.length >= 3 || (hasLiveTs && Number.isFinite(liveS0) && Number.isFinite(liveS1) && liveS1 > liveS0)) {
+                if (live.series.length >= 3 || (hasLiveTs && hasLiveBounds)) {
                     item.series = live.series;
                     item.seriesTs = hasLiveTs ? live.seriesTs : null;
-                    if (Number.isFinite(liveS0) && Number.isFinite(liveS1) && liveS1 > liveS0) {
-                        item.sessionStart = liveS0;
-                        item.sessionEnd = liveS1;
-                    }
+                    item.sessionStart = hasLiveBounds ? liveS0 : null;
+                    item.sessionEnd = hasLiveBounds ? liveS1 : null;
                 } else if (Array.isArray(item.series) && item.series.length >= 4) {
                     item.series = item.series.slice(-11).concat([price]);
+                    item.seriesTs = null;
+                    item.sessionStart = null;
+                    item.sessionEnd = null;
                 } else {
                     item.series = live.series;
+                    item.seriesTs = null;
+                    item.sessionStart = null;
+                    item.sessionEnd = null;
                 }
             }
             if (live.marketStatus) item.apiStatus = live.marketStatus;
@@ -4666,7 +4671,7 @@
                         ${hasNote && st.wPx >= 36 && st.hPx >= 24 ? `<span class="mh-tm-note-dot" aria-hidden="true">📝</span>` : ''}
                         ${showName ? `<span class="tm-name" style="font-size:${nameSize}px;">${esc(st.name)}</span>` : ''}
                         ${showChg ? `<span class="tm-chg" style="font-size:${chgSize}px;">${chgStr}</span>` : ''}
-                        ${showPriceInside ? `<span style="font-size:10.5px; font-weight:700; opacity:0.92; font-family:monospace; margin-top:2px;">${esc(priceLabel)}</span>` : ''}
+                        ${showPriceInside ? `<span class="tm-px" style="font-size:10.5px; font-weight:700; opacity:0.92; font-family:monospace; margin-top:2px;">${esc(priceLabel)}</span>` : ''}
                         ${showCapInside ? `<span style="font-size:9.5px; opacity:0.74; font-family:monospace; margin-top:1px;">시총 ${esc(capLabel)}</span>` : ''}
                     </div>
                 `;
@@ -5676,6 +5681,7 @@
         if (window.DajavataVisualV157 && typeof window.DajavataVisualV157.hydrateHome === 'function') {
             window.DajavataVisualV157.hydrateHome(box);
         }
+        try { window.dispatchEvent(new CustomEvent('dajavata:main-home-rendered')); } catch (e) {}
     }
 
     let dailyBriefingCache = undefined;
@@ -6557,29 +6563,28 @@
                     : (window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.getAllQuotes === 'function' ? window.DajavataLiveQuotes.getAllQuotes() : null);
                 const changed = applyBusQuotesToSectorTrees(qMap);
                 if (changed && isMainHomeVisible(box)) {
-                    // [v226 U5] Differential in-place treemap tile patch (preserves scroll, focus & 5 uPlot canvases without innerHTML teardown)
-                    const tiles = box.querySelectorAll('.mh-tm-tile[data-code]');
-                    if (tiles.length > 0 && qMap) {
-                        const isGl = document.body && document.body.classList.contains('global-colors-theme');
+                    // [v226 U5 / v229 P1-02] True differential in-place treemap tile patch (data-tm-code, .tm-chg, .tm-px, getHeatmapColor)
+                    const isStockHmTab = (homeState.heatmapTab === 'KR' || homeState.heatmapTab === 'US');
+                    const echartsBox = document.getElementById('mh-tm-echarts-box');
+                    const echartsVisible = !!(echartsBox && echartsBox.style.display !== 'none');
+                    const tiles = isStockHmTab ? box.querySelectorAll('.mh-tm-tile[data-tm-code][data-tm-theme="0"]') : [];
+                    if (isStockHmTab && !echartsVisible && tiles.length > 0 && qMap) {
                         tiles.forEach(tile => {
-                            const cd = String(tile.getAttribute('data-code') || '').trim().toUpperCase();
+                            const cd = String(tile.getAttribute('data-tm-code') || '').trim().toUpperCase();
                             const q = qMap[cd] || qMap[cd.replace('.', '-')];
                             if (!q || q.chg == null || !Number.isFinite(Number(q.chg))) return;
                             const chgNum = Number(q.chg);
-                            const chgEl = tile.querySelector('.mh-tm-chg');
+                            const chgEl = tile.querySelector('.tm-chg');
                             if (chgEl) chgEl.textContent = `${chgNum >= 0 ? '+' : ''}${chgNum.toFixed(2)}%`;
-                            const pxEl = tile.querySelector('.mh-tm-px');
+                            const pxEl = tile.querySelector('.tm-px');
                             if (pxEl && Number(q.price) > 0) {
                                 pxEl.textContent = homeState.heatmapTab === 'US'
                                     ? `$${Number(q.price).toFixed(2)}`
                                     : `${Math.round(Number(q.price)).toLocaleString()}원`;
                             }
-                            const absC = Math.min(5, Math.abs(chgNum));
-                            const alpha = (0.18 + (absC / 5) * 0.42).toFixed(2);
-                            const rgb = chgNum >= 0 ? (isGl ? '16,185,129' : '239,68,68') : (isGl ? '239,68,68' : '59,130,246');
-                            tile.style.background = `rgba(${rgb},${alpha})`;
+                            tile.style.background = getHeatmapColor(chgNum);
                         });
-                    } else {
+                    } else if (isStockHmTab) {
                         renderMainHomeDashboardSafe(true);
                     }
                 }
@@ -6608,6 +6613,8 @@
 
     window.MainHome = {
         render: renderMainHomeDashboard,
+        renderSafe: renderMainHomeDashboardSafe,
+        getHeatmapTab: () => homeState.heatmapTab,
         syncLivePrices: syncMainHomeLivePrices,
         refreshBriefing: () => loadDailyAiBriefingBanner(false),
         getSectorTrees: () => ({ kr: KR_SECTOR_TREE, us: US_SECTOR_TREE })
@@ -6661,7 +6668,7 @@
             const vParam = params.get('view');
             if ((vParam === 'community' || vParam === 'community-hub') && !window._dajavataUserNavigated) {
                 const box = document.getElementById('community-hub-container');
-                if (!isMainHomeVisible(box)) {
+                if (!box || box.style.display === 'none') {
                     window.CommunityHub.navigate(params.get('tab') || 'community-vault', { skipUrlPush: true });
                 }
             }

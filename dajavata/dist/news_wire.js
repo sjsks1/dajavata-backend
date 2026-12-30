@@ -545,11 +545,12 @@
         return tags;
     }
 
-    function getFilteredItems() {
+    function getItemsBeforeMaterialityFilter() {
         const q = (state.searchQuery || '').trim().toLowerCase();
         const sourceList = state.activeTab === 'saved' ? state.bookmarks : state.items;
         const syncedTerms = (state.activeTab === 'watch' && state.autoSyncHoldings) ? getSyncedPortfolioTerms() : null;
-        return sourceList.filter((item) => {
+        return (sourceList || []).filter((item) => {
+            if (!item) return false;
             if (state.activeTab === 'kr' && !(item.market === 'KR' && item.kind === 'news')) return false;
             if (state.activeTab === 'us' && !(item.market === 'US' && item.kind === 'news')) return false;
             if (state.activeTab === 'disc') {
@@ -563,10 +564,6 @@
                 const ftk = String(state.savedTickerFilter).toUpperCase();
                 const hitTk = (item.tickers || []).some((t) => t && (String(t.code || '').toUpperCase() === ftk || String(t.name || '').toUpperCase() === ftk));
                 if (!hitTk) return false;
-            }
-            if (state.materialityFilter && state.materialityFilter !== 'all') {
-                const mTags = classifyMaterialityTags(item);
-                if (!mTags.includes(state.materialityFilter)) return false;
             }
             if (state.highOnly && item.importance !== 'high') return false;
             if (state.unreadOnly && state.readIdSet.has(item.id) && !(state.aiSummaries && state.aiSummaries[item.id] && state.aiSummaries[item.id].open)) return false;
@@ -589,6 +586,20 @@
             }
             return true;
         });
+    }
+
+    function computeMaterialityCounts() {
+        const matCounts = { earnings: 0, dilution: 0, shareholder: 0, insider: 0 };
+        getItemsBeforeMaterialityFilter().forEach((it) => {
+            classifyMaterialityTags(it).forEach((tk) => { if (tk in matCounts) matCounts[tk]++; });
+        });
+        return matCounts;
+    }
+
+    function getFilteredItems() {
+        const base = getItemsBeforeMaterialityFilter();
+        if (!state.materialityFilter || state.materialityFilter === 'all') return base;
+        return base.filter((item) => classifyMaterialityTags(item).includes(state.materialityFilter));
     }
 
     function applyPayload(payload, sourceLabel, isPollUpdate) {
@@ -1135,6 +1146,22 @@
         const unreadBtnEl = root.querySelector('#nw-btn-unread');
         if (unreadBtnEl) unreadBtnEl.textContent = `👁️ 미열람만 (${unreadCntNow})`;
 
+        // [v229 P0-1] Keep materiality pill counts live-synced with active tab, search & filters
+        const matCountsNow = computeMaterialityCounts();
+        const matLabels = {
+            earnings: `💰 실적·수주 (${matCountsNow.earnings})`,
+            dilution: `⚠️ 유증·CB·감자 (${matCountsNow.dilution})`,
+            shareholder: `🏛️ 자사주·배당 (${matCountsNow.shareholder})`,
+            insider: `👤 내부자 Form 4 (${matCountsNow.insider})`,
+        };
+        root.querySelectorAll('#nw-mat-filter-bar [data-nw-mat]').forEach((btn) => {
+            const k = btn.getAttribute('data-nw-mat');
+            if (k && matLabels[k]) {
+                btn.textContent = matLabels[k];
+                btn.style.opacity = (matCountsNow[k] === 0 && state.materialityFilter !== k) ? '0.52' : '';
+            }
+        });
+
         const hotBar = root.querySelector('.nw-hot-bar');
         if (hotBar) {
             const hotTickers = computeHotTickers();
@@ -1371,24 +1398,17 @@
                 </section>
 
                 ${(() => {
-                    // [v226 U4] Real-time materiality tag counts for active tab
-                    const matCounts = { earnings: 0, dilution: 0, shareholder: 0, insider: 0 };
-                    (state.items || []).forEach(it => {
-                        if (!it) return;
-                        if (state.activeTab === 'kr' && it.market !== 'KR') return;
-                        if (state.activeTab === 'us' && it.market !== 'US') return;
-                        if (state.activeTab === 'disc' && it.kind === 'news') return;
-                        if (state.activeTab === 'saved' && !state.savedIdSet.has(it.id)) return;
-                        classifyMaterialityTags(it).forEach(tk => { if (tk in matCounts) matCounts[tk]++; });
-                    });
+                    // [v226 U4 / v229 P0-1] Real-time materiality tag counts unified with getFilteredItems() (fixes savedIdSet crash)
+                    const matCounts = computeMaterialityCounts();
+                    const dim = (k) => (matCounts[k] === 0 && state.materialityFilter !== k) ? ' style="opacity:0.52;"' : '';
                     return `
                 <section class="nw-mat-filter-bar" id="nw-mat-filter-bar">
                     <span class="nw-mat-filter-label">🏷️ 핵심 공시·재료 필터:</span>
                     <button type="button" class="nw-preset-chip${state.materialityFilter === 'all' ? ' active' : ''}" data-nw-mat="all">전체</button>
-                    <button type="button" class="nw-preset-chip${state.materialityFilter === 'earnings' ? ' active' : ''}" data-nw-mat="earnings">💰 실적·수주 (${matCounts.earnings})</button>
-                    <button type="button" class="nw-preset-chip${state.materialityFilter === 'dilution' ? ' active' : ''}" data-nw-mat="dilution">⚠️ 유증·CB·감자 (${matCounts.dilution})</button>
-                    <button type="button" class="nw-preset-chip${state.materialityFilter === 'shareholder' ? ' active' : ''}" data-nw-mat="shareholder">🏛️ 자사주·배당 (${matCounts.shareholder})</button>
-                    <button type="button" class="nw-preset-chip${state.materialityFilter === 'insider' ? ' active' : ''}" data-nw-mat="insider">👤 내부자 Form 4 (${matCounts.insider})</button>
+                    <button type="button" class="nw-preset-chip${state.materialityFilter === 'earnings' ? ' active' : ''}" data-nw-mat="earnings"${dim('earnings')}>💰 실적·수주 (${matCounts.earnings})</button>
+                    <button type="button" class="nw-preset-chip${state.materialityFilter === 'dilution' ? ' active' : ''}" data-nw-mat="dilution"${dim('dilution')}>⚠️ 유증·CB·감자 (${matCounts.dilution})</button>
+                    <button type="button" class="nw-preset-chip${state.materialityFilter === 'shareholder' ? ' active' : ''}" data-nw-mat="shareholder"${dim('shareholder')}>🏛️ 자사주·배당 (${matCounts.shareholder})</button>
+                    <button type="button" class="nw-preset-chip${state.materialityFilter === 'insider' ? ' active' : ''}" data-nw-mat="insider"${dim('insider')}>👤 내부자 Form 4 (${matCounts.insider})</button>
                     <span class="nw-kbd-hint" style="margin-left:auto; font-size:11px; color:var(--text-muted); opacity:0.85;" title="키보드 트리아지 단축키">⌨️ J/K 이동 · M 읽음 · S 저장 · A AI요약 · O 원문 · / 검색</span>
                 </section>`;
                 })()}
