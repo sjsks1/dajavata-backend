@@ -102,11 +102,36 @@ def fetch_yahoo_index(item_pair):
             day_low = float(m.get("regularMarketDayLow") or (min(lows) if lows else price))
             h52 = float(m.get("fiftyTwoWeekHigh") or max(price, day_high))
             l52 = float(m.get("fiftyTwoWeekLow") or min(price, day_low))
+            # [v227] Early-session (<6 15m bars, e.g. US open 23:30~00:45 KST) intraday precision fallback:
+            # 1) Try 2m intraday bars for real live session ticks; 2) If still <4 pts (0~6m after open),
+            # bridge from last 11 real 15m points of range=5d + live price so sparkline NEVER collapses to a 2-point straight diagonal line.
+            if len(closes) < 6:
+                try:
+                    r2m = requests.get(f"https://{host}/v8/finance/chart/{enc}?interval=2m&range=1d", headers={"User-Agent": HEADERS["User-Agent"]}, timeout=4)
+                    if r2m.status_code == 200:
+                        res2m = (r2m.json().get("chart") or {}).get("result") or []
+                        if res2m:
+                            c2m = [round(float(x), 2) for x in ((((res2m[0].get("indicators") or {}).get("quote") or [{}])[0].get("close")) or []) if x is not None]
+                            if len(c2m) > len(closes):
+                                closes = c2m
+                except Exception:
+                    pass
+            if len(closes) < 4:
+                try:
+                    r5m = requests.get(f"https://{host}/v8/finance/chart/{enc}?interval=15m&range=5d", headers={"User-Agent": HEADERS["User-Agent"]}, timeout=4)
+                    if r5m.status_code == 200:
+                        res5m = (r5m.json().get("chart") or {}).get("result") or []
+                        if res5m:
+                            c5m = [round(float(x), 2) for x in ((((res5m[0].get("indicators") or {}).get("quote") or [{}])[0].get("close")) or []) if x is not None]
+                            if len(c5m) >= 4:
+                                closes = c5m[-11:] + [round(price, 2)]
+                except Exception:
+                    pass
             if len(closes) > 12:
                 step = max(1, len(closes) // 12)
                 series = closes[::step][:11] + [round(price, 2)]
             elif len(closes) >= 2:
-                series = closes
+                series = closes if abs(closes[-1] - round(price, 2)) < 1e-6 else (closes + [round(price, 2)])[-12:]
             else:
                 series = [round(prev, 2), round(price, 2)]
             return k, {

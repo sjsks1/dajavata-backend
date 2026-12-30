@@ -3520,7 +3520,16 @@
 
             if (live.high52) item.high52 = fmtN(live.high52);
             if (live.low52) item.low52 = fmtN(live.low52);
-            if (Array.isArray(live.series) && live.series.length >= 2) item.series = live.series;
+            // [v227] Never downgrade a multi-point intraday curve (>=4 pts) to a 2-point straight diagonal line
+            if (Array.isArray(live.series) && live.series.length >= 3) {
+                item.series = live.series;
+            } else if (Array.isArray(live.series) && live.series.length >= 2) {
+                if (Array.isArray(item.series) && item.series.length >= 4) {
+                    item.series = item.series.slice(-11).concat([price]);
+                } else {
+                    item.series = live.series;
+                }
+            }
             if (live.marketStatus) item.apiStatus = live.marketStatus;
             changed = true;
         };

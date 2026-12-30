@@ -2628,7 +2628,7 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
         for host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
             url = f"https://{host}/v8/finance/chart/{enc}?interval=15m&range=1d"
             try:
-                r = _FAST_HTTP_SESSION.get(url, headers={"User-Agent": headers["User-Agent"]}, timeout=2.6)
+                r = _FAST_HTTP_SESSION.get(url, headers={"User-Agent": headers["User-Agent"]}, timeout=3.8)
                 if r.status_code == 200:
                     res = (r.json().get("chart") or {}).get("result")
                     if res:
@@ -2670,11 +2670,43 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
                             day_low = price
                         h52 = float(m.get("fiftyTwoWeekHigh") or max(price, day_high))
                         l52 = float(m.get("fiftyTwoWeekLow") or min(price, day_low))
+                        # [v227] Early-session (<6 15m bars, e.g. US open 23:30~00:45 KST) intraday precision fallback:
+                        # 1) Try 2m intraday bars; 2) If still <4 pts (0~6m after open), bridge from last 11 real 15m points of range=5d + live price
+                        if len(closes) < 6:
+                            try:
+                                r2m = _FAST_HTTP_SESSION.get(
+                                    f"https://{host}/v8/finance/chart/{enc}?interval=2m&range=1d",
+                                    headers={"User-Agent": headers["User-Agent"]},
+                                    timeout=3.2,
+                                )
+                                if r2m.status_code == 200:
+                                    res2m = (r2m.json().get("chart") or {}).get("result") or []
+                                    if res2m:
+                                        c2m = [round(float(x), 2) for x in ((((res2m[0].get("indicators") or {}).get("quote") or [{}])[0].get("close")) or []) if x is not None]
+                                        if len(c2m) > len(closes):
+                                            closes = c2m
+                            except Exception:
+                                pass
+                        if len(closes) < 4:
+                            try:
+                                r5m = _FAST_HTTP_SESSION.get(
+                                    f"https://{host}/v8/finance/chart/{enc}?interval=15m&range=5d",
+                                    headers={"User-Agent": headers["User-Agent"]},
+                                    timeout=3.2,
+                                )
+                                if r5m.status_code == 200:
+                                    res5m = (r5m.json().get("chart") or {}).get("result") or []
+                                    if res5m:
+                                        c5m = [round(float(x), 2) for x in ((((res5m[0].get("indicators") or {}).get("quote") or [{}])[0].get("close")) or []) if x is not None]
+                                        if len(c5m) >= 4:
+                                            closes = c5m[-11:] + [round(price, 2)]
+                            except Exception:
+                                pass
                         if len(closes) > 12:
                             step = max(1, len(closes) // 12)
                             series = closes[::step][:11] + [round(price, 2)]
                         elif len(closes) >= 2:
-                            series = closes
+                            series = closes if abs(closes[-1] - round(price, 2)) < 1e-6 else (closes + [round(price, 2)])[-12:]
                         else:
                             series = [round(prev, 2), round(price, 2)]
                         return k, {
@@ -2841,6 +2873,10 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
                 try:
                     k, val = fut.result()
                     if val:
+                        _prev_ser = (indices_out.get(k) or {}).get("series") if isinstance(indices_out.get(k), dict) else None
+                        _new_ser = val.get("series")
+                        if isinstance(_new_ser, list) and len(_new_ser) < 3 and isinstance(_prev_ser, list) and len(_prev_ser) >= 4:
+                            val["series"] = list(_prev_ser[-11:]) + [round(float(val.get("price") or _new_ser[-1]), 2)]
                         indices_out[k] = val
                         live_indices_fetched += 1
                         _ser_v = val.get("series")
@@ -2848,6 +2884,18 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
                             yahoo_live_keys.add(k)
                 except Exception:
                     pass
+            # [v227] Dedicated 1-shot retry for missed featured US core indices on cold-start TLS timeout burst
+            for _core_k in ("NASDAQ", "SP500", "SOX", "DOW", "RUT"):
+                if _core_k not in yahoo_live_keys and _core_k in GLOBAL_INDEX_YAHOO_SYMBOLS:
+                    try:
+                        _rk, _rval = _fetch_yahoo_idx((_core_k, GLOBAL_INDEX_YAHOO_SYMBOLS[_core_k]))
+                        if _rval:
+                            indices_out[_rk] = _rval
+                            live_indices_fetched += 1
+                            if isinstance(_rval.get("series"), list) and len(_rval["series"]) >= 2:
+                                yahoo_live_keys.add(_rk)
+                    except Exception:
+                        pass
             for fut in f_kr:
                 try:
                     c, obj = fut.result()
