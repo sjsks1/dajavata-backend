@@ -861,10 +861,10 @@
                     <thead>
                         <tr>
                             <th>심볼</th>
-                            <th data-fund-sort="bybit_8h" style="cursor:pointer;">Bybit (8h)${sortArrow(state.fundSortKey, state.fundSortDir, 'bybit_8h')}</th>
-                            <th data-fund-sort="hl_8h" style="cursor:pointer;">Hyperliquid (8h)${sortArrow(state.fundSortKey, state.fundSortDir, 'hl_8h')}</th>
-                            <th data-fund-sort="gate_8h" style="cursor:pointer;">Gate (8h)${sortArrow(state.fundSortKey, state.fundSortDir, 'gate_8h')}</th>
-                            <th data-fund-sort="bitget_8h" style="cursor:pointer;">Bitget (8h)${sortArrow(state.fundSortKey, state.fundSortDir, 'bitget_8h')}</th>
+                            <th data-fund-sort="bybit_8h" style="cursor:pointer;">Bybit <span class="qhp-settle-tag">8h</span>${sortArrow(state.fundSortKey, state.fundSortDir, 'bybit_8h')}</th>
+                            <th data-fund-sort="hl_8h" style="cursor:pointer;" title="Hyperliquid는 1시간 정산(×8 정규화)">Hyperliquid <span class="qhp-settle-tag is-fast">1h×8</span>${sortArrow(state.fundSortKey, state.fundSortDir, 'hl_8h')}</th>
+                            <th data-fund-sort="gate_8h" style="cursor:pointer;">Gate <span class="qhp-settle-tag">8h</span>${sortArrow(state.fundSortKey, state.fundSortDir, 'gate_8h')}</th>
+                            <th data-fund-sort="bitget_8h" style="cursor:pointer;" title="Bitget은 종목별 1h/4h/8h 정산 주기를 8h로 정규화">Bitget <span class="qhp-settle-tag">1·4·8h</span>${sortArrow(state.fundSortKey, state.fundSortDir, 'bitget_8h')}</th>
                             <th data-fund-sort="spread_8h_pct" style="cursor:pointer;">8h 차익 스프레드${sortArrow(state.fundSortKey, state.fundSortDir, 'spread_8h_pct')}</th>
                             <th data-fund-sort="spread_apr_pct" style="cursor:pointer;">연환산 APR${sortArrow(state.fundSortKey, state.fundSortDir, 'spread_apr_pct')}</th>
                             <th style="white-space:nowrap;" title="왕복 수수료 회수에 필요한 8시간 정산 횟수 및 7일(21회) 순캐리">
@@ -979,6 +979,45 @@
             `;
         }).join('');
 
+        // [v218 Track C-4] Top-3 Reverse Kimchi + Positive Funding Combo Strip (0-API, joins live WS kimp + funding rows)
+        const revFundComboHtml = (() => {
+            const kRows = Array.isArray(d && d.kimp_rows) ? d.kimp_rows : [];
+            const fRows = Array.isArray(d && d.funding_rows) ? d.funding_rows : [];
+            if (!kRows.length || !fRows.length) return '';
+            const kMap = new Map();
+            kRows.forEach(kr => {
+                if (!kr || !kr.symbol) return;
+                const kp = getEffectiveKimpVal(kr);
+                if (Number.isFinite(kp)) kMap.set(String(kr.symbol).toUpperCase(), { kp, name_ko: kr.name_ko || kr.symbol, vol: Number(kr.vol_24h_eok || 0) });
+            });
+            const combos = [];
+            fRows.forEach(fr => {
+                const sym = String((fr && fr.symbol) || '').toUpperCase();
+                if (!sym || !fr.in_krw || EQUITY_PERP_DENY_SET.has(sym) || EQUITY_PERP_DENY_RE.test(sym)) return;
+                const km = kMap.get(sym);
+                const sp8 = Number(fr.spread_8h_pct || 0);
+                if (km && km.kp < 0 && sp8 > 0) {
+                    combos.push({ sym, name_ko: km.name_ko, kp: km.kp, sp8, apr: Number(fr.spread_apr_pct || 0), score: Math.abs(km.kp) + sp8 * 25 });
+                }
+            });
+            combos.sort((a, b) => b.score - a.score);
+            const top3 = combos.slice(0, 3);
+            if (!top3.length) return '';
+            return `
+                <div id="qhp-rev-fund-combo-strip" class="qhp-rev-fund-combo-strip">
+                    <span class="qhp-combo-lbl">⚡ 역프+펀딩 복합 기회 TOP ${top3.length}</span>
+                    ${top3.map(c => `
+                        <button type="button" class="qhp-combo-chip" data-qh-chart-code="KRW-${esc(c.sym)}" title="${esc(c.name_ko)} 실시간 차트 열기">
+                            <b>${esc(c.sym)}</b>
+                            <span class="qhp-down">김프 ${c.kp.toFixed(2)}%</span>
+                            <span class="qhp-up">8h +${c.sp8.toFixed(4)}%</span>
+                            <span class="qhp-muted">APR ${c.apr.toFixed(0)}%</span>
+                        </button>
+                    `).join('')}
+                </div>
+            `;
+        })();
+
         const bodyHtml = state.subTab === 'funding'
             ? renderFundingSubTab(d)
             : (state.subTab === 'krw'
@@ -1040,6 +1079,8 @@
                     </div>
                     <div class="qhp-ws-grid">${wsChipsHtml}</div>
                 </div>
+
+                ${revFundComboHtml}
 
                 <div class="qhp-kimp-alert-bar" id="qhp-kimp-alert-bar">
                     <strong style="white-space:nowrap;">🔔 로컬 김프 알림:</strong>

@@ -3045,7 +3045,59 @@
                 <button type="button" class="tvd-btn-pri" id="tv2-st-run" style="align-self:end;">▶ 시뮬레이션</button>
                 <button type="button" class="tvd-btn-sec${state.strategyOverlayOn ? ' active' : ''}" id="tv2-st-overlay-btn" style="align-self:end;" title="전략 진입(▲)·청산(▼)과 손익 연결선을 메인 차트 위에 직접 투영">${state.strategyOverlayOn ? '📍 차트 표시 ON' : '📍 차트에 매매 표시'}</button>
                 <button type="button" class="tvd-btn-sec${state.strategyGridOpen ? ' active' : ''}" id="tv2-st-grid-btn" style="align-self:end;" title="인과적 70/30 OOS 분할 기준 3×3 SL/TP 안정성 매트릭스">⚡ 3×3 OOS 매트릭스</button>
+                <button type="button" class="tvd-btn-sec${state.strategyBoardOpen ? ' active' : ''}" id="tv2-st-board-btn" style="align-self:end;" title="6대 인과 전략을 OOS(후반 30%) 기준으로 일괄 비교하고 클릭 즉시 차트에 투영">🏆 6대 전략 비교</button>
             </div>
+            ${(() => {
+                if (!state.strategyBoardOpen || candles.length < 40) return '';
+                const oosStartB = Math.floor(candles.length * 0.7);
+                const ranked = STRATEGY_CATALOG.map(cat => {
+                    const rFull = computeStrategyBacktest(candles, buildStrategyCfg({ strategyId: cat.id }));
+                    const rOos = candles.length >= 60 ? computeStrategyBacktest(candles, buildStrategyCfg({ strategyId: cat.id, evalStartIdx: oosStartB })) : rFull;
+                    return {
+                        id: cat.id,
+                        label: cat.label,
+                        oosRet: rOos ? Number(rOos.totalReturnPct || 0) : 0,
+                        fullRet: rFull ? Number(rFull.totalReturnPct || 0) : 0,
+                        pf: rFull ? Number(rFull.profitFactor || 0) : 0,
+                        sharpe: rFull ? Number(rFull.sharpe || 0) : 0,
+                        mdd: rFull ? Number(rFull.maxDd || 0) : 0,
+                        trades: rFull ? Number(rFull.tradeCount || 0) : 0
+                    };
+                }).sort((a, b) => (b.oosRet - a.oosRet) || (b.sharpe - a.sharpe));
+                return `
+                    <div id="tv2-st-leaderboard" class="tv2-st-oos-grid tv2-st-board">
+                        <div class="tv2-st-oos-title">🏆 6대 인과 전략 원클릭 리더보드 (OOS 후반 30% 수익률 순 · 행 클릭 시 차트 즉시 투영)</div>
+                        <div style="overflow-x:auto;">
+                            <table class="tv2-st-oos-tbl tv2-st-board-tbl">
+                                <thead>
+                                    <tr>
+                                        <th style="text-align:left;">순위 · 전략</th>
+                                        <th>OOS 수익</th>
+                                        <th>전체 수익</th>
+                                        <th>PF</th>
+                                        <th>Sharpe</th>
+                                        <th>MDD</th>
+                                        <th>체결</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    ${ranked.map((row, idx) => `
+                                        <tr class="tv2-st-board-row${row.id === state.strategyId ? ' is-active' : ''}" data-st-board-id="${esc(row.id)}" title="클릭하여 ${esc(row.label)} 적용 및 차트 매매 투영">
+                                            <td style="text-align:left;font-weight:700;">${idx === 0 ? '🥇' : (idx === 1 ? '🥈' : (idx === 2 ? '🥉' : `${idx + 1}.`))} ${esc(row.label)}</td>
+                                            <td class="${row.oosRet >= 0 ? 'tv2-pos' : 'tv2-neg'}"><b>${row.oosRet >= 0 ? '+' : ''}${row.oosRet.toFixed(1)}%</b></td>
+                                            <td class="${row.fullRet >= 0 ? 'tv2-pos' : 'tv2-neg'}">${row.fullRet >= 0 ? '+' : ''}${row.fullRet.toFixed(1)}%</td>
+                                            <td>${row.pf >= 99 ? '∞' : row.pf.toFixed(2)}</td>
+                                            <td>${row.sharpe.toFixed(2)}</td>
+                                            <td class="tv2-neg">${row.mdd.toFixed(1)}%</td>
+                                            <td>${row.trades}건</td>
+                                        </tr>
+                                    `).join('')}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                `;
+            })()}
             ${(() => {
                 if (!state.strategyGridOpen || candles.length < 60) return '';
                 const slGrid = [0, 4, 8];
@@ -3163,6 +3215,26 @@
                 renderStrategyModalBody();
             });
         }
+        const boardBtn = body.querySelector('#tv2-st-board-btn');
+        if (boardBtn) {
+            boardBtn.addEventListener('click', () => {
+                state.strategyBoardOpen = !state.strategyBoardOpen;
+                renderStrategyModalBody();
+            });
+        }
+        body.querySelectorAll('[data-st-board-id]').forEach(tr => {
+            tr.addEventListener('click', () => {
+                const sid = tr.getAttribute('data-st-board-id');
+                if (!sid) return;
+                state.strategyId = sid;
+                state.strategyOverlayOn = true;
+                renderStrategyModalBody();
+                syncCausalStrategyOverlay();
+                renderVolumeProfiles();
+                const cat = STRATEGY_CATALOG.find(s => s.id === sid);
+                showToast(`🏆 ${cat ? cat.label : sid} 적용 및 차트 매매 투영 ON`);
+            });
+        });
         body.querySelectorAll('[data-st-grid-sl][data-st-grid-tp]').forEach(td => {
             td.addEventListener('click', () => {
                 state.strategySlPct = Number(td.getAttribute('data-st-grid-sl')) || 0;

@@ -315,14 +315,15 @@
         return { dk, cl };
     }
 
-    function ensureBenchmarkLoaded(isOverseas) {
-        const key = isOverseas ? 'US' : 'KR';
+    function ensureBenchmarkLoaded(isOverseas, isCrypto = false, want10y = false) {
+        const key = isCrypto ? 'CRYPTO' : `${isOverseas ? 'US' : 'KR'}${want10y ? '_10Y' : ''}`;
         if (state.benchCache[key] || state.benchInFlight[key]) return;
-        const sym = isOverseas ? 'SPY' : '069500'; // KODEX 200 (KRX) / SPY (US)
+        const sym = isCrypto ? 'KRW-BTC' : (isOverseas ? 'SPY' : '069500'); // KRW-BTC / KODEX 200 / SPY
+        const rangeQ = (!isCrypto && want10y) ? '&range=10y' : '';
         state.benchInFlight[key] = true;
         const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
         const tid = ctrl ? setTimeout(() => ctrl.abort(), 28000) : null;
-        fetch(`${API_BASE}/api/chart/${encodeURIComponent(sym)}?periodType=dayCandle&timeframe=dayCandle`, ctrl ? { signal: ctrl.signal } : {})
+        fetch(`${API_BASE}/api/chart/${encodeURIComponent(sym)}?periodType=dayCandle&timeframe=dayCandle${rangeQ}`, ctrl ? { signal: ctrl.signal } : {})
             .then(r => (r.ok ? r.json() : null))
             .then(data => {
                 const list = extractChartRows(data);
@@ -666,7 +667,11 @@
     function computeWeinsteinMansfield(candles, isOverseas) {
         const n = candles.length;
         if (n < 20) return null;
-        ensureBenchmarkLoaded(isOverseas);
+        const curCode = String((state.stock && state.stock.code) || '').trim().toUpperCase();
+        const isCryptoAlt = curCode.startsWith('KRW-') && curCode !== 'KRW-BTC';
+        const isBtcSelf = curCode === 'KRW-BTC';
+        const want10y = !isCryptoAlt && !isBtcSelf && n > 1300;
+        if (!isBtcSelf) ensureBenchmarkLoaded(isOverseas, isCryptoAlt, want10y);
 
         // [v135 P1-04 / v136 P1-07] Prefix-invariant canonical periods scaled by chart timeframe
         // 1D: 150/50/200 · 1W: 30/10/52 (canonical Weinstein 30-week MA) · 1M: 12/4/24
@@ -685,8 +690,11 @@
         const ma150 = computeSMA(closes, longP);
         const ma50 = computeSMA(closes, shortP);
 
-        // Build Mansfield RS against KOSPI(069500) / SPY if benchmark loaded (daily/weekly/monthly only; intraday skips distorted daily-copy RS)
-        const benchMap = !isIntradayTf ? (state.benchCache[isOverseas ? 'US' : 'KR'] || null) : null;
+        // [v218 Track B-4] Build Mansfield RS against KRW-BTC (crypto alts), SPY (US), or KODEX 200 (KRX)
+        const benchKey = isCryptoAlt ? 'CRYPTO' : `${isOverseas ? 'US' : 'KR'}${want10y ? '_10Y' : ''}`;
+        const benchFallbackKey = isCryptoAlt ? 'CRYPTO' : (isOverseas ? 'US' : 'KR');
+        const benchMap = (!isIntradayTf && !isBtcSelf) ? (state.benchCache[benchKey] || state.benchCache[benchFallbackKey] || null) : null;
+        const benchLabel = isCryptoAlt ? 'vs BTC' : (isOverseas ? 'vs SPY' : 'vs KOSPI');
         const mrs = new Array(n).fill(null);
         let hasBench = false;
         if (benchMap && benchMap.size >= 40) {
@@ -787,13 +795,15 @@
             : ` · ${maLabel} 준비중(${n}/${longP}봉)`;
         const rsTxt = isIntradayTf
             ? ' · RS(일/주봉 전용)'
-            : (curMrs !== null ? ` · RS ${curMrs >= 0 ? '+' : ''}${curMrs.toFixed(1)}%` : (hasBench ? '' : ' · RS 대기'));
+            : (isBtcSelf
+                ? ' · BTC 기준자산'
+                : (curMrs !== null ? ` · RS(${benchLabel}) ${curMrs >= 0 ? '+' : ''}${curMrs.toFixed(1)}%` : (hasBench ? '' : ' · RS 대기')));
         const streakLabel = curStage > 0 ? `${stageStreak}봉째` : `${n}/${longP}봉`;
         const detailText = `${stgInfo.name} (${streakLabel}${maTxt}${rsTxt}) — ${stgInfo.guide}`;
         return {
             ma150, ma50, mrs, stages, signals, hasBench, rsAvailable: hasBench, curStage, curMrs,
             stageStreak, ma150DiffPct, ma50DiffPct, stageMeta, detailText,
-            benchLabel: isOverseas ? 'SPY' : 'KOSPI(200)',
+            benchLabel: isCryptoAlt ? 'BTC(KRW-BTC)' : (isBtcSelf ? 'BTC 기준' : (isOverseas ? 'SPY' : 'KOSPI(200)')),
             summary: `${stgInfo.name} (${curStage > 0 ? `${stageStreak}봉` : `${n}/${longP}봉`}${maTxt}${rsTxt})`,
             bias: curStage === 2 ? 1 : (curStage === 4 ? -1 : 0)
         };

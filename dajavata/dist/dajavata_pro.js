@@ -4793,6 +4793,11 @@
         const totalPnlPctUS = totalCostUS > 0 ? ((totalPnlUS / totalCostUS) * 100) : 0;
         const hasKR = totalCostKR > 0;
         const hasUS = totalCostUS > 0;
+        const liveFx = getLiveUsdKrw();
+        const unifiedValKrw = totalValueKR + (totalValueUS * liveFx);
+        const unifiedPnlKrw = totalPnlKR + (totalPnlUS * liveFx);
+        const unifiedCostKrw = totalCostKR + (totalCostUS * liveFx);
+        const unifiedPnlPct = unifiedCostKrw > 0 ? ((unifiedPnlKrw / unifiedCostKrw) * 100) : 0;
 
         const kpiHtml = `
                 <div class="pro-kpi-box">
@@ -4802,24 +4807,26 @@
                 </div>
                 <div class="pro-kpi-box">
                     <div class="k-lbl">보유 종목 총 매입금액</div>
-                    <div class="k-val">${hasKR || !hasUS ? `${fmtNum(totalCostKR)}원` : `$${fmtNum(totalCostUS, 2)}`}</div>
-                    <div class="k-sub">${hasKR && hasUS ? `🇺🇸 미국 보유: $${fmtNum(totalCostUS, 2)}` : '매수가·수량 입력 종목 기준'}</div>
+                    <div class="k-val">${hasKR && hasUS ? `${fmtNum(unifiedCostKrw)}원` : (hasKR || !hasUS ? `${fmtNum(totalCostKR)}원` : `$${fmtNum(totalCostUS, 2)}`)}</div>
+                    <div class="k-sub">${hasKR && hasUS ? `🇰🇷 ${fmtNum(totalCostKR)}원 + 🇺🇸 $${fmtNum(totalCostUS, 2)} (1$=${fmtNum(liveFx)}원)` : '매수가·수량 입력 종목 기준'}</div>
                 </div>
                 <div class="pro-kpi-box">
                     <div class="k-lbl">실시간 총 평가금액</div>
-                    <div class="k-val">${hasKR || !hasUS ? `${fmtNum(totalValueKR)}원` : `$${fmtNum(totalValueUS, 2)}`}</div>
-                    <div class="k-sub">${hasKR && hasUS ? `🇺🇸 미국 평가: $${fmtNum(totalValueUS, 2)}` : '한·미 실시간 시세 연동'}</div>
+                    <div class="k-val">${hasKR && hasUS ? `${fmtNum(unifiedValKrw)}원` : (hasKR || !hasUS ? `${fmtNum(totalValueKR)}원` : `$${fmtNum(totalValueUS, 2)}`)}</div>
+                    <div class="k-sub">${hasKR && hasUS ? `통합 원화 환산 · 🇺🇸 $${fmtNum(totalValueUS, 2)}` : '한·미·코인 실시간 시세 연동'}</div>
                 </div>
                 <div class="pro-kpi-box">
                     <div class="k-lbl">실시간 평가손익 (Unrealized P&L)</div>
-                    <div class="k-val ${(hasKR || !hasUS ? totalPnlKR : totalPnlUS) >= 0 ? 'pro-pos' : 'pro-neg'}">
-                        ${hasKR || !hasUS
-                            ? `${totalPnlKR >= 0 ? '+' : '-'}${fmtNum(Math.abs(totalPnlKR))}원`
-                            : `${totalPnlUS >= 0 ? '+' : '-'}$${fmtNum(Math.abs(totalPnlUS), 2)}`}
-                    </div>
-                    <div class="k-sub ${(hasKR || !hasUS ? totalPnlKR : totalPnlUS) >= 0 ? 'pro-pos' : 'pro-neg'}">
+                    <div class="k-val ${(hasKR && hasUS ? unifiedPnlKrw : (hasKR || !hasUS ? totalPnlKR : totalPnlUS)) >= 0 ? 'pro-pos' : 'pro-neg'}">
                         ${hasKR && hasUS
-                            ? `KR ${totalPnlPctKR >= 0 ? '+' : ''}${totalPnlPctKR.toFixed(2)}% · US ${totalPnlUS >= 0 ? '+' : '-'}$${fmtNum(Math.abs(totalPnlUS), 2)} (${totalPnlPctUS >= 0 ? '+' : ''}${totalPnlPctUS.toFixed(2)}%)`
+                            ? `${unifiedPnlKrw >= 0 ? '+' : '-'}${fmtNum(Math.abs(unifiedPnlKrw))}원`
+                            : (hasKR || !hasUS
+                                ? `${totalPnlKR >= 0 ? '+' : '-'}${fmtNum(Math.abs(totalPnlKR))}원`
+                                : `${totalPnlUS >= 0 ? '+' : '-'}$${fmtNum(Math.abs(totalPnlUS), 2)}`)}
+                    </div>
+                    <div class="k-sub ${(hasKR && hasUS ? unifiedPnlKrw : (hasKR || !hasUS ? totalPnlKR : totalPnlUS)) >= 0 ? 'pro-pos' : 'pro-neg'}">
+                        ${hasKR && hasUS
+                            ? `통합 ${unifiedPnlPct >= 0 ? '+' : ''}${unifiedPnlPct.toFixed(2)}% (KR ${totalPnlPctKR >= 0 ? '+' : ''}${totalPnlPctKR.toFixed(1)}% · US ${totalPnlPctUS >= 0 ? '+' : ''}${totalPnlPctUS.toFixed(1)}%)`
                             : (hasKR
                                 ? `${totalPnlPctKR >= 0 ? '+' : ''}${totalPnlPctKR.toFixed(2)}%`
                                 : (hasUS ? `${totalPnlPctUS >= 0 ? '+' : ''}${totalPnlPctUS.toFixed(2)}%` : '보유 수량 입력 시 자동 계산'))}
@@ -5109,9 +5116,100 @@
             });
         });
 
+        const openMobileWatchlistEditSheet = (cd) => {
+            const curItem = loadWatchlist().find(x => x.code === cd);
+            if (!curItem) return;
+            const prevOv = document.getElementById('pro-wl-mob-sheet-ov');
+            if (prevOv) prevOv.remove();
+            const pxNow = Number(curItem.lastPrice || 0);
+            const isUs = isUsStockCode(cd);
+            const roundS = (v) => (typeof window.dajavataRoundAssetPrice === 'function')
+                ? window.dajavataRoundAssetPrice(v, cd, isUs ? 'US' : 'KR')
+                : (isUs ? Number(v.toFixed(2)) : Math.round(v));
+            const ov = document.createElement('div');
+            ov.id = 'pro-wl-mob-sheet-ov';
+            ov.className = 'pro-wl-mob-sheet-ov';
+            ov.setAttribute('role', 'dialog');
+            ov.setAttribute('aria-modal', 'true');
+            ov.setAttribute('aria-label', `${curItem.name} 워치리스트 편집`);
+            ov.innerHTML = `
+                <div class="pro-wl-mob-sheet" id="pro-wl-mob-sheet">
+                    <div class="pro-wl-mob-sheet-hdr">
+                        <div>
+                            <strong>${esc(curItem.name)}</strong>
+                            <span style="font-size:12px;color:#94a3b8;margin-left:6px;">${esc(curItem.code)}</span>
+                        </div>
+                        <button type="button" class="pro-btn sm" id="pro-wl-mob-close" aria-label="닫기">✕</button>
+                    </div>
+                    <div class="pro-wl-mob-sheet-grid">
+                        <label><span>매수 평단가</span><input type="number" step="any" class="pro-input" data-mwe="avgPrice" value="${curItem.avgPrice || ''}" placeholder="평단"></label>
+                        <label><span>보유 수량</span><input type="number" step="any" class="pro-input" data-mwe="qty" value="${curItem.qty || ''}" placeholder="수량"></label>
+                        <label><span>목표가 (TP)</span><input type="number" step="any" class="pro-input" data-mwe="targetPrice" value="${curItem.targetPrice || ''}" placeholder="TP"></label>
+                        <label><span>손절가 (SL)</span><input type="number" step="any" class="pro-input" data-mwe="stopPrice" value="${curItem.stopPrice || ''}" placeholder="SL"></label>
+                    </div>
+                    ${pxNow > 0 ? `
+                    <div class="pro-wl-mob-quick-chips">
+                        <button type="button" class="pro-btn sm" data-mwe-chip="sl5">✂️ -5% SL</button>
+                        <button type="button" class="pro-btn sm" data-mwe-chip="sl7">✂️ -7% SL</button>
+                        <button type="button" class="pro-btn sm" data-mwe-chip="tp10">🎯 +10% TP</button>
+                        <button type="button" class="pro-btn sm" data-mwe-chip="tp20">🎯 +20% TP</button>
+                    </div>` : ''}
+                    <label class="pro-wl-mob-memo"><span>메모</span><input type="text" class="pro-input" data-mwe="memo" value="${esc(curItem.memo || '')}" placeholder="진입 근거 · 매매 메모"></label>
+                    <div class="pro-wl-mob-actions">
+                        <button type="button" class="pro-btn" id="pro-wl-mob-cancel">취소</button>
+                        <button type="button" class="pro-btn primary" id="pro-wl-mob-save">💾 저장하기</button>
+                    </div>
+                </div>
+            `;
+            document.body.appendChild(ov);
+            const closeSheet = () => ov.remove();
+            ov.addEventListener('click', (ev) => { if (ev.target === ov) closeSheet(); });
+            ov.querySelector('#pro-wl-mob-close').addEventListener('click', closeSheet);
+            ov.querySelector('#pro-wl-mob-cancel').addEventListener('click', closeSheet);
+            ov.querySelectorAll('[data-mwe-chip]').forEach(ch => {
+                ch.addEventListener('click', () => {
+                    const k = ch.getAttribute('data-mwe-chip');
+                    const base = Number(ov.querySelector('[data-mwe="avgPrice"]')?.value) || pxNow;
+                    if (!(base > 0)) return;
+                    const isShort = curItem.direction === 'Short';
+                    if (k === 'sl5') ov.querySelector('[data-mwe="stopPrice"]').value = roundS(isShort ? base * 1.05 : base * 0.95);
+                    if (k === 'sl7') ov.querySelector('[data-mwe="stopPrice"]').value = roundS(isShort ? base * 1.07 : base * 0.93);
+                    if (k === 'tp10') ov.querySelector('[data-mwe="targetPrice"]').value = roundS(isShort ? base * 0.90 : base * 1.10);
+                    if (k === 'tp20') ov.querySelector('[data-mwe="targetPrice"]').value = roundS(isShort ? base * 0.80 : base * 1.20);
+                });
+            });
+            ov.querySelector('#pro-wl-mob-save').addEventListener('click', () => {
+                const next = loadWatchlist().map(x => {
+                    if (x.code !== cd) return x;
+                    return {
+                        ...x,
+                        avgPrice: Number(ov.querySelector('[data-mwe="avgPrice"]')?.value || 0),
+                        qty: Number(ov.querySelector('[data-mwe="qty"]')?.value || 0),
+                        targetPrice: Number(ov.querySelector('[data-mwe="targetPrice"]')?.value || 0),
+                        stopPrice: Number(ov.querySelector('[data-mwe="stopPrice"]')?.value || 0),
+                        memo: String(ov.querySelector('[data-mwe="memo"]')?.value || '').trim()
+                    };
+                });
+                proState.editingWatchCode = null;
+                saveWatchlist(next);
+                try {
+                    delete proState.alertedStates[cd];
+                    delete proState.alertedStates[`${getProKstTodayIso()}:${cd}`];
+                } catch (e) {}
+                closeSheet();
+                showProToast('✅ 워치리스트 항목이 저장되었습니다.');
+                renderWatchlistView(container, false);
+            });
+        };
+
         container.querySelectorAll('[data-wl-edit]').forEach(btn => {
             btn.addEventListener('click', () => {
-                proState.editingWatchCode = btn.getAttribute('data-wl-edit');
+                const cd = btn.getAttribute('data-wl-edit');
+                if (window.innerWidth <= 768) {
+                    openMobileWatchlistEditSheet(cd);
+                    return;
+                }
+                proState.editingWatchCode = cd;
                 renderWatchlistView(container, false);
             });
         });

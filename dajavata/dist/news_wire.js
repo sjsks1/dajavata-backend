@@ -1034,12 +1034,24 @@
             </div>
         ` : '';
 
+        const matMeta = {
+            earnings: { cls: 'mat-earnings', txt: '💰 실적·수주' },
+            dilution: { cls: 'mat-dilution', txt: '⚠️ 유증·CB' },
+            shareholder: { cls: 'mat-shareholder', txt: '🏛️ 자사주·배당' },
+            insider: { cls: 'mat-insider', txt: '👤 내부자' }
+        };
+        const matPillsHtml = classifyMaterialityTags(item).slice(0, 2).map((tk) => {
+            const m = matMeta[tk];
+            return m ? `<span class="nw-mat-pill ${m.cls}">${m.txt}</span>` : '';
+        }).join('');
+
         return `
             <article class="nw-card sig-${esc(sigCls)}${isWatchHit ? ' watch-hit' : ''}${isRead ? ' is-read' : ''}" data-nw-card-id="${esc(item.id)}">
                 <div class="nw-card-meta">
                     <span class="nw-time">${esc(formatRelativeTime(item.publishedTs, item.publishedAt))}</span>
                     <span class="nw-mkt-badge ${mktCls}">${mktLabel}</span>
                     <span class="nw-sig-badge ${esc(sigCls)}">${esc(item.badge || '실시간 속보')}</span>
+                    ${matPillsHtml}
                     ${isNew ? '<span class="nw-new-badge">NEW</span>' : ''}
                     ${isPortfolioHit ? '<span class="nw-portfolio-badge" title="내 워치리스트·포트폴리오 X-Ray·트레이더 룸 관심종목 자동 연동 매칭">💼 내 보유/관심</span>' : ''}
                     ${isManualWatchHit ? '<span class="nw-watch-badge">⭐ 내 관심</span>' : ''}

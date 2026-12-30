@@ -12877,9 +12877,28 @@
             const oosTail = useOosTwoTone ? res.oos.oosEqPts.slice(1) : [];
             const pts = useOosTwoTone ? [...isPts, ...oosTail] : (res.eqPts || [{ val: 100 }]);
             const splitPtIdx = useOosTwoTone ? (isPts.length - 1) : -1;
+            // [v218 Track B-2] Compute passive Buy-and-Hold benchmark curve over matching candle span
+            const bhVals = [];
+            let bhFinalPct = null;
+            if (Array.isArray(candles) && candles.length >= 2) {
+                const trsAll = Array.isArray(res.trades) ? res.trades : [];
+                const startBar = (trsAll.length && Number.isFinite(trsAll[0].idx)) ? Math.max(0, Math.min(candles.length - 2, trsAll[0].idx)) : 0;
+                const endBar = candles.length - 1;
+                const baseCl = Number(candles[startBar] && candles[startBar].close);
+                const endCl = Number(candles[endBar] && candles[endBar].close);
+                if (baseCl > 0 && endCl > 0 && pts.length >= 2) {
+                    bhFinalPct = ((endCl / baseCl) - 1) * 100;
+                    for (let i = 0; i < pts.length; i++) {
+                        const bi = Math.round(startBar + (i / (pts.length - 1)) * (endBar - startBar));
+                        const cl = Number(candles[bi] && candles[bi].close) || baseCl;
+                        bhVals.push(100 * (cl / baseCl));
+                    }
+                }
+            }
             const vals = pts.map(p => p.val);
-            const minV = Math.min(95, ...vals);
-            const maxV = Math.max(105, ...vals);
+            const allScaleVals = bhVals.length ? vals.concat(bhVals) : vals;
+            const minV = Math.min(95, ...allScaleVals);
+            const maxV = Math.max(105, ...allScaleVals);
             const padL = 46, padR = 14, padT = 16, padB = 22;
             const xOf = (i) => padL + (i / Math.max(1, pts.length - 1)) * (w - padL - padR);
             const yOf = (v) => padT + (1 - (v - minV) / (maxV - minV || 1)) * (h - padT - padB);
@@ -12888,6 +12907,19 @@
             ctx.setLineDash([4, 3]);
             ctx.beginPath(); ctx.moveTo(padL, y100); ctx.lineTo(w - padR, y100); ctx.stroke();
             ctx.setLineDash([]);
+            if (bhVals.length >= 2) {
+                ctx.save();
+                ctx.strokeStyle = isLight ? 'rgba(100,116,139,0.72)' : 'rgba(148,163,184,0.68)';
+                ctx.lineWidth = 1.5;
+                ctx.setLineDash([5, 3]);
+                ctx.beginPath();
+                bhVals.forEach((bv, i) => {
+                    const x = xOf(i), y = yOf(bv);
+                    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+                });
+                ctx.stroke();
+                ctx.restore();
+            }
 
             const dispFinalEq = useOosTwoTone ? res.oos.finalOosEq : res.finalEq;
             const isPos = dispFinalEq >= 0;
@@ -12950,8 +12982,9 @@
             ctx.fillStyle = useOosTwoTone ? (isLight ? '#1d4ed8' : '#93c5fd') : lineClr;
             ctx.font = 'bold 11px Pretendard, sans-serif';
             const expTxt = res.count ? ` · 기대값 ${res.expectancyPct >= 0 ? '+' : ''}${res.expectancyPct.toFixed(2)}%` : '';
+            const bhTxt = bhFinalPct != null ? ` · B&H ${bhFinalPct >= 0 ? '+' : ''}${bhFinalPct.toFixed(1)}%` : '';
             const eqLbl = exitMode === 'atr_trail' ? '트레일 누적' : '10봉 누적';
-            let titleTxt = `${res.icon} ${res.name} · ${eqLbl} ${dispFinalEq >= 0 ? '+' : ''}${dispFinalEq.toFixed(1)}%${expTxt} (${res.count}회)`;
+            let titleTxt = `${res.icon} ${res.name} · ${eqLbl} ${dispFinalEq >= 0 ? '+' : ''}${dispFinalEq.toFixed(1)}%${bhTxt}${expTxt} (${res.count}회)`;
             const maxTxtW = Math.max(120, w - padL - padR - 8);
             while (titleTxt.length > 10 && ctx.measureText(titleTxt).width > maxTxtW) {
                 titleTxt = titleTxt.slice(0, -2) + '…';
@@ -13062,10 +13095,48 @@
                         </table>
                     </div>
 
-                    <div style="position:relative; border:1px solid rgba(148,163,184,0.2); border-radius:10px; padding:8px 10px; margin-bottom:12px;">
+                    <div style="position:relative; border:1px solid rgba(148,163,184,0.2); border-radius:10px; padding:8px 10px; margin-bottom:10px;">
                         <canvas id="cql-bt-eq-canvas" style="width:100%; height:140px; display:block; cursor:crosshair;"></canvas>
                         <div id="cql-bt-eq-tip" style="display:none; position:absolute; top:8px; right:12px; pointer-events:none; padding:4px 9px; border-radius:6px; font-size:11px; font-family:monospace; font-weight:700; background:${isLight ? 'rgba(255,255,255,0.95)' : 'rgba(15,23,42,0.92)'}; color:${isLight ? '#0f172a' : '#f8fafc'}; border:1px solid ${isLight ? '#cbd5e1' : 'rgba(56,189,248,0.4)'}; box-shadow:0 4px 12px rgba(2,6,23,0.22);"></div>
                     </div>
+                    ${(() => {
+                        const trsS = Array.isArray(cur.trades) ? cur.trades : [];
+                        const nS = trsS.length;
+                        if (nS === 0) return '';
+                        let winsS = 0, sumW = 0, sumL = 0, cntL = 0, maxLossRun = 0, curLossRun = 0;
+                        trsS.forEach(t => {
+                            const r = Number(t.r10 || 0);
+                            if (r > 0) {
+                                winsS++; sumW += r; curLossRun = 0;
+                            } else {
+                                cntL++; sumL += Math.abs(r); curLossRun++;
+                                if (curLossRun > maxLossRun) maxLossRun = curLossRun;
+                            }
+                        });
+                        const p = winsS / nS;
+                        const z = 1.96, z2 = z * z;
+                        const denom = 1 + z2 / nS;
+                        const center = (p + z2 / (2 * nS)) / denom;
+                        const half = (z * Math.sqrt((p * (1 - p) + z2 / (4 * nS)) / nS)) / denom;
+                        const ciLo = Math.max(0, (center - half) * 100);
+                        const ciHi = Math.min(100, (center + half) * 100);
+                        const avgW = winsS > 0 ? (sumW / winsS) : 0;
+                        const avgL = cntL > 0 ? (sumL / cntL) : 0;
+                        const bRatio = avgL > 0 ? (avgW / avgL) : (avgW > 0 ? 2.0 : 0);
+                        const fullKelly = bRatio > 0 ? (p - (1 - p) / bRatio) : 0;
+                        const halfKellyPct = Math.max(0, Math.min(25, fullKelly * 50));
+                        const sampleTag = nS < 20
+                            ? `<span style="padding:1px 6px;border-radius:999px;font-size:10.5px;font-weight:800;background:${isLight ? '#fef3c7' : 'rgba(245,158,11,0.2)'};color:${isLight ? '#b45309' : '#fbbf24'};">⚠️ 소표본 (${nS}건&lt;20) · 다중검정 주의</span>`
+                            : `<span style="padding:1px 6px;border-radius:999px;font-size:10.5px;font-weight:800;background:${isLight ? '#e0f2fe' : 'rgba(56,189,248,0.16)'};color:${isLight ? '#0369a1' : '#7dd3fc'};">🔬 다중엔진(${results.length}종) 동시검정 · OOS 병행 권장</span>`;
+                        return `
+                            <div id="cql-bt-stat-conf-strip" style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:7px 11px;margin-bottom:10px;border-radius:8px;border:1px solid ${isLight ? '#cbd5e1' : 'rgba(148,163,184,0.24)'};background:${isLight ? '#f8fafc' : 'rgba(15,23,42,0.52)'};font-size:11.5px;">
+                                <span>📊 <b>Wilson 95% 승률 CI:</b> ${ciLo.toFixed(1)}% ~ ${ciHi.toFixed(1)}%</span>
+                                <span>📉 <b>최대 연패:</b> ${maxLossRun}연패</span>
+                                <span>⚖️ <b>Half-Kelly 권장비중:</b> ${halfKellyPct.toFixed(1)}%</span>
+                                <span style="margin-left:auto;">${sampleTag}</span>
+                            </div>
+                        `;
+                    })()}
                     ${(() => {
                         // [v166 U-05] Bull (EMA20 > EMA60) vs Bear/Pullback (EMA20 <= EMA60) Regime Split Strip (0-API)
                         const trsR = Array.isArray(cur.trades) ? cur.trades : [];

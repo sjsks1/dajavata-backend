@@ -3825,6 +3825,10 @@
                                         <input type="number" id="calc-capital" value="${profile.accountBalance || 10000000}" step="100000">
                                         <span class="tw-input-unit" id="unit-calc-capital">원</span>
                                     </div>
+                                    <label class="tw-eff-eq-toggle" title="워치리스트 보유 종목의 실시간 미실현 손익을 운용 자본금에 자동 가감해 1R 비중을 동적으로 산출합니다">
+                                        <input type="checkbox" id="calc-use-live-equity">
+                                        <span>⚡ 실시간 미실현 손익 반영 동적 자본금</span>
+                                    </label>
                                 </div>
                                 <div class="tw-form-group">
                                     <label>1R 리스크 입력 모드</label>
@@ -4986,6 +4990,15 @@
             });
 
             let trancheLadderOpen = false;
+            let trancheRatioKey = '50/30/20';
+            const TRANCHE_RATIO_MAP = {
+                '50/30/20': [0.50, 0.30, 0.20],
+                '40/30/30': [0.40, 0.30, 0.30],
+                '33/33/34': [0.3333, 0.3333, 0.3334],
+                '20/30/50': [0.20, 0.30, 0.50]
+            };
+            const liveEqChk = container.querySelector('#calc-use-live-equity');
+            if (liveEqChk) liveEqChk.addEventListener('change', () => recalc());
 
             // 핵심 실시간 계산 로직
             const recalc = () => {
@@ -5038,11 +5051,21 @@
                         : `2026 국내주식 거래세(0.20%) 및 위탁수수료(${fPctTxt}%) 실질 손익 반영`;
                 }
 
+                const _useLiveEq = !!(liveEqChk && liveEqChk.checked);
+                const _htForCap = _useLiveEq ? computePortfolioHeatAndTilt() : null;
+                const _baseCapNum = parseFloat(capitalInput.value) || 0;
+                const _deltaCap = (_useLiveEq && _htForCap && Number.isFinite(_htForCap.liveUnrealizedKrw))
+                    ? ((currentAsset === 'krx' || currentAsset === 'custom' || currentAsset === 'crypto_krw')
+                        ? _htForCap.liveUnrealizedKrw
+                        : (_htForCap.fx > 0 ? (_htForCap.liveUnrealizedKrw / _htForCap.fx) : 0))
+                    : 0;
+                const _effCapitalVal = _useLiveEq ? Math.max(1, _baseCapNum + _deltaCap) : capitalInput.value;
+
                 const params = {
                     assetType: currentAsset,
                     symbol: selectedStockCode || initialParams.symbol || '',
                     code: selectedStockCode || initialParams.code || '',
-                    capital: capitalInput.value,
+                    capital: _effCapitalVal,
                     riskMode: riskMode,
                     riskValue: riskValInput.value,
                     entryPrice: entryInput.value,
@@ -5179,6 +5202,7 @@
                                     <span class="v ${heatWarn ? 'neg' : ''}" style="font-size:12.5px; text-align:right;">
                                         ${ht.openHeatPct.toFixed(1)}% → <strong>${nextHeatPct.toFixed(1)}%</strong> / 한도 ${ht.maxHeatPct}% ${heatWarn ? '⚠️ 초과' : '✓ 적정'}
                                         <small class="tw-heat-residual-note">신규 잔여 한도: <b>${ht.residualHeatPct.toFixed(1)}%</b> (약 ${formatKRW(ht.residualRiskKrw)})</small>
+                                        ${ht.heldCount > 0 ? `<small class="tw-heat-residual-note">실시간 미실현 손익: <b class="${ht.liveUnrealizedKrw >= 0 ? 'pos' : 'neg'}">${ht.liveUnrealizedKrw >= 0 ? '+' : ''}${formatKRW(ht.liveUnrealizedKrw)}</b>${ht.wsSyncedCount > 0 ? ` (실시간 ${ht.wsSyncedCount}종목)` : ''}${_useLiveEq ? ' · 동적 1R 적용 중' : ''}</small>` : ''}
                                         ${ht.noStopCount > 0 ? `<small class="tw-heat-nostop-note">(손절가 미설정 보유 ${ht.noStopCount}종목)</small>` : ''}
                                     </span>
                                 </div>
@@ -5473,9 +5497,10 @@
                         const qStep = (res.qtyStep > 0) ? res.qtyStep : 1;
                         const qDecs = Number.isFinite(res.qtyDecimals) ? res.qtyDecimals : (res.isFractional ? 3 : 0);
                         const quantizeQ = (v) => Number((Math.floor((Math.max(0, v) + 1e-12) / qStep) * qStep).toFixed(qDecs));
-                        let q1 = quantizeQ(res.qty * 0.5);
+                        const rWeights = TRANCHE_RATIO_MAP[trancheRatioKey] || [0.5, 0.3, 0.2];
+                        let q1 = quantizeQ(res.qty * rWeights[0]);
                         if (q1 <= 0 && res.qty >= qStep) q1 = qStep;
-                        let q2 = quantizeQ(res.qty * 0.3);
+                        let q2 = quantizeQ(res.qty * rWeights[1]);
                         let q3 = Number(Math.max(0, res.qty - q1 - q2).toFixed(qDecs));
                         if (q1 + q2 > res.qty + 1e-12) { q2 = Number(Math.max(0, res.qty - q1).toFixed(qDecs)); q3 = 0; }
                         const totQ = Number((q1 + q2 + q3).toFixed(qDecs));
@@ -5538,23 +5563,27 @@
                         return `
                             <details id="tw-tranche-ladder-box" class="tw-tranche-ladder-box" ${trancheLadderOpen ? 'open' : ''}>
                                 <summary class="tw-tranche-summary">
-                                    <span>🪜 3단계 분할 진입·익절 래더 (50/30/20%)</span>
+                                    <span>🪜 3단계 분할 진입·익절 래더 (${trancheRatioKey}%)</span>
                                     <span class="tw-tranche-pill">평균단가 ${fmtP(blendedAvg)} · ${params.includeFees ? '세후 순' : '순'} R:R 1:${netBlendedRR.toFixed(2)}</span>
                                 </summary>
                                 <div class="tw-tranche-body">
+                                    <div class="tw-tranche-ratio-bar">
+                                        <span>분할 비율:</span>
+                                        ${Object.keys(TRANCHE_RATIO_MAP).map(rk => `<button type="button" class="tw-tranche-ratio-btn${rk === trancheRatioKey ? ' active' : ''}" data-tranche-ratio="${rk}">${rk}</button>`).join('')}
+                                    </div>
                                     <div class="tw-tranche-grid">
                                         <div class="tw-tranche-step">
-                                            <span class="t-lbl">1차 진입 (50%)</span>
+                                            <span class="t-lbl">1차 진입 (${Math.round(rWeights[0] * 100)}%)</span>
                                             <strong class="t-px">${fmtP(e1)}</strong>
                                             <span class="t-qty">${fmtQ(q1)} ${escTwHtml(res.unitName)}</span>
                                         </div>
                                         <div class="tw-tranche-step">
-                                            <span class="t-lbl">2차 눌림 (30%)</span>
+                                            <span class="t-lbl">2차 눌림 (${Math.round(rWeights[1] * 100)}%)</span>
                                             <strong class="t-px">${fmtP(e2)}</strong>
                                             <span class="t-qty">${fmtQ(q2)} ${escTwHtml(res.unitName)}</span>
                                         </div>
                                         <div class="tw-tranche-step">
-                                            <span class="t-lbl">3차 방어 (20%)</span>
+                                            <span class="t-lbl">3차 방어 (${Math.round(rWeights[2] * 100)}%)</span>
                                             <strong class="t-px">${fmtP(e3)}</strong>
                                             <span class="t-qty">${fmtQ(q3)} ${escTwHtml(res.unitName)}</span>
                                         </div>
@@ -5575,6 +5604,16 @@
                 if (ladderEl) {
                     ladderEl.addEventListener('toggle', () => { trancheLadderOpen = !!ladderEl.open; });
                 }
+                resultBox.querySelectorAll('[data-tranche-ratio]').forEach(btn => {
+                    btn.addEventListener('click', () => {
+                        const rk = btn.getAttribute('data-tranche-ratio');
+                        if (rk && TRANCHE_RATIO_MAP[rk]) {
+                            trancheRatioKey = rk;
+                            trancheLadderOpen = true;
+                            recalc();
+                        }
+                    });
+                });
 
                 // 틸트 0.5R 자동 적용 버튼 바인딩
                 const tiltBtn = resultBox.querySelector('#btn-apply-tilt-half-r');

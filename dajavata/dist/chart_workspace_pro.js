@@ -1035,6 +1035,41 @@
         ws.hlRaf = requestAnimationFrame(drawVisibleHLCallouts);
     }
 
+    // [v218 Track B-3] Persistent top-left inline OHLCV crosshair legend bar (Blind-mode safe)
+    function updateOhlcvLegendBar(bar, candles) {
+        const host = document.getElementById('cs-chart-canvas-box');
+        if (!host) return;
+        let el = document.getElementById('cwp-ohlcv-legend');
+        if (!el) {
+            el = document.createElement('div');
+            el.id = 'cwp-ohlcv-legend';
+            el.className = 'cwp-ohlcv-legend';
+            el.setAttribute('aria-live', 'off');
+            host.appendChild(el);
+        }
+        const list = Array.isArray(candles) ? candles : getActiveSourceCandles();
+        const b = bar || (list.length ? list[list.length - 1] : null);
+        if (!b) {
+            el.style.display = 'none';
+            return;
+        }
+        const st = getScannerState();
+        const code = (st && st.currentStock && st.currentStock.code) || (st && st.selectedStockCode) || '';
+        const isUs = isUsCode(code);
+        const isBlind = !!(document.body && document.body.classList.contains('tv2-replay-blind'));
+        const idx = list.findIndex(c => String(c.time) === String(b.time));
+        const prev = idx > 0 ? list[idx - 1] : null;
+        const baseClose = prev && Number(prev.close) > 0 ? Number(prev.close) : Number(b.open || 0);
+        const chgPct = baseClose > 0 ? ((Number(b.close) - baseClose) / baseClose) * 100 : 0;
+        const up = Number(b.close) >= Number(b.open);
+        const dtStr = isBlind ? `Bar #${idx >= 0 ? idx + 1 : list.length}` : fmtTime(b.time);
+        const volNum = Number(b.volume || 0);
+        const volTxt = volNum >= 1e8 ? `${(volNum / 1e8).toFixed(2)}억` : (volNum >= 1e4 ? `${(volNum / 1e4).toFixed(1)}만` : (volNum > 0 ? Math.round(volNum).toLocaleString() : '-'));
+        const cls = chgPct >= 0 ? 'is-up' : 'is-down';
+        el.style.display = 'inline-flex';
+        el.innerHTML = `<span class="cwp-leg-dt">${esc(dtStr)}</span><span>시 <b>${esc(fmtPrice(b.open, isUs))}</b></span><span>고 <b>${esc(fmtPrice(b.high, isUs))}</b></span><span>저 <b>${esc(fmtPrice(b.low, isUs))}</b></span><span>종 <b class="${up ? 'is-up' : 'is-down'}">${esc(fmtPrice(b.close, isUs))}</b></span><span class="cwp-leg-chg ${cls}">${chgPct >= 0 ? '+' : ''}${chgPct.toFixed(2)}%</span><span class="cwp-leg-vol">거래 ${esc(volTxt)}</span>`;
+    }
+
     function bindChartSubscriptions() {
         const st = getScannerState();
         if (!st || !st.chartInstance) return;
@@ -1046,16 +1081,21 @@
                 chart.timeScale().subscribeVisibleLogicalRangeChange(scheduleVisibleHLDraw);
             } catch (e) {}
         }
+        updateOhlcvLegendBar(ws.lastHoverBar, getActiveSourceCandles());
         if (ws.crosshairBoundChart !== chart) {
             ws.crosshairBoundChart = chart;
             try {
                 chart.subscribeCrosshairMove((param) => {
-                    if (!param || param.time == null) return;
                     const candles = getActiveSourceCandles();
                     if (!candles.length) return;
+                    if (!param || param.time == null) {
+                        updateOhlcvLegendBar(candles[candles.length - 1], candles);
+                        return;
+                    }
                     const hit = candles.find(c => String(c.time) === String(param.time));
                     if (hit) {
                         ws.lastHoverBar = hit;
+                        updateOhlcvLegendBar(hit, candles);
                         if (ws.drawerOpen && ws.drawerTab === 'data') {
                             renderDrawerBody();
                         }

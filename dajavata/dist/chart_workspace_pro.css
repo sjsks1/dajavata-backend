@@ -4043,3 +4043,231 @@ body.oled-black-theme .dj-subnav-filter-input {
     background: #050505 !important;
     border-color: rgba(148, 163, 184, 0.16) !important;
 }
+
+/* ==========================================================================
+   [v218] Phase 4A Track B/C Upgrades (Leaderboard, OHLCV Legend, Materiality, Combo Strip, Mobile WL Sheet)
+   ========================================================================== */
+.tv2-st-board-tbl td {
+    padding: 6px 8px;
+    text-align: right;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+}
+.tv2-st-board-row {
+    cursor: pointer;
+    transition: background-color 0.12s ease;
+}
+.tv2-st-board-row:hover {
+    background: rgba(56, 189, 248, 0.14);
+}
+.tv2-st-board-row.is-active {
+    background: rgba(56, 189, 248, 0.2);
+}
+
+.cwp-ohlcv-legend {
+    position: absolute;
+    top: 6px;
+    left: 10px;
+    z-index: 18;
+    pointer-events: none;
+    display: none;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    max-width: calc(100% - 140px);
+    padding: 3px 9px;
+    border-radius: 7px;
+    background: rgba(11, 17, 32, 0.72);
+    border: 1px solid rgba(148, 163, 184, 0.2);
+    backdrop-filter: blur(4px);
+    color: #cbd5e1;
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.3;
+}
+.cwp-ohlcv-legend b { color: #f8fafc; font-weight: 700; }
+.cwp-ohlcv-legend .cwp-leg-dt { color: #94a3b8; font-weight: 700; }
+.cwp-ohlcv-legend .is-up { color: var(--tvp-buy, #fb7185) !important; font-weight: 800; }
+.cwp-ohlcv-legend .is-down { color: var(--tvp-sell, #60a5fa) !important; font-weight: 800; }
+body.light-theme .cwp-ohlcv-legend {
+    background: rgba(255, 255, 255, 0.88);
+    border-color: #cbd5e1;
+    color: #334155;
+}
+body.light-theme .cwp-ohlcv-legend b { color: #0f172a; }
+body.light-theme .cwp-ohlcv-legend .cwp-leg-dt { color: #475569; }
+body.oled-black-theme:not(.light-theme) .cwp-ohlcv-legend {
+    background: rgba(5, 5, 7, 0.85);
+}
+@media (max-width: 768px) {
+    .cwp-ohlcv-legend .cwp-leg-vol { display: none; }
+    .cwp-ohlcv-legend { font-size: 10px; gap: 5px; padding: 2px 6px; max-width: calc(100% - 88px); }
+}
+
+.nw-mat-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 800;
+    line-height: 1.4;
+}
+.nw-mat-pill.mat-earnings { background: rgba(16, 185, 129, 0.16); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.35); }
+.nw-mat-pill.mat-dilution { background: rgba(239, 68, 68, 0.16); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.35); }
+.nw-mat-pill.mat-shareholder { background: rgba(56, 189, 248, 0.16); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.35); }
+.nw-mat-pill.mat-insider { background: rgba(245, 158, 11, 0.16); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.35); }
+body.light-theme .nw-mat-pill.mat-earnings { background: #ecfdf5; color: #047857; border-color: #6ee7b7; }
+body.light-theme .nw-mat-pill.mat-dilution { background: #fef2f2; color: #b91c1c; border-color: #fca5a5; }
+body.light-theme .nw-mat-pill.mat-shareholder { background: #eff6ff; color: #1d4ed8; border-color: #93c5fd; }
+body.light-theme .nw-mat-pill.mat-insider { background: #fffbeb; color: #b45309; border-color: #fcd34d; }
+
+.qhp-settle-tag {
+    display: inline-block;
+    padding: 0 4px;
+    border-radius: 4px;
+    font-size: 9.5px;
+    font-weight: 800;
+    background: rgba(148, 163, 184, 0.18);
+    color: #94a3b8;
+    vertical-align: middle;
+}
+.qhp-settle-tag.is-fast {
+    background: rgba(245, 158, 11, 0.22);
+    color: #fbbf24;
+}
+body.light-theme .qhp-settle-tag { background: #e2e8f0; color: #475569; }
+body.light-theme .qhp-settle-tag.is-fast { background: #fef3c7; color: #b45309; }
+
+.qhp-rev-fund-combo-strip {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 10px 0;
+    padding: 9px 12px;
+    border-radius: 10px;
+    background: rgba(16, 185, 129, 0.1);
+    border: 1px solid rgba(16, 185, 129, 0.34);
+}
+.qhp-combo-lbl {
+    font-size: 12px;
+    font-weight: 800;
+    color: #34d399;
+    margin-right: 4px;
+}
+.qhp-combo-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    border-radius: 8px;
+    border: 1px solid rgba(148, 163, 184, 0.28);
+    background: rgba(15, 23, 42, 0.72);
+    color: #f8fafc;
+    font-size: 11.5px;
+    cursor: pointer;
+}
+.qhp-combo-chip:hover { border-color: #38bdf8; }
+body.light-theme .qhp-rev-fund-combo-strip { background: #ecfdf5; border-color: #6ee7b7; }
+body.light-theme .qhp-combo-lbl { color: #047857; }
+body.light-theme .qhp-combo-chip { background: #ffffff; color: #0f172a; border-color: #cbd5e1; }
+body.oled-black-theme:not(.light-theme) .qhp-combo-chip { background: #050507; }
+
+.pro-wl-mob-sheet-ov {
+    position: fixed;
+    inset: 0;
+    z-index: 16000;
+    background: rgba(2, 6, 23, 0.72);
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+}
+.pro-wl-mob-sheet {
+    width: 100%;
+    max-width: 520px;
+    background: #0f172a;
+    color: #f8fafc;
+    border-top: 1px solid rgba(56, 189, 248, 0.45);
+    border-radius: 18px 18px 0 0;
+    padding: 16px 16px calc(20px + env(safe-area-inset-bottom, 0px));
+    box-shadow: 0 -12px 32px rgba(0, 0, 0, 0.55);
+}
+.pro-wl-mob-sheet-hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+    font-size: 15px;
+}
+.pro-wl-mob-sheet-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-bottom: 10px;
+}
+.pro-wl-mob-sheet label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 12px;
+    color: #94a3b8;
+    font-weight: 700;
+}
+.pro-wl-mob-sheet .pro-input {
+    font-size: 16px !important;
+    min-height: 40px;
+    width: 100%;
+    box-sizing: border-box;
+}
+.pro-wl-mob-quick-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 10px;
+}
+.pro-wl-mob-memo { margin-bottom: 14px; }
+.pro-wl-mob-actions {
+    display: grid;
+    grid-template-columns: 1fr 1.6fr;
+    gap: 8px;
+}
+body.light-theme .pro-wl-mob-sheet {
+    background: #ffffff;
+    color: #0f172a;
+    border-top-color: #cbd5e1;
+}
+body.light-theme .pro-wl-mob-sheet label { color: #475569; }
+body.oled-black-theme:not(.light-theme) .pro-wl-mob-sheet { background: #050507; }
+
+.tw-tranche-ratio-bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 10px;
+    font-size: 11.5px;
+}
+.tw-tranche-ratio-btn {
+    padding: 3px 8px;
+    border-radius: 6px;
+    border: 1px solid rgba(148, 163, 184, 0.3);
+    background: transparent;
+    color: inherit;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+}
+.tw-tranche-ratio-btn.active {
+    background: rgba(56, 189, 248, 0.22);
+    border-color: #38bdf8;
+    color: #38bdf8;
+}
+.tw-eff-eq-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 6px;
+    font-size: 11.5px;
+    color: var(--text-muted);
+    cursor: pointer;
+}
