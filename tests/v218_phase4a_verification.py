@@ -51,7 +51,11 @@ def run():
 
         # 1. Scanner: Inline OHLCV Legend + Strategy Tester 6-Strategy Leaderboard
         page.goto(f"{base_url}/?view=scanner&code=005930", wait_until="domcontentloaded", timeout=30000)
-        page.wait_for_timeout(3800)
+        page.wait_for_function(
+            "() => !!(window.ChartScanner && window.ChartScanner.__loaded && document.getElementById('tv2-btn-strategy') && document.getElementById('cwp-ohlcv-legend') && document.getElementById('cwp-ohlcv-legend').textContent.includes('종'))",
+            timeout=25000,
+        )
+        page.wait_for_timeout(500)
         st_res = page.evaluate("""() => {
             const leg = document.getElementById('cwp-ohlcv-legend');
             const hasLeg = !!(leg && leg.textContent && leg.textContent.includes('종'));

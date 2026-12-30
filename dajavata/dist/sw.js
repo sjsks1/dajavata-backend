@@ -1,5 +1,5 @@
 /* DAJAVATA Lightweight PWA Service Worker (Cache-First for ?v= Static Assets, Network-First + Bounded Runtime Cache for HTML/Pages) */
-const SW_CACHE = 'dajavata-static-v221';
+const SW_CACHE = 'dajavata-static-v222';
 const SW_RUNTIME_CACHE = 'dajavata-runtime-v1';
 const SW_RUNTIME_MAX = 80;
 
@@ -105,22 +105,20 @@ self.addEventListener('fetch', (event) => {
                         const mimeOk = /(?:javascript|ecmascript|css)/i.test(ct);
                         if (res && res.ok && !res.redirected && res.type === 'basic' && mimeOk) {
                             const clone = res.clone();
-                            event.waitUntil(
-                                caches.open(SW_CACHE).then((c) =>
-                                    c.keys().then((existing) =>
-                                        Promise.all(
-                                            existing
-                                                .filter((k) => {
-                                                    try {
-                                                        const ku = new URL(k.url);
-                                                        return ku.pathname === url.pathname && ku.href !== req.url;
-                                                    } catch (e) { return false; }
-                                                })
-                                                .map((k) => c.delete(k))
-                                        )
-                                    ).then(() => c.put(req, clone))
-                                ).catch(() => { })
-                            );
+                            event.waitUntil(caches.open(SW_CACHE).then((c) =>
+                                c.keys().then((existing) =>
+                                    Promise.all(
+                                        existing
+                                            .filter((k) => {
+                                                try {
+                                                    const ku = new URL(k.url);
+                                                    return ku.pathname === url.pathname && ku.href !== req.url;
+                                                } catch (e) { return false; }
+                                            })
+                                            .map((k) => c.delete(k))
+                                    )
+                                ).then(() => c.put(req, clone))
+                            ).catch(() => { }));
                         }
                         return res;
                     })

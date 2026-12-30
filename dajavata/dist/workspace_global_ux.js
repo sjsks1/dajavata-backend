@@ -1017,6 +1017,110 @@
     })();
     window.DajavataUpbitWsHub = UpbitWsHub;
 
+    // [v219 Track C-3] Unified Cross-Desk User Stock Universe Helper (Watchlist + Active Plans + X-Ray + News Watch)
+    const UserUniverse = (() => {
+        let _cache = null;
+        let _cacheTs = 0;
+        const invalidate = () => { _cache = null; _cacheTs = 0; };
+        ['dajavata:watchlist-updated', 'dajavata:watchlist-changed', 'dajavata:vault-restored', 'storage'].forEach(ev => {
+            window.addEventListener(ev, invalidate);
+        });
+        function build() {
+            const now = Date.now();
+            if (_cache && now - _cacheTs < 2000) return _cache;
+            const codes = new Set();
+            const names = new Set();
+            const items = [];
+            const seen = new Set();
+            const add = (c, n, src) => {
+                const cu = String(c || '').trim().toUpperCase();
+                const nu = String(n || '').trim().toUpperCase();
+                if (cu) codes.add(cu);
+                if (nu && nu.length >= 2) names.add(nu);
+                const k = cu || nu;
+                if (k && !seen.has(k)) {
+                    seen.add(k);
+                    items.push({ code: cu, name: String(n || c || '').trim(), source: src });
+                }
+            };
+            try {
+                const wl = JSON.parse(localStorage.getItem('dajavata_watchlist_v1') || '[]');
+                if (Array.isArray(wl)) wl.forEach(w => w && add(w.code, w.name, 'watchlist'));
+            } catch (e) {}
+            try {
+                const db = JSON.parse(localStorage.getItem('dajavata_trader_db_v1') || '{}');
+                if (db && Array.isArray(db.plans)) {
+                    db.plans.forEach(p => {
+                        if (!p || p.isSample === true || p.id === 'plan-sample-1') return;
+                        if (p.status && p.status !== '진행중' && p.status !== '초안') return;
+                        add(p.stockCode || p.code, p.stockName || p.name, 'plan');
+                    });
+                }
+            } catch (e) {}
+            try {
+                const xr = JSON.parse(localStorage.getItem('dajavata_xray_state_v1') || '{}');
+                if (xr && Array.isArray(xr.holdings)) xr.holdings.forEach(h => h && add(h.code, h.name, 'xray'));
+            } catch (e) {}
+            try {
+                const nw = JSON.parse(localStorage.getItem('dajavata_news_watch_v1') || '[]');
+                if (Array.isArray(nw)) nw.forEach(t => add(t, t, 'news'));
+            } catch (e) {}
+            _cache = { codes, names, items };
+            _cacheTs = now;
+            return _cache;
+        }
+        return {
+            getUniverse: build,
+            has(code, name) {
+                const u = build();
+                const cu = String(code || '').trim().toUpperCase();
+                const nu = String(name || '').trim().toUpperCase();
+                return (!!cu && u.codes.has(cu)) || (nu.length >= 2 && u.names.has(nu));
+            },
+            invalidate
+        };
+    })();
+    window.DajavataUserUniverse = UserUniverse;
+
+    // [v219 Track D-2] Global Offline / Reconnect Status Pill (zero footprint while online)
+    (function initNetworkStatusPill() {
+        let hideTimer = null;
+        const showNetBanner = (offline) => {
+            try {
+                let pill = document.getElementById('dj-net-status-pill');
+                if (!pill) {
+                    pill = document.createElement('div');
+                    pill.id = 'dj-net-status-pill';
+                    pill.className = 'dj-net-status-pill';
+                    pill.setAttribute('role', 'status');
+                    document.body.appendChild(pill);
+                }
+                clearTimeout(hideTimer);
+                if (offline) {
+                    pill.classList.remove('is-online');
+                    pill.classList.add('is-offline');
+                    pill.textContent = '📡 오프라인 상태 — 로컬 캐시로 열람 중입니다';
+                    pill.style.display = 'inline-flex';
+                } else {
+                    pill.classList.remove('is-offline');
+                    pill.classList.add('is-online');
+                    pill.textContent = '🟢 온라인 재연결됨 — 실시간 시세를 재동기화합니다';
+                    pill.style.display = 'inline-flex';
+                    if (window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.fetchOrReuse === 'function') {
+                        window.DajavataLiveQuotes.fetchOrReuse(true).catch(() => {});
+                    }
+                    hideTimer = setTimeout(() => { if (pill) pill.style.display = 'none'; }, 3600);
+                }
+            } catch (e) {}
+        };
+        window.addEventListener('offline', () => showNetBanner(true));
+        window.addEventListener('online', () => showNetBanner(false));
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+            if (document.readyState !== 'loading') showNetBanner(true);
+            else document.addEventListener('DOMContentLoaded', () => showNetBanner(true));
+        }
+    })();
+
     // [v206 P1-4] Canonical toggle helpers for Ctrl+K /oled and /flip commands
     function toggleOled() {
         const cur = getPrefs();

@@ -1154,7 +1154,16 @@
                         <span class="mn-hs-mom">${esc(h.latestYm)} · MoM <strong class="${chgClass(h.momPct)}">${h.momPct != null ? fmtChg(h.momPct, 1) : '-'}</strong></span>
                     </div>
                     ${renderHsAreaChartSvg(h.series, h.hs)}
-                    ${h.related ? `<div class="mn-stock-chips">${renderRelatedChips(h.related)}</div>` : ''}
+                    ${(() => {
+                        if (!h.related) return '';
+                        const relPairs = String(h.related).split('·').map(s => s.trim()).filter(Boolean)
+                            .map(nm => ({ name: nm, code: RELATED_STOCK_CODES[nm] || '' }))
+                            .filter(x => x.code);
+                        const mcBtn = (relPairs.length >= 2 && (accelBadgeHtml.includes('가속') || Number(h.yoyPct) >= 5))
+                            ? `<button type="button" class="mn-chart-btn mn-hs-mc-btn" data-mn-hs-mc="${esc(relPairs.slice(0, 6).map(r => `${r.code}|${r.name}`).join(','))}" title="${esc(h.name)} 대표 수혜주 멀티차트 한눈에 열기">📊 대표주 멀티차트</button>`
+                            : '';
+                        return `<div class="mn-stock-chips">${renderRelatedChips(h.related)}${mcBtn}</div>`;
+                    })()}
                 </div>
             `;
         }).join('');
@@ -2588,6 +2597,26 @@
                 const voteBtn = ev.target.closest('[data-mn-vote]');
                 if (voteBtn) {
                     submitVote(voteBtn.getAttribute('data-mn-vote'));
+                    return;
+                }
+                const hsMcBtn = ev.target.closest('[data-mn-hs-mc]');
+                if (hsMcBtn) {
+                    const raw = String(hsMcBtn.getAttribute('data-mn-hs-mc') || '');
+                    const customTickers = raw.split(',').map(pair => {
+                        const [code, name] = pair.split('|');
+                        return { code: String(code || '').trim(), name: String(name || code || '').trim() };
+                    }).filter(t => t.code);
+                    if (customTickers.length) {
+                        const loader = (typeof window.ensureChartScannerLoaded === 'function')
+                            ? window.ensureChartScannerLoaded()
+                            : Promise.resolve();
+                        loader.then(() => {
+                            if (window.ChartScanner && typeof window.ChartScanner.show === 'function') window.ChartScanner.show();
+                            if (window.ChartMultiChart && typeof window.ChartMultiChart.open === 'function') {
+                                window.ChartMultiChart.open({ customTickers, layout: customTickers.length >= 5 ? 6 : 4 });
+                            }
+                        }).catch(() => {});
+                    }
                     return;
                 }
             });

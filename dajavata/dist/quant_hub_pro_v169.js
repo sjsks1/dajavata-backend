@@ -431,6 +431,7 @@
                             <b>10Y ${regime.d10 >= 0 ? '+' : ''}${regime.d10}bp</b> ·
                             <b>장단기차(10Y-2Y) ${regime.refSp >= 0 ? '+' : ''}${regime.refSp}bp → ${regime.curSp >= 0 ? '+' : ''}${regime.curSp}bp (${regime.dSp >= 0 ? '+' : ''}${regime.dSp}bp)</b>
                         </span>
+                        <button type="button" class="qhp-action-btn" id="qhp-yc-regime-etf-btn" style="margin-left:auto;padding:4px 10px;font-size:11.5px;" title="현재 수익률 곡선 국면에 맞춘 대표 3-ETF 비교를 원클릭으로 실행합니다">📊 국면 대응 3-ETF 비교</button>
                     </div>
                     <div class="qhp-yc-regime-desc">${esc(regime.desc)}</div>
                 </div>
@@ -503,6 +504,28 @@
                         const target = document.getElementById('qhp-etf-compare-card');
                         if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
                     }, 220);
+                }
+            });
+        }
+        // [v219 Track C-3] Yield Curve Regime -> 3-ETF 1-Click Presets (CS-07)
+        const regEtfBtn = card.querySelector('#qhp-yc-regime-etf-btn');
+        if (regEtfBtn && regime) {
+            regEtfBtn.addEventListener('click', () => {
+                const lbl = String(regime.label || '').toLowerCase();
+                let presetSyms = ['SPY', 'QQQ', 'IEF'];
+                if (isInv || lbl.includes('역전') || lbl.includes('inversion')) presetSyms = ['SHY', 'IEF', 'XLP'];
+                else if (lbl.includes('불 스티프닝') || lbl.includes('bull steep')) presetSyms = ['TLT', 'QQQ', 'GLD'];
+                else if (lbl.includes('베어 스티프닝') || lbl.includes('bear steep')) presetSyms = ['SHY', 'XLE', 'XLF'];
+                else if (lbl.includes('플래트닝') || lbl.includes('flat')) presetSyms = ['IEF', 'QQQ', 'XLV'];
+                state.etfCodes = presetSyms;
+                if (window.QuantHub && typeof window.QuantHub.navigate === 'function') {
+                    window.QuantHub.navigate('quant-etf-finder');
+                    setTimeout(() => {
+                        const target = document.getElementById('qhp-etf-compare-card');
+                        if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                        const runBtn = document.getElementById('qhp-etf-run-btn');
+                        if (runBtn) runBtn.click();
+                    }, 260);
                 }
             });
         }

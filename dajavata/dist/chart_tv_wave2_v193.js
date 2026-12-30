@@ -421,6 +421,7 @@
         }
 
         const profiles = getProfilesForCode(meta.code);
+        state._dragHandles = [];
 
         let rendered = 0;
         const upRgb = isGlobal ? '16, 185, 129' : '239, 68, 68';
@@ -463,6 +464,17 @@
             ctx.fillRect(leftX, boxTop, rightX - leftX, boxBot - boxTop);
             ctx.strokeStyle = isLight ? 'rgba(2, 132, 199, 0.35)' : 'rgba(56, 189, 248, 0.35)';
             ctx.lineWidth = 1;
+            // [v219 Track B-3] Record FRVP left/right edge drag handles
+            if (pr.mode !== 'avp') {
+                const midY = (boxTop + boxBot) * 0.5;
+                state._dragHandles.push(
+                    { kind: 'frvp', id: pr.id, code: meta.code, handle: 'start', x: leftX, y: midY },
+                    { kind: 'frvp', id: pr.id, code: meta.code, handle: 'end', x: rightX, y: midY }
+                );
+                ctx.fillStyle = '#38bdf8';
+                ctx.beginPath(); ctx.arc(leftX, midY, 4.5, 0, Math.PI * 2); ctx.fill();
+                ctx.beginPath(); ctx.arc(rightX, midY, 4.5, 0, Math.PI * 2); ctx.fill();
+            }
             ctx.strokeRect(Math.round(leftX) + 0.5, Math.round(boxTop) + 0.5, Math.round(rightX - leftX), Math.round(boxBot - boxTop));
 
             const maxBarW = Math.min(180, Math.max(36, (rightX - leftX) * 0.42));
@@ -1288,6 +1300,12 @@
                 ctx.strokeStyle = isLight ? '#d97706' : '#fbbf24';
                 ctx.lineWidth = 2;
                 ctx.beginPath();
+                // [v219 Track B-3] Record Pitchfork P1/P2/P3 draggable vertex handles
+                state._dragHandles.push(
+                    { kind: 'pitchfork', id: dr.id, code: meta.code, handle: 'p1', x: p1XY.x, y: p1XY.y },
+                    { kind: 'pitchfork', id: dr.id, code: meta.code, handle: 'p2', x: p2XY.x, y: p2XY.y },
+                    { kind: 'pitchfork', id: dr.id, code: meta.code, handle: 'p3', x: p3XY.x, y: p3XY.y }
+                );
                 ctx.moveTo(oXY.x, oXY.y);
                 ctx.lineTo(medEnd.x, medEnd.y);
                 ctx.stroke();
@@ -3313,6 +3331,80 @@
                 openContextMenu(e);
             });
             host.addEventListener('click', handleFrvpCanvasClick, true);
+            // [v219 Track B-3] Capture-phase pointer drag on FRVP edges & Pitchfork vertices (Ctrl OHLC magnet snap)
+            let activeDrag = null;
+            const findHitHandle = (rx, ry) => {
+                const hs = Array.isArray(state._dragHandles) ? state._dragHandles : [];
+                let best = null, bestD = 12;
+                for (let i = 0; i < hs.length; i++) {
+                    const d = Math.hypot(rx - hs[i].x, ry - hs[i].y);
+                    if (d <= bestD) { bestD = d; best = hs[i]; }
+                }
+                return best;
+            };
+            host.addEventListener('pointerdown', (ev) => {
+                if (ev.button !== 0 || state.vpPickingMode || state.proDrawMode) return;
+                if (ev.target && ev.target.closest && ev.target.closest('button, input, select, .tv2-vp-chip, .tv2-pro-chip, #tv2-ctx-menu')) return;
+                const rect = host.getBoundingClientRect();
+                const hit = findHitHandle(ev.clientX - rect.left, ev.clientY - rect.top);
+                if (!hit) return;
+                activeDrag = hit;
+                ev.preventDefault();
+                ev.stopPropagation();
+                try { host.setPointerCapture(ev.pointerId); } catch (e) {}
+            }, true);
+            host.addEventListener('pointermove', (ev) => {
+                const rect = host.getBoundingClientRect();
+                const rx = ev.clientX - rect.left;
+                const ry = ev.clientY - rect.top;
+                if (!activeDrag) {
+                    const hoverHit = findHitHandle(rx, ry);
+                    if (hoverHit) host.style.cursor = hoverHit.kind === 'frvp' ? 'ew-resize' : 'grab';
+                    else if (host.style.cursor === 'ew-resize' || host.style.cursor === 'grab') host.style.cursor = '';
+                    return;
+                }
+                ev.preventDefault();
+                ev.stopPropagation();
+                const stNow = getScannerState();
+                const candlesNow = getActiveCausalCandles();
+                if (!stNow || !stNow.chartInstance || !stNow.candlestickSeries || !candlesNow.length) return;
+                const lg = stNow.chartInstance.timeScale().coordinateToLogical(rx);
+                if (lg == null || !Number.isFinite(lg)) return;
+                const idx = Math.max(0, Math.min(candlesNow.length - 1, Math.round(lg)));
+                const bar = candlesNow[idx];
+                if (!bar) return;
+                if (activeDrag.kind === 'frvp') {
+                    const list = getProfilesForCode(activeDrag.code);
+                    const tgt = list.find(p => p.id === activeDrag.id);
+                    if (tgt) {
+                        if (activeDrag.handle === 'start') tgt.startTime = bar.time;
+                        else tgt.endTime = bar.time;
+                        saveProfilesStore();
+                        scheduleVpRender();
+                    }
+                } else if (activeDrag.kind === 'pitchfork') {
+                    let px = null;
+                    try { px = stNow.candlestickSeries.coordinateToPrice(ry); } catch (e) {}
+                    if (!(px > 0)) return;
+                    if (ev.ctrlKey || ev.metaKey) {
+                        const cands = [Number(bar.open), Number(bar.high), Number(bar.low), Number(bar.close)].filter(v => v > 0);
+                        if (cands.length) {
+                            px = cands.reduce((best, cur) => Math.abs(cur - px) < Math.abs(best - px) ? cur : best, cands[0]);
+                        }
+                    }
+                    const patch = {};
+                    patch[activeDrag.handle] = { time: bar.time, price: roundPx(px, activeDrag.code) };
+                    updateProDrawing(activeDrag.code, activeDrag.id, patch);
+                }
+            }, true);
+            const endDrag = (ev) => {
+                if (!activeDrag) return;
+                activeDrag = null;
+                host.style.cursor = '';
+                try { host.releasePointerCapture(ev.pointerId); } catch (e) {}
+            };
+            host.addEventListener('pointerup', endDrag, true);
+            host.addEventListener('pointercancel', endDrag, true);
         }
 
         const st = getScannerState();
@@ -3389,7 +3481,7 @@
             proDrawBtn.type = 'button';
             proDrawBtn.id = 'tv2-btn-prodraw';
             proDrawBtn.className = 'cwp-mini-pill-btn';
-            proDrawBtn.title = '프로 작도 도구: 바 패턴 고스트 복제 · OLS 선형회귀 채널 · 앤드류스 피치포크';
+            proDrawBtn.title = '프로 작도 도구: 바 패턴 고스트 복제 · OLS 선형회귀 채널 · 앤드류스 피치포크 (꼭짓점/경계 드래그 지원)';
             proDrawBtn.textContent = '📐 프로작도 ▾';
             proDrawBtn.addEventListener('click', (ev) => {
                 ev.stopPropagation();
@@ -3401,12 +3493,59 @@
                 }
             });
 
+            // [v219 Track B-3] Complete Blind Drill Preset (random liquid stock + random historical bar + auto Blind Mode ON)
+            const blindDrillBtn = document.createElement('button');
+            blindDrillBtn.type = 'button';
+            blindDrillBtn.id = 'tv2-btn-blind-drill';
+            blindDrillBtn.className = 'cwp-mini-pill-btn';
+            blindDrillBtn.title = '완전 블라인드 드릴: 랜덤 유동 종목 + 랜덤 과거 시점 + 종목명/날짜 비공개 리플레이 즉시 시작';
+            blindDrillBtn.textContent = '🎲 블라인드드릴';
+            blindDrillBtn.addEventListener('click', async () => {
+                const liquidPool = [
+                    { code: '005930', name: '삼성전자' }, { code: '000660', name: 'SK하이닉스' },
+                    { code: '035420', name: 'NAVER' }, { code: '005380', name: '현대차' },
+                    { code: '051910', name: 'LG화학' }, { code: '068270', name: '셀트리온' },
+                    { code: 'NVDA', name: 'NVIDIA' }, { code: 'AAPL', name: 'Apple' },
+                    { code: 'MSFT', name: 'Microsoft' }, { code: 'AMZN', name: 'Amazon' },
+                    { code: 'META', name: 'Meta' }, { code: 'TSLA', name: 'Tesla' },
+                    { code: 'AMD', name: 'AMD' }, { code: 'AVGO', name: 'Broadcom' }
+                ];
+                const curCode = String((getActiveStockMeta(getScannerState()) || {}).code || '').toUpperCase();
+                const candidates = liquidPool.filter(x => x.code !== curCode);
+                const pick = candidates[Math.floor(Math.random() * candidates.length)] || liquidPool[0];
+                showToast('🎲 완전 블라인드 드릴 준비 중... (종목·시점 무작위 배정)');
+                try {
+                    if (window.ChartScanner && typeof window.ChartScanner.selectStock === 'function') {
+                        await window.ChartScanner.selectStock(pick.code, pick.name);
+                    }
+                    let tries = 0;
+                    const waitCandles = () => {
+                        const stNow = getScannerState();
+                        const rawC = (stNow && (stNow.replayFullCandles || stNow.currentCandles || stNow.candles)) || [];
+                        if (rawC.length >= 60 && window.ChartScanner && typeof window.ChartScanner.startBarReplay === 'function') {
+                            const lo = Math.max(25, Math.floor(rawC.length * 0.35));
+                            const hi = Math.max(lo + 5, Math.floor(rawC.length * 0.70));
+                            const randIdx = lo + Math.floor(Math.random() * (hi - lo));
+                            state.blindReplay = true;
+                            state.blindStartIdx = randIdx;
+                            window.ChartScanner.startBarReplay(randIdx);
+                            applyBlindReplayClass();
+                            showToast(`🙈 완전 블라인드 드릴 시작! (총 ${rawC.length}봉 중 #${randIdx + 1}봉부터 실전 훈련)`);
+                            return;
+                        }
+                        if (++tries < 30) setTimeout(waitCandles, 250);
+                    };
+                    setTimeout(waitCandles, 300);
+                } catch (e) {}
+            });
+
             inlineCtrl.appendChild(frvpBtn);
             inlineCtrl.appendChild(gotoBtn);
             inlineCtrl.appendChild(cpatBtn);
             inlineCtrl.appendChild(mcmpBtn);
             inlineCtrl.appendChild(stratBtn);
             inlineCtrl.appendChild(proDrawBtn);
+            inlineCtrl.appendChild(blindDrillBtn);
         }
         bindCanvasListeners();
         enhanceBarReplayControls();

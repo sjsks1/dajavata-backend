@@ -4271,3 +4271,41 @@ body.oled-black-theme:not(.light-theme) .pro-wl-mob-sheet { background: #050507;
     color: var(--text-muted);
     cursor: pointer;
 }
+
+/* [v219] Global Offline / Reconnect Status Pill */
+.dj-net-status-pill {
+    position: fixed;
+    top: 62px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 17000;
+    display: none;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 14px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 800;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+    backdrop-filter: blur(8px);
+}
+.dj-net-status-pill.is-offline {
+    background: rgba(127, 29, 29, 0.94);
+    color: #fee2e2;
+    border: 1px solid rgba(248, 113, 113, 0.55);
+}
+.dj-net-status-pill.is-online {
+    background: rgba(6, 78, 59, 0.94);
+    color: #d1fae5;
+    border: 1px solid rgba(52, 211, 153, 0.55);
+}
+body.light-theme .dj-net-status-pill.is-offline {
+    background: #fef2f2;
+    color: #b91c1c;
+    border-color: #fca5a5;
+}
+body.light-theme .dj-net-status-pill.is-online {
+    background: #ecfdf5;
+    color: #047857;
+    border-color: #6ee7b7;
+}

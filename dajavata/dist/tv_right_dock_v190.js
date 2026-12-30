@@ -676,14 +676,27 @@
     function renderNotesTab() {
         const cur = getCurrentScannerStock();
         const notes = loadStockNotes();
-        const activeCode = dockState.noteSelectedCode || (cur && cur.code) || Object.keys(notes)[0] || '';
-        const activeName = (cur && cur.code === activeCode) ? cur.name : (notes[activeCode] && notes[activeCode].name) || activeCode;
+        const noteCodes = Object.keys(notes).filter(k => notes[k] && (typeof notes[k] === 'string' ? notes[k].trim() : String(notes[k].memo || notes[k].text || '').trim()));
+        const curCode = (cur && cur.code) ? String(cur.code).trim().toUpperCase() : '';
+        const activeCode = dockState.noteSelectedCode || curCode || noteCodes[0] || '';
+        const activeName = (cur && curCode === activeCode) ? cur.name : (notes[activeCode] && notes[activeCode].name) || activeCode;
         const noteText = (notes[activeCode] && typeof notes[activeCode] === 'object')
             ? (notes[activeCode].memo || notes[activeCode].text || '')
             : (typeof notes[activeCode] === 'string' ? notes[activeCode] : '');
         const checklist = loadTraderChecklist();
+        const switcherCodes = Array.from(new Set([curCode, ...noteCodes].filter(Boolean)));
         return `
             <div class="tvd-sub-hdr">📝 빠른 종목 메모 ${activeCode ? `(${esc(activeName)})` : ''}</div>
+            ${switcherCodes.length > 0 ? `
+                <div class="tvd-section-bar">
+                    <select id="tvd-memo-stock-sel" class="tvd-sel" aria-label="메모 종목 전환">
+                        ${switcherCodes.map(cd => {
+                            const nm = (cur && curCode === cd) ? cur.name : ((notes[cd] && notes[cd].name) || cd);
+                            return `<option value="${esc(cd)}"${cd === activeCode ? ' selected' : ''}>${esc(nm)} (${esc(cd)})${cd === curCode ? ' · 현재 차트' : ''}</option>`;
+                        }).join('')}
+                    </select>
+                </div>
+            ` : ''}
             ${activeCode ? `
                 <textarea class="tvd-textarea" id="tvd-memo-ta" rows="5" placeholder="${esc(activeName)} 매매 시나리오·핵심 지지/저항 메모...">${esc(noteText)}</textarea>
                 <div style="display:flex;justify-content:space-between;align-items:center;margin:6px 0 12px;">
@@ -920,6 +933,13 @@
         const memoSave = body.querySelector('#tvd-memo-save');
         if (memoSave) {
             memoSave.addEventListener('click', () => persistDockMemo(false));
+        }
+        const memoSel = body.querySelector('#tvd-memo-stock-sel');
+        if (memoSel) {
+            memoSel.addEventListener('change', () => {
+                dockState.noteSelectedCode = memoSel.value || '';
+                renderDrawerBody();
+            });
         }
         body.querySelectorAll('[data-tvd-chk]').forEach(chk => {
             chk.addEventListener('change', () => {
@@ -1407,6 +1427,23 @@
         window.addEventListener('scroll', hidePreview, true);
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape' && card.style.display !== 'none') hidePreview();
+            // [v219 Track A/C] Alt+] toggles Right Dock drawer cleanly on PC (>=1280px)
+            if (e.altKey && !e.ctrlKey && !e.metaKey && e.key === ']') {
+                const ae = document.activeElement;
+                if (ae && (/^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) || ae.isContentEditable)) return;
+                if (!isDesktopDockViewport()) return;
+                e.preventDefault();
+                if (dockState.railHidden) {
+                    dockState.railHidden = false;
+                    try { localStorage.setItem(RAIL_HIDDEN_KEY, '0'); } catch (err) {}
+                    syncDockVisibility();
+                    toggleTab('watch');
+                } else if (dockState.activeTab) {
+                    closeDrawer();
+                } else {
+                    toggleTab('watch');
+                }
+            }
         });
 
         window.DajavataSymbolPreview = {

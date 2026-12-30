@@ -1735,12 +1735,24 @@
                     || (opts.rebalance === 'semiannual' && monthStep % 6 === 0);
                 if (doRebal) pendingRebal = true;
             }
-            // [v180 D-16] Execute rebalance atomically ONLY when every holding has a real open-market price (0 phantom profit, 0 DCA cash loss)
+            // [v180 D-16 / v219 Track C-3] Execute rebalance atomically ONLY when every holding has a real open-market price (+ optional realistic transaction fee drag)
             if (pendingRebal && normH.every(h => realDatePriceByCode[h.code][dt] != null && realDatePriceByCode[h.code][dt] > 0)) {
                 const curValReb = normH.reduce((s, h) => s + shares[h.code] * realDatePriceByCode[h.code][dt] + pendingDcaCash[h.code], 0);
+                let feeDrag = 0;
+                if (opts.includeFees && curValReb > 0) {
+                    normH.forEach(h => {
+                        const realPx = realDatePriceByCode[h.code][dt];
+                        const curPosVal = shares[h.code] * realPx + pendingDcaCash[h.code];
+                        const targetPosVal = curValReb * h.w;
+                        const tradedAmt = Math.abs(targetPosVal - curPosVal);
+                        const isUsOrCr = isUsStockSafe(h.code) || String(h.code || '').toUpperCase().startsWith('KRW-');
+                        feeDrag += tradedAmt * (isUsOrCr ? 0.001 : 0.0025);
+                    });
+                }
+                const netValReb = Math.max(0, curValReb - feeDrag);
                 normH.forEach(h => {
                     const realPx = realDatePriceByCode[h.code][dt];
-                    shares[h.code] = (curValReb * h.w) / realPx;
+                    shares[h.code] = (netValReb * h.w) / realPx;
                     pendingDcaCash[h.code] = 0;
                 });
                 pendingRebal = false;
@@ -2605,6 +2617,10 @@
                         <button type="button" class="${xrFxMode === 'hedged' ? 'dj-btn-primary' : 'dj-btn-secondary'}" data-xr-fxmode="hedged" style="padding:5px 11px; font-size:11.5px;">환헤지 로컬 (환율 제외)</button>
                     </div>
                     <span style="font-size:11px; color:${isLightMode ? '#64748b' : '#94a3b8'};">${xrFxMode === 'exposed' ? '미국 종목에 역사적 원/달러 일봉 환율을 실제 반영' : '원화 환율 변동을 배제한 현지 통화 수익률 기준'}</span>
+                    <label style="margin-left:auto; display:inline-flex; align-items:center; gap:6px; font-size:11.5px; font-weight:700; cursor:pointer; color:${isLightMode ? '#334155' : '#cbd5e1'};" title="리밸런싱 매매 회전금액에 거래비용·세금(국내 0.25% / 미국·코인 0.10%)을 반영합니다">
+                        <input type="checkbox" id="dj-xray-fee-toggle"${xrayState.includeFees ? ' checked' : ''}>
+                        <span>💸 리밸런싱 거래비용 반영</span>
+                    </label>
                 </div>
 
                 <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center;">
@@ -3549,6 +3565,18 @@
                 }
             });
         });
+
+        const xrFeeChk = targetEl.querySelector('#dj-xray-fee-toggle');
+        if (xrFeeChk) {
+            xrFeeChk.addEventListener('change', () => {
+                xrayState.includeFees = !!xrFeeChk.checked;
+                saveXRayState(false);
+                if (xrayState.result && !xrayState.loading) {
+                    const runBtnNow = targetEl.querySelector('#dj-xr-run');
+                    if (runBtnNow) runBtnNow.click();
+                }
+            });
+        }
 
         const xrCapSel = targetEl.querySelector('#dj-xray-theme-cap-sel');
         if (xrCapSel) {
