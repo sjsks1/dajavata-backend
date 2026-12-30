@@ -3834,6 +3834,7 @@
                                 <button type="button" class="cs-mc-mini-btn cs-mc-cmp-btn${it.compare ? ' is-active' : ''}" data-mc-cmp="${idx}" title="${it.compare ? `비교 중: ${esc(it.compare.name)} · 클릭하여 변경/해제` : '이 분할 차트에 비교 오버레이 적용'}">⚔️ ${it.compare ? esc(String(it.compare.name || it.compare.code).slice(0, 6)) : '비교'}</button>
                                 <button type="button" class="cs-mc-mini-btn cs-mc-an-btn" data-mc-analyze="${idx}" title="이 타일의 주기·지표 기준 타점 신호 및 0% 미래참조 백테스트 보기">🎯 분석</button>
                                 <button type="button" class="cs-mc-mini-btn" data-mc-swap="${idx}" title="이 타일의 종목 변경">⇄ 교체</button>
+                                <button type="button" class="cs-mc-mini-btn" data-mc-max="${idx}" title="이 타일만 전체 화면 폭으로 집중 최대화/복원 (ESC 복원)">⛶</button>
                                 <button type="button" class="cs-mc-mini-btn" data-mc-expand="${idx}" title="단일 AI 차트 스캐너에서 33대 지표로 확대 분석">🔍 확대 ↗</button>
                             </div>
                         </div>
@@ -4118,6 +4119,25 @@
             }
             const swBtn = tileEl.querySelector('[data-mc-swap]');
             if (swBtn) swBtn.addEventListener('click', () => openSwapPopover(tileEl, idx));
+            const maxBtn = tileEl.querySelector('[data-mc-max]');
+            if (maxBtn) {
+                maxBtn.addEventListener('click', () => {
+                    const grid = ov.querySelector('.cs-mc-grid');
+                    if (!grid) return;
+                    const wasMax = tileEl.classList.contains('is-maximized');
+                    grid.querySelectorAll('.cs-mc-tile.is-maximized').forEach(t => t.classList.remove('is-maximized'));
+                    grid.querySelectorAll('[data-mc-max]').forEach(b => { b.textContent = '⛶'; b.classList.remove('is-active'); });
+                    if (wasMax) {
+                        grid.classList.remove('has-maximized');
+                    } else {
+                        grid.classList.add('has-maximized');
+                        tileEl.classList.add('is-maximized');
+                        maxBtn.textContent = '◱';
+                        maxBtn.classList.add('is-active');
+                    }
+                    setTimeout(() => { window.dispatchEvent(new Event('resize')); }, 50);
+                });
+            }
             const exBtn = tileEl.querySelector('[data-mc-expand]');
             if (exBtn) exBtn.addEventListener('click', () => expandTileToMainScanner(idx));
         });

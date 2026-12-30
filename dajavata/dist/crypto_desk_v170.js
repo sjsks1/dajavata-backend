@@ -408,7 +408,7 @@
                     const grossKimp = (px / (gPx * usdtLive) - 1) * 100;
                     const dispKimp = state.netKimpMode ? (grossKimp - state.netFeePct) : grossKimp;
                     kpEl.innerHTML = `${state.netKimpMode ? '순김프' : '김프'} ${fmtSignedPct(dispKimp, 2)}`;
-                    evaluateKimpAlerts(sym, grossKimp, (live && live.ts) || Date.now());
+                    evaluateKimpAlerts(sym, state.netKimpMode ? dispKimp : grossKimp, (live && live.ts) || Date.now());
                     if (sym === 'BTC') emitHomeBtcKimpUpdate(grossKimp, usdtLive);
                     if (sym === 'BTC') {
                         const btcPill = document.getElementById('qhp-pill-btc-kimp');
@@ -419,6 +419,24 @@
             if (sym === 'USDT' && usdtLive > 0) {
                 const usdtPill = document.getElementById('qhp-pill-usdt');
                 if (usdtPill) usdtPill.textContent = `업비트 USDT: ${fmtKrw(usdtLive)}`;
+                // [v213 Track B-2] Non-destructively recompute displayed kimp across all visible rows when live USDT ticks
+                const rowsData = (state.data && Array.isArray(state.data.kimp_rows)) ? state.data.kimp_rows : [];
+                if (rowsData.length) {
+                    const rowMap = new Map(rowsData.map(r => [String(r.symbol || '').toUpperCase(), r]));
+                    document.querySelectorAll('#qhp-kimp-tbody tr[data-qh-chart-code]').forEach(tr => {
+                        const rSym = String(tr.getAttribute('data-qh-chart-code') || '').replace(/^KRW-/i, '').toUpperCase();
+                        const rec = rowMap.get(rSym);
+                        if (!rec) return;
+                        const liveUp = (state.wsPrices[rSym] && state.wsPrices[rSym].price > 0) ? state.wsPrices[rSym].price : Number(rec.upbit_krw || 0);
+                        const gPxAll = Number(rec.global_usdt || 0);
+                        if (liveUp > 0 && gPxAll > 0) {
+                            const gkAll = (liveUp / (gPxAll * usdtLive) - 1) * 100;
+                            const dkAll = state.netKimpMode ? (gkAll - state.netFeePct) : gkAll;
+                            const tdKAll = tr.querySelector('[data-qhp-td="kimp"]');
+                            if (tdKAll) tdKAll.innerHTML = fmtSignedPct(dkAll, 2);
+                        }
+                    });
+                }
             }
             // [v179 U-04] In-place live WS sync on the matching row inside #qhp-kimp-tbody (0 DOM rebuild)
             if (sym !== 'USDT' && px > 0) {

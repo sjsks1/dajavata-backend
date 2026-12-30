@@ -801,7 +801,7 @@
         // [v140 Upgrade 1 / v161 P2] 경량 분할 캐시(KR 1.15MB / US 746KB / US Calendar 724KB) 우선 로드 -> 실패 시 통합 2.6MB 폴백
         const _loadedSlices = state._loadedSlices || (state._loadedSlices = new Set());
         const needSlices = [state.market === 'US' ? 'us' : 'kr'];
-        if (state.currentTab === 'quant-calendar' && state.market === 'US') needSlices.push('calendar');
+        if (state.currentTab === 'quant-calendar') needSlices.push('calendar');
 
         // 통합 싱글톤 캐시가 이미 준비/진행 중이면 재사용 (중복 다운로드 방지)
         if (window._dajavataQuantHubCache && window._dajavataQuantHubCache.rising && window._dajavataQuantHubCache.rising.kr && window._dajavataQuantHubCache.rising.us && window._dajavataQuantHubCache.calendar) {
@@ -2753,15 +2753,16 @@
                 </button>
             </div>
         `;
-        // [v208 Track B-4] Inline Historical FOMC / US CPI Reaction Strip inside Economic Calendar (0-API reuse of macroEventReactions)
+        // [v208 Track B-4 / v213 Track B-4] Inline Historical US FOMC / US CPI Reaction Strip with explicit switcher pills
         const macroRxStripHtml = (() => {
             if (state.calCategory !== 'economic') return '';
             const rx = calRoot && calRoot.macroEventReactions;
             if (!rx || typeof rx !== 'object') return '';
-            const hasFomc = displayEvents.some(e => /FOMC|Fed Interest|Federal Funds/i.test(String(e.title || '')));
-            const hasCpi = displayEvents.some(e => /\bCPI\b|Consumer Price/i.test(String(e.title || '')));
-            const targetKey = hasFomc ? 'fomc' : (hasCpi ? 'cpi' : 'fomc');
-            const grp = rx[targetKey];
+            const hasFomc = mkt === 'US' && displayEvents.some(e => /FOMC|Fed Interest|Federal Funds/i.test(String(e.title || '')));
+            const hasCpi = mkt === 'US' && displayEvents.some(e => /\bCPI\b|Consumer Price/i.test(String(e.title || '')));
+            const defaultKey = hasFomc ? 'fomc' : (hasCpi ? 'cpi' : 'fomc');
+            const targetKey = (state.calMacroRxKey === 'fomc' || state.calMacroRxKey === 'cpi') ? state.calMacroRxKey : defaultKey;
+            const grp = rx[targetKey] || rx.fomc || rx.cpi;
             const sum = grp && grp.summary;
             if (!sum || typeof sum !== 'object') return '';
             const fmtS = (k, lbl) => {
@@ -2775,8 +2776,12 @@
             const parts = [fmtS('kospi', '코스피'), fmtS('spx', 'S&P500'), fmtS('ixic', '나스닥'), fmtS('fx', '달러/원')].filter(Boolean);
             if (!parts.length) return '';
             return `
-                <div id="qh-cal-macro-rx-strip" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:8px 14px;border-radius:9px;background:rgba(14,165,233,0.1);border:1px solid rgba(56,189,248,0.3);font-size:12px;margin-top:6px;">
-                    <strong style="color:#38bdf8;">📊 직전 ${targetKey === 'fomc' ? 'FOMC' : '미국 CPI'} 발표 후 평균 시장 반응</strong>
+                <div id="qh-cal-macro-rx-strip" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 14px;border-radius:9px;background:rgba(14,165,233,0.1);border:1px solid rgba(56,189,248,0.3);font-size:12px;margin-top:6px;">
+                    <strong style="color:#38bdf8;">📊 직전 미국 ${targetKey === 'fomc' ? 'FOMC' : 'CPI'} 발표 후 평균 시장 반응</strong>
+                    <span style="display:inline-flex;gap:4px;">
+                        <button type="button" class="qh-pill${targetKey === 'fomc' ? ' active' : ''}" data-cal-macro-rx="fomc" style="padding:2px 8px;font-size:11px;">US FOMC</button>
+                        <button type="button" class="qh-pill${targetKey === 'cpi' ? ' active' : ''}" data-cal-macro-rx="cpi" style="padding:2px 8px;font-size:11px;">US CPI</button>
+                    </span>
                     ${parts.join('<span style="opacity:0.35;">|</span>')}
                 </div>
             `;
@@ -4484,6 +4489,12 @@
         container.querySelectorAll('[data-cal-imp]').forEach(btn => {
             btn.addEventListener('click', () => {
                 state.calImpactFilter = btn.getAttribute('data-cal-imp') || 'all';
+                render();
+            });
+        });
+        container.querySelectorAll('[data-cal-macro-rx]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                state.calMacroRxKey = btn.getAttribute('data-cal-macro-rx') || 'fomc';
                 render();
             });
         });

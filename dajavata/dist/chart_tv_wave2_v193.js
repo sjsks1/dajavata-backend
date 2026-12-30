@@ -2967,7 +2967,34 @@
                 <label class="tv2-st-field"><span>익절 TP(%)</span><input type="number" id="tv2-st-tp" class="tvd-inp" step="1" min="0" max="200" value="${esc(state.strategyTpPct)}"></label>
                 <button type="button" class="tvd-btn-pri" id="tv2-st-run" style="align-self:end;">▶ 시뮬레이션</button>
                 <button type="button" class="tvd-btn-sec${state.strategyOverlayOn ? ' active' : ''}" id="tv2-st-overlay-btn" style="align-self:end;" title="전략 진입(▲)·청산(▼)과 손익 연결선을 메인 차트 위에 직접 투영">${state.strategyOverlayOn ? '📍 차트 표시 ON' : '📍 차트에 매매 표시'}</button>
+                <button type="button" class="tvd-btn-sec${state.strategyGridOpen ? ' active' : ''}" id="tv2-st-grid-btn" style="align-self:end;" title="인과적 70/30 OOS 분할 기준 3×3 SL/TP 안정성 매트릭스">⚡ 3×3 OOS 매트릭스</button>
             </div>
+            ${(() => {
+                if (!state.strategyGridOpen || candles.length < 60) return '';
+                const slGrid = [0, 4, 8];
+                const tpGrid = [0, 10, 20];
+                const oosStart = Math.floor(candles.length * 0.7);
+                const rowsHtml = slGrid.map(slV => {
+                    const tds = tpGrid.map(tpV => {
+                        const rOos = computeStrategyBacktest(candles, state.strategyId, state.strategyFeePct, state.strategySlipPct, slV, tpV, { evalStartIdx: oosStart });
+                        const ret = rOos ? Number(rOos.totalReturnPct || 0) : 0;
+                        const pf = rOos ? Number(rOos.profitFactor || 0) : 0;
+                        const isCur = Number(state.strategySlPct) === slV && Number(state.strategyTpPct) === tpV;
+                        const bg = ret > 2 ? 'rgba(16,185,129,0.22)' : (ret < -2 ? 'rgba(239,68,68,0.18)' : 'rgba(148,163,184,0.12)');
+                        return `<td style="padding:5px 7px;text-align:center;cursor:pointer;border-radius:6px;background:${bg};border:${isCur ? '2px solid #38bdf8' : '1px solid rgba(148,163,184,0.22)'};" data-st-grid-sl="${slV}" data-st-grid-tp="${tpV}" title="클릭하여 SL ${slV}% / TP ${tpV}% 즉시 적용"><b>${ret >= 0 ? '+' : ''}${ret.toFixed(1)}%</b><div style="font-size:10px;opacity:0.8;">PF ${pf >= 99 ? '∞' : pf.toFixed(2)}</div></td>`;
+                    }).join('');
+                    return `<tr><th style="padding:4px 8px;font-size:11px;white-space:nowrap;">SL ${slV === 0 ? 'OFF' : slV + '%'}</th>${tds}</tr>`;
+                }).join('');
+                return `
+                    <div id="tv2-st-oos-grid" style="margin:8px 0;padding:10px 12px;border-radius:10px;border:1px solid rgba(56,189,248,0.3);background:rgba(15,23,42,0.45);">
+                        <div style="font-size:11.5px;font-weight:700;margin-bottom:6px;color:#7dd3fc;">⚡ 3×3 SL/TP Out-of-Sample(후반 30%) 파라미터 안정성 매트릭스 — 셀 클릭 시 즉시 적용</div>
+                        <table style="width:100%;border-collapse:separate;border-spacing:4px;font-size:11.5px;">
+                            <thead><tr><th></th>${tpGrid.map(tpV => `<th style="font-size:11px;">TP ${tpV === 0 ? 'OFF' : tpV + '%'}</th>`).join('')}</tr></thead>
+                            <tbody>${rowsHtml}</tbody>
+                        </table>
+                    </div>
+                `;
+            })()}
 
             <div class="tv2-st-kpis">
                 <div class="tv2-st-kpi"><span>전략 순수익률</span><strong class="${res.totalReturnPct >= 0 ? 'tv2-pos' : 'tv2-neg'}">${res.totalReturnPct >= 0 ? '+' : ''}${res.totalReturnPct.toFixed(2)}%</strong></div>
@@ -3057,6 +3084,23 @@
                 showToast(state.strategyOverlayOn ? `📍 전략 매매 ${res.trades.length}건 차트 투영 ON` : '📍 전략 차트 오버레이 OFF');
             });
         }
+        const gridBtn = body.querySelector('#tv2-st-grid-btn');
+        if (gridBtn) {
+            gridBtn.addEventListener('click', () => {
+                state.strategyGridOpen = !state.strategyGridOpen;
+                renderStrategyModalBody();
+            });
+        }
+        body.querySelectorAll('[data-st-grid-sl][data-st-grid-tp]').forEach(td => {
+            td.addEventListener('click', () => {
+                state.strategySlPct = Number(td.getAttribute('data-st-grid-sl')) || 0;
+                state.strategyTpPct = Number(td.getAttribute('data-st-grid-tp')) || 0;
+                renderStrategyModalBody();
+                if (state.strategyOverlayOn) syncCausalStrategyOverlay();
+                renderVolumeProfiles();
+                showToast(`⚡ SL ${state.strategySlPct}% / TP ${state.strategyTpPct}% 적용 완료`);
+            });
+        });
         const selEl = body.querySelector('#tv2-st-sel');
         if (selEl) selEl.addEventListener('change', rerun);
         body.querySelectorAll('[data-st-jump]').forEach(tr => {

@@ -1032,3 +1032,17 @@ body.light-theme .cs-mc-cmp-badge {
     background: #fffbeb;
     border-color: #f59e0b;
 }
+
+
+/* [v213 Track A-4] Multi-Chart 1-Click Tile Focus Maximize */
+.cs-mc-grid.has-maximized {
+    grid-template-columns: 1fr !important;
+}
+
+.cs-mc-grid.has-maximized .cs-mc-tile:not(.is-maximized) {
+    display: none !important;
+}
+
+.cs-mc-tile.is-maximized .cs-mc-chart-box {
+    min-height: 520px !important;
+}

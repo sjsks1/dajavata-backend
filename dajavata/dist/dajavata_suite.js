@@ -4978,18 +4978,22 @@
         const needRecov = lastBuyPx > 0 ? ((newAvg / lastBuyPx) - 1) * 100 : 0;
         const oldRecov = lastBuyPx > 0 ? ((safeCurPx / lastBuyPx) - 1) * 100 : 0;
 
-        // 역산기: 목표 평단가 도달 필요 추가매수 수량
+        // [v213 Track B-3] 양방향 역산기: 물타기(평단 하향) 및 불타기/피라미딩(평단 상향) 모두 지원
         const tgt = Number(avgCalcState.targetAvg) || 0;
         const nbp = Number(avgCalcState.nextBuyPrice) || 0;
         let reqSharesText = '목표 평단가는 현재 평단가와 추가매수가 사이여야 합니다.';
         const isUsdLike = avgCalcState.currency === 'USD';
         const fmtAvgPx = (v) => isUsdLike ? `$${fmtNum(v, 2)}` : `${fmtNum(Math.round(v))}원`;
-        if (nbp > 0 && tgt > nbp && tgt < avgCalcState.curPrice && avgCalcState.curQty > 0) {
-            const reqQty = isUsdLike
-                ? Number(((avgCalcState.curQty * (avgCalcState.curPrice - tgt)) / (tgt - nbp)).toFixed(2))
-                : Math.ceil((avgCalcState.curQty * (avgCalcState.curPrice - tgt)) / (tgt - nbp));
+        const isAvgDown = nbp > 0 && tgt > nbp && tgt < avgCalcState.curPrice && avgCalcState.curQty > 0;
+        const isAvgUp = nbp > 0 && nbp > avgCalcState.curPrice && tgt > avgCalcState.curPrice && tgt < nbp && avgCalcState.curQty > 0;
+        if (isAvgDown || isAvgUp) {
+            const rawQty = isAvgDown
+                ? (avgCalcState.curQty * (avgCalcState.curPrice - tgt)) / (tgt - nbp)
+                : (avgCalcState.curQty * (tgt - avgCalcState.curPrice)) / (nbp - tgt);
+            const reqQty = isUsdLike ? Number(rawQty.toFixed(2)) : Math.ceil(rawQty);
             const reqAmt = reqQty * nbp;
-            reqSharesText = `추가 매수 필요 수량: ${fmtNum(reqQty, isUsdLike ? 2 : 0)}주 (필요 자금 약 ${fmtAvgPx(reqAmt)})`;
+            const modeTag = isAvgDown ? '📉 물타기(평단 하향)' : '📈 불타기·피라미딩(평단 상향)';
+            reqSharesText = `${modeTag} 필요 수량: ${fmtNum(reqQty, isUsdLike ? 2 : 0)}주 (필요 자금 약 ${fmtAvgPx(reqAmt)})`;
         }
 
         el.innerHTML = `

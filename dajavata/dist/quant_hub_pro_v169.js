@@ -1271,17 +1271,23 @@
         const openXrayBtn = card.querySelector('#qhp-etf-open-xray-btn');
         if (openXrayBtn) {
             openXrayBtn.addEventListener('click', () => {
-                const validCodes = (state.etfResult || []).filter(r => r && r.sim).map(r => r.code);
-                if (!validCodes.length) return;
-                const wEach = Math.floor(100 / validCodes.length);
-                const holdings = validCodes.map((c, idx) => ({
-                    code: c,
-                    name: c,
-                    weight: idx === 0 ? (100 - wEach * (validCodes.length - 1)) : wEach
+                const validRes = (state.etfResult || []).filter(r => r && r.sim);
+                if (!validRes.length) return;
+                const wEach = Math.floor(100 / validRes.length);
+                const holdings = validRes.map((r, idx) => ({
+                    code: r.code,
+                    name: r.label || r.code,
+                    weight: idx === 0 ? (100 - wEach * (validRes.length - 1)) : wEach
                 }));
+                const ctxOpts = {
+                    years: state.etfYears,
+                    lumpMan: state.etfLumpMan,
+                    monthlyMan: state.etfMonthlyMan,
+                    fxMode: state.etfCurrency === 'KRW' ? 'unhedged' : 'hedged'
+                };
                 const openX = () => {
                     if (window.DajavataSuite && typeof window.DajavataSuite.openXrayWithHoldings === 'function') {
-                        window.DajavataSuite.openXrayWithHoldings(holdings);
+                        window.DajavataSuite.openXrayWithHoldings(holdings, ctxOpts);
                     }
                 };
                 if (typeof window.ensureDajavataSuiteLoaded === 'function') Promise.resolve(window.ensureDajavataSuiteLoaded()).then(openX);
