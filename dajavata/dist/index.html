@@ -165,7 +165,7 @@
     <link rel="stylesheet" href="dajavata_pro.css?v=13">
     <link rel="stylesheet" href="mobile.css?v=22">
     <link rel="stylesheet" href="design_tokens_v154.css?v=11">
-    <link rel="stylesheet" href="chart_workspace_pro.css?v=198">
+    <link rel="stylesheet" href="chart_workspace_pro.css?v=199">
     <link rel="stylesheet" href="dajavata_suite.css?v=12" media="print" onload="this.media='all'">
     <link rel="stylesheet" href="dajavata_scorecard.css?v=6" media="print" onload="this.media='all'">
     <link rel="stylesheet" href="vendor/uPlot.min.css?v=1" media="print" onload="this.media='all'">
@@ -1091,18 +1091,18 @@
                 if (_chartLoadPromise) return _chartLoadPromise;
                 // [v221 Lossless Speed] Download lightweight-charts + all 12 scanner scripts in ONE parallel ordered queue (async=false preserves strict execution order while eliminating 1.14s sequential waterfall)
                 var scannerScripts = [
-                    'chart_tv_legends.js?v=12',
-                    'chart_quant_lab.js?v=75',
-                    'chart_quant_lab_v2.js?v=26',
+                    'chart_tv_legends.js?v=13',
+                    'chart_quant_lab.js?v=76',
+                    'chart_quant_lab_v2.js?v=27',
                     'chart_quant_lab_v3.js?v=8',
-                    'chart_formula_engine.js?v=22',
+                    'chart_formula_engine.js?v=23',
                     'chart_formula_vault.js?v=24',
-                    'chart_formula_studio.js?v=45',
-                    'chart_multichart.js?v=33',
-                    'chart_scanner.js?v=159',
-                    'chart_workspace_pro.js?v=193',
-                    'chart_tv_power_v187.js?v=9',
-                    'chart_tv_wave2_v193.js?v=21'
+                    'chart_formula_studio.js?v=46',
+                    'chart_multichart.js?v=34',
+                    'chart_scanner.js?v=160',
+                    'chart_workspace_pro.js?v=194',
+                    'chart_tv_power_v187.js?v=10',
+                    'chart_tv_wave2_v193.js?v=22'
                 ];
                 var lwcPrimary = 'https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js';
                 var lwcFallback = 'https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js';

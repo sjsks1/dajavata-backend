@@ -1146,6 +1146,7 @@
                 const onUp = () => {
                     window.removeEventListener('pointermove', onMove);
                     window.removeEventListener('pointerup', onUp);
+                    window.removeEventListener('pointercancel', onUp);
                     try {
                         localStorage.setItem(FAV_DRAW_POS_KEY, JSON.stringify({
                             left: parseInt(bar.style.left, 10) || 16,
@@ -1155,6 +1156,7 @@
                 };
                 window.addEventListener('pointermove', onMove);
                 window.addEventListener('pointerup', onUp);
+                window.addEventListener('pointercancel', onUp);
             });
         }
         syncFavBarActiveTool();
@@ -1966,13 +1968,15 @@
 
             chip.appendChild(dragSpan);
             chip.appendChild(delBtn);
+            chip.style.touchAction = 'none';
 
-            chip.addEventListener('mousedown', (e) => {
-                if (e.target === delBtn) return;
+            chip.addEventListener('pointerdown', (e) => {
+                if (e.target === delBtn || (e.pointerType === 'mouse' && e.button !== 0)) return;
                 e.preventDefault();
                 e.stopPropagation();
                 state._draggingAlertId = al.id;
                 chip.classList.add('is-dragging');
+                try { chip.setPointerCapture(e.pointerId); } catch (err) {}
                 let guide = document.getElementById('tvp-alert-drag-guide');
                 if (!guide) {
                     guide = document.createElement('div');
@@ -1998,21 +2002,24 @@
                     chip.style.top = `${Math.round(y)}px`;
                     guide.style.top = `${Math.round(y)}px`;
                 };
-                const onUp = () => {
-                    document.removeEventListener('mousemove', onMove);
-                    document.removeEventListener('mouseup', onUp);
+                const onUp = (ev) => {
+                    document.removeEventListener('pointermove', onMove);
+                    document.removeEventListener('pointerup', onUp);
+                    document.removeEventListener('pointercancel', onUp);
+                    try { if (ev && ev.pointerId != null) chip.releasePointerCapture(ev.pointerId); } catch (err) {}
                     state._draggingAlertId = null;
                     chip.classList.remove('is-dragging');
                     if (guide) guide.style.display = 'none';
-                    if (nextPx > 0 && nextPx !== Number(al.price)) {
+                    if (ev && ev.type !== 'pointercancel' && nextPx > 0 && nextPx !== Number(al.price)) {
                         const newDir = curPx > 0 && nextPx < curPx ? 'below' : 'above';
                         api.updatePrice(al.id, nextPx, newDir);
                         showPowerToast(`🔔 알림 가격 이동: ${fmtAlertPx(nextPx, code)} (${newDir === 'above' ? '이상' : '이하'})`);
                     }
                     renderAlertDragHandles();
                 };
-                document.addEventListener('mousemove', onMove);
-                document.addEventListener('mouseup', onUp);
+                document.addEventListener('pointermove', onMove);
+                document.addEventListener('pointerup', onUp);
+                document.addEventListener('pointercancel', onUp);
             });
 
             wrap.appendChild(chip);

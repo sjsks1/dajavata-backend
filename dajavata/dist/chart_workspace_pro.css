@@ -3463,12 +3463,45 @@ body.tv2-replay-blind #cs-split-replay-clock-chip,
 body.tv2-replay-blind #cwp-crypto-micro-strip,
 body.tv2-replay-blind #cs-stock-list .cs-stock-item.active,
 body.tv2-replay-blind #cs-stock-list .cs-stock-item.is-active,
-body.tv2-replay-blind .cs-briefing-meta {
+body.tv2-replay-blind .cs-briefing-meta,
+body.tv2-replay-blind #cs-chart-loading-pill {
     filter: blur(8px) !important;
-    opacity: 0.18 !important;
+    opacity: 0.12 !important;
     user-select: none !important;
     pointer-events: none !important;
     transition: filter 0.15s ease, opacity 0.15s ease;
+}
+body.tv2-replay-blind #cs-chart-loading-pill {
+    visibility: hidden !important;
+}
+
+/* [v230 UP-4] Floating Live Drag HUD for Pro Drawings (OLS Reg Channel / FRVP / Bar Pattern / Pitchfork) */
+.tv2-drag-hud {
+    position: absolute;
+    z-index: 92;
+    pointer-events: none;
+    padding: 5px 10px;
+    border-radius: 8px;
+    font-size: 11.5px;
+    font-weight: 700;
+    line-height: 1.35;
+    white-space: nowrap;
+    background: rgba(15, 23, 42, 0.94);
+    color: #f8fafc;
+    border: 1px solid rgba(56, 189, 248, 0.52);
+    box-shadow: 0 8px 20px rgba(2, 6, 23, 0.45);
+    font-variant-numeric: tabular-nums;
+}
+body.light-theme .tv2-drag-hud {
+    background: rgba(255, 255, 255, 0.96);
+    color: #0f172a;
+    border-color: rgba(2, 132, 199, 0.48);
+    box-shadow: 0 6px 16px rgba(15, 23, 42, 0.14);
+}
+body.oled-black-theme .tv2-drag-hud {
+    background: #000000;
+    color: #f8fafc;
+    border-color: rgba(56, 189, 248, 0.65);
 }
 
 /* [v207 P2-2] Dedicated Dark/Light/OLED styling for MTF Confluence Matrix & Strategy Robustness Strip */

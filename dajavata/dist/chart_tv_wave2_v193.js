@@ -24,6 +24,10 @@
         vpTimer: 0,
         gotoOpen: false,
         blindReplay: false,
+        blindPrep: false,
+        _vpDraft: null,
+        _proDrawDraft: null,
+        _rollbackDrag: null,
         flashTime: null,
         flashUntil: 0,
         cpatEnabled: false,
@@ -152,13 +156,19 @@
     // TV2-02: Fixed Range (FRVP) & Anchored (AVP) Volume Profile Engine
     // =========================================================================
     function loadAllVpStore() {
+        if (state._vpDraft && typeof state._vpDraft === 'object') return state._vpDraft;
         try {
             const obj = JSON.parse(localStorage.getItem(VP_STORAGE_KEY) || '{}');
             return obj && typeof obj === 'object' ? obj : {};
         } catch (e) { return {}; }
     }
 
-    function saveAllVpStore(obj) {
+    function saveAllVpStore(obj, deferPersist) {
+        if (deferPersist) {
+            state._vpDraft = obj;
+            return;
+        }
+        state._vpDraft = null;
         try {
             const keys = Object.keys(obj || {});
             if (keys.length > 30) {
@@ -712,13 +722,19 @@
     // TV2-09: Pro Drawing Tools (Bars Pattern Ghost · OLS Regression Channel · Andrews Pitchfork)
     // =========================================================================
     function loadAllProDrawStore() {
+        if (state._proDrawDraft && typeof state._proDrawDraft === 'object') return state._proDrawDraft;
         try {
             const obj = JSON.parse(localStorage.getItem(PRO_DRAW_STORAGE_KEY) || '{}');
             return obj && typeof obj === 'object' ? obj : {};
         } catch (e) { return {}; }
     }
 
-    function saveAllProDrawStore(obj) {
+    function saveAllProDrawStore(obj, deferPersist) {
+        if (deferPersist) {
+            state._proDrawDraft = obj;
+            return;
+        }
+        state._proDrawDraft = null;
         try {
             const keys = Object.keys(obj || {});
             if (keys.length > 30) {
@@ -746,12 +762,12 @@
         return entry;
     }
 
-    function updateProDrawing(code, id, patch) {
+    function updateProDrawing(code, id, patch, deferPersist) {
         if (!code || !id) return;
         const store = loadAllProDrawStore();
         const list = Array.isArray(store[code]) ? store[code] : [];
         store[code] = list.map(x => (x.id === id ? { ...x, ...patch } : x));
-        saveAllProDrawStore(store);
+        saveAllProDrawStore(store, deferPersist);
         renderVolumeProfiles();
     }
 
@@ -1058,7 +1074,17 @@
                     if (yo == null || yc == null || yh == null || yl == null) return;
                     if (firstX == null) {
                         firstX = gx; firstY = Math.min(yh, yo, yc);
-                        state._dragHandles.push({ kind: 'bar_pattern', id: dr.id, code: meta.code, handle: 'target', x: gx, y: Math.max(12, Math.min(plotBottom - 12, (yo + yc) * 0.5)) });
+                        const hyMid = Math.max(12, Math.min(plotBottom - 12, (yo + yc) * 0.5));
+                        state._dragHandles.push({ kind: 'bar_pattern', id: dr.id, code: meta.code, handle: 'target', x: gx, y: hyMid });
+                        ctx.save();
+                        ctx.fillStyle = isLight ? '#ffffff' : '#0f172a';
+                        ctx.strokeStyle = isLight ? '#7e22ce' : '#c084fc';
+                        ctx.lineWidth = 2;
+                        ctx.beginPath();
+                        ctx.arc(gx, hyMid, 4.5, 0, Math.PI * 2);
+                        ctx.fill();
+                        ctx.stroke();
+                        ctx.restore();
                     }
                     ctx.strokeStyle = gb.isUp ? upColor : dnColor;
                     ctx.fillStyle = gb.isUp ? upFill : dnFill;
@@ -1201,6 +1227,19 @@
                 ctx.moveTo(x1, yM1);
                 ctx.lineTo(x2, yM2);
                 ctx.stroke();
+
+                // [v230 UP-4] Visible draggable anchor handles on OLS regression channel endpoints
+                if (xEndReg != null && yEndReg != null) {
+                    [[x1, yM1], [xEndReg, yEndReg]].forEach(([hx, hy]) => {
+                        ctx.fillStyle = isLight ? '#ffffff' : '#0f172a';
+                        ctx.strokeStyle = isLight ? '#d97706' : '#fbbf24';
+                        ctx.lineWidth = 2;
+                        ctx.beginPath();
+                        ctx.arc(hx, hy, 4.5, 0, Math.PI * 2);
+                        ctx.fill();
+                        ctx.stroke();
+                    });
+                }
 
                 ctx.restore();
 
@@ -2035,9 +2074,9 @@
 
     function applyBlindReplayClass() {
         const st = getScannerState();
-        const active = !!(st && st.replayMode && state.blindReplay);
+        const active = !!((st && st.replayMode && state.blindReplay) || state.blindPrep);
         document.body.classList.toggle('tv2-replay-blind', active);
-        if (!st || !st.replayMode) state.blindReplay = false;
+        if (!state.blindPrep && (!st || !st.replayMode)) state.blindReplay = false;
         if (active) {
             // Prune detached nodes from previous header/panel re-renders
             _blindOrigNodes = _blindOrigNodes.filter(item => item.el && item.el.isConnected);
@@ -2086,6 +2125,12 @@
             }
             if (st && st.splitMtfChart && typeof st.splitMtfChart.applyOptions === 'function') {
                 st.splitMtfChart.applyOptions({
+                    timeScale: { visible: !active },
+                    crosshair: { vertLine: { labelVisible: !active } }
+                });
+            }
+            if (st && st.splitMtfRsiChart && typeof st.splitMtfRsiChart.applyOptions === 'function') {
+                st.splitMtfRsiChart.applyOptions({
                     timeScale: { visible: !active },
                     crosshair: { vertLine: { labelVisible: !active } }
                 });
@@ -2267,18 +2312,35 @@
                     const raw = JSON.parse(localStorage.getItem('dajavata_trader_db_v1') || '{}');
                     const db = (raw && typeof raw === 'object') ? raw : {};
                     if (!Array.isArray(db.journal)) db.journal = [];
+                    const todayKst = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+                    const upCode = String(meta.code || '').toUpperCase();
+                    const isCrypto = upCode.startsWith('KRW-');
+                    const isUs = !isCrypto && (typeof window.dajavataIsUsStock === 'function' ? window.dajavataIsUsStock(upCode) : /^[A-Z][A-Z0-9.-]{0,6}$/.test(upCode));
                     db.journal.unshift({
-                        id: `blind_${Date.now()}`,
-                        date: new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10),
-                        ticker: `${meta.name} (${meta.code})`,
-                        code: meta.code,
-                        direction: 'Long',
+                        id: `journal-replay-${Date.now()}`,
                         isReplay: true,
-                        rMultiple: 0,
-                        pnl: 0,
+                        status: 'snapshot',
+                        entryDate: dStart || todayKst,
+                        exitDate: dEnd || todayKst,
+                        date: todayKst,
+                        stockName: meta.name,
+                        stockCode: meta.code,
+                        market: isCrypto ? 'CRYPTO' : (isUs ? 'US' : 'KR'),
+                        direction: 'Long',
+                        setup: '블라인드 드릴 복기',
+                        entryPrice: Number(firstC.toFixed(isUs ? 2 : 0)),
+                        exitPrice: Number(lastC.toFixed(isUs ? 2 : 0)),
+                        shares: 0,
+                        pnlAmount: 0,
+                        realizedR: null,
                         pnlPct: Number(myRet.toFixed(2)),
+                        bhPct: Number(bhRet.toFixed(2)),
+                        alphaPct: Number(alpha.toFixed(2)),
+                        ruleCompliance: alpha >= 0 ? 100 : 75,
+                        mistakes: [],
                         tags: ['블라인드드릴', alpha >= 0 ? '알파승' : '알파패'],
-                        memo: `[블라인드 훈련 복기] 구간 ${dStart}~${dEnd} (${drillBars}봉) · 모의 ${myRet >= 0 ? '+' : ''}${myRet.toFixed(2)}% vs B&H ${bhRet >= 0 ? '+' : ''}${bhRet.toFixed(2)}% (알파 ${alpha >= 0 ? '+' : ''}${alpha.toFixed(2)}%p · 체결 ${hist.length}건)`
+                        notes: `[블라인드 훈련 복기] 구간 ${dStart}~${dEnd} (${drillBars}봉) · 모의 ${myRet >= 0 ? '+' : ''}${myRet.toFixed(2)}% vs B&H ${bhRet >= 0 ? '+' : ''}${bhRet.toFixed(2)}% (알파 ${alpha >= 0 ? '+' : ''}${alpha.toFixed(2)}%p · 체결 ${hist.length}건)`,
+                        reviewed: true
                     });
                     localStorage.setItem('dajavata_trader_db_v1', JSON.stringify(db));
                     window.dispatchEvent(new CustomEvent('dajavata:trader-db-updated', { detail: { source: 'blind-drill' } }));
@@ -3509,11 +3571,56 @@
                 openContextMenu(e);
             });
             host.addEventListener('click', handleFrvpCanvasClick, true);
-            // [v219 Track B-3] Capture-phase pointer drag on FRVP edges & Pitchfork vertices (Ctrl OHLC magnet snap)
+            // [v219 Track B-3 / v230 P1-07 + UP-4] Capture-phase pointer drag on FRVP/RegChannel/BarPattern/Pitchfork (touch-friendly, Esc rollback, deferred save, live HUD)
             let activeDrag = null;
-            const findHitHandle = (rx, ry) => {
+            let dragSnapshot = null;
+            let dragDirty = false;
+            const hideDragHud = () => {
+                const hud = document.getElementById('tv2-drag-hud');
+                if (hud) hud.remove();
+            };
+            const updateDragHud = (rx, ry, text) => {
+                if (!text) { hideDragHud(); return; }
+                let hud = document.getElementById('tv2-drag-hud');
+                if (!hud) {
+                    hud = document.createElement('div');
+                    hud.id = 'tv2-drag-hud';
+                    hud.className = 'tv2-drag-hud';
+                    host.appendChild(hud);
+                }
+                hud.textContent = text;
+                const hw = host.clientWidth || 640;
+                const hh = host.clientHeight || 420;
+                hud.style.left = `${Math.max(8, Math.min(hw - 260, Math.round(rx + 14)))}px`;
+                hud.style.top = `${Math.max(8, Math.min(hh - 36, Math.round(ry - 34)))}px`;
+            };
+            const rollbackActiveDrag = () => {
+                if (!activeDrag) return;
+                const kind = activeDrag.kind;
+                if (dragSnapshot) {
+                    if (kind === 'frvp') {
+                        state._vpDraft = null;
+                        saveAllVpStore(dragSnapshot, false);
+                    } else {
+                        state._proDrawDraft = null;
+                        saveAllProDrawStore(dragSnapshot, false);
+                    }
+                } else {
+                    state._vpDraft = null;
+                    state._proDrawDraft = null;
+                }
+                activeDrag = null;
+                dragSnapshot = null;
+                dragDirty = false;
+                state._rollbackDrag = null;
+                host.style.cursor = '';
+                hideDragHud();
+                renderVolumeProfiles();
+                showToast('작도 드래그 취소 (원복 완료)');
+            };
+            const findHitHandle = (rx, ry, isTouch) => {
                 const hs = Array.isArray(state._dragHandles) ? state._dragHandles : [];
-                let best = null, bestD = 12;
+                let best = null, bestD = isTouch ? 22 : 12;
                 for (let i = 0; i < hs.length; i++) {
                     const d = Math.hypot(rx - hs[i].x, ry - hs[i].y);
                     if (d <= bestD) { bestD = d; best = hs[i]; }
@@ -3521,12 +3628,20 @@
                 return best;
             };
             host.addEventListener('pointerdown', (ev) => {
-                if (ev.button !== 0 || state.vpPickingMode || state.proDrawMode) return;
+                if ((ev.pointerType === 'mouse' && ev.button !== 0) || state.vpPickingMode || state.proDrawMode) return;
                 if (ev.target && ev.target.closest && ev.target.closest('button, input, select, .tv2-vp-chip, .tv2-pro-chip, #tv2-ctx-menu')) return;
                 const rect = host.getBoundingClientRect();
-                const hit = findHitHandle(ev.clientX - rect.left, ev.clientY - rect.top);
+                const hit = findHitHandle(ev.clientX - rect.left, ev.clientY - rect.top, ev.pointerType === 'touch');
                 if (!hit) return;
-                activeDrag = hit;
+                activeDrag = { ...hit };
+                dragDirty = false;
+                try {
+                    const baseStore = hit.kind === 'frvp' ? loadAllVpStore() : loadAllProDrawStore();
+                    dragSnapshot = JSON.parse(JSON.stringify(baseStore));
+                    if (hit.kind === 'frvp') state._vpDraft = JSON.parse(JSON.stringify(baseStore));
+                    else state._proDrawDraft = JSON.parse(JSON.stringify(baseStore));
+                } catch (e) { dragSnapshot = null; }
+                state._rollbackDrag = rollbackActiveDrag;
                 ev.preventDefault();
                 ev.stopPropagation();
                 try { host.setPointerCapture(ev.pointerId); } catch (e) {}
@@ -3536,7 +3651,7 @@
                 const rx = ev.clientX - rect.left;
                 const ry = ev.clientY - rect.top;
                 if (!activeDrag) {
-                    const hoverHit = findHitHandle(rx, ry);
+                    const hoverHit = findHitHandle(rx, ry, ev.pointerType === 'touch');
                     if (hoverHit) host.style.cursor = hoverHit.kind === 'frvp' ? 'ew-resize' : 'grab';
                     else if (host.style.cursor === 'ew-resize' || host.style.cursor === 'grab') host.style.cursor = '';
                     return;
@@ -3548,7 +3663,8 @@
                 if (!stNow || !stNow.chartInstance || !stNow.candlestickSeries || !candlesNow.length) return;
                 const lg = stNow.chartInstance.timeScale().coordinateToLogical(rx);
                 if (lg == null || !Number.isFinite(lg)) return;
-                const idx = Math.max(0, Math.min(candlesNow.length - 1, Math.round(lg)));
+                const rawIdx = Math.round(lg);
+                const idx = Math.max(0, Math.min(candlesNow.length - 1, rawIdx));
                 const bar = candlesNow[idx];
                 if (!bar) return;
                 if (activeDrag.kind === 'frvp') {
@@ -3567,7 +3683,12 @@
                             activeDrag.handle = (activeDrag.handle === 'start') ? 'end' : 'start';
                         }
                         store[activeDrag.code] = list;
-                        saveAllVpStore(store);
+                        saveAllVpStore(store, true);
+                        dragDirty = true;
+                        const vpLive = computeVolumeProfileRange(candlesNow, Math.min(si, ei), Math.max(si, ei));
+                        if (vpLive) {
+                            updateDragHud(rx, ry, `📊 ${vpLive.barCount}봉 · POC ${fmtPx(vpLive.pocPrice, activeDrag.code)} · VAH ${fmtPx(vpLive.vahPrice, activeDrag.code)} / VAL ${fmtPx(vpLive.valPrice, activeDrag.code)}`);
+                        }
                         scheduleVpRender();
                     }
                 } else if (activeDrag.kind === 'pitchfork') {
@@ -3580,22 +3701,64 @@
                             px = cands.reduce((best, cur) => Math.abs(cur - px) < Math.abs(best - px) ? cur : best, cands[0]);
                         }
                     }
+                    const rPx = roundPx(px, activeDrag.code);
                     const patch = {};
-                    patch[activeDrag.handle] = { time: bar.time, price: roundPx(px, activeDrag.code) };
-                    updateProDrawing(activeDrag.code, activeDrag.id, patch);
+                    patch[activeDrag.handle] = { time: bar.time, price: rPx };
+                    dragDirty = true;
+                    updateDragHud(rx, ry, `🔱 ${String(activeDrag.handle || '').toUpperCase()} · ${fmtPx(rPx, activeDrag.code)}${(ev.ctrlKey || ev.metaKey) ? ' (OHLC 자석)' : ''}`);
+                    updateProDrawing(activeDrag.code, activeDrag.id, patch, true);
                 } else if (activeDrag.kind === 'reg_channel') {
-                    const patch = {};
-                    if (activeDrag.handle === 'start') patch.startTime = bar.time;
-                    else patch.endTime = bar.time;
-                    updateProDrawing(activeDrag.code, activeDrag.id, patch);
+                    const store = loadAllProDrawStore();
+                    const list = Array.isArray(store[activeDrag.code]) ? store[activeDrag.code] : [];
+                    const tgt = list.find(x => x && x.id === activeDrag.id);
+                    if (!tgt) return;
+                    let nextStart = activeDrag.handle === 'start' ? bar.time : tgt.startTime;
+                    let nextEnd = activeDrag.handle === 'end' ? bar.time : tgt.endTime;
+                    let si = findBarIndexByTime(candlesNow, nextStart);
+                    let ei = findBarIndexByTime(candlesNow, nextEnd);
+                    if (si < 0 || ei < 0 || Math.abs(si - ei) < 2) return;
+                    if (si > ei) {
+                        const tmp = nextStart;
+                        nextStart = nextEnd;
+                        nextEnd = tmp;
+                        const tmpI = si; si = ei; ei = tmpI;
+                        activeDrag.handle = (activeDrag.handle === 'start') ? 'end' : 'start';
+                    }
+                    dragDirty = true;
+                    const regLive = computeRegressionChannel(candlesNow, si, ei);
+                    if (regLive) {
+                        updateDragHud(rx, ry, `📐 ${regLive.barCount}봉 · R² ${regLive.r2.toFixed(2)} · 기울기 ${regLive.slopePct >= 0 ? '+' : ''}${regLive.slopePct.toFixed(2)}%/봉`);
+                    }
+                    updateProDrawing(activeDrag.code, activeDrag.id, { startTime: nextStart, endTime: nextEnd }, true);
                 } else if (activeDrag.kind === 'bar_pattern') {
-                    updateProDrawing(activeDrag.code, activeDrag.id, { targetTime: bar.time, shiftBars: 0 });
+                    const lastIdx = candlesNow.length - 1;
+                    const futureShift = rawIdx > lastIdx ? Math.min(120, rawIdx - lastIdx) : 0;
+                    const anchorBar = candlesNow[futureShift > 0 ? lastIdx : idx];
+                    dragDirty = true;
+                    updateDragHud(rx, ry, futureShift > 0 ? `👻 미래 +${futureShift}봉 투영 (Esc 취소)` : `👻 기준봉 #${idx + 1} 이동 (Esc 취소)`);
+                    updateProDrawing(activeDrag.code, activeDrag.id, { targetTime: anchorBar.time, shiftBars: futureShift, ghostIdxOffset: futureShift }, true);
                 }
             }, true);
             const endDrag = (ev) => {
                 if (!activeDrag) return;
+                if (ev && ev.type === 'pointercancel') {
+                    rollbackActiveDrag();
+                    return;
+                }
+                const kind = activeDrag.kind;
+                if (dragDirty) {
+                    if (kind === 'frvp' && state._vpDraft) saveAllVpStore(state._vpDraft, false);
+                    else if (kind !== 'frvp' && state._proDrawDraft) saveAllProDrawStore(state._proDrawDraft, false);
+                } else {
+                    state._vpDraft = null;
+                    state._proDrawDraft = null;
+                }
                 activeDrag = null;
+                dragSnapshot = null;
+                dragDirty = false;
+                state._rollbackDrag = null;
                 host.style.cursor = '';
+                hideDragHud();
                 try { host.releasePointerCapture(ev.pointerId); } catch (e) {}
             };
             host.addEventListener('pointerup', endDrag, true);
@@ -3709,21 +3872,24 @@
                 const candidates = liquidPool.filter(x => x.code !== curCode);
                 const pick = candidates[Math.floor(Math.random() * candidates.length)] || liquidPool[0];
                 showToast('🎲 완전 블라인드 드릴 준비 중... (종목·시점 무작위 배정)');
-                // [v224 P1-07d] Engage pre-fetch blind veil BEFORE selectStock so ticker/future bars have 0ms exposure
+                // [v224 P1-07d / v230 P1-06] Engage pre-fetch blindPrep + full-wrapper veil BEFORE selectStock so 0ms clues leak
+                state.blindPrep = true;
                 state.blindReplay = true;
                 applyBlindReplayClass();
-                const chartHost = document.getElementById('cs-chart-canvas-box') || document.getElementById('cs-chart-wrapper');
+                const chartHost = document.getElementById('cs-chart-wrapper') || document.getElementById('cs-chart-canvas-box');
                 let veil = document.getElementById('tv2-blind-prep-veil');
                 if (chartHost && !veil) {
                     veil = document.createElement('div');
                     veil.id = 'tv2-blind-prep-veil';
-                    veil.style.cssText = 'position:absolute;inset:0;z-index:85;display:flex;align-items:center;justify-content:center;background:rgba(9,13,24,0.96);color:#e2e8f0;font-weight:800;font-size:14px;letter-spacing:-0.01em;';
+                    veil.style.cssText = 'position:absolute;inset:0;z-index:95;display:flex;align-items:center;justify-content:center;background:rgba(9,13,24,0.97);color:#e2e8f0;font-weight:800;font-size:14px;letter-spacing:-0.01em;';
                     veil.textContent = '🙈 블라인드 종목·과거 시점 무작위 세팅 중...';
                     chartHost.appendChild(veil);
                 }
                 const removeVeil = () => {
+                    state.blindPrep = false;
                     const vEl = document.getElementById('tv2-blind-prep-veil');
                     if (vEl) vEl.remove();
+                    applyBlindReplayClass();
                 };
                 try {
                     if (window.ChartScanner && typeof window.ChartScanner.selectStock === 'function') {
@@ -3783,6 +3949,13 @@
         });
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape') {
+                if (typeof state._rollbackDrag === 'function') {
+                    e.preventDefault();
+                    state._rollbackDrag();
+                    return;
+                }
+                const brModal = document.getElementById('tv2-blind-reveal-modal');
+                if (brModal) brModal.remove();
                 hideContextMenu();
                 hideCpatTip();
                 closeProDrawMenu();
@@ -3795,8 +3968,11 @@
             }
             if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.key === 'g' || e.key === 'G')) {
                 if (!isScannerVisible()) return;
-                const tag = document.activeElement && document.activeElement.tagName;
-                if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+                const mcOv = document.getElementById('cs-multichart-overlay');
+                if (mcOv && mcOv.classList.contains('is-open')) return;
+                const act = document.activeElement;
+                const tag = act && act.tagName;
+                if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (act && act.isContentEditable)) return;
                 e.preventDefault();
                 openGoToDateModal();
             }
@@ -3849,6 +4025,7 @@
             closeStrategyModal();
             setFrvpPickMode(false);
             setProDrawMode(null);
+            state.blindPrep = false;
             state.blindReplay = false;
             applyBlindReplayClass();
             const mtfBar = document.getElementById('tv2-mtf-matrix-bar');

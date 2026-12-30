@@ -2106,6 +2106,7 @@ def get_stocks():
 
 _live_fundamentals_cache = None
 _live_fundamentals_time = 0
+_LIVE_FUNDAMENTALS_LOCK = threading.Lock()
 
 @app.get("/api/stocks/fundamentals")
 def get_stocks_fundamentals(response: Response):
@@ -2114,6 +2115,15 @@ def get_stocks_fundamentals(response: Response):
     now = time.time()
     if _live_fundamentals_cache and (now - _live_fundamentals_time < 60):
         return _live_fundamentals_cache
+    with _LIVE_FUNDAMENTALS_LOCK:
+        now = time.time()
+        if _live_fundamentals_cache and (now - _live_fundamentals_time < 60):
+            return _live_fundamentals_cache
+        return _load_stocks_fundamentals_locked(response, now)
+
+
+def _load_stocks_fundamentals_locked(response: Response, now: float):
+    global _live_fundamentals_cache, _live_fundamentals_time
 
     candidate_paths = [
         'data/all_stocks.json',
@@ -2350,12 +2360,13 @@ def get_us_stocks_realtime(request: Request, codes: str, fresh: int = 0):
     us_ttl_sec = 15 if (fresh == 1 and len(code_list) == 1) else 60
     out_map = {}
     to_fetch = []
-    for c in code_list:
-        hit = _us_realtime_cache.get(c)
-        if hit and (now_ts - hit["ts"] < us_ttl_sec):
-            out_map[c] = hit["data"]
-        else:
-            to_fetch.append(c)
+    with _MEM_CACHE_LOCK:
+        for c in code_list:
+            hit = _us_realtime_cache.get(c)
+            if hit and (now_ts - hit["ts"] < us_ttl_sec):
+                out_map[c] = hit["data"]
+            else:
+                to_fetch.append(c)
 
     headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
 
@@ -2443,7 +2454,8 @@ def get_us_stocks_realtime(request: Request, codes: str, fresh: int = 0):
         try:
             # 1차: 20종목씩 묶어 Spark 배치 병렬 조회 (60종목 = 단 3회 HTTP 호출, ~1초 완료)
             spark_chunks = [to_fetch[i:i + 20] for i in range(0, len(to_fetch), 20)]
-            with ThreadPoolExecutor(max_workers=min(4, len(spark_chunks))) as ex_spark:
+            _us_pool_cap = 3 if os.getenv("RENDER") else 4
+            with ThreadPoolExecutor(max_workers=min(_us_pool_cap, len(spark_chunks))) as ex_spark:
                 for batch_res in ex_spark.map(_fetch_spark_batch, spark_chunks):
                     with _MEM_CACHE_LOCK:
                         for sym, info in batch_res.items():
@@ -2453,7 +2465,8 @@ def get_us_stocks_realtime(request: Request, codes: str, fresh: int = 0):
             # 2차: Spark에서 누락된 소수 종목(최대 12개)만 개별 chart API로 보강
             missing = [c for c in to_fetch if c not in out_map][:12]
             if missing:
-                with ThreadPoolExecutor(max_workers=min(6, len(missing))) as ex_us:
+                _us_miss_cap = 3 if os.getenv("RENDER") else 6
+                with ThreadPoolExecutor(max_workers=min(_us_miss_cap, len(missing))) as ex_us:
                     for sym, info in ex_us.map(_fetch_one_us, missing):
                         if info:
                             with _MEM_CACHE_LOCK:
@@ -3325,7 +3338,7 @@ def _fetch_stock_briefing_uncached(clean_code: str, now_ts: float):
                 pass
             return {}
 
-        with ThreadPoolExecutor(max_workers=5) as ex_us:
+        with ThreadPoolExecutor(max_workers=3 if os.getenv("RENDER") else 5) as ex_us:
             f_meta = ex_us.submit(_us_chart_meta)
             f_stats = ex_us.submit(_us_stats)
             f_news = ex_us.submit(_us_news)
@@ -5413,20 +5426,27 @@ def get_us_guru_holdings(request: Request, cik: str):
         raise HTTPException(status_code=400, detail="Invalid CIK")
     clean_cik = raw_digits.zfill(10)
     now_ts = time.time()
-    hit = _guru_holdings_cache.get(clean_cik)
+    with _MEM_CACHE_LOCK:
+        hit = _guru_holdings_cache.get(clean_cik)
     if hit and (now_ts - hit["ts"] < 600.0):
         return hit["data"]
     _check_rate_limit("quant_guru", get_client_ip(request), max_req=30, window_sec=60.0)
-    url = f"https://goodstock123.com/api/fundamentals/guru-holdings?cik={clean_cik}"
-    headers = {"User-Agent": "Mozilla/5.0"}
-    try:
-        r = _FAST_HTTP_SESSION.get(url, headers=headers, timeout=8)
-        if r.status_code == 200:
-            payload = r.json()
-            _cache_set(_guru_holdings_cache, clean_cik, {"ts": now_ts, "data": payload}, max_size=40 if os.getenv("RENDER") else 120, ttl_sec=1800)
-            return payload
-    except Exception as e:
-        print(f"[QuantHub Guru API Error] {clean_cik}: {e}")
+    with _get_chart_key_lock(f"guru:{clean_cik}"):
+        now_ts = time.time()
+        with _MEM_CACHE_LOCK:
+            hit2 = _guru_holdings_cache.get(clean_cik)
+        if hit2 and (now_ts - hit2["ts"] < 600.0):
+            return hit2["data"]
+        url = f"https://goodstock123.com/api/fundamentals/guru-holdings?cik={clean_cik}"
+        headers = {"User-Agent": "Mozilla/5.0"}
+        try:
+            r = _FAST_HTTP_SESSION.get(url, headers=headers, timeout=8)
+            if r.status_code == 200:
+                payload = r.json()
+                _cache_set(_guru_holdings_cache, clean_cik, {"ts": now_ts, "data": payload}, max_size=40 if os.getenv("RENDER") else 120, ttl_sec=1800)
+                return payload
+        except Exception as e:
+            print(f"[QuantHub Guru API Error] {clean_cik}: {e}")
     return {"cik": clean_cik, "rows": []}
 
 
@@ -5436,25 +5456,32 @@ def get_us_peer_summary(request: Request, symbol: str):
     import urllib.parse
     sym = _validate_ticker_code(symbol)
     now_ts = time.time()
-    hit = _peer_summary_cache.get(sym)
+    with _MEM_CACHE_LOCK:
+        hit = _peer_summary_cache.get(sym)
     if hit and (now_ts - hit["ts"] < 600.0):
         return hit["data"]
     _check_rate_limit("quant_peer", get_client_ip(request), max_req=30, window_sec=60.0)
-    q_sym = urllib.parse.quote(sym, safe="")
-    headers = {"User-Agent": "Mozilla/5.0"}
-    res_data = {"symbol": sym, "peer": {}, "stats": {}}
-    try:
-        r1 = _FAST_HTTP_SESSION.get(f"https://goodstock123.com/api/fundamentals/peer-summary?symbol={q_sym}", headers=headers, timeout=6)
-        if r1.status_code == 200:
-            res_data["peer"] = r1.json()
-        r2 = _FAST_HTTP_SESSION.get(f"https://goodstock123.com/api/fundamentals/company-stats?symbol={q_sym}", headers=headers, timeout=6)
-        if r2.status_code == 200:
-            res_data["stats"] = r2.json()
-        if res_data["peer"] or res_data["stats"]:
-            _cache_set(_peer_summary_cache, sym, {"ts": now_ts, "data": res_data}, max_size=50 if os.getenv("RENDER") else 120, ttl_sec=1800)
-    except Exception as e:
-        print(f"[QuantHub Peer API Error] {sym}: {e}")
-    return res_data
+    with _get_chart_key_lock(f"peer:{sym}"):
+        now_ts = time.time()
+        with _MEM_CACHE_LOCK:
+            hit2 = _peer_summary_cache.get(sym)
+        if hit2 and (now_ts - hit2["ts"] < 600.0):
+            return hit2["data"]
+        q_sym = urllib.parse.quote(sym, safe="")
+        headers = {"User-Agent": "Mozilla/5.0"}
+        res_data = {"symbol": sym, "peer": {}, "stats": {}}
+        try:
+            r1 = _FAST_HTTP_SESSION.get(f"https://goodstock123.com/api/fundamentals/peer-summary?symbol={q_sym}", headers=headers, timeout=6)
+            if r1.status_code == 200:
+                res_data["peer"] = r1.json()
+            r2 = _FAST_HTTP_SESSION.get(f"https://goodstock123.com/api/fundamentals/company-stats?symbol={q_sym}", headers=headers, timeout=6)
+            if r2.status_code == 200:
+                res_data["stats"] = r2.json()
+            if res_data["peer"] or res_data["stats"]:
+                _cache_set(_peer_summary_cache, sym, {"ts": now_ts, "data": res_data}, max_size=50 if os.getenv("RENDER") else 120, ttl_sec=1800)
+        except Exception as e:
+            print(f"[QuantHub Peer API Error] {sym}: {e}")
+        return res_data
 
 
 _calendar_month_cache = {}
@@ -6117,6 +6144,47 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str, header_a
         now_str = now_kst().strftime("%Y-%m-%d %H:%M")
         today_str = now_str[:10]
 
+        def _sanitize_avatar_url(raw_url: str) -> str:
+            u = str(raw_url or "").strip()[:200]
+            if not u or re.search(r"[\s\"'<>\\]", u):
+                return ""
+            if u.startswith("/images/") and ".." not in u:
+                return u
+            try:
+                from urllib.parse import urlparse as _urlparse
+                parsed = _urlparse(u)
+                host = (parsed.hostname or "").lower()
+                allowed_hosts = (
+                    "dajavata.com",
+                    "k.kakaocdn.net",
+                    "t1.kakaocdn.net",
+                    "lh3.googleusercontent.com",
+                    "ssl.pstatic.net",
+                )
+                if parsed.scheme == "https" and (host in allowed_hosts or any(host.endswith("." + ah) for ah in allowed_hosts)):
+                    return u
+            except Exception:
+                return ""
+            return ""
+
+        def _evict_profiles_if_full(prof_map: dict):
+            if len(prof_map) < 2000:
+                return
+            evict_cands = [
+                (k, str(v.get("lastRefillDate") or v.get("joined_at") or ""))
+                for k, v in prof_map.items()
+                if isinstance(v, dict) and int(v.get("tier") or 1) <= 1 and int(v.get("ap") or 0) <= 5
+            ]
+            if not evict_cands:
+                evict_cands = [
+                    (k, str(v.get("lastRefillDate") or v.get("joined_at") or ""))
+                    for k, v in prof_map.items()
+                    if isinstance(v, dict) and int(v.get("tier") or 1) <= 2
+                ]
+            evict_cands.sort(key=lambda kv: kv[1])
+            for old_k, _ in evict_cands[:max(1, len(prof_map) - 1950)]:
+                prof_map.pop(old_k, None)
+
         if action == "register_profile":
             if client_ip and not is_admin:
                 _check_rate_limit("register_profile_ip", client_ip, max_req=15, window_sec=3600.0)
@@ -6130,24 +6198,8 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str, header_a
             if not prof:
                 if not owner_secret_hash and not is_admin:
                     raise HTTPException(status_code=403, detail="유효한 기기 소유권 키가 필요합니다.")
-                # [v160 P1-24] Cap community profiles at 2,000 (evict oldest Tier-1 inactive profiles)
-                if len(profiles) >= 2000:
-                    evict_cands = [
-                        (k, str(v.get("lastRefillDate") or v.get("joined_at") or ""))
-                        for k, v in profiles.items()
-                        if isinstance(v, dict) and int(v.get("tier") or 1) <= 1 and int(v.get("ap") or 0) <= 5
-                    ]
-                    if not evict_cands:
-                        evict_cands = [
-                            (k, str(v.get("lastRefillDate") or v.get("joined_at") or ""))
-                            for k, v in profiles.items()
-                            if isinstance(v, dict) and int(v.get("tier") or 1) <= 2
-                        ]
-                    evict_cands.sort(key=lambda kv: kv[1])
-                    for old_k, _ in evict_cands[:max(1, len(profiles) - 1950)]:
-                        profiles.pop(old_k, None)
-                raw_av = str(body.get("avatar") or "").strip()[:200]
-                safe_av = raw_av if re.match(r"^https?://", raw_av, re.IGNORECASE) else ""
+                _evict_profiles_if_full(profiles)
+                safe_av = _sanitize_avatar_url(str(body.get("avatar") or ""))
                 prof = {
                     "id": uid,
                     "nickname": nick or "트레이더",
@@ -6168,9 +6220,9 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str, header_a
                 if nick:
                     prof["nickname"] = nick
                 if body.get("avatar"):
-                    raw_av2 = str(body.get("avatar") or "").strip()[:200]
-                    if re.match(r"^https?://", raw_av2, re.IGNORECASE):
-                        prof["avatar"] = raw_av2
+                    safe_av2 = _sanitize_avatar_url(str(body.get("avatar") or ""))
+                    if safe_av2:
+                        prof["avatar"] = safe_av2
                 if prof.get("lastRefillDate") != today_str:
                     prof["lastRefillDate"] = today_str
                     if _safe_int(prof.get("passes"), 0) < 3:
@@ -6189,18 +6241,10 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str, header_a
             owner_secret_hash = _hash_owner_secret(owner_secret_raw)
             prof = profiles.get(uid)
             if not prof:
-                # [v165 P1-14] Require owner_secret_hash and enforce 2,000-profile cap on new profile auto-creation
+                # [v165 P1-14 / v230 P2-16] Require owner_secret_hash and enforce shared 2,000-profile cap on auto-creation
                 if not owner_secret_hash and not is_admin:
                     raise HTTPException(status_code=403, detail="유효한 기기 소유권 키가 필요합니다.")
-                if len(profiles) >= 2000:
-                    evict_cands = [
-                        (k, str(v.get("lastRefillDate") or v.get("joined_at") or ""))
-                        for k, v in profiles.items()
-                        if isinstance(v, dict) and int(v.get("tier") or 1) <= 1 and int(v.get("ap") or 0) <= 5
-                    ]
-                    evict_cands.sort(key=lambda kv: kv[1])
-                    for old_k, _ in evict_cands[:max(1, len(profiles) - 1950)]:
-                        profiles.pop(old_k, None)
+                _evict_profiles_if_full(profiles)
                 prof = {
                     "id": uid,
                     "nickname": sanitize_html_content(str(body.get("authorNick") or "트레이더"))[:24],
@@ -6324,6 +6368,8 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str, header_a
             raise HTTPException(status_code=404, detail="Vault item not found")
 
         elif action == "create_post":
+            if client_ip and not is_admin:
+                _check_rate_limit("create_post_ip", client_ip, max_req=15, window_sec=3600.0)
             uid = str(body.get("authorId") or "guest").strip()[:64]
             _enforce_profile_mutation_auth(uid, profiles, body, header_owner_secret, is_admin)
             prof = profiles.get(uid) or {"nickname": sanitize_html_content(str(body.get("authorNick") or "트레이더"))[:24], "tier": 1}
@@ -6389,6 +6435,8 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str, header_a
             return {"ok": False}
 
         elif action == "add_comment":
+            if client_ip and not is_admin:
+                _check_rate_limit("add_comment_ip", client_ip, max_req=30, window_sec=3600.0)
             t_id = str(body.get("targetId") or "")
             c_body = sanitize_html_content(str(body.get("body") or "")).strip()[:1000]
             if not c_body:
@@ -6457,6 +6505,8 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str, header_a
             return {"ok": True, "request": new_req, "profile": _strip_profile_secrets(prof)}
 
         elif action == "submit_research_answer":
+            if client_ip and not is_admin:
+                _check_rate_limit("research_answer_ip", client_ip, max_req=20, window_sec=3600.0)
             req_id = str(body.get("requestId") or "")
             ans_uid = str(body.get("authorId") or "").strip()[:64]
             if ans_uid:
@@ -6523,6 +6573,8 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str, header_a
             raise HTTPException(status_code=400, detail="Cannot accept answer")
 
         elif action == "create_ticket":
+            if client_ip and not is_admin:
+                _check_rate_limit("create_ticket_ip", client_ip, max_req=10, window_sec=3600.0)
             raw_pw = str(body.get("password") or "")[:32]
             pw_hash = hashlib.sha256(raw_pw.encode("utf-8")).hexdigest() if raw_pw else ""
             owner_secret_raw = str(body.get("ownerSecret") or header_owner_secret or "").strip()
@@ -7424,13 +7476,7 @@ def _summarize_news_item_sync(body: dict) -> dict:
     if not title:
         raise HTTPException(status_code=400, detail="요약할 기사 제목이 필요합니다.")
 
-    cache_key = hashlib.sha256(f"{item_id}|{title}|{source}".encode("utf-8")).hexdigest()[:24]
-    with _MEM_CACHE_LOCK:
-        cached_sum = _NEWS_SUMMARY_CACHE.get(cache_key)
-    if cached_sum is not None:
-        return cached_sum
-
-    # [v225 P1-15a] Validate news item against server-side live/cached news_wire_cache.json before calling GEMINI_API_KEY
+    # [v225 P1-15a / v230 P1-13] Resolve verified server news item FIRST so untrusted bodies can NEVER poison cache or spend LLM tokens
     verified_item = None
     try:
         _nw_obj = None
@@ -7457,16 +7503,28 @@ def _summarize_news_item_sync(body: dict) -> dict:
     except Exception:
         verified_item = None
 
+    if verified_item is None:
+        return _build_extractive_summary(title, title_orig, summary, source, market, kind)
+
+    v_id = str(verified_item.get("id") or "").strip()[:100]
+    v_title = str(verified_item.get("title") or title).strip()[:300]
+    v_title_orig = str(verified_item.get("titleOrig") or "").strip()[:300]
+    v_summary = str(verified_item.get("summary") or "").strip()[:600]
+    v_source = str(verified_item.get("source") or source).strip()[:80]
+    v_market = str(verified_item.get("market") or market).strip().upper()
+    v_kind = str(verified_item.get("kind") or kind).strip().lower()
+
+    cache_key = hashlib.sha256(f"{v_id}|{v_title}|{v_source}".encode("utf-8")).hexdigest()[:24]
+    now_sum_ts = time.time()
+    with _MEM_CACHE_LOCK:
+        cached_entry = _NEWS_SUMMARY_CACHE.get(cache_key)
+    if isinstance(cached_entry, dict) and isinstance(cached_entry.get("data"), dict) and (now_sum_ts - float(cached_entry.get("ts") or 0) < 21600.0):
+        return cached_entry["data"]
+
     gemini_key = (os.getenv("GEMINI_API_KEY") or "").strip()
     result = None
 
-    if gemini_key and verified_item is not None:
-        v_title = str(verified_item.get("title") or title).strip()[:300]
-        v_title_orig = str(verified_item.get("titleOrig") or "").strip()[:300]
-        v_summary = str(verified_item.get("summary") or "").strip()[:600]
-        v_source = str(verified_item.get("source") or source).strip()[:80]
-        v_market = str(verified_item.get("market") or market).strip().upper()
-        v_kind = str(verified_item.get("kind") or kind).strip().lower()
+    if gemini_key:
         prompt = (
             "당신은 객관적이고 중립적인 금융 시장 리서치 요약기입니다. "
             "아래 뉴스/공시 메타데이터를 바탕으로 투자 권유(매수/매도 지시) 없이 사실 중심으로 한국어 3줄 요약을 JSON으로 작성하세요.\n"
@@ -7519,12 +7577,11 @@ def _summarize_news_item_sync(body: dict) -> dict:
                 continue
 
     if result is None:
-        result = _build_extractive_summary(title, title_orig, summary, source, market, kind)
+        result = _build_extractive_summary(v_title, v_title_orig, v_summary, v_source, v_market, v_kind)
 
     with _MEM_CACHE_LOCK:
-        if len(_NEWS_SUMMARY_CACHE) > 400:
-            _NEWS_SUMMARY_CACHE.clear()
-        _NEWS_SUMMARY_CACHE[cache_key] = result
+        _NEWS_SUMMARY_CACHE[cache_key] = {"ts": now_sum_ts, "data": result}
+    _prune_ttl_cache(_NEWS_SUMMARY_CACHE, max_size=400, ttl_sec=21600)
     return result
 
 

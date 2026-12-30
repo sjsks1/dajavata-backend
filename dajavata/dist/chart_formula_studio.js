@@ -1069,6 +1069,7 @@
                     return { n: isN + oosN, isAvg: isN ? isSum / isN : 0, oosAvg: oosN ? oosSum / oosN : 0, oosN, boundaryExcl };
                 };
                 const fmtOosDate = (t) => {
+                    if (document.body.classList.contains('tv2-replay-blind')) return 'BLIND';
                     if (!t) return '-';
                     if (typeof t === 'string') return t;
                     if (typeof t === 'number') {
@@ -2491,7 +2492,8 @@
             }
         }
 
-        // X-axis dates (3~6 evenly spaced ticks)
+        // X-axis dates (3~6 evenly spaced ticks) — masked in Blind Replay Mode
+        const isBlindNow = document.body.classList.contains('tv2-replay-blind');
         const intra = isIntradayTf(state.tf);
         ctx.fillStyle = light ? '#475569' : '#94a3b8';
         ctx.font = '10px Pretendard, sans-serif';
@@ -2499,7 +2501,7 @@
         const step = Math.max(1, Math.floor(count / tickDiv));
         for (let i = start; i <= end; i += step) {
             const x = xOf(i);
-            const lbl = fmtAxisDate(state.candles[i].time, intra);
+            const lbl = isBlindNow ? `#${i + 1}` : fmtAxisDate(state.candles[i].time, intra);
             if (lbl && x < padL + plotW - 32) ctx.fillText(lbl, Math.max(padL, x - 18), h - 6);
         }
 
@@ -2514,7 +2516,7 @@
             ctx.beginPath(); ctx.moveTo(hx, padT); ctx.lineTo(hx, padT + plotH); ctx.stroke();
             ctx.restore();
 
-            const parts = [fmtAxisDate(state.candles[hoverIdx].time, intra)];
+            const parts = [isBlindNow ? `Bar #${hoverIdx + 1}` : fmtAxisDate(state.candles[hoverIdx].time, intra)];
             item.res.plots.slice(0, 6).forEach(pl => {
                 const v = pl.values[hoverIdx];
                 if (Number.isFinite(v)) {
@@ -2551,7 +2553,9 @@
 
         const overlay = document.createElement('div');
         overlay.className = 'cfs-modal-overlay';
-        const stockLabel = state.stock ? `${state.stock.name} (${state.stock.code})` : '';
+        const isBlindOz = () => document.body.classList.contains('tv2-replay-blind');
+        const getOzStockLabel = () => (isBlindOz() ? '🙈 자산 A (블라인드)' : (state.stock ? `${state.stock.name} (${state.stock.code})` : ''));
+        const stockLabel = getOzStockLabel();
         const efZ = getEffectiveFormula(formula);
         const zTitle = resolveDynamicFormulaName(efZ, efZ.params);
         const legend = res.plots.map(p => `<span class="cfs-osc-z-leg">${lineStyleGlyph(p.style, p.color, p.style === 'histogram' ? (p.negColor || '#3b82f6') : '')}<span style="color:${esc(p.color)}; font-weight:700;">${esc(p.displayName || resolveDynamicPlotName(efZ, p, efZ.params))}</span></span>`).join(' ');
@@ -2586,7 +2590,8 @@
             const curEf = getEffectiveFormula(curF);
             const curRes = state.results.get(formula.id) || res;
             const tH = overlay.querySelector('#cfs-oz-title');
-            if (tH) tH.innerHTML = `🔍 ${esc(resolveDynamicFormulaName(curEf, curEf.params))} ${stockLabel ? `<span style="color:#94a3b8; font-weight:500; font-size:12px;">· ${esc(stockLabel)}</span>` : ''}`;
+            const curStockLbl = getOzStockLabel();
+            if (tH) tH.innerHTML = `🔍 ${esc(resolveDynamicFormulaName(curEf, curEf.params))} ${curStockLbl ? `<span style="color:#94a3b8; font-weight:500; font-size:12px;">· ${esc(curStockLbl)}</span>` : ''}`;
             const legBar = overlay.querySelector('.cfs-osc-z-legend-bar');
             if (legBar && curRes && Array.isArray(curRes.plots)) {
                 legBar.innerHTML = curRes.plots.map(p => `<span class="cfs-osc-z-leg">${lineStyleGlyph(p.style, p.color, p.style === 'histogram' ? (p.negColor || '#3b82f6') : '')}<span style="color:${esc(p.color)}; font-weight:700;">${esc(p.displayName || resolveDynamicPlotName(curEf, p, curEf.params))}</span></span>`).join(' ');
@@ -4109,6 +4114,8 @@
             if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
                 const tag = (e.target && e.target.tagName || '').toLowerCase();
                 if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return;
+                const mcOv = document.getElementById('cs-multichart-overlay');
+                if (mcOv && mcOv.classList.contains('is-open')) return;
                 const scannerBox = document.getElementById('chart-scanner-container');
                 if (scannerBox && getComputedStyle(scannerBox).display !== 'none') {
                     e.preventDefault();

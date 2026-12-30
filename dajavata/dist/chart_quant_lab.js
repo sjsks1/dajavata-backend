@@ -10658,27 +10658,65 @@
             };
         }
 
-        // [v226 U10] Variance-Targeted GARCH(1,1) conditional volatility forecast (1D/5D/20D annualized vol cone)
+        // [v226 U10 / v230 P1-10 + UP-7] Filtered Historical Simulation (FHS) GARCH(1,1) with TF/Asset-aware annualization & K-step mean variance cone
         const garchInfo = (() => {
+            const tfRaw = String(opts.timeframe || state.timeframe || '1D');
+            const codeUp = String((state.stock && state.stock.code) || '').toUpperCase();
+            const isCrypto = codeUp.startsWith('KRW-');
+            const isYearly = /^(?:1Y|year|yearCandle)$/i.test(tfRaw);
+            const isMonthly = /^(?:1M|month|monthCandle)$/.test(tfRaw);
+            const isWeekly = /^(?:1W|week|weekCandle)$/i.test(tfRaw);
+            const intraM = tfRaw.match(/^(\d+)([mh])$/);
+            let barsPerYear = isCrypto ? 365 : 252;
+            let coneUnit = 'D';
+            if (isYearly) { barsPerYear = 1; coneUnit = 'Y'; }
+            else if (isMonthly) { barsPerYear = 12; coneUnit = 'M'; }
+            else if (isWeekly) { barsPerYear = 52; coneUnit = 'W'; }
+            else if (intraM) {
+                const mins = Number(intraM[1]) * (intraM[2] === 'h' ? 60 : 1);
+                const sessMins = isCrypto ? 1440 : 390;
+                barsPerYear = Math.max(252, Math.round((isCrypto ? 365 : 252) * (sessMins / Math.max(1, mins))));
+                coneUnit = '봉';
+            }
             const rArr = dailyRets.map(x => x.cRet);
             const m = rArr.reduce((a, x) => a + x, 0) / Math.max(1, rArr.length);
             const uncondVar = Math.max(1e-8, rArr.reduce((a, x) => a + (x - m) * (x - m), 0) / Math.max(1, rArr.length - 1));
             const alpha = 0.08, beta = 0.88;
             const omega = Math.max(1e-10, uncondVar * (1 - alpha - beta));
             let h = uncondVar;
+            const histSigmas = new Float64Array(rArr.length);
             for (let i = 0; i < rArr.length; i++) {
+                histSigmas[i] = Math.sqrt(Math.max(1e-8, h));
                 const eps = rArr[i] - m;
                 h = omega + alpha * eps * eps + beta * h;
             }
             const ab = alpha + beta;
-            const h1 = h;
-            const h5 = uncondVar + Math.pow(ab, 4) * (h - uncondVar);
-            const h20 = uncondVar + Math.pow(ab, 19) * (h - uncondVar);
+            // K-step cumulative average conditional variance: (1/K) * sum_{k=0..K-1} [uncondVar + ab^k * (h - uncondVar)]
+            const meanVarK = (K) => {
+                if (K <= 1) return h;
+                const geom = (1 - Math.pow(ab, K)) / Math.max(1e-6, 1 - ab);
+                return Math.max(1e-8, uncondVar + (geom / K) * (h - uncondVar));
+            };
+            const h1 = meanVarK(1);
+            const h5 = meanVarK(5);
+            const h20 = meanVarK(20);
+            // Expected cumulative 1-sigma envelope curve over horizonDays for Fan Chart overlay
+            const envSigma = [];
+            let cumV = 0;
+            for (let d = 0; d <= horizonDays; d++) {
+                if (d === 0) envSigma.push(0);
+                else {
+                    const hk = Math.max(1e-8, uncondVar + Math.pow(ab, d - 1) * (h - uncondVar));
+                    cumV += hk;
+                    envSigma.push(Math.sqrt(cumV));
+                }
+            }
             return {
-                alpha, beta, omega, uncondVar, uncondStd: Math.sqrt(uncondVar), curVar: h,
-                vol1dAnn: Math.sqrt(Math.max(1e-8, h1) * 252) * 100,
-                vol5dAnn: Math.sqrt(Math.max(1e-8, h5) * 252) * 100,
-                vol20dAnn: Math.sqrt(Math.max(1e-8, h20) * 252) * 100
+                alpha, beta, omega, mean: m, uncondVar, uncondStd: Math.sqrt(uncondVar), curVar: h,
+                histSigmas, barsPerYear, coneUnit, envSigma,
+                vol1dAnn: Math.sqrt(Math.max(1e-8, h1) * barsPerYear) * 100,
+                vol5dAnn: Math.sqrt(Math.max(1e-8, h5) * barsPerYear) * 100,
+                vol20dAnn: Math.sqrt(Math.max(1e-8, h20) * barsPerYear) * 100
             };
         })();
 
@@ -10689,9 +10727,12 @@
             let simVar = garchInfo.curVar;
             const recPath = p < 30 ? [entry] : null;
             for (let d = 0; d < horizonDays; d++) {
-                const sample = dailyRets[Math.floor(rngFn() * retLen)];
+                const sIdx = Math.floor(rngFn() * retLen);
+                const sample = dailyRets[sIdx];
+                // Filtered Historical Simulation (FHS): standardize historical bar by its own GARCH sigma, then re-scale by current simSigma
+                const histSig = (garchInfo.histSigmas && garchInfo.histSigmas[sIdx] > 1e-6) ? garchInfo.histSigmas[sIdx] : garchInfo.uncondStd;
                 const volScale = useGarch
-                    ? Math.max(0.45, Math.min(2.4, Math.sqrt(Math.max(1e-8, simVar)) / Math.max(1e-5, garchInfo.uncondStd)))
+                    ? Math.max(0.4, Math.min(2.5, Math.sqrt(Math.max(1e-8, simVar)) / Math.max(1e-5, histSig)))
                     : 1.0;
                 const barOpen = Math.max(0.0001, px * (1 + sample.oRet * volScale));
                 const barLow = Math.max(0.0001, px * (1 + sample.lRet * volScale));
@@ -10750,10 +10791,13 @@
                         break;
                     }
                 }
-                const effCRet = sample.cRet * volScale;
+                const effCRet = useGarch
+                    ? (garchInfo.mean + (sample.cRet - garchInfo.mean) * volScale)
+                    : sample.cRet;
                 px = Math.max(0.0001, px * (1 + effCRet));
                 if (useGarch) {
-                    simVar = garchInfo.omega + garchInfo.alpha * effCRet * effCRet + garchInfo.beta * simVar;
+                    const epsSim = effCRet - garchInfo.mean;
+                    simVar = garchInfo.omega + garchInfo.alpha * epsSim * epsSim + garchInfo.beta * simVar;
                 }
                 exitPx = px;
                 if (recPath) recPath.push(px);
@@ -10844,6 +10888,41 @@
         drawRef(target, '#10b981', 'TP');
         drawRef(entry, isLight ? '#475569' : '#94a3b8', 'IN');
         drawRef(stop, '#ef4444', 'SL');
+
+        // [v230 UP-7] Subtle ±1σ GARCH(1,1) Volatility Cone Envelope
+        if (res.useGarch && res.garch && Array.isArray(res.garch.envSigma) && res.garch.envSigma.length > 1) {
+            const env = res.garch.envSigma;
+            ctx.save();
+            ctx.fillStyle = isLight ? 'rgba(56, 189, 248, 0.10)' : 'rgba(56, 189, 248, 0.12)';
+            ctx.beginPath();
+            for (let d = 0; d < env.length; d++) {
+                const ux = xOf(d), uy = yOf(entry * (1 + env[d]));
+                if (d === 0) ctx.moveTo(ux, uy); else ctx.lineTo(ux, uy);
+            }
+            for (let d = env.length - 1; d >= 0; d--) {
+                const lx = xOf(d), ly = yOf(Math.max(0.0001, entry * (1 - env[d])));
+                ctx.lineTo(lx, ly);
+            }
+            ctx.closePath();
+            ctx.fill();
+            ctx.strokeStyle = isLight ? 'rgba(2, 132, 199, 0.35)' : 'rgba(125, 211, 252, 0.35)';
+            ctx.lineWidth = 1;
+            ctx.setLineDash([3, 3]);
+            ctx.beginPath();
+            for (let d = 0; d < env.length; d++) {
+                const ux = xOf(d), uy = yOf(entry * (1 + env[d]));
+                if (d === 0) ctx.moveTo(ux, uy); else ctx.lineTo(ux, uy);
+            }
+            ctx.stroke();
+            ctx.beginPath();
+            for (let d = 0; d < env.length; d++) {
+                const lx = xOf(d), ly = yOf(Math.max(0.0001, entry * (1 - env[d])));
+                if (d === 0) ctx.moveTo(lx, ly); else ctx.lineTo(lx, ly);
+            }
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.restore();
+        }
 
         // 30 Monte Carlo sample trajectories
         res.samplePaths.forEach(sp => {
@@ -11130,7 +11209,7 @@
                     <canvas id="cql-tm-fan-canvas" style="width:100%; height:148px; display:block;" aria-label="몬테카를로 30경로 팬 차트"></canvas>
                 </div>
                 <div class="cql-tm-meta">
-                    엔진: <b>${res.useGarch ? 'MC-v2 + GARCH(1,1)' : 'MC-v2'}</b>${seedVal ? ` (시드: <b>${esc(seedVal)}</b>)` : ''} · ${res.garch ? `GARCH 연환산 변동성 콘: 1D <b>${res.garch.vol1dAnn.toFixed(1)}%</b> → 5D <b>${res.garch.vol5dAnn.toFixed(1)}%</b> → 20D <b>${res.garch.vol20dAnn.toFixed(1)}%</b> · ` : ''}표본 <b>${res.sampleDays}${esc(tfBarUnit)}</b> × <b>${res.paths.toLocaleString()}회</b> ·
+                    엔진: <b>${res.useGarch ? 'MC-v2 FHS-GARCH(1,1)' : 'MC-v2'}</b>${seedVal ? ` (시드: <b>${esc(seedVal)}</b>)` : ''} · ${res.garch ? `GARCH 연환산 콘(±1σ): 1${esc(res.garch.coneUnit || 'D')} <b>${res.garch.vol1dAnn.toFixed(1)}%</b> → 5${esc(res.garch.coneUnit || 'D')} <b>${res.garch.vol5dAnn.toFixed(1)}%</b> → 20${esc(res.garch.coneUnit || 'D')} <b>${res.garch.vol20dAnn.toFixed(1)}%</b> · ` : ''}표본 <b>${res.sampleDays}${esc(tfBarUnit)}</b> × <b>${res.paths.toLocaleString()}회</b> ·
                     종료 시점 수익률 사분위: 하위 25% <b>${res.p25 > 0 ? '+' : ''}${res.p25}%</b> | 중앙값 <b>${res.p50 > 0 ? '+' : ''}${res.p50}%</b> | 상위 25% <b>${res.p75 > 0 ? '+' : ''}${res.p75}%</b>
                 </div>
             `;
@@ -13217,9 +13296,30 @@
                         });
                         const meanR = sumRAll / nS;
                         const downDev = Math.sqrt(downSqSum / nS);
-                        const sortino = downDev > 1e-6 ? (meanR / downDev) * Math.sqrt(Math.min(25, nS)) : (meanR > 0 ? 9.9 : 0);
-                        const totalRetPct = eqRun - 100;
-                        const calmar = maxDdPct > 0.1 ? (totalRetPct / maxDdPct) : (totalRetPct > 0 ? 9.9 : 0);
+                        // [v230 P1-10] Annualized Sortino (tradesPerYear) & CAGR-based Calmar (spanYears >= 0.25)
+                        const parseTsSec = (t) => {
+                            if (typeof t === 'number' && Number.isFinite(t)) return t > 1e12 ? t / 1000 : t;
+                            if (typeof t === 'string' && t.length >= 10) {
+                                const ms = Date.parse(t.slice(0, 10) + 'T00:00:00Z');
+                                return Number.isFinite(ms) ? ms / 1000 : NaN;
+                            }
+                            if (t && typeof t === 'object' && t.year) return Date.UTC(t.year, (t.month || 1) - 1, t.day || 1) / 1000;
+                            return NaN;
+                        };
+                        const cSpan0 = candles.length ? parseTsSec(candles[0].time) : NaN;
+                        const cSpan1 = candles.length ? parseTsSec(candles[candles.length - 1].time) : NaN;
+                        const spanYears = (Number.isFinite(cSpan0) && Number.isFinite(cSpan1) && cSpan1 > cSpan0)
+                            ? Math.max(0.25, (cSpan1 - cSpan0) / (365.25 * 86400))
+                            : Math.max(0.25, candles.length / 252);
+                        const tradesPerYear = Math.max(1, Math.min(252, nS / spanYears));
+                        const sortinoTxt = nS < 3
+                            ? '-'
+                            : (downDev > 1e-6 ? ((meanR / downDev) * Math.sqrt(tradesPerYear)).toFixed(2) : (meanR > 0 ? '∞' : '0.00'));
+                        const eqFactor = Math.max(0.01, eqRun / 100);
+                        const cagrPct = (Math.pow(eqFactor, 1 / spanYears) - 1) * 100;
+                        const calmarTxt = nS < 3
+                            ? '-'
+                            : (maxDdPct > 0.1 ? (cagrPct / maxDdPct).toFixed(2) : (cagrPct > 0 ? '∞' : '0.00'));
                         const sampleTag = nS < 20
                             ? `<span style="padding:1px 6px;border-radius:999px;font-size:10.5px;font-weight:800;background:${isLight ? '#fef3c7' : 'rgba(245,158,11,0.2)'};color:${isLight ? '#b45309' : '#fbbf24'};">⚠️ 소표본 (${nS}건&lt;20)</span>`
                             : `<span style="padding:1px 6px;border-radius:999px;font-size:10.5px;font-weight:800;background:${isLight ? '#e0f2fe' : 'rgba(56,189,248,0.16)'};color:${isLight ? '#0369a1' : '#7dd3fc'};">🔬 다중엔진(${results.length}종)</span>`;
@@ -13227,7 +13327,7 @@
                             <div id="cql-bt-stat-conf-strip" style="display:flex;flex-wrap:wrap;align-items:center;gap:9px;padding:7px 11px;margin-bottom:10px;border-radius:8px;border:1px solid ${isLight ? '#cbd5e1' : 'rgba(148,163,184,0.24)'};background:${isLight ? '#f8fafc' : 'rgba(15,23,42,0.52)'};font-size:11.5px;">
                                 <span>📊 <b>Wilson CI:</b> ${ciLo.toFixed(1)}~${ciHi.toFixed(1)}%</span>
                                 <span>📉 <b>MDD:</b> -${maxDdPct.toFixed(1)}% (수중 ${maxUw}거래 · ${maxLossRun}연패)</span>
-                                <span>📐 <b>Sortino:</b> ${sortino.toFixed(2)} · <b>Calmar:</b> ${calmar.toFixed(2)}</span>
+                                <span title="연환산 기준 기간 ${spanYears.toFixed(2)}년 · CAGR ${cagrPct >= 0 ? '+' : ''}${cagrPct.toFixed(1)}%">📐 <b>Sortino:</b> ${sortinoTxt} · <b>Calmar:</b> ${calmarTxt}</span>
                                 <span>⚖️ <b>Half-Kelly:</b> ${halfKellyPct.toFixed(1)}%</span>
                                 <span style="margin-left:auto;display:inline-flex;align-items:center;gap:6px;">
                                     ${sampleTag}
@@ -13737,22 +13837,30 @@
                 const csvBtn = overlay.querySelector('#cql-bt-csv-btn');
                 if (csvBtn && cur && Array.isArray(cur.trades)) {
                     csvBtn.addEventListener('click', () => {
+                        const csvSafe = (val) => {
+                            let s = String(val == null ? '' : val);
+                            if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+                            return `"${s.replace(/"/g, '""')}"`;
+                        };
+                        const safeCode = String((state.stock && state.stock.code) || 'chart').replace(/[^A-Za-z0-9._-]/g, '_');
+                        const safeId = String(cur.id || 'strategy').replace(/[^A-Za-z0-9._-]/g, '_');
+                        const metaLine = `# SUMMARY,Symbol=${safeCode},TF=${String(state.timeframe || '1D')},Strategy=${safeId},Trades=${cur.trades.length},WinRate=${Number(cur.winRate || 0).toFixed(1)}%,AvgRet=${Number(cur.avgR10 || 0).toFixed(2)}%`;
                         const hdr = ['No', 'EntryDate', 'ExitDate', 'EntryPx', 'ExitPx', 'ReturnPct', 'MFE_Pct', 'MAE_Pct', 'ExitReason'];
                         const rows = cur.trades.map((t, i) => [
                             i + 1,
-                            `"${String(t.dateStr || '').replace(/"/g, '""')}"`,
-                            `"${String(t.exitDateStr || '').replace(/"/g, '""')}"`,
+                            csvSafe(t.dateStr || ''),
+                            csvSafe(t.exitDateStr || ''),
                             Number(t.entry || 0),
                             Number(t.exitPrice || 0),
                             Number(t.r10 || 0).toFixed(2),
                             Number(t.mfe || 0).toFixed(2),
                             Number(t.mae || 0).toFixed(2),
-                            `"${String(t.exitReason || '').replace(/"/g, '""')}"`
+                            csvSafe(t.exitReason || '')
                         ].join(','));
-                        const blob = new Blob(['\uFEFF' + hdr.join(',') + '\n' + rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+                        const blob = new Blob(['\uFEFF' + metaLine + '\n' + hdr.join(',') + '\n' + rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
                         const a = document.createElement('a');
                         a.href = URL.createObjectURL(blob);
-                        a.download = `dajavata_backtest_${(state.stock && state.stock.code) || 'chart'}_${cur.id || 'strategy'}.csv`;
+                        a.download = `dajavata_backtest_${safeCode}_${safeId}.csv`;
                         document.body.appendChild(a);
                         a.click();
                         a.remove();
@@ -14028,6 +14136,20 @@
                 addLvl((lo + hi) / 2, lo, hi, 'ICT', z.type || 'ICT 구름대');
             }
         });
+        // [v230 UP-7] Merge active untested TPO Naked POC (nPOC) magnet rays from Quant Lab V2
+        try {
+            const v2Data = (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.getBottomAnalysisData === 'function')
+                ? window.ChartQuantLabV2.getBottomAnalysisData() : null;
+            if (v2Data && Array.isArray(v2Data.nakedPocs)) {
+                v2Data.nakedPocs.forEach(np => {
+                    const p = Number(np && np.price);
+                    if (p > 0) {
+                        const sLbl = np.sessionKey ? `미테스트 nPOC (${np.sessionKey})` : '미테스트 nPOC';
+                        addLvl(p, p, p, 'TPO nPOC', sLbl);
+                    }
+                });
+            }
+        } catch (e) {}
 
         rawLevels.sort((a, b) => b.price - a.price);
         const clusters = [];

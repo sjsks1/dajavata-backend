@@ -321,7 +321,7 @@
         const map = benchEntry instanceof Map ? benchEntry : benchEntry.map;
         if (!map) return null;
         const exact = map.get(dk);
-        if (exact && exact > 0) return exact;
+        if (exact && exact > 0) return { val: exact, key: dk };
         const keys = benchEntry instanceof Map ? null : benchEntry.keys;
         if (!Array.isArray(keys) || !keys.length) return null;
         let lo = 0, hi = keys.length - 1, ans = -1;
@@ -330,7 +330,7 @@
             if (keys[mid] <= dk) { ans = mid; lo = mid + 1; }
             else { hi = mid - 1; }
         }
-        return ans >= 0 ? map.get(keys[ans]) : null;
+        return ans >= 0 ? { val: map.get(keys[ans]), key: keys[ans] } : null;
     }
 
     function ensureBenchmarkLoaded(isOverseas, isCrypto = false, want10y = false, periodType = 'dayCandle') {
@@ -723,7 +723,8 @@
             const rawRatio = new Array(n).fill(null);
             for (let i = 0; i < n; i++) {
                 const dk = dateKey(candles[i].time, isOverseas);
-                const bv = lookupPriorBenchmark(benchEntry, dk);
+                const hit = lookupPriorBenchmark(benchEntry, dk);
+                const bv = hit ? hit.val : null;
                 if (bv && bv > 0 && closes[i] > 0) rawRatio[i] = closes[i] / bv;
             }
             const win = rsWin;
@@ -813,18 +814,18 @@
         const maTxt = ma150DiffPct !== null
             ? ` · ${maLabel} ${ma150DiffPct >= 0 ? '+' : ''}${ma150DiffPct.toFixed(1)}%`
             : ` · ${maLabel} 준비중(${n}/${longP}봉)`;
-        // [v226 U9] 60-bar Rolling Beta (β) & Annualized Jensen Alpha (α) vs active benchmark
+        // [v226 U9 / v230 P2-11] 60-bar Rolling Beta (β) & Annualized Jensen Alpha (α) vs active benchmark (holiday-dup safe)
         let beta60 = null, alphaAnnPct = null;
         if (benchEntry && benchEntry.size >= minBenchSize && !isIntradayTf && !isBtcSelf && n >= 25) {
             const winBA = Math.min(60, n - 1);
             const rS = [], rB = [];
             for (let i = n - winBA; i < n; i++) {
                 const c0 = closes[i - 1], c1 = closes[i];
-                const b0 = lookupPriorBenchmark(benchEntry, dateKey(candles[i - 1].time, isOverseas));
-                const b1 = lookupPriorBenchmark(benchEntry, dateKey(candles[i].time, isOverseas));
-                if (c0 > 0 && c1 > 0 && b0 > 0 && b1 > 0) {
+                const b0Hit = lookupPriorBenchmark(benchEntry, dateKey(candles[i - 1].time, isOverseas));
+                const b1Hit = lookupPriorBenchmark(benchEntry, dateKey(candles[i].time, isOverseas));
+                if (c0 > 0 && c1 > 0 && b0Hit && b1Hit && b0Hit.val > 0 && b1Hit.val > 0 && b1Hit.key !== b0Hit.key) {
                     rS.push((c1 / c0) - 1);
-                    rB.push((b1 / b0) - 1);
+                    rB.push((b1Hit.val / b0Hit.val) - 1);
                 }
             }
             if (rS.length >= 20) {
@@ -837,8 +838,11 @@
                 }
                 if (varB > 1e-10) {
                     beta60 = Math.max(-3, Math.min(5, cov / varB));
-                    const annFactor = isMonthlyTf ? 12 : (isWeeklyTf ? 52 : (isCryptoAlt ? 365 : 252));
-                    alphaAnnPct = Math.max(-99, Math.min(200, (mS - beta60 * mB) * annFactor * 100));
+                    const isYearlyTf = /^(?:1Y|year|yearCandle)$/i.test(tfStr);
+                    const annFactor = isYearlyTf ? 1 : (isMonthlyTf ? 12 : (isWeeklyTf ? 52 : (isCryptoAlt ? 365 : 252)));
+                    const rfAnn = isOverseas ? 0.042 : 0.03;
+                    const rfBar = rfAnn / annFactor;
+                    alphaAnnPct = Math.max(-99, Math.min(200, ((mS - rfBar) - beta60 * (mB - rfBar)) * annFactor * 100));
                 }
             }
         }
@@ -1088,13 +1092,41 @@
         for (let b = 1; b < bins - 1; b++) {
             if (counts[b] === 1) singlePrints.push(lo + (b + 0.5) * step);
         }
-        // [v226 U10] Multi-Session Causal Untested Naked POC (nPOC) magnet rays (auto-terminated on later bar touch)
+        // [v226 U10 / v230 P1-11 + UP-7] Calendar-Anchored Immutable Multi-Session Untested Naked POC (nPOC)
         const nakedPocs = [];
-        const sessLen = 20;
-        if (n >= sessLen * 2 + 5) {
-            const maxScanStart = Math.max(0, n - sessLen * 12);
-            for (let s0 = maxScanStart; s0 + sessLen < n - 3; s0 += sessLen) {
-                const sEnd = s0 + sessLen - 1;
+        const tfStrTpo = String(state.tf || '1D');
+        const isIntraTpo = /^(?:\d+[mh]|minute\d*)$/.test(tfStrTpo);
+        const isWeeklyTpo = /^(?:1W|week|weekCandle)$/i.test(tfStrTpo);
+        const isMonthlyTpo = /^(?:1M|month|monthCandle|1Y|yearCandle)$/.test(tfStrTpo);
+        const bucketKeyOf = (t) => {
+            const dk = dateKey(t, !!state.isOverseas);
+            if (!dk || dk.length < 7) return '';
+            if (isIntraTpo) return dk.slice(0, 10);
+            if (isMonthlyTpo) return dk.slice(0, 4);
+            if (isWeeklyTpo) {
+                const mo = parseInt(dk.slice(5, 7), 10) || 1;
+                return `${dk.slice(0, 4)}-Q${Math.ceil(mo / 3)}`;
+            }
+            return dk.slice(0, 7);
+        };
+        if (n >= 24) {
+            const sessions = [];
+            let curKey = null;
+            let curStart = 0;
+            for (let i = 0; i < n; i++) {
+                const bk = bucketKeyOf(candles[i].time) || `blk_${Math.floor(i / 20)}`;
+                if (bk !== curKey) {
+                    if (curKey !== null) sessions.push({ key: curKey, s0: curStart, sEnd: i - 1 });
+                    curKey = bk;
+                    curStart = i;
+                }
+            }
+            if (curKey !== null) sessions.push({ key: curKey, s0: curStart, sEnd: n - 1 });
+            const completed = sessions.slice(0, Math.max(0, sessions.length - 1)).slice(-14);
+            const minSessBars = isMonthlyTpo ? 4 : (isWeeklyTpo ? 6 : 8);
+            for (let si = 0; si < completed.length; si++) {
+                const { key: sKey, s0, sEnd } = completed[si];
+                if (sEnd - s0 + 1 < minSessBars || sEnd >= n - 2) continue;
                 let sLo = Infinity, sHi = -Infinity;
                 for (let k = s0; k <= sEnd; k++) {
                     const l = num(candles[k].low), h = num(candles[k].high);
@@ -1122,7 +1154,7 @@
                     }
                 }
                 if (!mitigated) {
-                    nakedPocs.push({ price: sPoc, startIdx: sEnd, time: candles[sEnd].time });
+                    nakedPocs.push({ price: sPoc, startIdx: sEnd, time: candles[sEnd].time, sessionKey: sKey });
                 }
             }
         }
@@ -1781,6 +1813,17 @@
                     : (inVA ? 'rgba(56,189,248,0.28)' : 'rgba(148,163,184,0.16)');
                 ctx.fillRect(rightX - bw, Math.min(y0, y1), bw, Math.max(2, Math.abs(y1 - y0) - 1));
             }
+            const usedLabelYs = [];
+            const allocTpoLabelY = (rawY) => {
+                let ly = rawY - 3;
+                for (let tries = 0; tries < 6; tries++) {
+                    if (!usedLabelYs.some(uy => Math.abs(uy - ly) < 12)) break;
+                    ly -= 12;
+                }
+                ly = Math.max(12, Math.min(H - 8, ly));
+                usedLabelYs.push(ly);
+                return ly;
+            };
             const drawTpoLine = (px, lbl, col) => {
                 const y = candleSeries.priceToCoordinate(px);
                 if (y == null) return;
@@ -1791,7 +1834,7 @@
                 ctx.beginPath(); ctx.moveTo(W * 0.45, y); ctx.lineTo(rightX, y); ctx.stroke();
                 ctx.fillStyle = col;
                 ctx.font = 'bold 10px Pretendard, sans-serif';
-                ctx.fillText(lbl, rightX - 96, y - 3);
+                ctx.fillText(lbl, rightX - 96, allocTpoLabelY(y));
                 ctx.restore();
             };
             drawTpoLine(tpo.tPoc, 'tPOC', '#fbbf24');
@@ -1810,7 +1853,7 @@
                     ctx.beginPath(); ctx.moveTo(startX, ny); ctx.lineTo(rightX, ny); ctx.stroke();
                     ctx.fillStyle = light ? '#b45309' : '#fde047';
                     ctx.font = 'bold 10px Pretendard, sans-serif';
-                    ctx.fillText(`nPOC ${fmtPx(np.price)}`, rightX - 108, ny - 3);
+                    ctx.fillText(`nPOC ${fmtPx(np.price)}`, rightX - 108, allocTpoLabelY(ny));
                     ctx.restore();
                 });
             }
@@ -2980,12 +3023,15 @@
                 });
             }
         });
+        const tpoRes = state.results.tpo;
+        const nakedPocs = (tpoRes && Array.isArray(tpoRes.nakedPocs)) ? tpoRes.nakedPocs.slice() : [];
         return {
             activeCount: engines.length,
             engines,
             levels,
             allSignals,
-            signals: allSignals.slice(-30)
+            signals: allSignals.slice(-30),
+            nakedPocs
         };
     }
 

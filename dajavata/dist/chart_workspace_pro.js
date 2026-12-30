@@ -942,8 +942,9 @@
             const firstC = ratioBars[0].close;
             const lastC = ratioBars[ratioBars.length - 1].close;
             const pct = firstC > 0 ? ((lastC - firstC) / firstC) * 100 : 0;
+            const ratioDispLbl = document.body.classList.contains('tv2-replay-blind') ? '🙈 블라인드 비율 캔들' : ws.ratioLabel;
             banner.innerHTML = `
-                <span>📐 상대강도 비율 캔들: <strong>${esc(ws.ratioLabel)}</strong> (${ratioBars.length}봉 · 현재 비율 ${lastC.toFixed(4)} / 구간 ${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%)</span>
+                <span>📐 상대강도 비율 캔들: <strong>${esc(ratioDispLbl)}</strong> (${ratioBars.length}봉 · 현재 비율 ${lastC.toFixed(4)} / 구간 ${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%)</span>
                 <button type="button" class="cwp-obj-btn" id="cwp-exit-ratio-btn">일반 캔들 복귀</button>
             `;
             const exitBtn = document.getElementById('cwp-exit-ratio-btn');
@@ -1839,10 +1840,19 @@
         } else if (st.candlestickSeries) {
             if (ws.chartType === 'renko') {
                 try {
+                    const nowMs = Date.now();
                     const colors = getCandleColors();
                     const isHollow = !!(window.ChartFormulaVault && typeof window.ChartFormulaVault.getUiPrefs === 'function' && window.ChartFormulaVault.getUiPrefs().hollowCandles);
                     const renkoBars = decoratePrevCloseColors(computeRenkoCandles(candles), colors, isHollow);
-                    st.candlestickSeries.setData(renkoBars);
+                    const lastBrick = renkoBars.length ? renkoBars[renkoBars.length - 1] : null;
+                    const renkoSig = `${renkoBars.length}|${lastBrick ? `${lastBrick.time}:${lastBrick.close}` : ''}`;
+                    const countChanged = renkoBars.length !== (ws._lastRenkoCount || 0);
+                    if (countChanged || (renkoSig !== ws._lastRenkoSig && nowMs - (ws._lastRenkoSetMs || 0) >= 1000)) {
+                        ws._lastRenkoCount = renkoBars.length;
+                        ws._lastRenkoSig = renkoSig;
+                        ws._lastRenkoSetMs = nowMs;
+                        st.candlestickSeries.setData(renkoBars);
+                    }
                 } catch (e) {}
             } else if (ws.chartType === 'heikin') {
                 const prevHa = ws._lastHaBar;
@@ -2255,7 +2265,8 @@
                     const px = Number(msg.trade_price);
                     const chg = Number(msg.signed_change_rate) * 100;
                     const tsMs = Number(msg.trade_timestamp || msg.timestamp || Date.now());
-                    const tradeVol = Number(msg.trade_volume) || 0;
+                    // [v230 P2-7] Guard Upbit initial SNAPSHOT trade_volume against double-counting REST candle volume
+                    const tradeVol = String(msg.stream_type || '').toUpperCase() === 'SNAPSHOT' ? 0 : (Number(msg.trade_volume) || 0);
                     const seqId = msg.sequential_id || null;
                     if (Number.isFinite(px) && px > 0) {
                         ws._cryptoWsMeta = {
@@ -2810,9 +2821,8 @@
             clearRatioModeState(getScannerState(), false);
         });
 
-        window.addEventListener('dajavata:blind-changed', () => {
-            ws.lastHoverBar = null;
-            updateOhlcvLegendBar(null, getActiveSourceCandles());
+        window.addEventListener('dajavata:multichart-closed', () => {
+            syncUpbitCandleWs();
         });
 
         window.addEventListener('dajavata:blind-changed', () => {
@@ -2821,6 +2831,18 @@
             if (dsPop) dsPop.remove();
             updateOhlcvLegendBar(null, getActiveSourceCandles());
             if (ws.drawerOpen) renderDrawerBody();
+            if (ws.ratioActive) {
+                const bEl = document.getElementById('cwp-ratio-banner');
+                const slicedR = getActiveSourceCandles();
+                if (bEl && slicedR && slicedR.length >= 2) {
+                    const firstC = Number(slicedR[0].close || 0);
+                    const lastC = Number(slicedR[slicedR.length - 1].close || 0);
+                    const pct = firstC > 0 ? ((lastC - firstC) / firstC) * 100 : 0;
+                    const sp = bEl.querySelector('span');
+                    const rLbl = document.body.classList.contains('tv2-replay-blind') ? '🙈 블라인드 비율 캔들' : ws.ratioLabel;
+                    if (sp) sp.innerHTML = `📐 상대강도 비율 캔들: <strong>${esc(rLbl)}</strong> (${slicedR.length}봉 · 현재 비율 ${lastC.toFixed(4)} / 구간 ${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%)`;
+                }
+            }
         });
 
         window.addEventListener('dajavata:replay-step', () => {
@@ -2846,7 +2868,8 @@
                     const lastC = Number(slicedR[slicedR.length - 1].close || 0);
                     const pct = firstC > 0 ? ((lastC - firstC) / firstC) * 100 : 0;
                     const sp = bEl.querySelector('span');
-                    if (sp) sp.innerHTML = `📐 상대강도 비율 캔들: <strong>${esc(ws.ratioLabel)}</strong> (${slicedR.length}봉 · 현재 비율 ${lastC.toFixed(4)} / 구간 ${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%)`;
+                    const rLbl = document.body.classList.contains('tv2-replay-blind') ? '🙈 블라인드 비율 캔들' : ws.ratioLabel;
+                    if (sp) sp.innerHTML = `📐 상대강도 비율 캔들: <strong>${esc(rLbl)}</strong> (${slicedR.length}봉 · 현재 비율 ${lastC.toFixed(4)} / 구간 ${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%)`;
                 }
             }
         });
@@ -2891,7 +2914,11 @@
                 stopLaserMode();
             }
             if (e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && (e.key === 'd' || e.key === 'D')) {
-                if (isScannerVisible()) {
+                const activeEl = document.activeElement;
+                const tag = (activeEl && activeEl.tagName) || '';
+                const isTyping = /^(INPUT|TEXTAREA|SELECT)$/.test(tag) || !!(activeEl && activeEl.isContentEditable);
+                const mcOv = document.getElementById('cs-multichart-overlay');
+                if (!isTyping && !(mcOv && mcOv.classList.contains('is-open')) && isScannerVisible()) {
                     e.preventDefault();
                     toggleSideDrawer();
                 }

@@ -696,10 +696,13 @@
             return s;
         };
 
+        const isBlindMode = document.body.classList.contains('tv2-replay-blind');
         const startIdx = candles.length - bars;
-        const t0Str = candles[startIdx] ? fmtTvDate(candles[startIdx].time, false) : '';
-        const t1Str = candles[candles.length - 1] ? fmtTvDate(candles[candles.length - 1].time, false) : '';
-        const spanStr = (t0Str && t1Str) ? `${t0Str} ~ ${t1Str} · ${bars}봉` : `최근 ${bars}봉`;
+        const t0Str = isBlindMode ? `Bar #${startIdx + 1}` : (candles[startIdx] ? fmtTvDate(candles[startIdx].time, false) : '');
+        const t1Str = isBlindMode ? `Bar #${candles.length}` : (candles[candles.length - 1] ? fmtTvDate(candles[candles.length - 1].time, false) : '');
+        const spanStr = isBlindMode
+            ? `🙈 블라인드 구간 · ${bars}봉`
+            : ((t0Str && t1Str) ? `${t0Str} ~ ${t1Str} · ${bars}봉` : `최근 ${bars}봉`);
 
         const metaEl = hostEl.querySelector('#cql-tv-osc-meta');
         if (metaEl) metaEl.textContent = `${spanStr} · WT1 ${res.lastWt1.toFixed(1)} / WT2 ${res.lastWt2.toFixed(1)} · ${mfTxt} · ${qqeTxt}`;
@@ -739,7 +742,7 @@
                 ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, ch - padB); ctx.stroke();
                 const cx = Math.max(padL + 24, Math.min(cw - padR - 24, x));
                 ctx.fillStyle = isLight ? '#475569' : '#94a3b8';
-                ctx.fillText(fmtTvDate(bar.time, true), cx, ch - padB + 4);
+                ctx.fillText(isBlindMode ? `#${startIdx + rel + 1}` : fmtTvDate(bar.time, true), cx, ch - padB + 4);
             }
 
             if (pill && pill.text && Number.isFinite(pill.y)) {

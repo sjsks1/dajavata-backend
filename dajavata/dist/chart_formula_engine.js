@@ -2966,7 +2966,12 @@
     function computeCandlesFingerprint(candles) {
         if (!Array.isArray(candles) || !candles.length) return '0';
         const lastB = candles[candles.length - 1];
-        const snapSig = `${candles.length}|${lastB ? `${lastB.time}:${lastB.close}:${lastB.volume}` : ''}`;
+        const lastTimeKey = lastB
+            ? (typeof lastB.time === 'object' && lastB.time !== null
+                ? `${lastB.time.year || ''}-${lastB.time.month || ''}-${lastB.time.day || ''}`
+                : String(lastB.time ?? ''))
+            : '';
+        const snapSig = `${candles.length}|${lastB ? `${lastTimeKey}:${lastB.open}:${lastB.high}:${lastB.low}:${lastB.close}:${lastB.volume}` : ''}`;
         if (_candleFpWeak) {
             const hit = _candleFpWeak.get(candles);
             if (hit && hit.snap === snapSig) return hit.fp;

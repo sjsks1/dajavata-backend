@@ -778,15 +778,52 @@ def generate_briefing_pages(today_ymd: str, themes_raw: list, details_map: dict,
             },
         ],
     }
+    # [v230 P2-18] Enrich /briefing/index.html with live market regime summary + editorial methodology (>1,200 chars)
+    idx_map = (indices_raw.get("indices") if isinstance(indices_raw, dict) else {}) or {}
+    kpi_defs = [
+        ("KOSPI", "코스피 (KOSPI)"),
+        ("KOSDAQ", "코스닥 (KOSDAQ)"),
+        ("NASDAQ", "미국 나스닥"),
+        ("SP500", "미국 S&P 500"),
+        ("USDKRW", "원/달러 환율"),
+        ("GOLD", "국제 금 선물"),
+    ]
+    kpi_cards = []
+    for k_id, k_lbl in kpi_defs:
+        item = idx_map.get(k_id) if isinstance(idx_map, dict) else None
+        if not isinstance(item, dict):
+            continue
+        val = item.get("value") or item.get("price") or "-"
+        chg = item.get("changeRate")
+        chg_str = f"{float(chg):+.2f}%" if chg is not None else ""
+        chg_col = "#f87171" if (chg is not None and float(chg) > 0) else ("#60a5fa" if (chg is not None and float(chg) < 0) else "#94a3b8")
+        kpi_cards.append(
+            f'<div style="padding:10px 12px;border-radius:10px;border:1px solid rgba(148,163,184,0.22);background:rgba(15,23,42,0.45);">'
+            f'<div style="font-size:11.5px;color:#94a3b8;font-weight:700;">{esc(k_lbl)}</div>'
+            f'<div style="font-size:16px;font-weight:800;color:#f8fafc;margin-top:2px;">{esc(val)} <span style="font-size:12px;color:{chg_col};">{esc(chg_str)}</span></div>'
+            f'</div>'
+        )
+    kpi_grid_html = (
+        f'<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin:14px 0 18px;">{"".join(kpi_cards)}</div>'
+        if kpi_cards else ""
+    )
     hub_body = f"""
     <section class="card">
       <span class="badge">ROLLING 14-DAY MARKET ARCHIVE</span>
       <h1>DAJAVATA 데일리 증시 시황 아카이브</h1>
-      <p class="lead">매일 장 마감 및 정기 배치 시점마다 자동 기록되는 코스피·코스닥·미국 주요 지수와 주도 테마 TOP 10 일별 리포트입니다.</p>
+      <p class="lead">매일 한국 증시 장 마감과 글로벌 주요 지수 마감 시점에 맞춰 자동 기록되는 코스피·코스닥·미국 주요 지수 및 당일 주도 테마 TOP 10 일별 리포트 아카이브입니다. 최근 14거래일의 시장 온도, 섹터 순환매, 주도 대장주 변화 흐름을 한눈에 추적할 수 있습니다.</p>
+      {kpi_grid_html}
       <div class="theme-grid">{hub_cards}</div>
+      <div style="margin-top:20px;padding:16px 18px;border-radius:12px;border:1px solid rgba(148,163,184,0.22);background:rgba(15,23,42,0.35);line-height:1.75;font-size:13.5px;color:#cbd5e1;">
+        <h2 style="margin:0 0 8px;font-size:16px;color:#f8fafc;">데일리 시황 리포트 집계 기준 및 활용 가이드</h2>
+        <p style="margin:0 0 8px;">DAJAVATA 데일리 시황 리포트는 한국거래소(KRX) 정규장 마감 데이터, 미국 뉴욕증시(NYSE·NASDAQ) 주요 지수, 서울외환시장 기준 원/달러 환율, 그리고 국내 260여 개 주식 테마의 당일 등락률 및 3거래일 연속 추세를 교차 집계해 객관적인 사실 요약 형태로 제공합니다.</p>
+        <p style="margin:0 0 8px;">각 일자별 상세 리포트에서는 ① 한·미 핵심 지수 등락 및 시장 국면 요약, ② 당일 자금이 집중된 상위 10개 주도 테마와 3일 누적 모멘텀, ③ 테마별 선도 대장주의 가격·등락률 흐름을 함께 확인할 수 있으며, 상단 메뉴의 실시간 마켓 커맨드 센터와 AI 차트 스캐너에서 종목별 정량 지표·수급 데이터를 바로 교차 검증할 수 있습니다.</p>
+        <p style="margin:0;color:#94a3b8;font-size:12.5px;">※ 모든 데일리 시황 아카이브는 공개 시장 데이터를 구조화한 정보 제공용 리포트이며, 특정 종목이나 금융상품에 대한 매수·매도 권유가 아닙니다. 최종 투자 판단과 책임은 이용자 본인에게 있습니다.</p>
+      </div>
       <div class="cta-row">
         <a class="btn" href="/">실시간 메인 홈 시황판 →</a>
         <a class="btn sec" href="/themes/">전체 주도 테마 아카이브</a>
+        <a class="btn sec" href="/guide/">DAJAVATA 기능 가이드</a>
       </div>
     </section>"""
     (BRIEFING_OUT / "index.html").write_text(

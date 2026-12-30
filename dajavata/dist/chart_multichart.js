@@ -4625,6 +4625,12 @@
     }
 
     function open(opts = {}) {
+        if (document.body.classList.contains('tv2-replay-blind')) {
+            if (typeof window.showToast === 'function') {
+                window.showToast('🙈 블라인드 리플레이 훈련 중에는 멀티차트를 열 수 없습니다. 정체 공개 후 이용해 주세요.');
+            }
+            return;
+        }
         loadPrefs();
         if (opts && [3, 4, 5, 6].includes(Number(opts.layout))) state.layout = Number(opts.layout);
         // [v153 U-05 / v162 U-01] Direct source or customTickers open support
@@ -4700,6 +4706,7 @@
         if (window.ChartScanner && typeof window.ChartScanner.resizeChart === 'function') {
             setTimeout(() => { try { window.ChartScanner.resizeChart(); } catch (e) {} }, 40);
         }
+        try { window.dispatchEvent(new CustomEvent('dajavata:multichart-closed')); } catch (e) {}
     }
 
     function toggle() {

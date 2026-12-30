@@ -1,6 +1,7 @@
 User-agent: Googlebot
 Allow: /
 Disallow: /cdn-cgi/
+Disallow: /*?view=
 Disallow: /*?view=scanner
 Disallow: /*?view=trader
 Disallow: /*?view=quant
@@ -17,6 +18,7 @@ Disallow: /*?view=insights
 User-agent: Yeti
 Allow: /
 Disallow: /cdn-cgi/
+Disallow: /*?view=
 Disallow: /*?view=scanner
 Disallow: /*?view=trader
 Disallow: /*?view=quant
@@ -45,6 +47,7 @@ Disallow: /cdn-cgi/
 User-agent: *
 Allow: /
 Disallow: /cdn-cgi/
+Disallow: /*?view=
 Disallow: /*?view=scanner
 Disallow: /*?view=trader
 Disallow: /*?view=quant

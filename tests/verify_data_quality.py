@@ -131,7 +131,60 @@ def main() -> int:
         if '"_ipHashes"' in raw_txt or '"ipHash"' in raw_txt:
             errors.append("PII_LEAK: _ipHashes/ipHash found in dajavata/dist/data/long_short_votes_db.json")
 
-    # 5. Backend Python pipeline syntax check
+    # 5. [v230 UP-10] Plan A Market Indices series/seriesTs/session bounds & GOLD/WTI parity
+    try:
+        checks += 1
+        mi_obj = load_json(dist_data / "market_indices_cache.json")
+        mi_idx = mi_obj.get("indices") if isinstance(mi_obj, dict) else {}
+        if not isinstance(mi_idx, dict):
+            errors.append("MI_INVALID_DICT")
+        else:
+            for k in ("KOSPI", "KOSDAQ", "NASDAQ", "SP500", "SOX", "USDKRW"):
+                rec = mi_idx.get(k)
+                if not isinstance(rec, dict):
+                    errors.append(f"MI_MISSING_{k}")
+                    continue
+                ser = rec.get("series") or []
+                sts = rec.get("seriesTs") or []
+                if len(ser) < 2:
+                    errors.append(f"MI_SHORT_SERIES_{k}:{len(ser)}")
+                if sts and len(sts) != len(ser):
+                    errors.append(f"MI_SERIES_TS_LEN_MISMATCH_{k}:{len(ser)}!={len(sts)}")
+                s0 = rec.get("sessionStartTs")
+                s1 = rec.get("sessionEndTs")
+                if s0 is not None and s1 is not None and not (int(s1) > int(s0)):
+                    errors.append(f"MI_BAD_SESSION_BOUNDS_{k}:{s0}>={s1}")
+            for fut_k in ("GOLD", "WTI"):
+                f_rec = mi_idx.get(fut_k)
+                if isinstance(f_rec, dict):
+                    f_ser = f_rec.get("series") or []
+                    if len(f_ser) < 4:
+                        errors.append(f"MI_FUTURES_SERIES_TOO_SHORT_{fut_k}:{len(f_ser)}<4")
+    except Exception as exc:
+        errors.append(f"MI_PLAN_A_ERR: {exc}")
+
+    # 6. [v230 UP-10] Zero noindex+AdSense collision & zero www.dajavata.com canonical leaks
+    import re
+    dist_root = ROOT / "dajavata" / "dist"
+    checks += 1
+    bad_ads = []
+    bad_www = []
+    noindex_meta_re = re.compile(r'<meta[^>]+name=["\']robots["\'][^>]+noindex', re.IGNORECASE)
+    for html_p in list(dist_root.glob("*.html")) + list((dist_root / "themes").glob("*.html")) + list((dist_root / "briefing").glob("*.html")):
+        if not html_p.is_file():
+            continue
+        txt = html_p.read_text(encoding="utf-8", errors="ignore")
+        low = txt.lower()
+        if noindex_meta_re.search(txt) and "adsbygoogle" in low:
+            bad_ads.append(str(html_p.relative_to(ROOT)))
+        if "www.dajavata.com" in low:
+            bad_www.append(str(html_p.relative_to(ROOT)))
+    if bad_ads:
+        errors.append(f"NOINDEX_ADSENSE_COLLISION: {bad_ads[:5]}")
+    if bad_www:
+        errors.append(f"WWW_CANONICAL_LEAK: {bad_www[:5]}")
+
+    # 7. Backend Python pipeline syntax check
     for py_file in PY_PIPELINES:
         checks += 1
         if not py_file.exists():
