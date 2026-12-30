@@ -1,5 +1,5 @@
 /* DAJAVATA Lightweight PWA Service Worker (Cache-First for ?v= Static Assets, Network-First + Bounded Runtime Cache for HTML/Pages) */
-const SW_CACHE = 'dajavata-static-v223';
+const SW_CACHE = 'dajavata-static-v224';
 const SW_RUNTIME_CACHE = 'dajavata-runtime-v1';
 const SW_RUNTIME_MAX = 80;
 

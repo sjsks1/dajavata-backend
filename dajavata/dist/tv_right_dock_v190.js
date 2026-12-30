@@ -1067,12 +1067,18 @@
             syncDockVisibility();
         });
 
-        // [v190.1] Forward mouse wheel on the right 42px rail (and restore tab) to the active page/scanner scroll container
-        // so rolling the wheel at the right screen edge scrolls the whole page instead of being blocked by the fixed rail.
+        // [v190.1 / v222] Forward mouse wheel on fixed/non-scrolling chrome (right 42px rail, restore tab,
+        // top nav, subnav, content header, global footer) to the active page/home/scanner scroll container
+        // so rolling the wheel anywhere on screen scrolls smoothly instead of getting blocked.
         const findActiveWheelTarget = (dy) => {
-            const isScrollable = (el) => {
+            const isVisibleEl = (el) => {
                 if (!el || el.nodeType !== 1) return false;
-                if (el !== document.documentElement && el !== document.body && el.offsetParent === null) return false;
+                if (el === document.documentElement || el === document.body) return true;
+                if (el.offsetParent === null) return false;
+                return getComputedStyle(el).display !== 'none';
+            };
+            const isScrollable = (el) => {
+                if (!isVisibleEl(el)) return false;
                 const st = getComputedStyle(el);
                 const oy = st.overflowY;
                 if (oy !== 'auto' && oy !== 'scroll' && oy !== 'overlay' && el !== document.scrollingElement) return false;
@@ -1086,29 +1092,36 @@
             };
             const candidates = [];
             const scannerEl = document.getElementById('chart-scanner-container');
-            if (scannerEl && getComputedStyle(scannerEl).display !== 'none') {
+            if (scannerEl && isVisibleEl(scannerEl)) {
                 const csPanel = scannerEl.querySelector('.cs-chart-panel');
                 if (csPanel) candidates.push(csPanel);
             }
             const nwEl = document.getElementById('news-wire-container');
-            if (nwEl && getComputedStyle(nwEl).display !== 'none') {
+            if (nwEl && isVisibleEl(nwEl)) {
                 const nwFeed = nwEl.querySelector('.nw-feed-list, .nw-main-col');
                 if (nwFeed) candidates.push(nwFeed);
                 candidates.push(nwEl);
             }
+            const defEl = document.getElementById('default-view-container');
+            if (defEl && isVisibleEl(defEl)) {
+                const mhEl = document.getElementById('main-home-dashboard');
+                if (mhEl && isVisibleEl(mhEl)) candidates.push(mhEl);
+                const tblEl = defEl.querySelector('.table-container');
+                if (tblEl && isVisibleEl(tblEl)) candidates.push(tblEl);
+            }
             [
                 '#community-hub-container',
                 '#quant-hub-container',
+                '#trader-workspace-container .tw-main',
                 '#trader-workspace-container',
                 '#pro-workspace-container',
                 '#market-note-container',
                 '#formula-vault-container',
-                '#default-view-container .table-container',
                 '#default-view-container',
                 '.main-content'
             ].forEach(sel => {
                 const el = document.querySelector(sel);
-                if (el && getComputedStyle(el).display !== 'none') candidates.push(el);
+                if (el && isVisibleEl(el)) candidates.push(el);
             });
             if (document.scrollingElement) candidates.push(document.scrollingElement);
 
@@ -1117,20 +1130,60 @@
             return candidates.find(isScrollable) || document.scrollingElement || document.documentElement;
         };
 
+        const hasOpenBlockingModal = () => {
+            try {
+                if (document.querySelector('#pro-cmdk-overlay.open, #stock-briefing-modal-overlay.active, .dajavata-modal-overlay.active')) return true;
+                const legal = document.getElementById('dajavata-legal-modal');
+                if (legal && getComputedStyle(legal).display !== 'none') return true;
+            } catch (e) {}
+            return false;
+        };
+
+        const hasInnerScrollableBetween = (node, boundary) => {
+            let cur = node;
+            while (cur && cur !== boundary && cur !== document.body && cur !== document.documentElement) {
+                if (cur.nodeType === 1) {
+                    const st = getComputedStyle(cur);
+                    const oy = st.overflowY;
+                    if ((oy === 'auto' || oy === 'scroll' || oy === 'overlay') && cur.scrollHeight > cur.clientHeight + 2) {
+                        return true;
+                    }
+                }
+                cur = cur.parentNode;
+            }
+            return false;
+        };
+
         const forwardRailWheel = (e) => {
-            if (!e || e.ctrlKey) return;
+            if (!e || e.ctrlKey || e.defaultPrevented) return;
             const rawY = Number(e.deltaY) || 0;
-            if (rawY === 0) return;
+            const rawX = Number(e.deltaX) || 0;
+            if (rawY === 0 || Math.abs(rawX) > Math.abs(rawY)) return;
+            if (hasOpenBlockingModal()) return;
+            if (e.currentTarget && e.target && hasInnerScrollableBetween(e.target, e.currentTarget)) return;
             const target = findActiveWheelTarget(rawY);
-            if (!target) return;
+            if (!target || target.scrollHeight <= target.clientHeight + 2) return;
             const dy = e.deltaMode === 1
                 ? rawY * 40
                 : (e.deltaMode === 2 ? rawY * (target.clientHeight || window.innerHeight) : rawY);
             e.preventDefault();
-            target.scrollTop += dy;
+            if (typeof target.scrollBy === 'function') {
+                target.scrollBy({ top: dy, behavior: 'instant' });
+            } else {
+                target.scrollTop += dy;
+            }
         };
         rail.addEventListener('wheel', forwardRailWheel, { passive: false });
         restore.addEventListener('wheel', forwardRailWheel, { passive: false });
+        [
+            '#dj-topnav',
+            '#dj-subnav-bar',
+            '#default-view-container > .content-header',
+            'footer.dajavata-global-footer'
+        ].forEach(sel => {
+            const el = document.querySelector(sel);
+            if (el) el.addEventListener('wheel', forwardRailWheel, { passive: false });
+        });
 
         window.addEventListener('resize', syncDockVisibility);
         document.addEventListener('keydown', (e) => {
