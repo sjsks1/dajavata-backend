@@ -45,8 +45,8 @@
 - [고객 지원 및 FAQ](https://dajavata.com/contact)
 
 <!-- AUTO-LIVE-INDEX-START -->
-## 실시간 자동 갱신 시황 & 주도 테마 스냅샷 (2026-12-29)
-- [최신 데일리 증시 시황 브리핑](https://dajavata.com/briefing/2026-12-29)
+## 실시간 자동 갱신 시황 & 주도 테마 스냅샷 (2026-12-30)
+- [최신 데일리 증시 시황 브리핑](https://dajavata.com/briefing/2026-12-30)
 - [국내 증시 전체 주도 테마 허브](https://dajavata.com/themes/)
 - [코로나19(진단/치료제/백신 개발 등) 관련주·대장주 (+4.64%)](https://dajavata.com/themes/theme-436)
 - [2차전지 관련주·대장주 (+4.56%)](https://dajavata.com/themes/theme-64)
