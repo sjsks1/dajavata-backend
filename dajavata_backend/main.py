@@ -2709,6 +2709,9 @@ def get_market_heatmap_live(request: Request, response: Response, refresh: bool 
     min_ttl = 20.0 if refresh else 45.0
     if _heatmap_live_cache["data"] and (now_ts - _heatmap_live_cache["ts"] < min_ttl):
         hm_data = _heatmap_live_cache["data"]
+        if hm_data.get("warming"):
+            response.headers["Cache-Control"] = "no-store"
+            return hm_data
         tag_seed = f"heatmap:{hm_data.get('updated_at', '')}:{len(hm_data.get('indices') or {})}:{len(hm_data.get('stocks') or {})}"
         not_mod = _match_etag_304(request, response, tag_seed)
         if not_mod is not None:
@@ -2768,7 +2771,7 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
         except Exception:
             return default
 
-    def _fetch_yahoo_idx(item_pair):
+    def _fetch_yahoo_idx(item_pair, req_timeout: float = 3.8):
         try:
             from market_indices_core import fetch_yahoo_index_canonical
         except ImportError:
@@ -2777,7 +2780,7 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
             item_pair,
             http_get=_FAST_HTTP_SESSION.get,
             user_agent=headers["User-Agent"],
-            timeout=3.8,
+            timeout=req_timeout,
             now_epoch=int(now_ts),
         )
 
@@ -2916,6 +2919,7 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
     # 1~2단계 전체 통합 병렬 실행 (28대 글로벌 지수 + KOSPI/KOSDAQ + 하나은행 환율 + 시총 600종목 6페이지 + 네이버 실시간 주도 테마 TOP 4 동시 수집)
     top_themes_live = []
     live_indices_fetched = 0
+    yahoo_live_keys = set()
     try:
         mkt_tasks = [(m, p) for m in ("KOSPI", "KOSDAQ") for p in (1, 2, 3)]
         with ThreadPoolExecutor(max_workers=6 if os.getenv("RENDER") else 19) as ex_all:
@@ -2925,7 +2929,6 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
             f_mkt = [ex_all.submit(_fetch_mkt_page, p) for p in mkt_tasks]
             f_themes = ex_all.submit(fetch_live_naver_theme_rankings)
 
-            yahoo_live_keys = set()
             for fut in f_yahoo:
                 try:
                     k, val = fut.result()
@@ -2953,11 +2956,11 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
                             yahoo_live_keys.add(k)
                 except Exception:
                     pass
-            # [v227] Dedicated 1-shot retry for missed featured US core indices on cold-start TLS timeout burst
+            # [v227 / v232.1] Dedicated 1-shot retry (5.2s timeout) for missed featured US core indices on cold-start TLS timeout burst
             for _core_k in ("NASDAQ", "SP500", "SOX", "DOW", "RUT"):
                 if _core_k not in yahoo_live_keys and _core_k in GLOBAL_INDEX_YAHOO_SYMBOLS:
                     try:
-                        _rk, _rval = _fetch_yahoo_idx((_core_k, GLOBAL_INDEX_YAHOO_SYMBOLS[_core_k]))
+                        _rk, _rval = _fetch_yahoo_idx((_core_k, GLOBAL_INDEX_YAHOO_SYMBOLS[_core_k]), req_timeout=5.2)
                         if _rval:
                             indices_out[_rk] = _rval
                             live_indices_fetched += 1
@@ -3085,14 +3088,27 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
     if len(stocks_out) <= 20 and prev_cached_snap and isinstance(prev_cached_snap.get("stocks"), dict) and len(prev_cached_snap["stocks"]) > 20:
         stocks_out = dict(prev_cached_snap["stocks"])
 
+    # [v232.1] Guard against stamping fresh LIVE updated_at when ALL 3 featured US indices fell back to cold disk seed
+    _us_core_live_ok = bool({"NASDAQ", "SP500", "SOX"} & yahoo_live_keys)
+    _prev_was_live = bool(_heatmap_live_cache.get("is_live"))
+    _us_seed_only = (not _us_core_live_ok) and (not _prev_was_live)
+    _seed_updated_at = str((prev_cached_snap or {}).get("updated_at") or "").strip()
+
     res_payload = {
         "ok": True,
-        "updated_at": now_kst().strftime("%Y-%m-%d %H:%M:%S"),
+        "updated_at": (_seed_updated_at or now_kst().strftime("%Y-%m-%d %H:%M:%S")) if _us_seed_only else now_kst().strftime("%Y-%m-%d %H:%M:%S"),
         "indices": indices_out,
         "stocks": stocks_out,
         "topThemes": top_themes_live
     }
-    if len(stocks_out) > 20 or live_indices_fetched > 3:
+    if _us_seed_only:
+        res_payload["warming"] = True
+        res_payload["us_indices_partial"] = True
+        if len(stocks_out) > 20 or live_indices_fetched > 0:
+            _heatmap_live_cache["ts"] = time.time() - 36.0
+            _heatmap_live_cache["data"] = res_payload
+            _heatmap_live_cache["is_live"] = False
+    elif len(stocks_out) > 20 or live_indices_fetched > 3:
         _heatmap_live_cache["ts"] = time.time()
         _heatmap_live_cache["data"] = res_payload
         _heatmap_live_cache["is_live"] = True
