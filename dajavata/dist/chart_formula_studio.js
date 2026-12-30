@@ -487,7 +487,7 @@
         V.getActiveFormulas().forEach(f => {
             if (!V.isHidden(f.id)) {
                 const ef = getEffectiveFormula(f);
-                state.results.set(f.id, E.evaluateFormula(ef, state.candles, ufs, `${state.datasetKey}|rp${state.candles.length}`, { isOverseas: state.isOverseas }));
+                state.results.set(f.id, E.evaluateFormula(ef, state.candles, ufs, `${state.datasetKey}|rp${state.candles.length}`, { isOverseas: state.isOverseas, skipCache: true }));
             }
         });
         if (document.getElementById('cfs-osc-wrap')?.classList.contains('is-visible')) {
@@ -1048,7 +1048,7 @@
                 let activeHmDir = ((formula.kind === 'signal' && formula.side === 'sell') || defaultSellOnly) ? 'sell' : 'buy';
                 const evalCell = (pObj, dirMode) => {
                     const testF = { ...formula, params: pObj };
-                    const res = eng.evaluateFormula(testF, cArr, userFns, null, { isOverseas: !!state.isOverseas });
+                    const res = eng.evaluateFormula(testF, cArr, userFns, null, { isOverseas: !!state.isOverseas, skipCache: true });
                     if (!res) return { n: 0, isAvg: 0, oosAvg: 0, oosN: 0, boundaryExcl: 0 };
                     const useSell = dirMode === 'sell';
                     const idxs = formula.kind === 'signal'
@@ -3653,12 +3653,9 @@
                         const myLow = String(draft.name || '').trim().toLowerCase();
                         if (!myLow) return '';
                         const callers = V.getAll().filter(x => x.id !== draft.id).filter(x => {
-                            const blob = x.kind === 'indicator'
-                                ? (x.plots || []).map(p => p.code || '').join('\n')
-                                : (x.kind === 'barcolor'
-                                    ? (x.rules || []).map(r => r.code || '').join('\n')
-                                    : (x.kind === 'shading' ? `${x.bullCode || ''}\n${x.bearCode || ''}` : (x.code || '')));
-                            return E.extractReferencedFunctions(blob).includes(myLow);
+                            return typeof E.extractReferencedFunctionsFromFormula === 'function'
+                                ? E.extractReferencedFunctionsFromFormula(x).includes(myLow)
+                                : false;
                         });
                         return callers.length ? `<div class="cfs-hint-cyan" style="font-size:11.5px;">🔗 이 함수를 호출 중인 수식 (${callers.length}): ${callers.map(c => esc(c.name)).join(', ')}</div>` : '';
                     })()}

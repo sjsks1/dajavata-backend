@@ -6497,7 +6497,7 @@
                     ? detail.quotes
                     : (window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.getAllQuotes === 'function' ? window.DajavataLiveQuotes.getAllQuotes() : null);
                 const changed = applyBusQuotesToSectorTrees(qMap);
-                if (changed && box && box.style.display !== 'none') {
+                if (changed && isMainHomeVisible(box)) {
                     renderMainHomeDashboardSafe(true);
                 }
             } catch (e) {}

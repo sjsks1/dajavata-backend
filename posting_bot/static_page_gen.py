@@ -831,7 +831,6 @@ def _render_topbar(active: str = "company", scanner_href: str = "/?view=scanner"
       <a href="/company/"{comp_cls}>기업분석</a>
       <a href="/guide/">기능 가이드</a>
       <a href="/learning/">학습 자료</a>
-      <a href="/books/">투자 서재</a>
       <a href="{_esc(scanner_href)}" rel="nofollow">AI 차트 스캐너</a>
       <a href="/?view=quant" rel="nofollow">퀀트 허브</a>
       <a class="cta" href="/">실시간 플랫폼</a>
@@ -852,7 +851,6 @@ def _render_footer() -> str:
       <a href="/company/">기업분석 전체 목록</a>
       <a href="/guide/">기능 가이드</a>
       <a href="/learning/">학습 자료</a>
-      <a href="/books/">투자 서재</a>
       <a href="/about">사이트 소개</a>
       <a href="/privacy">개인정보처리방침</a>
       <a href="/terms">이용약관·면책</a>

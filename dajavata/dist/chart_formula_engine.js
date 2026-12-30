@@ -858,6 +858,15 @@
     // ------------------------------------------------------------------------
     function createBuiltins(ctx) {
         const { O, H, L, C, V, N } = ctx;
+        const _memo = (ctx._memo = ctx._memo || Object.create(null));
+        const _srcIdMap = new WeakMap();
+        let _srcIdSeq = 0;
+        const _sid = (arr) => {
+            if (!arr || typeof arr !== 'object') return 's';
+            let id = _srcIdMap.get(arr);
+            if (!id) { id = ++_srcIdSeq; _srcIdMap.set(arr, id); }
+            return id;
+        };
         const map = Object.create(null);
 
         const reg = (names, fn) => {
@@ -1665,6 +1674,8 @@
         const computeRangeFilterObj = (src, lenArg, multArg) => {
             const p = clampPeriod(lenArg !== undefined ? lenArg : 100, 2, 500);
             const mult = Math.max(0.2, Math.min(20, toScalar(multArg !== undefined ? multArg : 3.0, 3.0)));
+            const _mk = `rf|${_sid(src)}|${p}|${mult}`;
+            if (_memo[_mk]) return _memo[_mk];
             const diff = new Float64Array(N);
             for (let i = 1; i < N; i++) {
                 diff[i] = (Number.isFinite(src[i]) && Number.isFinite(src[i - 1])) ? Math.abs(src[i] - src[i - 1]) : 0;
@@ -1699,7 +1710,7 @@
                 }
                 dir[i] = curDir;
             }
-            return { filt, upper, lower, dir };
+            return (_memo[_mk] = { filt, upper, lower, dir });
         };
         reg(['rangefilter'], (args) => {
             const s = args.length >= 3 ? toSeries(args[0], N) : C;
@@ -1728,6 +1739,8 @@
         const computeMamaFamaObj = (fastLimArg, slowLimArg) => {
             const fastLim = Math.max(0.05, Math.min(0.95, toScalar(fastLimArg !== undefined ? fastLimArg : 0.5, 0.5)));
             const slowLim = Math.max(0.01, Math.min(fastLim, toScalar(slowLimArg !== undefined ? slowLimArg : 0.05, 0.05)));
+            const _mk = `mf|${fastLim}|${slowLim}`;
+            if (_memo[_mk]) return _memo[_mk];
             const price = ctx.M;
             const smooth = new Float64Array(N);
             const detrender = new Float64Array(N);
@@ -1781,7 +1794,7 @@
                     famaArr[i] = mamaArr[i];
                 }
             }
-            return { mama: mamaArr, fama: famaArr };
+            return (_memo[_mk] = { mama: mamaArr, fama: famaArr });
         };
         reg(['mama'], (args) => computeMamaFamaObj(args[0], args[1]).mama);
         reg(['fama'], (args) => computeMamaFamaObj(args[0], args[1]).fama);
@@ -1804,6 +1817,8 @@
         const computeHalfTrendObj = (ampArg, devArg) => {
             const amp = clampPeriod(ampArg !== undefined ? ampArg : 2, 1, 50);
             const dev = Math.max(0.2, Math.min(10, toScalar(devArg !== undefined ? devArg : 2.0, 2.0)));
+            const _mk = `ht|${amp}|${dev}`;
+            if (_memo[_mk]) return _memo[_mk];
             const atr100 = calcCausalProgressiveRma(calcTrueRange(H, L, C), 100);
             const hiP = calcHighest(H, amp), loP = calcLowest(L, amp);
             const hiMa = calcSma(H, amp), loMa = calcSma(L, amp);
@@ -1854,7 +1869,7 @@
                     dirArr[i] = -1;
                 }
             }
-            return { ht, upper: upArr, lower: dnArr, dir: dirArr };
+            return (_memo[_mk] = { ht, upper: upArr, lower: dnArr, dir: dirArr });
         };
         reg(['halftrend'], (args) => computeHalfTrendObj(args[0], args[1]).ht);
         reg(['halftrendup'], (args) => computeHalfTrendObj(args[0], args[1]).upper);
@@ -2945,8 +2960,17 @@
         return { ok: false, error: `지원하지 않는 수식 종류(${formula.kind})입니다.` };
     }
 
+    const _candleFpWeak = typeof WeakMap !== 'undefined' ? new WeakMap() : null;
+    const _irSigWeak = typeof WeakMap !== 'undefined' ? new WeakMap() : null;
+
     function computeCandlesFingerprint(candles) {
         if (!Array.isArray(candles) || !candles.length) return '0';
+        const lastB = candles[candles.length - 1];
+        const snapSig = `${candles.length}|${lastB ? `${lastB.time}:${lastB.close}:${lastB.volume}` : ''}`;
+        if (_candleFpWeak) {
+            const hit = _candleFpWeak.get(candles);
+            if (hit && hit.snap === snapSig) return hit.fp;
+        }
         let h1 = 2166136261 >>> 0;
         let h2 = 33554467 >>> 0;
         for (let i = 0; i < candles.length; i++) {
@@ -2962,7 +2986,9 @@
             h1 = Math.imul(h1 ^ mix, 16777619) >>> 0;
             h2 = Math.imul(h2 ^ ((mix >>> 16) + i), 2246822519) >>> 0;
         }
-        return `${h1.toString(36)}_${h2.toString(36)}`;
+        const fpRes = `${h1.toString(36)}_${h2.toString(36)}`;
+        if (_candleFpWeak) _candleFpWeak.set(candles, { snap: snapSig, fp: fpRes });
+        return fpRes;
     }
 
     function computeCacheSignature(formula, candles, datasetKey, userFuncsList, isOverseas) {
@@ -2972,7 +2998,17 @@
         const fp = computeCandlesFingerprint(candles);
         const fVer = formula.updatedAt || formula.id || '';
         const pStr = JSON.stringify(formula.params || {});
-        const exprSig = (c, ir) => (Array.isArray(ir) ? JSON.stringify(ir) : String(c || ''));
+        const exprSig = (c, ir) => {
+            if (!Array.isArray(ir)) return String(c || '');
+            if (_irSigWeak) {
+                const hit = _irSigWeak.get(ir);
+                if (hit !== undefined) return hit;
+                const s = JSON.stringify(ir);
+                _irSigWeak.set(ir, s);
+                return s;
+            }
+            return JSON.stringify(ir);
+        };
         const codeStr = formula.kind === 'indicator'
             ? `${formula.scale || 'price'}|` + (formula.plots || []).map(p => (p && p.enabled !== false ? `${p.name || ''}:${p.style || ''}:${p.color || ''}:${p.negColor || ''}:${p.width || ''}:${exprSig(p.code, p.ir)}` : '')).join('|') + `|BS:${exprSig(formula.buySignalCode, formula.buySignalIr)}|SS:${exprSig(formula.sellSignalCode, formula.sellSignalIr)}|BL:${formula.buyLabel || ''}|SL:${formula.sellLabel || ''}`
             : (formula.kind === 'barcolor'
@@ -3150,7 +3186,7 @@
         graph.set(rootLow, extractReferencedFunctions(rootCode));
         (userFuncsList || []).forEach(uf => {
             if (!uf || !uf.name) return;
-            graph.set(String(uf.name).trim().toLowerCase(), extractReferencedFunctions(uf.code || ''));
+            graph.set(String(uf.name).trim().toLowerCase(), extractReferencedFunctionsFromFormula(uf));
         });
         // 3-color DFS: 0=unvisited, 1=in-stack, 2=done (catches both root cycles A->B->A and sub-cycles A->B->C->B)
         const color = new Map();

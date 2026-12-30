@@ -1740,13 +1740,26 @@
                 const curValReb = normH.reduce((s, h) => s + shares[h.code] * realDatePriceByCode[h.code][dt] + pendingDcaCash[h.code], 0);
                 let feeDrag = 0;
                 if (opts.includeFees && curValReb > 0) {
+                    // [v225 P2-15] Directional asymmetric fee/tax model (KR buy 0.015%, KR sell 0.215%, KR ETF 0.015%, KRW crypto 0.05%, US 0.10%)
+                    const krEtfRe = /(KODEX|TIGER|KBSTAR|RISE|ACE|SOL|HANARO|KOSEF|PLUS|ARIRANG|TIMEFOLIO|ETF|ETN)/i;
                     normH.forEach(h => {
                         const realPx = realDatePriceByCode[h.code][dt];
                         const curPosVal = shares[h.code] * realPx + pendingDcaCash[h.code];
                         const targetPosVal = curValReb * h.w;
-                        const tradedAmt = Math.abs(targetPosVal - curPosVal);
-                        const isUsOrCr = isUsStockSafe(h.code) || String(h.code || '').toUpperCase().startsWith('KRW-');
-                        feeDrag += tradedAmt * (isUsOrCr ? 0.001 : 0.0025);
+                        const delta = targetPosVal - curPosVal;
+                        const tradedAmt = Math.abs(delta);
+                        if (!(tradedAmt > 0)) return;
+                        const upCd = String(h.code || '').toUpperCase();
+                        let rate = 0.001;
+                        if (upCd.startsWith('KRW-')) {
+                            rate = 0.0005;
+                        } else if (isUsStockSafe(upCd)) {
+                            rate = 0.001;
+                        } else {
+                            const isKrEtf = krEtfRe.test(String(h.name || ''));
+                            rate = (delta < 0 && !isKrEtf) ? 0.00215 : 0.00015;
+                        }
+                        feeDrag += tradedAmt * rate;
                     });
                 }
                 const netValReb = Math.max(0, curValReb - feeDrag);
@@ -2789,10 +2802,16 @@
                                 const cov = res.optWeights && res.optWeights.cov;
                                 const nA = res.assetStats ? res.assetStats.length : 0;
                                 if (!cov || nA < 2) return '';
+                                // [v225 P2-15] Use actual elapsed calendar years (accurate for KR+US union & 24/7 Crypto)
+                                const _fDates = Array.isArray(res.dates) ? res.dates : [];
+                                const _t0 = _fDates.length >= 2 ? Date.parse(_fDates[0]) : NaN;
+                                const _t1 = _fDates.length >= 2 ? Date.parse(_fDates[_fDates.length - 1]) : NaN;
+                                const _elapsedYrs = (Number.isFinite(_t0) && Number.isFinite(_t1) && _t1 > _t0)
+                                    ? Math.max(0.25, (_t1 - _t0) / (365.25 * 86400000))
+                                    : Math.max(0.25, (_fDates.length || 252) / 252);
                                 const annRets = res.assetStats.map(a => {
-                                    const yrs = Math.max(0.25, (res.dates ? res.dates.length : 252) / 252);
                                     const tot = Number(a.totRet || 0) / 100;
-                                    const cagrA = (Math.pow(Math.max(0.05, 1 + tot), 1 / yrs) - 1) * 100;
+                                    const cagrA = (Math.pow(Math.max(0.05, 1 + tot), 1 / _elapsedYrs) - 1) * 100;
                                     return Math.max(-45, Math.min(85, cagrA));
                                 });
                                 const portStats = (wPct) => {

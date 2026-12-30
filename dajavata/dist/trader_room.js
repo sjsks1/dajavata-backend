@@ -5192,7 +5192,9 @@
                         const addRiskKrw = (currentAsset === 'krx' || currentAsset === 'custom' || currentAsset === 'crypto_krw')
                             ? (res.qty > 0 ? res.netLoss : 0)
                             : (res.qty > 0 ? res.netLoss * ht.fx : 0);
-                        const nextHeatPct = ht.capKrw > 0 ? ((ht.openRiskKrw + addRiskKrw) / ht.capKrw) * 100 : 0;
+                        const _useLiveEq = !!(document.getElementById('calc-use-live-equity') && document.getElementById('calc-use-live-equity').checked);
+                        const _effCapKrw = _useLiveEq ? Math.max(1, ht.capKrw + (Number(ht.liveUnrealizedKrw) || 0)) : ht.capKrw;
+                        const nextHeatPct = _effCapKrw > 0 ? ((ht.openRiskKrw + addRiskKrw) / _effCapKrw) * 100 : 0;
                         const heatWarn = nextHeatPct >= ht.maxHeatPct;
                         const dailyBreached = ht.todayNetR <= -ht.dailyLossLimitR;
                         const htmlParts = [];
@@ -8870,14 +8872,16 @@
                                             `;
                                         }).join('')}
                                     </div>
-                                    <div style="display:grid; grid-template-columns:repeat(5, 1fr); gap:5px;">
-                                        ${dowStats.slice(1, 6).map(x => `
+                                    ${(() => {
+                                        const _hasWknd = (dowStats[0] && dowStats[0].n > 0) || (dowStats[6] && dowStats[6].n > 0);
+                                        const _dowList = _hasWknd ? [dowStats[1], dowStats[2], dowStats[3], dowStats[4], dowStats[5], dowStats[6], dowStats[0]] : dowStats.slice(1, 6);
+                                        return `<div style="display:grid; grid-template-columns:repeat(${_dowList.length}, 1fr); gap:5px;">` + _dowList.map(x => `
                                             <div class="tw-coach-dow-box ${x.n ? (x.sumR >= 0 ? 'pos' : 'neg') : 'empty'}">
                                                 <div style="font-weight:700;">${x.d}</div>
                                                 <div class="${x.n ? (x.sumR >= 0 ? 'tw-coach-pos' : 'tw-coach-neg') : ''}" style="font-family:monospace; font-weight:800;">${x.n ? (x.sumR >= 0 ? '+' : '') + x.sumR.toFixed(1) + 'R' : '-'}</div>
                                             </div>
-                                        `).join('')}
-                                    </div>
+                                        `).join('') + '</div>';
+                                    })()}
                                 </div>
                             </div>
                         </div>

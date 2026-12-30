@@ -785,6 +785,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 const mi = parseInt(m[4], 10);
                 let yr = nowKstParts.getUTCFullYear();
                 if (mo === 11 && nowKstParts.getUTCMonth() === 0) yr -= 1;
+                else if (mo === 0 && nowKstParts.getUTCMonth() === 11) yr += 1;
                 return new Date(Date.UTC(yr, mo, dd, hh - 9, mi, 0));
             }
             const isoKst = s.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/);

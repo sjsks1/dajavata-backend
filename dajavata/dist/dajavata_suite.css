@@ -990,7 +990,7 @@ body.light-theme .dj-muted {
     color: #475569;
 }
 body.light-theme .dj-watch-chip.active .dj-wchip-chg {
-    color: #fef08a !important;
+    color: #ffffff !important;
 }
 body.light-theme .dj-xray-weight-ok {
     color: #047857;
@@ -1022,9 +1022,11 @@ body.light-theme .dj-snap-modal h3,
 body.light-theme .dj-snap-modal strong {
     color: #0f172a;
 }
-body.light-theme .dj-pos { color: #dc2626 !important; }
-body.light-theme .dj-neg { color: #0284c7 !important; }
-body.light-theme .dj-em  { color: #059669 !important; }
+body.light-theme .dj-pos { color: #be123c !important; }
+body.light-theme .dj-neg { color: #0369a1 !important; }
+body.light-theme .dj-em { color: #047857 !important; }
+body.light-theme.global-colors-theme .dj-pos { color: #047857 !important; }
+body.light-theme.global-colors-theme .dj-neg { color: #b91c1c !important; }
 body.light-theme .dj-amb { color: #b45309 !important; }
 body.light-theme .dj-ev-tag.ev-red    { background: #fee2e2; color: #b91c1c; }
 body.light-theme .dj-ev-tag.ev-amber  { background: #fef3c7; color: #b45309; }

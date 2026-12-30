@@ -221,20 +221,21 @@
         return out;
     }
 
-    function dateKey(t) {
+    function dateKey(t, ovOverride) {
         if (typeof t === 'string') return t.slice(0, 10);
         if (t && typeof t === 'object' && t.year && t.month && t.day) {
             return `${t.year}-${String(t.month).padStart(2, '0')}-${String(t.day).padStart(2, '0')}`;
         }
         if (typeof t === 'number' && Number.isFinite(t)) {
-            // [v136 P2-05] Align dateKey with market timezone (America/New_York for US, Asia/Seoul for KR)
+            // [v136 P2-05 / v225 P1-10] Explicit market timezone override avoids async KR/US race
+            const isOv = typeof ovOverride === 'boolean' ? ovOverride : !!state.isOverseas;
             const ms = t > 1e12 ? t : t * 1000;
             try {
-                const tz = state.isOverseas ? 'America/New_York' : 'Asia/Seoul';
+                const tz = isOv ? 'America/New_York' : 'Asia/Seoul';
                 const parts = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ms));
                 if (/^\d{4}-\d{2}-\d{2}$/.test(parts)) return parts;
             } catch (e) {}
-            const d = new Date(ms + (state.isOverseas ? -5 : 9) * 3600000);
+            const d = new Date(ms + (isOv ? -5 : 9) * 3600000);
             return d.toISOString().slice(0, 10);
         }
         return '';
@@ -303,38 +304,59 @@
         return [];
     }
 
-    function normalizeBenchmarkRow(c) {
+    function normalizeBenchmarkRow(c, isOverseas) {
         if (!c || typeof c !== 'object') return null;
         let rawT = c.time !== undefined ? c.time : (c.localDate || c.date || '');
         if (typeof rawT === 'string' && /^\d{8}$/.test(rawT)) {
             rawT = `${rawT.slice(0, 4)}-${rawT.slice(4, 6)}-${rawT.slice(6, 8)}`;
         }
-        const dk = dateKey(rawT);
+        const dk = dateKey(rawT, isOverseas);
         const cl = num(c.close !== undefined ? c.close : (c.closePrice !== undefined ? c.closePrice : c.c), NaN);
         if (!dk || !Number.isFinite(cl) || cl <= 0) return null;
         return { dk, cl };
     }
 
-    function ensureBenchmarkLoaded(isOverseas, isCrypto = false, want10y = false) {
-        const key = isCrypto ? 'CRYPTO' : `${isOverseas ? 'US' : 'KR'}${want10y ? '_10Y' : ''}`;
+    function lookupPriorBenchmark(benchEntry, dk) {
+        if (!benchEntry || !dk) return null;
+        const map = benchEntry instanceof Map ? benchEntry : benchEntry.map;
+        if (!map) return null;
+        const exact = map.get(dk);
+        if (exact && exact > 0) return exact;
+        const keys = benchEntry instanceof Map ? null : benchEntry.keys;
+        if (!Array.isArray(keys) || !keys.length) return null;
+        let lo = 0, hi = keys.length - 1, ans = -1;
+        while (lo <= hi) {
+            const mid = (lo + hi) >> 1;
+            if (keys[mid] <= dk) { ans = mid; lo = mid + 1; }
+            else { hi = mid - 1; }
+        }
+        return ans >= 0 ? map.get(keys[ans]) : null;
+    }
+
+    function ensureBenchmarkLoaded(isOverseas, isCrypto = false, want10y = false, periodType = 'dayCandle') {
+        const pt = (periodType === 'weekCandle' || periodType === 'monthCandle') ? periodType : 'dayCandle';
+        const ptTag = pt === 'dayCandle' ? (want10y ? '_10Y' : '') : `_${pt}`;
+        const key = `${isCrypto ? 'CRYPTO' : (isOverseas ? 'US' : 'KR')}${ptTag}`;
         if (state.benchCache[key] || state.benchInFlight[key]) return;
-        const sym = isCrypto ? 'KRW-BTC' : (isOverseas ? 'SPY' : '069500'); // KRW-BTC / KODEX 200 / SPY
-        const rangeQ = (!isCrypto && want10y) ? '&range=10y' : '';
+        const sym = isCrypto ? 'KRW-BTC' : (isOverseas ? 'SPY' : '069500');
+        const rangeQ = (!isCrypto && pt === 'dayCandle' && want10y) ? '&range=10y' : '';
         state.benchInFlight[key] = true;
         const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
         const tid = ctrl ? setTimeout(() => ctrl.abort(), 28000) : null;
-        fetch(`${API_BASE}/api/chart/${encodeURIComponent(sym)}?periodType=dayCandle&timeframe=dayCandle${rangeQ}`, ctrl ? { signal: ctrl.signal } : {})
+        fetch(`${API_BASE}/api/chart/${encodeURIComponent(sym)}?periodType=${pt}&timeframe=${pt}${rangeQ}`, ctrl ? { signal: ctrl.signal } : {})
             .then(r => (r.ok ? r.json() : null))
             .then(data => {
                 const list = extractChartRows(data);
-                if (list.length >= 40) {
+                const minReq = pt === 'monthCandle' ? 18 : 35;
+                if (list.length >= minReq) {
                     const map = new Map();
                     list.forEach(c => {
-                        const nr = normalizeBenchmarkRow(c);
+                        const nr = normalizeBenchmarkRow(c, isOverseas);
                         if (nr) map.set(nr.dk, nr.cl);
                     });
-                    if (map.size >= 40) {
-                        state.benchCache[key] = map;
+                    if (map.size >= minReq) {
+                        const keys = Array.from(map.keys()).sort();
+                        state.benchCache[key] = { map, keys, size: map.size };
                         if (state.enabled.weinstein && state.candles.length) {
                             recomputeAll();
                             triggerRedraw();
@@ -622,8 +644,8 @@
                 varSum += d * d;
             }
             const sd = Math.sqrt(varSum / hWin);
-            const rs = sd > 1e-9 ? (maxC - minC) / sd : 1;
-            const hVal = rs > 0 ? Math.log(rs) / logHWin : 0.5;
+            const rs = sd > 1e-9 ? (maxC - minC) / sd : 0;
+            const hVal = (sd > 1e-9 && rs > 1) ? Math.log(rs) / logHWin : 0.5;
             hurst[i] = Math.max(0.15, Math.min(0.95, hVal));
         }
 
@@ -670,16 +692,15 @@
         const curCode = String((state.stock && state.stock.code) || '').trim().toUpperCase();
         const isCryptoAlt = curCode.startsWith('KRW-') && curCode !== 'KRW-BTC';
         const isBtcSelf = curCode === 'KRW-BTC';
-        const want10y = !isCryptoAlt && !isBtcSelf && n > 1300;
-        if (!isBtcSelf) ensureBenchmarkLoaded(isOverseas, isCryptoAlt, want10y);
-
-        // [v135 P1-04 / v136 P1-07] Prefix-invariant canonical periods scaled by chart timeframe
-        // 1D: 150/50/200 · 1W: 30/10/52 (canonical Weinstein 30-week MA) · 1M: 12/4/24
+        // [v135 P1-04 / v136 P1-07 / v225 P1-10] Canonical TF scaling + matching benchmark TF (1W/1M/10Y)
         const tfStr = String(state.tf || '1D');
-        // [v153 P1-04] Case-sensitive intraday check so Monthly '1M' is never misclassified as 1-minute
         const isIntradayTf = /^(?:\d+[mh]|minute\d*)$/.test(tfStr);
         const isWeeklyTf = /^(?:1W|week|weekCandle)$/i.test(tfStr);
         const isMonthlyTf = /^(?:1M|month|monthCandle|1Y|yearCandle)$/.test(tfStr);
+        const benchPt = isMonthlyTf ? 'monthCandle' : (isWeeklyTf ? 'weekCandle' : 'dayCandle');
+        const want10y = !isCryptoAlt && !isBtcSelf && benchPt === 'dayCandle' && n > 1300;
+        if (!isBtcSelf && !isIntradayTf) ensureBenchmarkLoaded(isOverseas, isCryptoAlt, want10y, benchPt);
+
         const longP = isMonthlyTf ? 12 : (isWeeklyTf ? 30 : 150);
         const shortP = isMonthlyTf ? 4 : (isWeeklyTf ? 10 : 50);
         const rsWin = isMonthlyTf ? 24 : (isWeeklyTf ? 52 : 200);
@@ -690,21 +711,20 @@
         const ma150 = computeSMA(closes, longP);
         const ma50 = computeSMA(closes, shortP);
 
-        // [v218 Track B-4] Build Mansfield RS against KRW-BTC (crypto alts), SPY (US), or KODEX 200 (KRX)
-        const benchKey = isCryptoAlt ? 'CRYPTO' : `${isOverseas ? 'US' : 'KR'}${want10y ? '_10Y' : ''}`;
+        const ptTag = benchPt === 'dayCandle' ? (want10y ? '_10Y' : '') : `_${benchPt}`;
+        const benchKey = `${isCryptoAlt ? 'CRYPTO' : (isOverseas ? 'US' : 'KR')}${ptTag}`;
         const benchFallbackKey = isCryptoAlt ? 'CRYPTO' : (isOverseas ? 'US' : 'KR');
-        const benchMap = (!isIntradayTf && !isBtcSelf) ? (state.benchCache[benchKey] || state.benchCache[benchFallbackKey] || null) : null;
+        const benchEntry = (!isIntradayTf && !isBtcSelf) ? (state.benchCache[benchKey] || state.benchCache[benchFallbackKey] || null) : null;
         const benchLabel = isCryptoAlt ? 'vs BTC' : (isOverseas ? 'vs SPY' : 'vs KOSPI');
         const mrs = new Array(n).fill(null);
         let hasBench = false;
-        if (benchMap && benchMap.size >= 40) {
+        const minBenchSize = isMonthlyTf ? 18 : 35;
+        if (benchEntry && benchEntry.size >= minBenchSize) {
             const rawRatio = new Array(n).fill(null);
-            let lastB = null;
             for (let i = 0; i < n; i++) {
-                const dk = dateKey(candles[i].time);
-                const bv = benchMap.get(dk);
-                if (bv && bv > 0) lastB = bv;
-                if (lastB && closes[i] > 0) rawRatio[i] = closes[i] / lastB;
+                const dk = dateKey(candles[i].time, isOverseas);
+                const bv = lookupPriorBenchmark(benchEntry, dk);
+                if (bv && bv > 0 && closes[i] > 0) rawRatio[i] = closes[i] / bv;
             }
             const win = rsWin;
             const minRsCnt = isMonthlyTf ? 6 : (isWeeklyTf ? 15 : 30);
@@ -1437,13 +1457,21 @@
     // CANVAS OVERLAY RENDERER (Called right after ChartQuantLab.drawOnCanvas)
     // =========================================================================
     function drawLineSeries(ctx, ts, ser, candles, values, color, width = 1.8, dash = []) {
+        let fromIdx = 0, toIdx = candles.length - 1;
+        try {
+            const lr = ts && typeof ts.getVisibleLogicalRange === 'function' ? ts.getVisibleLogicalRange() : null;
+            if (lr && Number.isFinite(lr.from) && Number.isFinite(lr.to)) {
+                fromIdx = Math.max(0, Math.floor(lr.from) - 2);
+                toIdx = Math.min(candles.length - 1, Math.ceil(lr.to) + 2);
+            }
+        } catch (e) {}
         ctx.save();
         ctx.strokeStyle = color;
         ctx.lineWidth = width;
         ctx.setLineDash(dash);
         ctx.beginPath();
         let started = false;
-        for (let i = 0; i < candles.length; i++) {
+        for (let i = fromIdx; i <= toIdx; i++) {
             const v = values[i];
             if (v === null || !Number.isFinite(v)) { started = false; continue; }
             const x = ts.timeToCoordinate(candles[i].time);
@@ -1772,7 +1800,15 @@
                 ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.stroke();
                 ctx.restore();
             });
-            for (let i = Math.max(4, candles.length - 180); i < candles.length; i++) {
+            let tdFrom = Math.max(4, candles.length - 180), tdTo = candles.length - 1;
+            try {
+                const lrTd = ts && typeof ts.getVisibleLogicalRange === 'function' ? ts.getVisibleLogicalRange() : null;
+                if (lrTd && Number.isFinite(lrTd.from) && Number.isFinite(lrTd.to)) {
+                    tdFrom = Math.max(4, Math.floor(lrTd.from) - 2);
+                    tdTo = Math.min(candles.length - 1, Math.ceil(lrTd.to) + 2);
+                }
+            } catch (e) {}
+            for (let i = tdFrom; i <= tdTo; i++) {
                 const bs = td.buySetup[i], ss = td.sellSetup[i];
                 const bc = td.buyCD[i], sc = td.sellCD[i];
                 if (bs < 7 && ss < 7 && bc !== 13 && sc !== 13) continue;
@@ -1805,9 +1841,18 @@
             }
         }
 
-        // 12) #1 CVD Absorption Dots & #4 Pocket Pivot Stars
+        // 12) #1 CVD Absorption Dots & #4 Pocket Pivot Stars (viewport-culled so 5Y/10Y pan-left never clips)
+        let mkFrom = 0, mkTo = candles.length - 1;
+        try {
+            const lrMk = ts && typeof ts.getVisibleLogicalRange === 'function' ? ts.getVisibleLogicalRange() : null;
+            if (lrMk && Number.isFinite(lrMk.from) && Number.isFinite(lrMk.to)) {
+                mkFrom = Math.max(0, Math.floor(lrMk.from) - 2);
+                mkTo = Math.min(candles.length - 1, Math.ceil(lrMk.to) + 2);
+            }
+        } catch (e) {}
         if (R.cvd) {
-            R.cvd.absorptions.slice(-24).forEach(ab => {
+            R.cvd.absorptions.forEach(ab => {
+                if (ab.idx != null && (ab.idx < mkFrom || ab.idx > mkTo)) return;
                 const x = ts.timeToCoordinate(ab.time);
                 const y = candleSeries.priceToCoordinate(ab.price);
                 if (x == null || y == null) return;
@@ -1817,7 +1862,8 @@
         }
         if (R.pocket) {
             ctx.font = 'bold 11px Pretendard, sans-serif';
-            R.pocket.pivots.slice(-18).forEach(pv => {
+            R.pocket.pivots.forEach(pv => {
+                if (pv.idx < mkFrom || pv.idx > mkTo) return;
                 const x = ts.timeToCoordinate(pv.time);
                 const y = candleSeries.priceToCoordinate(num(candles[pv.idx].low));
                 if (x == null || y == null) return;

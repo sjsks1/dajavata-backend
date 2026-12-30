@@ -1499,8 +1499,16 @@
                 renderMacroReactionsCard(mr);
             } else {
                 fetchMacroReactionsFallback().then(loaded => {
-                    if (loaded && state.activeTab === 'quant-calendar' && document.getElementById('qh-body-root')) {
-                        renderMacroReactionsCard(loaded);
+                    if (loaded) {
+                        if (state.lastCache && typeof state.lastCache === 'object') {
+                            state.lastCache.calendar = state.lastCache.calendar || {};
+                            if (!state.lastCache.calendar.macroEventReactions) {
+                                state.lastCache.calendar.macroEventReactions = loaded;
+                            }
+                        }
+                        if (state.activeTab === 'quant-calendar' && document.getElementById('qh-body-root')) {
+                            renderMacroReactionsCard(loaded);
+                        }
                     }
                 });
             }

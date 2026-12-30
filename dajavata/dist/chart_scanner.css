@@ -14,7 +14,7 @@
     --cs-border-active: #3b82f6;
     --cs-text-primary: #f8fafc;
     --cs-text-secondary: #94a3b8;
-    --cs-text-muted: #64748b;
+    --cs-text-muted: #94a3b8;
     
     /* 한국 주식 컬러 */
     --cs-up: #ef4444;       /* 상승 빨강 */
@@ -3459,6 +3459,35 @@ body.light-theme .cs-stock-item-chg.text-down,
 body.light-theme .cs-sh-price.text-down,
 body.light-theme .cs-sh-change.text-down {
     color: #1d4ed8 !important;
+}
+/* [v225 P2-02] Global Color Flip parity in Light & Dark Chart Scanner */
+body.light-theme.global-colors-theme .chart-scanner-container .text-up,
+body.light-theme.global-colors-theme .cs-stock-item-price.text-up,
+body.light-theme.global-colors-theme .cs-stock-item-chg.text-up,
+body.light-theme.global-colors-theme .cs-sh-price.text-up,
+body.light-theme.global-colors-theme .cs-sh-change.text-up {
+    color: #047857 !important;
+}
+body.light-theme.global-colors-theme .chart-scanner-container .text-down,
+body.light-theme.global-colors-theme .cs-stock-item-price.text-down,
+body.light-theme.global-colors-theme .cs-stock-item-chg.text-down,
+body.light-theme.global-colors-theme .cs-sh-price.text-down,
+body.light-theme.global-colors-theme .cs-sh-change.text-down {
+    color: #b91c1c !important;
+}
+body.global-colors-theme:not(.light-theme) .chart-scanner-container .text-up,
+body.global-colors-theme:not(.light-theme) .cs-stock-item-price.text-up,
+body.global-colors-theme:not(.light-theme) .cs-stock-item-chg.text-up,
+body.global-colors-theme:not(.light-theme) .cs-sh-price.text-up,
+body.global-colors-theme:not(.light-theme) .cs-sh-change.text-up {
+    color: #34d399 !important;
+}
+body.global-colors-theme:not(.light-theme) .chart-scanner-container .text-down,
+body.global-colors-theme:not(.light-theme) .cs-stock-item-price.text-down,
+body.global-colors-theme:not(.light-theme) .cs-stock-item-chg.text-down,
+body.global-colors-theme:not(.light-theme) .cs-sh-price.text-down,
+body.global-colors-theme:not(.light-theme) .cs-sh-change.text-down {
+    color: #f87171 !important;
 }
 body.light-theme .cs-header-section {
     background-image: none;

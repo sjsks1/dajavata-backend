@@ -3854,12 +3854,21 @@
                     localStorage.setItem('dajavata_xray_state_v1', JSON.stringify({ ...prev, userEdited: true, holdings }));
                     window.dispatchEvent(new CustomEvent('dajavata:xray-updated', { detail: { source: 'screener-batch', count: holdings.length } }));
                 } catch (e) {}
+                // [v225 P2-16] Promise+poll lazy-load handoff matching [data-wl-avg] (no 120ms cold-load race)
                 if (window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
-                    window.TraderRoom.navigate('trader-analytics');
-                    setTimeout(() => {
-                        const xBtn = document.querySelector('#dj-analytics-tabs [data-atab="xray"]');
-                        if (xBtn) xBtn.click();
-                    }, 120);
+                    Promise.resolve(window.TraderRoom.navigate('trader-analytics')).then(() => {
+                        let tries = 0;
+                        const waitXray = setInterval(() => {
+                            tries++;
+                            const xBtn = document.querySelector('#dj-analytics-tabs [data-atab="xray"]');
+                            if (xBtn) {
+                                clearInterval(waitXray);
+                                xBtn.click();
+                            } else if (tries >= 25) {
+                                clearInterval(waitXray);
+                            }
+                        }, 80);
+                    }).catch(() => {});
                 }
             });
         }
@@ -4109,6 +4118,7 @@
                 metaEl.textContent = dInfo.hasPrev && dInfo.savedAt ? `기준점: ${dInfo.savedAt.slice(0, 16).replace('T', ' ')}` : '';
             }
             const viewList = deltaMode === 'new' ? dInfo.newItems : (deltaMode === 'kept' ? dInfo.keptItems : (deltaMode === 'left' ? dInfo.leftItems : baseList));
+            currentViewListRef = viewList;
             const tbodyEl = container.querySelector('#pro-scr-tbody');
             if (tbodyEl) {
                 tbodyEl.innerHTML = buildRowsHtml(viewList);
@@ -4132,9 +4142,10 @@
         if (bMcBtn) {
             bMcBtn.addEventListener('click', () => {
                 // [v223 Wave 4-3] Preserve exact current screener sort order & pick matching multi-chart layout (1+2 / 2x2 / 2+3 / 3x2)
+                const srcList = (Array.isArray(currentViewListRef) && currentViewListRef.length) ? currentViewListRef : currentFilteredRef;
                 const picked = selectedScrCodes.size > 0
-                    ? currentFilteredRef.filter(s => selectedScrCodes.has(s.code)).slice(0, 6)
-                    : currentFilteredRef.slice(0, 6);
+                    ? srcList.filter(s => selectedScrCodes.has(s.code)).slice(0, 6)
+                    : srcList.slice(0, 6);
                 const finalPicked = picked.length ? picked : Array.from(selectedScrCodes.values()).slice(0, 6);
                 if (!finalPicked.length) return;
                 const mcLayout = finalPicked.length === 3 ? '1+2' : (finalPicked.length <= 4 ? '2x2' : (finalPicked.length === 5 ? '2+3' : '3x2'));
@@ -5206,6 +5217,13 @@
                 try {
                     delete proState.alertedStates[cd];
                     delete proState.alertedStates[`${getProKstTodayIso()}:${cd}`];
+                    if (typeof loadAlertStates === 'function' && typeof saveAlertStates === 'function') {
+                        const persisted = loadAlertStates();
+                        delete persisted[cd];
+                        delete persisted[String(cd).toUpperCase()];
+                        delete persisted[`${getProKstTodayIso()}:${cd}`];
+                        saveAlertStates(persisted);
+                    }
                 } catch (e) {}
                 closeSheet();
                 showProToast('✅ 워치리스트 항목이 저장되었습니다.');

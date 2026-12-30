@@ -1503,7 +1503,7 @@
                         </div>
                     </td>
                     <td>${esc(it.reason)}</td>
-                    <td style="white-space:nowrap;">${it.code ? `<button type="button" class="mn-chart-btn" data-mn-scan="${esc(it.code)}" data-mn-name="${esc(it.name)}">AI 차트</button> ` : ''}<button type="button" class="mn-chart-btn" data-mn-pin-check="[보호예수 ${esc(it.date)}] ${esc(it.name)}(${esc(it.code || '')}) ${ratio.toFixed(1)}% 해제" title="트레이더 룸 오늘의 매매 체크리스트에 고정">📌</button></td>
+                    <td style="white-space:nowrap;">${(it.code && String(it.market || '').trim() !== '기타비상장') ? `<button type="button" class="mn-chart-btn" data-mn-scan="${esc(it.code)}" data-mn-name="${esc(it.name)}">AI 차트</button> ` : (String(it.market || '').trim() === '기타비상장' ? '<span style="font-size:11px;color:var(--text-muted);margin-right:4px;">비상장</span>' : '')}<button type="button" class="mn-chart-btn" data-mn-pin-check="[보호예수 ${esc(it.date)}] ${esc(it.name)}(${esc(it.code || '')}) ${ratio.toFixed(1)}% 해제" title="트레이더 룸 오늘의 매매 체크리스트에 고정">📌</button></td>
                 </tr>
             `;
         }).join('');

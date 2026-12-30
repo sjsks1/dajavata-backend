@@ -184,7 +184,7 @@ def render_shell(title: str, desc: str, canonical: str, ld_obj: dict, active_nav
         <a href="/briefing/"{nav_attr("briefing")}>데일리 시황</a>
         <a href="/guide/"{nav_attr("guide")}>기능 가이드</a>
         <a href="/company/">기업분석</a>
-        <a href="/books/">투자 서재</a>
+        <a href="/learning/">학습 자료</a>
         <a href="/?view=scanner" rel="nofollow">AI 차트 스캐너</a>
       </nav>
     </div>

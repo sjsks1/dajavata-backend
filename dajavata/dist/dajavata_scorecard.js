@@ -37,6 +37,7 @@
             g = (g * 13 + (d > 0 ? d : 0)) / 14;
             l = (l * 13 + (d < 0 ? -d : 0)) / 14;
         }
+        if (g === 0 && l === 0) return 50;
         return l === 0 ? 100 : (100 - 100 / (1 + g / l));
     }
 
@@ -156,25 +157,36 @@
             valScore = clamp(Math.round(vs), 2, 20);
         }
 
-        // 4. 테마·섹터 주도력 (0..20)
+        // 4. 테마·섹터 주도력 (0..20) — [v225 P2-07] O(1) memoized theme leadership index (exact top-8 avg parity)
         let leadScore = 10;
         const leadNotes = [];
         const details = window.globalThemeDetailsStore || {};
-        let bestRank = 999, bestThemeName = '', bestAvg = -99;
-        Object.keys(details).forEach(tName => {
-            const arr = details[tName];
-            if (!Array.isArray(arr)) return;
-            // [v150 P1-14] Sort descending by day1 matching app.js renderThemeLeadership so 1위 대장주 agrees 100%
-            const sortedArr = arr.slice().sort((a, b) => (Number(b && b.day1) || 0) - (Number(a && a.day1) || 0));
-            const idx = sortedArr.findIndex(x => x && String(x.code || '').toUpperCase() === code);
-            if (idx >= 0) {
-                const rank = idx + 1;
+        const _dKeys = Object.keys(details);
+        if (!compute._leadIdx || compute._leadRef !== details || compute._leadLen !== _dKeys.length) {
+            const idxMap = new Map();
+            _dKeys.forEach(tName => {
+                const arr = details[tName];
+                if (!Array.isArray(arr) || !arr.length) return;
+                const sortedArr = arr.slice().sort((a, b) => (Number(b && b.day1) || 0) - (Number(a && a.day1) || 0));
                 const avg = sortedArr.slice(0, 8).reduce((s, x) => s + (Number(x.day1) || 0), 0) / Math.max(1, Math.min(8, sortedArr.length));
-                if (rank < bestRank || (rank === bestRank && avg > bestAvg)) {
-                    bestRank = rank; bestThemeName = tName; bestAvg = avg;
+                for (let k = 0; k < sortedArr.length; k++) {
+                    const cKey = sortedArr[k] ? String(sortedArr[k].code || '').toUpperCase() : '';
+                    if (!cKey) continue;
+                    const rank = k + 1;
+                    const prev = idxMap.get(cKey);
+                    if (!prev || rank < prev.bestRank || (rank === prev.bestRank && avg > prev.bestAvg)) {
+                        idxMap.set(cKey, { bestRank: rank, bestThemeName: tName, bestAvg: avg });
+                    }
                 }
-            }
-        });
+            });
+            compute._leadIdx = idxMap;
+            compute._leadRef = details;
+            compute._leadLen = _dKeys.length;
+        }
+        const _leadHit = compute._leadIdx.get(code);
+        let bestRank = _leadHit ? _leadHit.bestRank : 999;
+        let bestThemeName = _leadHit ? _leadHit.bestThemeName : '';
+        let bestAvg = _leadHit ? _leadHit.bestAvg : -99;
         if (bestRank < 999) {
             let ls = 10;
             if (bestRank === 1) { ls += 6; leadNotes.push(`${bestThemeName} 1위 대장주`); }

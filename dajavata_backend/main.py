@@ -1995,7 +1995,7 @@ def get_live_krx_market_map(max_age_sec: int = 120, non_blocking: bool = False):
                     more_tasks.append((mkt, p))
 
             if more_tasks:
-                with ThreadPoolExecutor(max_workers=10) as ex2:
+                with ThreadPoolExecutor(max_workers=4 if os.getenv("RENDER") else 10) as ex2:
                     for pj in ex2.map(_fetch_page, more_tasks):
                         merged.update(_parse_stocks_page(pj.get("stocks")))
         except Exception as e:
@@ -2829,7 +2829,7 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
     live_indices_fetched = 0
     try:
         mkt_tasks = [(m, p) for m in ("KOSPI", "KOSDAQ") for p in (1, 2, 3)]
-        with ThreadPoolExecutor(max_workers=19) as ex_all:
+        with ThreadPoolExecutor(max_workers=6 if os.getenv("RENDER") else 19) as ex_all:
             f_yahoo = [ex_all.submit(_fetch_yahoo_idx, pair) for pair in GLOBAL_INDEX_YAHOO_SYMBOLS.items()]
             f_kr = [ex_all.submit(_fetch_kr_index, c) for c in ("KOSPI", "KOSDAQ")]
             f_fx = ex_all.submit(_fetch_usdkrw_naver)
@@ -5538,7 +5538,7 @@ def _fetch_quant_calendar_month_locked(y: int, m: int, ym_key: str):
         f"https://goodstock123.com/api/fundamentals/calendar-dividends?board=1&from={m_start}&to={m_end}&v=2",
         f"https://goodstock123.com/api/fundamentals/calendar-economic?from={m_start}&to={m_end}&v=1",
     ]
-    with ThreadPoolExecutor(max_workers=7) as ex_cal:
+    with ThreadPoolExecutor(max_workers=4 if os.getenv("RENDER") else 7) as ex_cal:
         tv_fut = ex_cal.submit(_get_tv_economic)
         fx_fut = ex_cal.submit(_get_fx_economic)
         earn_raw, ipo_raw, split_raw, div_raw, econ_raw = list(ex_cal.map(_get, cal_urls))
@@ -6111,6 +6111,8 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str, header_a
         today_str = now_str[:10]
 
         if action == "register_profile":
+            if client_ip and not is_admin:
+                _check_rate_limit("register_profile_ip", client_ip, max_req=15, window_sec=3600.0)
             uid = str(body.get("userId") or "").strip()[:64]
             nick = sanitize_html_content(str(body.get("nickname") or "트레이더").strip())[:24]
             if not uid:
@@ -6128,14 +6130,22 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str, header_a
                         for k, v in profiles.items()
                         if isinstance(v, dict) and int(v.get("tier") or 1) <= 1 and int(v.get("ap") or 0) <= 5
                     ]
+                    if not evict_cands:
+                        evict_cands = [
+                            (k, str(v.get("lastRefillDate") or v.get("joined_at") or ""))
+                            for k, v in profiles.items()
+                            if isinstance(v, dict) and int(v.get("tier") or 1) <= 2
+                        ]
                     evict_cands.sort(key=lambda kv: kv[1])
                     for old_k, _ in evict_cands[:max(1, len(profiles) - 1950)]:
                         profiles.pop(old_k, None)
+                raw_av = str(body.get("avatar") or "").strip()[:200]
+                safe_av = raw_av if re.match(r"^https?://", raw_av, re.IGNORECASE) else ""
                 prof = {
                     "id": uid,
                     "nickname": nick or "트레이더",
                     "provider": str(body.get("provider") or "kakao")[:20],
-                    "avatar": sanitize_html_content(str(body.get("avatar") or ""))[:200],
+                    "avatar": safe_av,
                     "ap": 1,
                     "passes": 3,
                     "tier": 1,
@@ -6151,7 +6161,9 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str, header_a
                 if nick:
                     prof["nickname"] = nick
                 if body.get("avatar"):
-                    prof["avatar"] = sanitize_html_content(str(body.get("avatar")))[:200]
+                    raw_av2 = str(body.get("avatar") or "").strip()[:200]
+                    if re.match(r"^https?://", raw_av2, re.IGNORECASE):
+                        prof["avatar"] = raw_av2
                 if prof.get("lastRefillDate") != today_str:
                     prof["lastRefillDate"] = today_str
                     if _safe_int(prof.get("passes"), 0) < 3:
@@ -6163,6 +6175,8 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str, header_a
 
         elif action == "share_vault":
             uid = str(body.get("authorId") or "guest").strip()[:64]
+            if client_ip and not is_admin:
+                _check_rate_limit("share_vault_ip", client_ip, max_req=20, window_sec=3600.0)
             _check_rate_limit("share_vault_user", uid, max_req=12, window_sec=3600.0)
             owner_secret_raw = _enforce_profile_mutation_auth(uid, profiles, body, header_owner_secret, is_admin)
             owner_secret_hash = _hash_owner_secret(owner_secret_raw)
@@ -7409,22 +7423,55 @@ def _summarize_news_item_sync(body: dict) -> dict:
     if cached_sum is not None:
         return cached_sum
 
+    # [v225 P1-15a] Validate news item against server-side live/cached news_wire_cache.json before calling GEMINI_API_KEY
+    verified_item = None
+    try:
+        _nw_obj = None
+        with _MEM_CACHE_LOCK:
+            _mem_nw = _NEWS_WIRE_MEM.get("payload")
+        if isinstance(_mem_nw, dict) and _mem_nw.get("items"):
+            _nw_obj = _mem_nw
+        else:
+            for _nwp in NEWS_WIRE_CACHE_PATHS:
+                if os.path.exists(_nwp):
+                    with open(_nwp, "r", encoding="utf-8") as _nf:
+                        _nw_obj = json.load(_nf)
+                    break
+        _nw_items = _nw_obj.get("items") if isinstance(_nw_obj, dict) else []
+        if isinstance(_nw_items, list):
+            for _cand in _nw_items:
+                if not isinstance(_cand, dict):
+                    continue
+                _cid = str(_cand.get("id") or "").strip()
+                _ctitle = str(_cand.get("title") or "").strip()
+                if (item_id and _cid == item_id) or (title and _ctitle == title):
+                    verified_item = _cand
+                    break
+    except Exception:
+        verified_item = None
+
     gemini_key = (os.getenv("GEMINI_API_KEY") or "").strip()
     result = None
 
-    if gemini_key:
+    if gemini_key and verified_item is not None:
+        v_title = str(verified_item.get("title") or title).strip()[:300]
+        v_title_orig = str(verified_item.get("titleOrig") or "").strip()[:300]
+        v_summary = str(verified_item.get("summary") or "").strip()[:600]
+        v_source = str(verified_item.get("source") or source).strip()[:80]
+        v_market = str(verified_item.get("market") or market).strip().upper()
+        v_kind = str(verified_item.get("kind") or kind).strip().lower()
         prompt = (
             "당신은 객관적이고 중립적인 금융 시장 리서치 요약기입니다. "
             "아래 뉴스/공시 메타데이터를 바탕으로 투자 권유(매수/매도 지시) 없이 사실 중심으로 한국어 3줄 요약을 JSON으로 작성하세요.\n"
-            f"- 시장/구분: {market} / {kind}\n"
-            f"- 출처: {source}\n"
-            f"- 제목: {title}\n"
-            + (f"- 영문 원제: {title_orig}\n" if title_orig else "")
-            + (f"- 본문 발췌: {summary}\n" if summary else "")
+            f"- 시장/구분: {v_market} / {v_kind}\n"
+            f"- 출처: {v_source}\n"
+            f"- 제목: {v_title}\n"
+            + (f"- 영문 원제: {v_title_orig}\n" if v_title_orig else "")
+            + (f"- 본문 발췌: {v_summary}\n" if v_summary else "")
             + '\n반드시 아래 JSON 스키마만 출력하세요:\n'
             '{"bullets": ["핵심 사실 1 (45자 내외)", "핵심 사실 2 (45자 내외)", "체크 포인트 3 (45자 내외)"], "impact": "관련 업종/시장 관점의 중립적 참고 코멘트 1문장"}'
         )
-        for model_name in ("gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.5-flash-lite"):
+        for model_name in ("gemini-2.5-flash", "gemini-2.5-flash-lite"):
             try:
                 api_url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
                 resp = _FAST_HTTP_SESSION.post(
@@ -7588,7 +7635,7 @@ def _fetch_crypto_desk_live_core(prev_warm=None) -> dict:
             pass
         return None
 
-    with ThreadPoolExecutor(max_workers=8) as pool:
+    with ThreadPoolExecutor(max_workers=4 if os.getenv("RENDER") else 8) as pool:
         f_up_mkt = pool.submit(_get_json, "https://api.upbit.com/v1/market/all?isDetails=true")
         f_bithumb = pool.submit(_get_json, "https://api.bithumb.com/public/ticker/ALL_KRW")
         f_okx_spot = pool.submit(_get_json, "https://www.okx.com/api/v5/market/tickers?instType=SPOT")

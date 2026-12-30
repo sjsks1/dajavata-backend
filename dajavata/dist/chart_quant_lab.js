@@ -1139,7 +1139,7 @@
                             kind: 'res',
                             mid: pHi,
                             hi: pHi + halfW,
-                            lo: Math.max(0.01, pHi - halfW),
+                            lo: Math.max(1e-12, pHi * 1e-6, pHi - halfW),
                             pivotIdx: pIdx,
                             confirmIdx: i,
                             confirmTime: candles[i].time,
@@ -2635,12 +2635,12 @@
                 avgGain += g; avgLoss += l;
                 if (i === rsiP) {
                     avgGain /= rsiP; avgLoss /= rsiP;
-                    rsi[i] = (avgGain === 0 && avgLoss === 0) ? null : (avgLoss === 0 ? 100 : 100 - (100 / (1 + avgGain / avgLoss)));
+                    rsi[i] = (avgGain === 0 && avgLoss === 0) ? 50 : (avgLoss === 0 ? 100 : 100 - (100 / (1 + avgGain / avgLoss)));
                 }
             } else {
                 avgGain = (avgGain * (rsiP - 1) + g) / rsiP;
                 avgLoss = (avgLoss * (rsiP - 1) + l) / rsiP;
-                rsi[i] = (avgGain === 0 && avgLoss === 0) ? null : (avgLoss === 0 ? 100 : 100 - (100 / (1 + avgGain / avgLoss)));
+                rsi[i] = (avgGain === 0 && avgLoss === 0) ? 50 : (avgLoss === 0 ? 100 : 100 - (100 / (1 + avgGain / avgLoss)));
             }
         }
         const rsiSig = computeSmaSeries(rsi, 9);
@@ -3219,6 +3219,8 @@
                 alt.push(pv);
             }
         }
+        // [v225 P1-12] Attach raw confirmed pivot stream for causal prefix-invariant ACP backtest
+        alt._rawConfirmed = raw;
         return alt;
     }
 
@@ -3906,10 +3908,11 @@
                 if (withBands) {
                     const variance = vv > 0 ? Math.max(0, wM2 / vv) : 0;
                     const std = Math.sqrt(variance);
+                    const floorP = Math.max(1e-12, vwap * 1e-6);
                     u1[k] = vwap + std;
-                    l1[k] = Math.max(0.0001, vwap - std);
+                    l1[k] = Math.max(floorP, vwap - std);
                     u2[k] = vwap + std * 2;
-                    l2[k] = Math.max(0.0001, vwap - std * 2);
+                    l2[k] = Math.max(floorP, vwap - std * 2);
                 }
             }
             return withBands ? { vwap: out, upper1: u1, lower1: l1, upper2: u2, lower2: l2 } : out;
@@ -3936,19 +3939,39 @@
             if (candles[k].low < candles[initLowIdx].low) initLowIdx = k;
             if (candles[k].high > candles[initHighIdx].high) initHighIdx = k;
         }
+        // [v225 P2-06] O(N) incremental Welford accumulators (eliminates ~150x O(N^2) tail recalculations on 10Y charts)
+        const stepAvwapAcc = (acc, k) => {
+            const c = candles[k];
+            const typ = ((Number(c.high) || 0) + (Number(c.low) || 0) + (Number(c.close) || 0)) / 3;
+            const vol = Number(c.volume) > 0 ? Number(c.volume) : 1;
+            acc.vv += vol;
+            const delta = typ - acc.wMean;
+            acc.wMean += (vol / acc.vv) * delta;
+            acc.wM2 += vol * delta * (typ - acc.wMean);
+            return acc.vv > 0 ? acc.wMean : typ;
+        };
+        const seedAvwapAcc = (anchorIdx, upToIdx) => {
+            const acc = { wMean: 0, wM2: 0, vv: 0, lastVal: null };
+            for (let k = anchorIdx; k <= upToIdx; k++) acc.lastVal = stepAvwapAcc(acc, k);
+            return acc;
+        };
+
         curLowAnchor = { idx: initLowIdx, price: candles[initLowIdx].low, time: candles[initLowIdx].time, isHL: false };
         prevLowPrice = curLowAnchor.price;
-        curLowSeries = calcAvwapFrom(initLowIdx, n - 1);
+        let lowAcc = seedAvwapAcc(initLowIdx, Math.min(n - 1, len * 2 - 1));
         curHighAnchor = { idx: initHighIdx, price: candles[initHighIdx].high, time: candles[initHighIdx].time };
-        curHighSeries = calcAvwapFrom(initHighIdx, n - 1);
+        let highAcc = seedAvwapAcc(initHighIdx, Math.min(n - 1, len * 2 - 1));
 
         for (let i = len * 2; i < n; i++) {
+            let reseededHigh = false;
+            let reseededLow = false;
             // Check newly confirmed swing high
             if (highConfirmAt.has(i)) {
                 const sh = highConfirmAt.get(i);
                 if (!curHighAnchor || sh.price >= curHighAnchor.price * 0.96 || (sh.idx - curHighAnchor.idx) >= 35) {
                     curHighAnchor = sh;
-                    curHighSeries = calcAvwapFrom(sh.idx, n - 1);
+                    highAcc = seedAvwapAcc(sh.idx, i);
+                    reseededHigh = true;
                 }
             }
             // Check newly confirmed swing low -> Brian Shannon Higher-Low Re-anchoring!
@@ -3959,7 +3982,8 @@
                 const lowerReset = curLowAnchor && sl.price < curLowAnchor.price * 0.97 && !activeTrade;
                 if (isHL || stale || lowerReset) {
                     curLowAnchor = { ...sl, isHL };
-                    curLowSeries = calcAvwapFrom(sl.idx, n - 1);
+                    lowAcc = seedAvwapAcc(sl.idx, i);
+                    reseededLow = true;
                     if (isHL) {
                         anchorChanges.push({ idx: sl.idx, time: sl.time, price: sl.price, isHL: true });
                     }
@@ -3967,8 +3991,8 @@
                 prevLowPrice = sl.price;
             }
 
-            const vLow = curLowSeries[i];
-            const vHigh = curHighSeries[i];
+            const vLow = reseededLow ? lowAcc.lastVal : stepAvwapAcc(lowAcc, i);
+            const vHigh = reseededHigh ? highAcc.lastVal : stepAvwapAcc(highAcc, i);
             activeLowVal[i] = vLow;
             activeHighVal[i] = vHigh;
             if (!(vLow > 0)) continue;
@@ -10387,7 +10411,7 @@
         if (!list.length) return out;
         const zzPad = Number(a && a.zzLen) || Math.max(4, Math.min(20, Number(state.acpZzLen) || 8));
         const seenBarDir = new Set();
-        // [v149 P1-05] Use non-evicted allCandidates and scan strictly after right-wing pivot confirmation (x1 + zzLen)
+        // [v149 P1-05 / v225 P1-12] Causal non-repainting confirmation: never discard breakouts after right-wing confirmation
         list.forEach((pt) => {
             const confirmedAt = Number.isFinite(pt.confirmedAt) ? pt.confirmedAt : (pt.x1 + zzPad);
             const projEnd = Math.min(candles.length - 2, pt.x1 + Math.max(28, pt.dx || 20));
@@ -12663,7 +12687,8 @@
             const valid = resolveCausalCandidates(eng.signals, wantDir, 0, candles.length, minHorizon);
             const trades = [];
             let eq = 100;
-            const eqPts = [{ label: '시작', val: 100 }];
+            const firstTradeBar = valid.length ? valid[0].idx : 0;
+            const eqPts = [{ label: '시작', val: 100, barIdx: firstTradeBar }];
             let win10 = 0, sum5 = 0, sum10 = 0, sum20 = 0, cnt20 = 0;
             let grossWin = 0, grossLoss = 0, sumMfe = 0, sumMae = 0;
             let nextAllowedIdx = -1;
@@ -12715,7 +12740,7 @@
                 const tStr = formatCandleTime(s.time);
                 const origDateStr = formatCandleTime(s.origTime);
                 const exitDateStr = candles[actualExitIdx] ? formatCandleTime(candles[actualExitIdx].time) : tStr;
-                eqPts.push({ label: tStr, val: eq });
+                eqPts.push({ label: tStr, val: eq, barIdx: Math.min(candles.length - 1, actualExitIdx) });
                 trades.push({
                     ...s,
                     dateStr: tStr,
@@ -12734,16 +12759,18 @@
             const isValid = resolveCausalCandidates(eng.signals, wantDir, 0, oosSplitIdx, minHorizon);
             let isNextAllowedIdx = -1;
             let isCount = 0, isWins = 0, isEq = 100;
-            const isEqPts = [{ label: '시작', val: 100 }];
+            const isFirstBar = isValid.length ? isValid[0].idx : 0;
+            const isEqPts = [{ label: '시작', val: 100, barIdx: isFirstBar }];
             for (let vi = 0; vi < isValid.length; vi++) {
                 const s = isValid[vi];
                 if (useNonOverlap && s.idx < isNextAllowedIdx) continue;
                 const entry = candles[s.idx].close;
                 if (!(entry > 0)) continue;
-                let r10;
+                let r10, isExIdx = s.idx + 10;
                 if (exitMode === 'atr_trail') {
                     const sim = simAtrTrailReturn(s.idx, s.dir, feePct, oosSplitIdx - 1);
                     r10 = sim.ret;
+                    isExIdx = sim.exitIdx;
                     if (useNonOverlap) isNextAllowedIdx = sim.exitIdx + 1;
                 } else {
                     if (useNonOverlap) isNextAllowedIdx = s.idx + 10;
@@ -12753,21 +12780,22 @@
                 isCount++;
                 if (r10 > 0) isWins++;
                 isEq *= (1 + Math.max(-99, r10) / 100);
-                isEqPts.push({ label: formatCandleTime(s.time), val: isEq });
+                isEqPts.push({ label: formatCandleTime(s.time), val: isEq, barIdx: Math.min(oosSplitIdx - 1, isExIdx) });
             }
             const oosValid = resolveCausalCandidates(eng.signals, wantDir, oosSplitIdx, candles.length, minHorizon);
             let oosNextAllowedIdx = 0;
             let oosCount = 0, oosWins = 0, oosEq = isEq;
-            const oosEqPts = [{ label: 'OOS 시작', val: isEq }];
+            const oosEqPts = [{ label: 'OOS 시작', val: isEq, barIdx: Math.min(candles.length - 1, oosSplitIdx) }];
             for (let vi = 0; vi < oosValid.length; vi++) {
                 const s = oosValid[vi];
                 if (useNonOverlap && s.idx < oosNextAllowedIdx) continue;
                 const entry = candles[s.idx].close;
                 if (!(entry > 0)) continue;
-                let r10;
+                let r10, oosExIdx = s.idx + 10;
                 if (exitMode === 'atr_trail') {
                     const sim = simAtrTrailReturn(s.idx, s.dir, feePct, candles.length - 1);
                     r10 = sim.ret;
+                    oosExIdx = sim.exitIdx;
                     if (useNonOverlap) oosNextAllowedIdx = sim.exitIdx + 1;
                 } else {
                     if (useNonOverlap) oosNextAllowedIdx = s.idx + 10;
@@ -12777,7 +12805,7 @@
                 oosCount++;
                 if (r10 > 0) oosWins++;
                 oosEq *= (1 + Math.max(-99, r10) / 100);
-                oosEqPts.push({ label: formatCandleTime(s.time), val: oosEq });
+                oosEqPts.push({ label: formatCandleTime(s.time), val: oosEq, barIdx: Math.min(candles.length - 1, oosExIdx) });
             }
             const isWinRate = isCount > 0 ? (isWins / isCount) * 100 : 0;
             const oosWinRate = oosCount > 0 ? (oosWins / oosCount) * 100 : 0;
@@ -12882,14 +12910,20 @@
             let bhFinalPct = null;
             if (Array.isArray(candles) && candles.length >= 2) {
                 const trsAll = Array.isArray(res.trades) ? res.trades : [];
-                const startBar = (trsAll.length && Number.isFinite(trsAll[0].idx)) ? Math.max(0, Math.min(candles.length - 2, trsAll[0].idx)) : 0;
-                const endBar = candles.length - 1;
+                // [v225 P1-11] Chronologically align Buy-and-Hold curve 1:1 to each strategy point's barIdx & OOS divider
+                const firstPtBar = (pts[0] && Number.isFinite(pts[0].barIdx)) ? pts[0].barIdx : ((trsAll.length && Number.isFinite(trsAll[0].idx)) ? trsAll[0].idx : 0);
+                const startBar = Math.max(0, Math.min(candles.length - 2, firstPtBar));
+                const lastPtBar = (pts.length && Number.isFinite(pts[pts.length - 1].barIdx)) ? pts[pts.length - 1].barIdx : (candles.length - 1);
+                const endBar = Math.max(startBar, Math.min(candles.length - 1, lastPtBar));
                 const baseCl = Number(candles[startBar] && candles[startBar].close);
                 const endCl = Number(candles[endBar] && candles[endBar].close);
                 if (baseCl > 0 && endCl > 0 && pts.length >= 2) {
                     bhFinalPct = ((endCl / baseCl) - 1) * 100;
                     for (let i = 0; i < pts.length; i++) {
-                        const bi = Math.round(startBar + (i / (pts.length - 1)) * (endBar - startBar));
+                        const biRaw = Number.isFinite(pts[i] && pts[i].barIdx)
+                            ? pts[i].barIdx
+                            : Math.round(startBar + (i / (pts.length - 1)) * (endBar - startBar));
+                        const bi = Math.max(0, Math.min(candles.length - 1, biRaw));
                         const cl = Number(candles[bi] && candles[bi].close) || baseCl;
                         bhVals.push(100 * (cl / baseCl));
                     }
@@ -13108,7 +13142,7 @@
                             const r = Number(t.r10 || 0);
                             if (r > 0) {
                                 winsS++; sumW += r; curLossRun = 0;
-                            } else {
+                            } else if (r < 0) {
                                 cntL++; sumL += Math.abs(r); curLossRun++;
                                 if (curLossRun > maxLossRun) maxLossRun = curLossRun;
                             }

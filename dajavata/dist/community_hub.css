@@ -1132,7 +1132,8 @@ body.light-theme .mh-daily-ai-badge { background: #e0f2fe !important; color: #03
 body.light-theme .mh-daily-ai-head span[style*="#94a3b8"] { color: #475569 !important; }
 body.light-theme .mh-daily-ai-banner strong { color: #0f172a !important; }
 body.light-theme .mh-daily-ai-banner div[style*="#cbd5e1"] { color: #334155 !important; }
-body.light-theme .mh-daily-ai-banner button[data-ai-brief-theme] { color: #0369a1 !important; background: #e0f2fe !important; border-color: #7dd3fc !important; }
+body.light-theme .mh-daily-ai-banner button[data-ai-brief-theme],
+body.light-theme .mh-daily-ai-banner span[style*="#93c5fd"] { color: #0369a1 !important; background: #e0f2fe !important; border-color: #7dd3fc !important; }
 body.light-theme .mh-idx-card { background: #ffffff; border-color: #cbd5e1; }
 body.light-theme .mh-idx-mini-cell { background: #f8fafc; border-color: #e2e8f0; }
 body.light-theme .mh-idx-mini-cell span[style*="#e2e8f0"],
@@ -1811,8 +1812,10 @@ body.light-theme .mh-bs-pill.weak {
     color: #0369a1;
 }
 /* [v207 P1-16] Light + Global Color Flip placed after light-theme overrides so bg/border/ink stay matched */
-body.light-theme.global-colors-theme .mh-bc-up { color: #047857; }
-body.light-theme.global-colors-theme .mh-bc-dn { color: #b91c1c; }
+body.light-theme.global-colors-theme .mh-bc-up { color: #047857 !important; }
+body.light-theme.global-colors-theme .mh-bc-dn { color: #b91c1c !important; }
+body.light-theme.global-colors-theme .mh-idx-chg.up { color: #047857 !important; }
+body.light-theme.global-colors-theme .mh-idx-chg.down { color: #b91c1c !important; }
 body.light-theme.global-colors-theme .mh-bs-pill.strong {
     background: #d1fae5;
     border-color: #6ee7b7;
@@ -1831,7 +1834,7 @@ body.light-theme .mh-tm-search-input {
     color: #0f172a;
 }
 body.light-theme .mh-tm-search-cnt {
-    color: #0284c7;
+    color: #0369a1;
 }
 body.light-theme .mh-tm-search-clear {
     background: #e2e8f0;

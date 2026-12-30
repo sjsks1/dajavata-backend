@@ -439,6 +439,11 @@
             if (document.body) document.body.classList.remove('cs-mob-fs-lock');
             const fsWrap = document.querySelector('#cs-chart-wrapper.cs-mobile-fullscreen');
             if (fsWrap) fsWrap.classList.remove('cs-mobile-fullscreen');
+            const fsBtn = document.querySelector('#cs-mob-chart-controls [data-mact="fullscreen"]');
+            if (fsBtn) {
+                fsBtn.classList.remove('active');
+                fsBtn.setAttribute('aria-expanded', 'false');
+            }
             setTimeout(syncBottomNavActive, 120);
         });
         window.addEventListener('orientationchange', () => {

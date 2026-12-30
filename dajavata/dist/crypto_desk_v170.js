@@ -1120,7 +1120,7 @@
                 const sym = String(r.symbol).toUpperCase();
                 // [v176 D-19] Never overwrite newer live WS observation with older snapshot row
                 if (state.wsPrices && state.wsPrices[sym] && state.wsPrices[sym].price > 0) return;
-                evaluateKimpAlerts(sym, Number(r.kimp_pct), snapTs);
+                evaluateKimpAlerts(sym, getEffectiveKimpVal(r), snapTs);
             });
         }
 
@@ -1231,6 +1231,10 @@
                 if (Number.isFinite(v) && v >= 0 && v <= 5) {
                     state.fundFeeRtPct = v;
                     try { localStorage.setItem(FUND_FEE_LS_KEY, String(v)); } catch (e) {}
+                    root.querySelectorAll('[data-fund-fee-preset]').forEach(b => {
+                        const pv = Number(b.getAttribute('data-fund-fee-preset'));
+                        b.classList.toggle('is-active', Number.isFinite(pv) && Math.abs(pv - v) < 1e-6);
+                    });
                     patchSubTabBodyOnly();
                 }
             };

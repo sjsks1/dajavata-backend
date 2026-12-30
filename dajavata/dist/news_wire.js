@@ -1572,6 +1572,8 @@
                             state.readIds = state.readIds.filter(x => x !== cid);
                             saveReadIds();
                             curCard.classList.remove('is-read');
+                            const rb = curCard.querySelector('.nw-read-badge');
+                            if (rb) rb.remove();
                             const ub = document.getElementById('nw-btn-unread');
                             if (ub) ub.textContent = `👁️ 미열람만 (${state.items.filter((x) => !state.readIdSet.has(x.id)).length})`;
                         } else {

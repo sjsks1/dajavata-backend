@@ -784,12 +784,9 @@
 
         while (queue.length && window.ChartFormulaEngine) {
             const cur = queue.shift();
-            const codeBlob = cur.kind === 'indicator'
-                ? `${(cur.plots || []).map(p => p.code || '').join('\n')}\n${cur.buySignalCode || ''}\n${cur.sellSignalCode || ''}`
-                : (cur.kind === 'barcolor'
-                    ? (cur.rules || []).map(r => r.code || '').join('\n')
-                    : (cur.kind === 'shading' ? `${cur.bullCode || ''}\n${cur.bearCode || ''}` : (cur.code || '')));
-            const refs = window.ChartFormulaEngine.extractReferencedFunctions(codeBlob);
+            const refs = typeof window.ChartFormulaEngine.extractReferencedFunctionsFromFormula === 'function'
+                ? window.ChartFormulaEngine.extractReferencedFunctionsFromFormula(cur)
+                : [];
             refs.forEach(fnName => {
                 const uf = ufByName.get(fnName);
                 if (uf && !includedIds.has(uf.id)) {

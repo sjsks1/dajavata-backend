@@ -1452,7 +1452,7 @@
             }
             const e = curMae * mult;
             upper[i] = mid[i] + e;
-            lower[i] = Math.max(0.0001, mid[i] - e);
+            lower[i] = Math.max(1e-12, mid[i] * 1e-6, mid[i] - e);
             if (i >= 22 && upper[i - 1] != null && lower[i - 1] != null) {
                 if (lows[i - 1] <= lower[i - 1] && closes[i] > lower[i] && closes[i] > candles[i].open) {
                     signals.push({ idx: i, time: candles[i].time, dir: 1, price: closes[i], label: '▲ 커널 과매도 반전' });
