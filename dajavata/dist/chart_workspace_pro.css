@@ -3637,9 +3637,51 @@ body.global-colors-theme .tv2-cpat-badge.is-bear { background: rgba(185, 28, 28,
 /* TV2-08 Strategy Tester Pro */
 .tv2-st-controls {
     display: grid;
-    grid-template-columns: 2fr repeat(4, 1fr) auto;
+    grid-template-columns: minmax(180px, 2fr) repeat(4, minmax(76px, 1fr));
     gap: 8px;
     margin-bottom: 12px;
+    align-items: end;
+}
+.tv2-st-controls > button {
+    min-height: 33px;
+    white-space: nowrap;
+}
+.tv2-st-oos-grid {
+    margin: 8px 0 12px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    border: 1px solid rgba(56, 189, 248, 0.3);
+    background: rgba(15, 23, 42, 0.45);
+}
+.tv2-st-oos-title {
+    font-size: 11.5px;
+    font-weight: 700;
+    margin-bottom: 6px;
+    color: #7dd3fc;
+}
+.tv2-st-oos-tbl {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 4px;
+    font-size: 11.5px;
+}
+.tv2-st-oos-tbl th {
+    font-size: 11px;
+    color: #cbd5e1;
+}
+body.light-theme .tv2-st-oos-grid {
+    background: #f8fafc;
+    border-color: #cbd5e1;
+}
+body.light-theme .tv2-st-oos-title {
+    color: #0369a1;
+}
+body.light-theme .tv2-st-oos-tbl th {
+    color: #334155;
+}
+body.oled-black-theme:not(.light-theme) .tv2-st-oos-grid {
+    background: #050507;
+    border-color: rgba(56, 189, 248, 0.28);
 }
 .tv2-st-field { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: #94a3b8; font-weight: 700; }
 .tv2-st-kpis {

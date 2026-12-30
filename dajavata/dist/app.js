@@ -1824,7 +1824,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 window.QuantHub.navigate(resolvedQTab, { skipUrlPush: true, market: resolvedMarket });
                 return true;
             }
-            if (view === 'community' && window.CommunityHub) {
+            if ((view === 'community' || view === 'community-hub') && window.CommunityHub) {
                 currentMode = 'community';
                 if (window.ChartScanner) window.ChartScanner.hide();
                 window.CommunityHub.navigate(tab || 'community-vault', { skipUrlPush: true });
@@ -4892,7 +4892,11 @@ document.addEventListener('DOMContentLoaded', () => {
     // 네이버 실시간 호가/시세 동기화 함수
     async function syncRealtimeStockQuotes(list) {
         if (!list || list.length === 0) return;
-        const codes = list.map(s => s.code).filter(Boolean);
+        const codes = list.map(s => String(s && s.code || '').trim().toUpperCase()).filter(c => {
+            if (!c || c.startsWith('KRW-')) return false;
+            if (typeof window.dajavataIsUsStock === 'function' && window.dajavataIsUsStock(c)) return false;
+            return /^[0-9][0-9A-Z]{5}$/.test(c);
+        });
         if (codes.length === 0) return;
 
         try {
@@ -5259,8 +5263,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 console.error('Error fetching stock data:', error);
                 tbody.innerHTML = `<tr><td colspan="12" class="center" style="padding: 40px;">
                     <div style="color: #ef4444; font-weight: 600; margin-bottom: 8px;">종목 데이터를 불러오는 데 실패했습니다.</div>
-                    <button onclick="window.location.reload()" style="background: var(--primary, #3b82f6); color: #fff; border: none; padding: 6px 14px; border-radius: 6px; cursor: pointer; font-size: 13px;">새로고침</button>
+                    <button type="button" class="dj-stock-retry-reload" style="background: var(--primary, #3b82f6); color: #fff; border: none; padding: 6px 14px; border-radius: 6px; cursor: pointer; font-size: 13px;">새로고침</button>
                 </td></tr>`;
+                const retryBtn = tbody.querySelector('.dj-stock-retry-reload');
+                if (retryBtn) retryBtn.addEventListener('click', () => window.location.reload());
             }
         });
     });

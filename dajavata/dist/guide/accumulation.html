@@ -15,7 +15,7 @@
   <meta name="twitter:card" content="summary_large_image">
   <meta name="theme-color" content="#0a0b10">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebPage","name":"외국인·기관 추정 매집 가격대 & 미국 대량거래 VPVR | DAJAVATA(다자바타)","description":"KRX 일별 외국인·기관 순매수 기반 Running Inventory 추정 평단가와 미국 종목 거래량 가중 매물대(VPVR) 분석 가이드.","url":"https://dajavata.com/guide/accumulation","inLanguage":"ko-KR"},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"DAJAVATA 메인","item":"https://dajavata.com/"},{"@type":"ListItem","position":2,"name":"기능 가이드","item":"https://dajavata.com/guide/"},{"@type":"ListItem","position":3,"name":"매집대·VPVR","item":"https://dajavata.com/guide/accumulation"}]}]}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebPage","name":"외국인·기관 추정 매집 가격대 & 미국 대량거래 VPVR | DAJAVATA(다자바타)","description":"KRX 일별 외국인·기관 순매수 기반 Running Inventory 추정 평단가와 미국 종목 거래량 가중 매물대(VPVR) 분석 가이드.","url":"https://dajavata.com/guide/accumulation","inLanguage":"ko-KR","publisher":{"@type":"Organization","@id":"https://dajavata.com/#organization","name":"DAJAVATA","url":"https://dajavata.com/"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"DAJAVATA 메인","item":"https://dajavata.com/"},{"@type":"ListItem","position":2,"name":"기능 가이드","item":"https://dajavata.com/guide/"},{"@type":"ListItem","position":3,"name":"매집대·VPVR","item":"https://dajavata.com/guide/accumulation"}]},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"외국인 추정 매집가보다 현재 주가가 낮으면 무조건 저평가인가요?","acceptedAnswer":{"@type":"Answer","text":"아닙니다. 하락 추세(와인스타인 Stage 4)에서는 외국인이 손절·비중 축소 중일 수도 있으므로, 반드시 최근 5~20일 순매수 전환 여부와 추세 구조 전환(CHoCH/포켓피벗)을 함께 확인해야 합니다."}},{"@type":"Question","name":"미국 주식에서 외인/기관 매집대 버튼이 비활성화되거나 VPVR로 바뀌는 이유는 무엇인가요?","acceptedAnswer":{"@type":"Answer","text":"미국 거래소는 한국 KRX처럼 일별 주체별(외국인/기관) 순매수를 공개하지 않기 때문입니다. 가짜 추정치를 만들지 않고 실제 체결 거래량 기반 VPVR·AVWAP·SEC Form 4 내부자 공시로 투명하게 대체 제공합니다."}},{"@type":"Question","name":"매집대 오버레이는 바 리플레이 훈련 중에도 보이나요?","acceptedAnswer":{"@type":"Answer","text":"바 리플레이 중 미래 수급 정보가 유출되는 것을 막기 위해 매집대·미래 알림·내 포지션 오버레이는 자동으로 숨김 처리되어 100% 공정한 과거 훈련 환경을 보장합니다."}}]}]}</script>
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin="anonymous">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
   <style>
@@ -45,6 +45,12 @@
     footer { border-top:1px solid var(--border); background:rgba(15,20,30,0.85); padding:22px 20px; font-size:12.5px; color:var(--muted); }
     .footer-inner { max-width:920px; margin:0 auto; display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; }
     .footer-links { display:flex; gap:12px; flex-wrap:wrap; }
+    h2 { margin: 28px 0 10px; font-size: 18px; color: var(--strong); border-left: 3px solid #3b82f6; padding-left: 10px; }
+    .guide-sec p { margin: 0 0 12px; font-size: 14.5px; color: #cbd5e1; line-height: 1.85; }
+    .faq-list { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+    .faq-item { background: rgba(255,255,255,0.025); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+    .faq-item strong { display: block; color: #93c5fd; font-size: 14.2px; margin-bottom: 5px; }
+    .faq-item p { margin: 0; font-size: 13.8px; color: #cbd5e1; line-height: 1.75; }
     @media (max-width:640px) { .card { padding:20px 16px; } }
   </style>
   <meta name="google-adsense-account" content="ca-pub-1550353566137169">
@@ -63,6 +69,7 @@
         <a href="/guide/risk-calculator">리스크 계산기</a>
         <a href="/guide/us-calendar">증시 캘린더</a>
         <a href="/guide/etf-compare">ETF·RRG</a>
+        <a href="/guide/crypto-desk">크립토 차익</a>
         <a href="/guide/portfolio-xray">포트폴리오 X-Ray</a>
       </nav>
     </div>
@@ -76,6 +83,17 @@
         <div class="mini"><strong>KRX 외국인·기관 추정 평단가</strong><p>최근 거래일 순매수 수량과 OHLC 체결 구간을 결합해 외국인·기관의 핵심 매집 구간과 현재가 괴리율을 시각화합니다.</p></div>
         <div class="mini"><strong>미국주식 VPVR &amp; Anchor VWAP</strong><p>주체별 공시가 없는 미국 종목은 로드된 실제 캔들 거래량 분포(VPVR)와 핵심 매물대(Value Area)로 대체 분석합니다.</p></div>
         <div class="mini"><strong>실측 vs 후보 투명 분리</strong><p>가격 모멘텀 후보와 실제 외인·기관 순매수 실측 확인 데이터를 명확히 구분해 표기합니다.</p></div>
+      </div>
+
+      <div class="guide-deep-wrap">
+      <section class="guide-sec"><h2>1. KRX 외국인·기관 Running Inventory 추정 매집 평단가 산출 방식</h2><p>국내 증시는 거래소가 일별 외국인·기관·개인 순매수 수량과 거래대금을 공시하는 독특한 투명성을 갖고 있습니다. 다자바타는 최근 60~240거래일의 일별 순매수 데이터를 추적하는 Running Inventory(누적 보유 수량 가중 평균) 모델로 외국인과 기관의 추정 매집 평단가와 매집 가격대를 산출합니다. 단순 합산이 아니라 순매도 구간에서의 보유량 감소와 재매집 구간에서의 신규 단가 유입을 반영하므로, 현재 주가가 외국인·기관의 평균 매입 단가 대비 어느 정도 이격(할인/프리미엄)되어 있는지 직관적으로 가늠할 수 있습니다.</p></section>
+      <section class="guide-sec"><h2>2. 미국주식 대량거래 VPVR · 고정구간 FRVP 및 nPOC 활용법</h2><p>미국 주식 시장은 일별 외국인/기관 주체별 순매수 공시가 존재하지 않습니다. 따라서 다자바타는 미국 종목 조회 시 실제 로드된 캔들의 가격대별 거래량 분포(VPVR)와 지정 구간 매물대(FRVP/AVP)를 자동으로 활성화해 최다 거래 가격대(POC), 70% 가치 영역(VAH/VAL), 그리고 아직 주가가 되돌아와 테스트하지 않은 미해소 POC(🧲 nPOC) 자석 구간을 차트에 직접 표시합니다. 이를 통해 기관성 대량 체결이 집중된 실제 지지·저항 매물대를 데이터 기반으로 식별할 수 있습니다.</p></section>
+      <section class="guide-sec"><h2>3. 실전 점검 시 주의사항: 추정치와 실측치의 명확한 구분</h2><p>외국인·기관 추정 평단가는 공개 일별 체결가와 순매수 수량을 조합한 정량적 추정 지표이므로, 장외 대량매매(블록딜)·신주인수권 행사·대차 상환 물량과는 차이가 발생할 수 있습니다. 다자바타는 화면과 리포트에서 &#x27;가격 모멘텀 후보&#x27;와 &#x27;KRX 일별 순매수 실측 확인&#x27;을 엄격히 분리해 표기하며, 항상 이동평균선·거래량·ICT 주문블록(OB)과 교차 검증할 것을 권장합니다.</p></section>
+        <section class="guide-sec"><h2>자주 묻는 질문 (FAQ)</h2><div class="faq-list">
+          <div class="faq-item"><strong>Q. 외국인 추정 매집가보다 현재 주가가 낮으면 무조건 저평가인가요?</strong><p>아닙니다. 하락 추세(와인스타인 Stage 4)에서는 외국인이 손절·비중 축소 중일 수도 있으므로, 반드시 최근 5~20일 순매수 전환 여부와 추세 구조 전환(CHoCH/포켓피벗)을 함께 확인해야 합니다.</p></div>
+          <div class="faq-item"><strong>Q. 미국 주식에서 외인/기관 매집대 버튼이 비활성화되거나 VPVR로 바뀌는 이유는 무엇인가요?</strong><p>미국 거래소는 한국 KRX처럼 일별 주체별(외국인/기관) 순매수를 공개하지 않기 때문입니다. 가짜 추정치를 만들지 않고 실제 체결 거래량 기반 VPVR·AVWAP·SEC Form 4 내부자 공시로 투명하게 대체 제공합니다.</p></div>
+          <div class="faq-item"><strong>Q. 매집대 오버레이는 바 리플레이 훈련 중에도 보이나요?</strong><p>바 리플레이 중 미래 수급 정보가 유출되는 것을 막기 위해 매집대·미래 알림·내 포지션 오버레이는 자동으로 숨김 처리되어 100% 공정한 과거 훈련 환경을 보장합니다.</p></div>
+        </div></section>
       </div>
       <div class="cta-row">
         <a class="btn" href="/?view=scanner&code=000660&tf=1D">매집대 차트에서 바로 확인 →</a>

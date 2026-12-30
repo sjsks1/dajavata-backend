@@ -233,7 +233,19 @@
                         try { qh = await window.dajavataLoadQuantHubCache(); } catch (e) {}
                     }
                     if (!qh) {
-                        qh = await _fetchIntelJson(`data/quant_hub_cache.json?t=${cb}`, 7000);
+                        const [krS, usS] = await Promise.all([
+                            _fetchIntelJson(`data/quant_hub_kr.json?t=${cb}`, 5000),
+                            _fetchIntelJson(`data/quant_hub_us.json?t=${cb}`, 5000)
+                        ]);
+                        if (krS || usS) {
+                            qh = Object.assign({}, krS || {}, usS || {});
+                            qh.market_view = Object.assign({}, (krS && krS.market_view) || {}, (usS && usS.market_view) || {});
+                            qh.rising = Object.assign({}, (krS && krS.rising) || {}, (usS && usS.rising) || {});
+                            qh.promising = Object.assign({}, (krS && krS.promising) || {}, (usS && usS.promising) || {});
+                            qh.money_flow = Object.assign({}, (usS && usS.money_flow) || {}, (krS && krS.money_flow) || {});
+                        } else {
+                            qh = await _fetchIntelJson(`data/quant_hub_cache.json?t=${cb}`, 7000);
+                        }
                     }
                     if (qh && typeof qh === 'object' && (qh.market_view || qh.rising || qh.calendar)) {
                         window._dajavataQuantHubCache = qh;
@@ -1977,8 +1989,19 @@
                             clearTimeout(tid);
                         }
                     };
-                    qh = await fetchQ(`data/quant_hub_cache.json?t=${cb}`)
-                        || await fetchQ(`https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/quant_hub_cache.json?t=${cb}`);
+                    const [krS, usS] = await Promise.all([
+                        fetchQ(`data/quant_hub_kr.json?t=${cb}`),
+                        fetchQ(`data/quant_hub_us.json?t=${cb}`)
+                    ]);
+                    if (krS || usS) {
+                        qh = Object.assign({}, krS || {}, usS || {});
+                        qh.market_view = Object.assign({}, (krS && krS.market_view) || {}, (usS && usS.market_view) || {});
+                        qh.rising = Object.assign({}, (krS && krS.rising) || {}, (usS && usS.rising) || {});
+                        qh.promising = Object.assign({}, (krS && krS.promising) || {}, (usS && usS.promising) || {});
+                    } else {
+                        qh = await fetchQ(`data/quant_hub_cache.json?t=${cb}`)
+                            || await fetchQ(`https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/quant_hub_cache.json?t=${cb}`);
+                    }
                     if (qh) window._dajavataQuantHubCache = qh;
                 }
                 if (qh) {
@@ -5004,7 +5027,7 @@
                 : '';
 
             return `
-                <tr data-wl-sec="${esc(curSecName)}">
+                <tr data-wl-sec="${esc(curSecName)}" data-stock-code="${esc(it.code)}">
                     <td>
                         <div>
                             <strong class="pro-strong-title" style="cursor:pointer;" data-wl-brief="${esc(it.code)}">${esc(it.name)}</strong>
@@ -5216,6 +5239,13 @@
                         delete persisted[cd];
                         delete persisted[uCd];
                         saveAlertStates(persisted);
+                    }
+                    // [v217 P2] Prune deleted symbol from watchlist section mapping
+                    const secCfg = loadWlSections();
+                    if (secCfg && secCfg.map && (cd in secCfg.map || uCd in secCfg.map)) {
+                        delete secCfg.map[cd];
+                        delete secCfg.map[uCd];
+                        saveWlSections(secCfg);
                     }
                 } catch (e) {}
                 saveWatchlist(next);

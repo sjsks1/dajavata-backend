@@ -334,26 +334,34 @@
 
         const rem = nextEv.ts - Date.now();
         const cdStr = formatCountdown(rem);
-        const labelHtml = `<span>🇺🇸 ${escHtml(nextEv.koTitle)}</span><span class="dj-macro-cd-time">${escHtml(cdStr)}</span>`;
+        const lblTxt = `🇺🇸 ${nextEv.koTitle}`;
         const tip = `다음 핵심 거시 일정: ${nextEv.rawTitle} (${nextEv.dateStr}) · 클릭하여 경제 캘린더 열기`;
 
-        if (homeAnchor) {
+        const syncPillDom = (p) => {
+            if (!p) return;
+            p.style.display = 'inline-flex';
+            if (p.getAttribute('data-cal-date') !== nextEv.dateStr) {
+                p.setAttribute('data-cal-date', nextEv.dateStr);
+            }
+            if (p.title !== tip) p.title = tip;
+            let lblEl = p.querySelector('.dj-macro-cd-lbl');
+            let timeEl = p.querySelector('.dj-macro-cd-time');
+            if (!lblEl || !timeEl) {
+                p.innerHTML = `<span class="dj-macro-cd-lbl"></span><span class="dj-macro-cd-time"></span>`;
+                lblEl = p.querySelector('.dj-macro-cd-lbl');
+                timeEl = p.querySelector('.dj-macro-cd-time');
+            }
+            if (lblEl && lblEl.textContent !== lblTxt) lblEl.textContent = lblTxt;
+            if (timeEl && timeEl.textContent !== cdStr) timeEl.textContent = cdStr;
+        };
+
+        if (homeAnchor && homeAnchor.offsetParent !== null) {
             const p = mountMacroPillNextTo(homeAnchor, 'dj-macro-cd-home');
-            if (p) {
-                p.style.display = 'inline-flex';
-                p.setAttribute('data-cal-date', nextEv.dateStr);
-                p.title = tip;
-                p.innerHTML = labelHtml;
-            }
+            syncPillDom(p);
         }
-        if (qhAnchor) {
+        if (qhAnchor && qhAnchor.offsetParent !== null) {
             const p = mountMacroPillNextTo(qhAnchor, 'dj-macro-cd-qh');
-            if (p) {
-                p.style.display = 'inline-flex';
-                p.setAttribute('data-cal-date', nextEv.dateStr);
-                p.title = tip;
-                p.innerHTML = labelHtml;
-            }
+            syncPillDom(p);
         }
     }
 

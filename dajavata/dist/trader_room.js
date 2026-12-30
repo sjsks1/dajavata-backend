@@ -966,6 +966,7 @@
             { key: DB_KEY, label: '트레이더 룸 (시나리오·일지·체크)', type: 'json' },
             { key: 'dajavata_watchlist_v1', label: '실시간 워치리스트·TP/SL', type: 'json' },
             { key: 'dajavata_custom_screeners_v1', label: '나만의 조건검색식', type: 'json' },
+            { key: 'dajavata_scr_delta_v1', label: '스크리너 전일 대비 스냅샷', type: 'json' },
             { key: 'dajavata_user_drawings_v1', label: 'AI 차트 스캐너 작도 전체', type: 'json' },
             { key: 'dajavata_ql_user_presets_v1', label: '차트 지표 커스텀 프리셋', type: 'json' },
             { key: 'dajavata_price_alerts_v1', label: '차트 로컬 가격 알림', type: 'json' },
@@ -2747,7 +2748,7 @@
     function getTradeQtyUnit(market) {
         const up = String(market || '').toUpperCase();
         if (up.includes('FUT') || up.includes('CME')) return '계약';
-        if (up.includes('CRYPTO') || up.includes('COIN')) return '개';
+        if (up.includes('CRYPTO') || up.includes('COIN') || up.includes('UPBIT')) return '개';
         return '주';
     }
 
@@ -5675,9 +5676,13 @@
                         const ep = parseFloat(String(entryInput.value || '').replace(/,/g, '')) || 0;
                         const sp = parseFloat(String(stopInput.value || '').replace(/,/g, '')) || 0;
                         const tp = parseFloat(String(targetInput.value || '').replace(/,/g, '')) || 0;
-                        const fmtPx = (v) => formatAssetVal(v, currentAsset);
-                        const riskVal = Number.isFinite(res.allowedRisk) ? res.allowedRisk : (Number.isFinite(res.netLoss) ? res.netLoss : 0);
-                        const rrVal = Number.isFinite(res.rrRatio) ? res.rrRatio : (Number.isFinite(res.rewardRiskRatio) ? res.rewardRiskRatio : 0);
+                        const fmtPx = (v) => formatAssetVal(v, currentAsset, Number.isFinite(res.priceDecimals) ? res.priceDecimals : null);
+                        const riskVal = (params.includeFees && Number.isFinite(res.netLoss) && res.netLoss > 0)
+                            ? res.netLoss
+                            : (Number.isFinite(res.allowedRisk) ? res.allowedRisk : (Number.isFinite(res.netLoss) ? res.netLoss : 0));
+                        const rrVal = (params.includeFees && Number.isFinite(res.netRrRatio) && res.netRrRatio > 0)
+                            ? res.netRrRatio
+                            : (Number.isFinite(res.rrRatio) ? res.rrRatio : (Number.isFinite(res.rewardRiskRatio) ? res.rewardRiskRatio : 0));
                         const dirTxt = res.direction === 'Short' ? '숏(매도)' : '롱(매수)';
                         const tickStop = Number.isFinite(res.stopTicks) ? ` (${res.stopTicks}틱)` : '';
                         const ticket = [
@@ -7784,7 +7789,8 @@
                 const wAvg = legs.reduce((s, x) => s + x.p * x.q, 0) / totQ;
                 const { cur, oneR } = getEditorBase1R(marketVal, codeVal);
                 const tradeMeta = { market: marketVal, stockCode: codeVal, currency: cur };
-                const _isCryptoKrwSo = String(marketVal || '').toUpperCase().includes('UPBIT') || String(codeVal || '').toUpperCase().startsWith('KRW-');
+                const _isCryptoKrwSo = String(marketVal || '').toUpperCase().includes('UPBIT') || String(codeVal || '').toUpperCase().startsWith('KRW-');
+
                 const fmtAvg = cur === 'KRW' ? (_isCryptoKrwSo && wAvg < 1000 ? snapUpbitKrwPrice(wAvg, 'nearest') : Math.round(wAvg)) : Number(wAvg.toFixed(4));
                 const fmtQty = Number(totQ.toFixed(4));
                 let extra = '';

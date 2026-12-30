@@ -491,7 +491,17 @@
                 const hex = (h >>> 0).toString(16).padStart(8, '0');
                 return 'kakao_u_' + hex + (asciiClean.replace(/_+/g, '') ? '_' + asciiClean.replace(/_+/g, '').slice(0, 12) : '');
             };
-            const uid = syncCode ? buildSyncUid(syncCode) : (cur ? cur.id : ('kakao_' + nick.replace(/\s+/g, '_')));
+            const randomUidSuffix = () => {
+                try {
+                    const buf = new Uint8Array(4);
+                    if (window.crypto && typeof window.crypto.getRandomValues === 'function') {
+                        window.crypto.getRandomValues(buf);
+                        return Array.from(buf, b => b.toString(16).padStart(2, '0')).join('');
+                    }
+                } catch (e) {}
+                return Math.floor(Math.random() * 0xffffffff).toString(16).padStart(8, '0');
+            };
+            const uid = syncCode ? buildSyncUid(syncCode) : (cur ? cur.id : ('kakao_' + nick.replace(/\s+/g, '_') + '_' + randomUidSuffix()));
             const today = getKstTodayIso();
             const newProfile = {
                 id: uid,
@@ -1705,9 +1715,11 @@
                     <span style="color:#38bdf8;">🎯 진입: ${Number(it.entryPrice).toLocaleString()}</span>
                     <span style="color:#34d399;">🚀 목표(TP): ${Number(it.targetPrice).toLocaleString()}</span>
                     <span style="color:#f87171;">✂️ 손절(SL): ${Number(it.stopPrice).toLocaleString()}</span>
-                    <button type="button" onclick="this.parentElement.parentElement.remove()" style="background:transparent; border:none; color:#94a3b8; cursor:pointer; font-size:14px;">✕</button>
+                    <button type="button" class="al-vault-banner-close" style="background:transparent; border:none; color:#94a3b8; cursor:pointer; font-size:14px;">✕</button>
                 </div>
             `;
+            const closeBtn = banner.querySelector('.al-vault-banner-close');
+            if (closeBtn) closeBtn.addEventListener('click', () => banner.remove());
         };
         setTimeout(() => mountBanner(20), 60);
     }
@@ -3848,7 +3860,32 @@
                         .finally(() => clearTimeout(tid));
                 };
                 window._dajavataQuantHubPromise = (async () => {
-                    const localD = await fetchQ(`data/quant_hub_cache.json?t=${cb}`, 3500);
+                    // [v217 Payload Diet] 분할 경량 JSON(kr + us)을 우선 병렬 로드(~1.9MB, 캘린더 933KB 제외)하고 실패 시 통합 캐시 폴백
+                    const mergeSplit = (kr, us) => {
+                        if (!kr && !us) return null;
+                        const out = Object.assign({}, kr || {}, us || {});
+                        out.updated_at = (kr && kr.updated_at) || (us && us.updated_at) || '';
+                        out.market_view = Object.assign({}, (kr && kr.market_view) || {}, (us && us.market_view) || {});
+                        out.rising = Object.assign({}, (kr && kr.rising) || {}, (us && us.rising) || {});
+                        out.promising = Object.assign({}, (kr && kr.promising) || {}, (us && us.promising) || {});
+                        out.ranking = Object.assign({}, (kr && kr.ranking) || {}, (us && us.ranking) || {});
+                        out.money_flow = Object.assign({}, (us && us.money_flow) || {}, (kr && kr.money_flow) || {});
+                        if (kr && kr.etf_kr) out.etf_kr = kr.etf_kr;
+                        if (us && us.etf_us) out.etf_us = us.etf_us;
+                        if (us && us.gurus) out.gurus = us.gurus;
+                        return out;
+                    };
+                    const [krD, usD] = await Promise.all([
+                        fetchQ(`data/quant_hub_kr.json?t=${cb}`, 3500),
+                        fetchQ(`data/quant_hub_us.json?t=${cb}`, 3500)
+                    ]);
+                    const splitMerged = mergeSplit(krD, usD);
+                    const splitHasMf = !!(splitMerged && splitMerged.money_flow && ((splitMerged.money_flow.mmf && splitMerged.money_flow.mmf.length) || (splitMerged.money_flow.krDepositSeries && splitMerged.money_flow.krDepositSeries.length)));
+                    if (splitMerged && isFreshKst(splitMerged.updated_at) && splitHasMf) {
+                        window._dajavataQuantHubCache = splitMerged;
+                        return splitMerged;
+                    }
+                    const localD = splitMerged || await fetchQ(`data/quant_hub_cache.json?t=${cb}`, 3500);
                     const localHasMf = !!(localD && localD.money_flow && ((localD.money_flow.mmf && localD.money_flow.mmf.length) || (localD.money_flow.krDepositSeries && localD.money_flow.krDepositSeries.length)));
                     if (localD && isFreshKst(localD.updated_at) && localHasMf) {
                         window._dajavataQuantHubCache = localD;
@@ -6509,7 +6546,8 @@
 
         try {
             const params = new URLSearchParams(window.location.search);
-            if (params.get('view') === 'community' && !window._dajavataUserNavigated) {
+            const vParam = params.get('view');
+            if ((vParam === 'community' || vParam === 'community-hub') && !window._dajavataUserNavigated) {
                 const box = document.getElementById('community-hub-container');
                 if (!isMainHomeVisible(box)) {
                     window.CommunityHub.navigate(params.get('tab') || 'community-vault', { skipUrlPush: true });

@@ -807,10 +807,27 @@
         return state.eventsLoading;
     }
 
-    function candleTimeToYmd(t) {
+    const _nyYmdFmt = (() => {
+        try {
+            return new Intl.DateTimeFormat('en-CA', {
+                timeZone: 'America/New_York',
+                year: 'numeric',
+                month: '2-digit',
+                day: '2-digit'
+            });
+        } catch (e) { return null; }
+    })();
+
+    function candleTimeToYmd(t, isUs = false) {
         if (typeof t === 'string') return t.slice(0, 10);
         if (typeof t === 'number' && Number.isFinite(t)) {
             const ms = t > 1e12 ? t : t * 1000;
+            if (isUs && _nyYmdFmt) {
+                try {
+                    const s = _nyYmdFmt.format(new Date(ms));
+                    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+                } catch (e) {}
+            }
             const d = new Date(ms + 9 * 3600 * 1000);
             return d.toISOString().slice(0, 10);
         }
@@ -889,7 +906,10 @@
         tip.style.left = `${Math.round(left)}px`;
     }
 
+    let _evRenderSeq = 0;
+
     async function renderEventMarkers() {
+        const mySeq = ++_evRenderSeq;
         const host = document.getElementById('cs-chart-canvas-box');
         if (!host) return;
         let strip = document.getElementById('tvp-event-strip');
@@ -905,23 +925,29 @@
             if (strip) strip.innerHTML = '';
             return;
         }
+        const reqCode = String(st.selectedStockCode || '').trim().toUpperCase();
 
         const cache = await loadEventsCache();
-        if (!state.eventsEnabled) return;
+        if (mySeq !== _evRenderSeq || !state.eventsEnabled) return;
+        const latestSt = getScannerState();
+        if (!latestSt || String(latestSt.selectedStockCode || '').trim().toUpperCase() !== reqCode) return;
+        const isUsSym = typeof window.dajavataIsUsStock === 'function'
+            ? !!window.dajavataIsUsStock(reqCode)
+            : (!/^KRW-/i.test(reqCode) && !/^[0-9][0-9A-Z]{5}$/.test(reqCode));
 
         // Build YMD -> candle.time map for visible/causal candles ONLY (zero lookahead!)
         const ymdToTime = new Map();
         let minYmd = '9999-99-99';
         let maxYmd = '0000-00-00';
         for (let i = 0; i < candles.length; i++) {
-            const ymd = candleTimeToYmd(candles[i].time);
+            const ymd = candleTimeToYmd(candles[i].time, isUsSym);
             if (!ymd) continue;
             ymdToTime.set(ymd, candles[i].time);
             if (ymd < minYmd) minYmd = ymd;
             if (ymd > maxYmd) maxYmd = ymd;
         }
 
-        const code = String(st.selectedStockCode || '').trim().toUpperCase();
+        const code = reqCode;
         const stockEvents = (cache.byCode[code] || []).concat(cache.macro || []);
         const ts = st.chartInstance.timeScale();
         const hostW = host.clientWidth || 0;

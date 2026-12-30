@@ -1,5 +1,62 @@
-/* DAJAVATA Lightweight PWA Service Worker (Cache-First for ?v= Static Assets, Network-First for HTML/Data/API) */
-const SW_CACHE = 'dajavata-static-v219';
+/* DAJAVATA Lightweight PWA Service Worker (Cache-First for ?v= Static Assets, Network-First + Bounded Runtime Cache for HTML/Pages) */
+const SW_CACHE = 'dajavata-static-v220';
+const SW_RUNTIME_CACHE = 'dajavata-runtime-v1';
+const SW_RUNTIME_MAX = 80;
+
+function trimRuntimeCache(cache) {
+    return cache.keys().then((keys) => {
+        if (keys.length <= SW_RUNTIME_MAX) return;
+        const drop = keys.slice(0, keys.length - SW_RUNTIME_MAX);
+        return Promise.all(drop.map((k) => cache.delete(k)));
+    }).catch(() => { });
+}
+
+function buildOfflineResponse(isNav) {
+    if (!isNav) {
+        return new Response('Offline — 네트워크 연결을 확인해주세요.', {
+            status: 503,
+            statusText: 'Service Unavailable',
+            headers: { 'Content-Type': 'text/plain; charset=utf-8' }
+        });
+    }
+    const html = `<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>오프라인 — 다자바타 (DAJAVATA)</title>
+<style>
+:root{color-scheme:dark light;--bg:#0b1220;--card:#111c30;--bd:rgba(148,163,184,.24);--tx:#e2e8f0;--mu:#94a3b8;--ac:#38bdf8}
+@media(prefers-color-scheme:light){:root{--bg:#f8fafc;--card:#ffffff;--bd:#cbd5e1;--tx:#0f172a;--mu:#475569;--ac:#0284c7}}
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--tx);font-family:-apple-system,BlinkMacSystemFont,'Pretendard','Noto Sans KR',sans-serif;padding:24px}
+.box{max-width:440px;width:100%;background:var(--card);border:1px solid var(--bd);border-radius:16px;padding:28px 24px;text-align:center;box-shadow:0 16px 40px rgba(0,0,0,.22)}
+.ico{font-size:38px;margin-bottom:10px}
+h1{margin:0 0 8px;font-size:20px;font-weight:800}
+p{margin:0 0 18px;font-size:14px;line-height:1.6;color:var(--mu)}
+.btns{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+a,button{padding:10px 16px;border-radius:10px;font-weight:700;font-size:13.5px;cursor:pointer;text-decoration:none;border:1px solid var(--bd)}
+.pri{background:var(--ac);color:#fff;border-color:transparent}
+.sec{background:transparent;color:var(--tx)}
+</style>
+</head>
+<body>
+<main class="box">
+  <div class="ico" aria-hidden="true">📡</div>
+  <h1>네트워크 연결이 끊겼습니다</h1>
+  <p>현재 오프라인 상태이며 이 페이지는 로컬 캐시에 저장되어 있지 않습니다. 인터넷 연결을 확인한 뒤 다시 시도해 주세요.</p>
+  <div class="btns">
+    <button type="button" class="pri" onclick="location.reload()">↻ 다시 시도</button>
+    <a class="sec" href="/">🏠 다자바타 홈으로</a>
+  </div>
+</main>
+</body>
+</html>`;
+    return new Response(html, {
+        status: 503,
+        statusText: 'Service Unavailable',
+        headers: { 'Content-Type': 'text/html; charset=utf-8' }
+    });
+}
 
 self.addEventListener('install', (event) => {
     event.waitUntil(
@@ -13,8 +70,8 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
     event.waitUntil(
         caches.keys().then((keys) =>
-            // [P2-09] dajavata-static- 접두사 캐시만 정리하여 향후 데이터/이미지 캐시 보호
-            Promise.all(keys.filter((k) => k.startsWith('dajavata-static-') && k !== SW_CACHE).map((k) => caches.delete(k)))
+            // [P2-09] dajavata-static- 접두사 구버전 캐시만 정리하여 런타임 캐시 보존
+            Promise.all(keys.filter((k) => (k.startsWith('dajavata-static-') && k !== SW_CACHE) || (k.startsWith('dajavata-runtime-') && k !== SW_RUNTIME_CACHE)).map((k) => caches.delete(k)))
         ).then(() => self.clients.claim())
     );
 });
@@ -77,35 +134,32 @@ self.addEventListener('fetch', (event) => {
         return;
     }
 
-    // [P2-09] SPA 루트 셸(/ 또는 /index.html?view=...)만 '/' 키로 정규화하고,
-    // 독립 정적 HTML(/company/, /learning/, /math/, /about, /privacy, /terms, /contact 등)은 개별 경로 보존
+    // [P2-09 / v217] SPA 루트 셸(/ 또는 /index.html?view=...)만 '/' 키로 SW_CACHE에 보존하고,
+    // 기타 비버전 런타임 HTML/자산은 최대 80건 FIFO 제한이 걸린 SW_RUNTIME_CACHE에 보관
     const isRootSpaNav = req.mode === 'navigate' && (url.pathname === '/' || url.pathname === '/index.html');
     const cacheKey = isRootSpaNav ? new Request(url.origin + '/', { method: 'GET' }) : req;
+    const targetCacheName = isRootSpaNav ? SW_CACHE : SW_RUNTIME_CACHE;
 
-    // HTML / CSS / JS 정적 파일은 Network-First (오프라인 시 캐시 폴백, 미캐시 시 503 응답 보장)
+    // HTML / CSS / JS 정적 파일은 Network-First (오프라인 시 캐시 폴백, 미캐시 시 브랜디드 503 응답 보장)
     event.respondWith(
         fetch(req)
             .then((res) => {
                 if (res && res.ok && !res.redirected && res.type === 'basic') {
                     const clone = res.clone();
-                    event.waitUntil(caches.open(SW_CACHE).then((c) => c.put(cacheKey, clone)).catch(() => { }));
+                    event.waitUntil(
+                        caches.open(targetCacheName)
+                            .then((c) => c.put(cacheKey, clone).then(() => targetCacheName === SW_RUNTIME_CACHE ? trimRuntimeCache(c) : undefined))
+                            .catch(() => { })
+                    );
                 }
                 return res;
             })
             .catch(() => caches.match(cacheKey).then((hit) => {
                 if (hit) return hit;
                 if (isRootSpaNav) {
-                    return caches.match('/').then((homeHit) => homeHit || new Response('Offline — 네트워크 연결을 확인해주세요.', {
-                        status: 503,
-                        statusText: 'Service Unavailable',
-                        headers: { 'Content-Type': 'text/plain; charset=utf-8' }
-                    }));
+                    return caches.match('/').then((homeHit) => homeHit || buildOfflineResponse(true));
                 }
-                return new Response('Offline — 네트워크 연결을 확인해주세요.', {
-                    status: 503,
-                    statusText: 'Service Unavailable',
-                    headers: { 'Content-Type': 'text/plain; charset=utf-8' }
-                });
+                return buildOfflineResponse(req.mode === 'navigate');
             }))
     );
 });

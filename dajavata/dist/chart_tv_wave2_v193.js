@@ -297,6 +297,33 @@
         };
     }
 
+    function buildTimeIndexLookup(candles) {
+        const exactMap = new Map();
+        const ymdArr = new Array(candles.length);
+        for (let i = 0; i < candles.length; i++) {
+            exactMap.set(String(candles[i].time), i);
+            ymdArr[i] = candleTimeToYmd(candles[i].time) || '';
+        }
+        return (timeVal) => {
+            if (timeVal == null) return -1;
+            const exact = exactMap.get(String(timeVal));
+            if (exact !== undefined) return exact;
+            const targetYmd = candleTimeToYmd(timeVal);
+            if (!targetYmd) return -1;
+            let lo = 0, hi = ymdArr.length - 1, best = -1;
+            while (lo <= hi) {
+                const mid = (lo + hi) >> 1;
+                if (ymdArr[mid] >= targetYmd) {
+                    best = mid;
+                    hi = mid - 1;
+                } else {
+                    lo = mid + 1;
+                }
+            }
+            return best;
+        };
+    }
+
     function findBarIndexByTime(candles, timeVal) {
         if (!Array.isArray(candles) || !candles.length || timeVal == null) return -1;
         const targetStr = String(timeVal);
@@ -559,7 +586,8 @@
                 const hCloses = useBars.map(b => Number(b.close));
                 const hE20 = emaCalc(hCloses, 20);
                 const hE50 = emaCalc(hCloses, 50);
-                const hEndIndices = useBars.map(b => findBarIndexByTime(candles, b.time));
+                const lookupBarIdx = buildTimeIndexLookup(candles);
+                const hEndIndices = useBars.map(b => lookupBarIdx(b.time));
                 ctx.save();
                 ctx.beginPath();
                 ctx.rect(4, 0, plotRight - 4, plotBottom);
@@ -2306,14 +2334,17 @@
         const curMeta = getActiveStockMeta(st);
         if (curMeta && curMeta.code === up) {
             const c = getActiveCausalCandles();
-            if (c.length) return c;
+            const isIntradayActive = !!(c.length && typeof c[c.length - 1].time === 'number' && Number.isFinite(c[c.length - 1].time));
+            if (c.length && !isIntradayActive) return c;
         }
         if (state.multiCmpCache[up] && state.multiCmpCache[up].length) {
             return state.multiCmpCache[up];
         }
+        const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+        const tid = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch (e) {} }, 28000) : null;
         try {
             const url = `${getApiBase()}/api/chart/${encodeURIComponent(up)}?periodType=dayCandle`;
-            const res = await fetch(url);
+            const res = await fetch(url, ctrl ? { signal: ctrl.signal } : undefined);
             if (!res.ok) return [];
             const data = await res.json();
             const raw = Array.isArray(data) ? data : (data.candles || data.priceInfos || data.data || []);
@@ -2330,6 +2361,8 @@
             return norm;
         } catch (e) {
             return [];
+        } finally {
+            if (tid) clearTimeout(tid);
         }
     }
 
@@ -3030,10 +3063,10 @@
                     return `<tr><th style="padding:4px 8px;font-size:11px;white-space:nowrap;">SL ${slV === 0 ? 'OFF' : slV + '%'}</th>${tds}</tr>`;
                 }).join('');
                 return `
-                    <div id="tv2-st-oos-grid" style="margin:8px 0;padding:10px 12px;border-radius:10px;border:1px solid rgba(56,189,248,0.3);background:rgba(15,23,42,0.45);">
-                        <div style="font-size:11.5px;font-weight:700;margin-bottom:6px;color:#7dd3fc;">⚡ 3×3 SL/TP Out-of-Sample(후반 30%) 파라미터 안정성 매트릭스 — 셀 클릭 시 즉시 적용</div>
-                        <table style="width:100%;border-collapse:separate;border-spacing:4px;font-size:11.5px;">
-                            <thead><tr><th></th>${tpGrid.map(tpV => `<th style="font-size:11px;">TP ${tpV === 0 ? 'OFF' : tpV + '%'}</th>`).join('')}</tr></thead>
+                    <div id="tv2-st-oos-grid" class="tv2-st-oos-grid">
+                        <div class="tv2-st-oos-title">⚡ 3×3 SL/TP Out-of-Sample(후반 30%) 파라미터 안정성 매트릭스 — 셀 클릭 시 즉시 적용</div>
+                        <table class="tv2-st-oos-tbl">
+                            <thead><tr><th></th>${tpGrid.map(tpV => `<th>TP ${tpV === 0 ? 'OFF' : tpV + '%'}</th>`).join('')}</tr></thead>
                             <tbody>${rowsHtml}</tbody>
                         </table>
                     </div>

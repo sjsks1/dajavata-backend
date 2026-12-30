@@ -15,49 +15,7 @@
   <meta name="twitter:card" content="summary_large_image">
   <meta name="theme-color" content="#0a0b10">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-  <script type="application/ld+json">
-  {
-    "@context": "https://schema.org",
-    "@graph": [
-      {
-        "@type": "WebPage",
-        "name": "보조지표 도서관 — 캔들색칠 · 전략·패턴 신호 가이드 | DAJAVATA(다자바타)",
-        "description": "다자바타 보조지표 도서관에 수록된 80종 큐레이션 보조지표(캔들색칠, 전략신호, 캔들패턴, 오실레이터, 강세약세 음영)를 AI 차트 스캐너에 1클릭으로 적용하는 방법 안내.",
-        "url": "https://dajavata.com/guide/formula-studio",
-        "inLanguage": "ko-KR"
-      },
-      {
-        "@type": "BreadcrumbList",
-        "itemListElement": [
-          { "@type": "ListItem", "position": 1, "name": "DAJAVATA 메인", "item": "https://dajavata.com/" },
-          { "@type": "ListItem", "position": 2, "name": "기능 가이드", "item": "https://dajavata.com/guide/" },
-          { "@type": "ListItem", "position": 3, "name": "보조지표 도서관 가이드", "item": "https://dajavata.com/guide/formula-studio" }
-        ]
-      },
-      {
-        "@type": "FAQPage",
-        "mainEntity": [
-          {
-            "@type": "Question",
-            "name": "보조지표 도서관의 캔들 색칠 지표는 어떻게 읽나요?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "캔들 테두리와 꼬리는 기존 양봉(빨강)·음봉(파랑) 방향을 그대로 유지하고, 캔들 몸통 내부만 현재 지표의 모멘텀·거래량·힘의 상태에 맞는 색상으로 채워집니다. 차트 상단 범례의 색상 칩에 마우스를 올리거나 탭하면 해당 색상에 속한 캔들만 단독으로 강조해 확인할 수 있습니다."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "보조지표 도서관의 지표는 몇 개까지 동시에 차트에 띄울 수 있나요?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "최대 30개까지 동시에 활성화할 수 있으며, 통합 신호 타임라인(+5/+10/+20봉 사후 성과), 3년 백테스터, 바 리플레이(미래 봉 차단)와 자동으로 연동됩니다."
-            }
-          }
-        ]
-      }
-    ]
-  }
-  </script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebPage","name":"보조지표 도서관 — 캔들색칠 · 전략·패턴 신호 가이드 | DAJAVATA(다자바타)","description":"다자바타 보조지표 도서관에 수록된 80종 큐레이션 보조지표(캔들색칠, 전략신호, 캔들패턴, 오실레이터, 강세약세 음영)를 AI 차트 스캐너에 1클릭으로 적용하는 방법 안내.","url":"https://dajavata.com/guide/formula-studio","inLanguage":"ko-KR","publisher":{"@type":"Organization","@id":"https://dajavata.com/#organization","name":"DAJAVATA","url":"https://dajavata.com/"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"DAJAVATA 메인","item":"https://dajavata.com/"},{"@type":"ListItem","position":2,"name":"기능 가이드","item":"https://dajavata.com/guide/"},{"@type":"ListItem","position":3,"name":"보조지표 도서관 가이드","item":"https://dajavata.com/guide/formula-studio"}]},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"보조지표를 여러 개 켜면 차트가 느려지지 않나요?","acceptedAnswer":{"@type":"Answer","text":"수식 엔진에 O(N) 단조 덱(`highest`/`lowest`), 슬라이딩 `wma`/`stdev`, 캔들 핑거프린트 캐시가 내장되어 있어 여러 지표를 동시에 활성화해도 60fps에 가까운 부드러운 팬·줌 조작을 유지합니다."}},{"@type":"Question","name":"제가 조정한 지표 기간과 색상 설정은 새로고침하면 초기화되나요?","acceptedAnswer":{"@type":"Answer","text":"아니요. 조정한 파라미터, 선 색상·굵기·즐겨찾기 상태는 브라우저 IndexedDB에 자동 저장(`userStyled`)되어 다음 방문 시에도 그대로 복원되며, 공식 지표가 업데이트되어도 개인 커스텀 설정은 안전하게 유지됩니다."}},{"@type":"Question","name":"모바일 화면에서도 보조지표 도서관과 하단 오실레이터를 볼 수 있나요?","acceptedAnswer":{"@type":"Answer","text":"네. 모바일(360px~390px)에서도 하단 오실레이터 확대 라이트박스(⤢)와 터치 핀치 줌을 통해 PC와 동일한 80종 지표를 모두 활용할 수 있습니다."}}]}]}</script>
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin="anonymous">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
   <style>
@@ -87,6 +45,12 @@
     footer { border-top:1px solid var(--border); background:rgba(15,20,30,0.85); padding:22px 20px; font-size:12.5px; color:var(--muted); }
     .footer-inner { max-width:920px; margin:0 auto; display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; }
     .footer-links { display:flex; gap:12px; flex-wrap:wrap; }
+    h2 { margin: 28px 0 10px; font-size: 18px; color: var(--strong); border-left: 3px solid #3b82f6; padding-left: 10px; }
+    .guide-sec p { margin: 0 0 12px; font-size: 14.5px; color: #cbd5e1; line-height: 1.85; }
+    .faq-list { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+    .faq-item { background: rgba(255,255,255,0.025); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+    .faq-item strong { display: block; color: #93c5fd; font-size: 14.2px; margin-bottom: 5px; }
+    .faq-item p { margin: 0; font-size: 13.8px; color: #cbd5e1; line-height: 1.75; }
     @media (max-width:640px) { .card { padding:20px 16px; } }
   </style>
   <meta name="google-adsense-account" content="ca-pub-1550353566137169">
@@ -105,6 +69,7 @@
         <a href="/guide/risk-calculator">리스크 계산기</a>
         <a href="/guide/us-calendar">증시 캘린더</a>
         <a href="/guide/etf-compare">ETF·RRG</a>
+        <a href="/guide/crypto-desk">크립토 차익</a>
         <a href="/guide/portfolio-xray">포트폴리오 X-Ray</a>
       </nav>
     </div>
@@ -118,6 +83,17 @@
         <div class="mini"><strong>🕯️ 4색 캔들 색칠 &amp; 인터랙티브 범례</strong><p>MACD 오실레이터 4색, VW-MACD 거래량 가중 모멘텀(EVWMA), Bill Williams MFI 4국면 캔들을 속빈 캔들 모드와 결합해 양·음봉 방향과 모멘텀 강도를 동시에 시각화합니다.</p></div>
         <div class="mini"><strong>⚔️ 전략신호 &amp; 10대 캔들 패턴 자동 포착</strong><p>상승/하락 장악형, 샛별·석별, 적삼병·흑삼병, 1-2-3-4 풀백, Oops!, SlingShot, Gilligan Island 등 핵심 패턴을 2D 겹침 방지 한글 배지로 차트에 바로 표시합니다.</p></div>
         <div class="mini"><strong>🧪 백테스트 · 타임라인 · 리플레이 통합 연동</strong><p>도서관에서 적용한 신호 지표는 통합 신호 사후 성과 타임라인(+5/+10/+20봉·MFE), 3년 워크포워드 백테스터, 바 리플레이(미래 봉 차단)에 자동으로 통합됩니다.</p></div>
+      </div>
+
+      <div class="guide-deep-wrap">
+      <section class="guide-sec"><h2>1. 80종 큐레이션 보조지표 도서관과 eval-Free 컴파일 AST/IR 엔진</h2><p>다자바타 보조지표 도서관은 키움증권 HTS와 트레이딩뷰(TradingView)에서 검증된 핵심 지표 80종(오버레이 추세선·멀티 클라우드·하단 오실레이터·전략/패턴 매매신호·강세/약세 배경음영·4색 캔들색칠)을 eval()이나 동적 코드 실행 없이 순수 AST/IR 인터프리터로 브라우저에서 안전하게 계산합니다. O(N) 단조 덱과 슬라이딩 재귀 최적화 덕분에 10년 일봉(2,500봉)에서도 수십 밀리초 내에 지연 없이 연산되며, 0거래량 거래정지 구간이나 소수점 거래량 크립토에서도 부동소수점 왜곡 없이 정확하게 작동합니다.</p></section>
+      <section class="guide-sec"><h2>2. 파라미터 튜닝, 2D 안정성 탐색기 및 나만의 스타일 커스터마이징</h2><p>방문자는 80종 공식 지표 중 최대 30개(오버레이·오실레이터·신호·음영·캔들색칠 카테고리별 한도 적용)를 자유롭게 조합해 차트에 겹쳐 볼 수 있습니다. 각 지표 옆 톱니바퀴(⚙) 팝오버에서는 기간·배수 등 숫자 파라미터와 선 색상·굵기·스타일(실선/점선/히스토그램)을 실시간으로 조정할 수 있으며, 파라미터를 바꿀 때마다 최근 캔들 기준 인과적 +5봉 사전 통계를 즉시 미리보기로 확인할 수 있습니다. 또한 2D 파라미터 안정성 그리드를 통해 두 변수의 조합이 특정 단일 값에만 과최적화된 것인지, 넓은 안정 구간(Plateau)을 형성하는지 한눈에 판별할 수 있습니다.</p></section>
+      <section class="guide-sec"><h2>3. 실전 활용 예시: 4색 VW-MACD 캔들 + AlphaTrend 조합</h2><p>차트가 복잡해지는 것을 피하고 싶다면, 캔들 색칠 카테고리에서 &#x27;4색 VW-MACD 캔들&#x27;을 켜서 거래량 가중 모멘텀의 강약 변화를 봉 색상 자체로 직관화하고, 본차트 오버레이에 &#x27;AlphaTrend&#x27; 1종만 추가해 추세 지지선으로 삼는 미니멀 세팅을 권장합니다. 자주 쓰는 조합은 ⭐ 즐겨찾기에 등록해 차트 상단 퀵 바에서 1클릭으로 켜고 끌 수 있습니다.</p></section>
+        <section class="guide-sec"><h2>자주 묻는 질문 (FAQ)</h2><div class="faq-list">
+          <div class="faq-item"><strong>Q. 보조지표를 여러 개 켜면 차트가 느려지지 않나요?</strong><p>수식 엔진에 O(N) 단조 덱(`highest`/`lowest`), 슬라이딩 `wma`/`stdev`, 캔들 핑거프린트 캐시가 내장되어 있어 여러 지표를 동시에 활성화해도 60fps에 가까운 부드러운 팬·줌 조작을 유지합니다.</p></div>
+          <div class="faq-item"><strong>Q. 제가 조정한 지표 기간과 색상 설정은 새로고침하면 초기화되나요?</strong><p>아니요. 조정한 파라미터, 선 색상·굵기·즐겨찾기 상태는 브라우저 IndexedDB에 자동 저장(`userStyled`)되어 다음 방문 시에도 그대로 복원되며, 공식 지표가 업데이트되어도 개인 커스텀 설정은 안전하게 유지됩니다.</p></div>
+          <div class="faq-item"><strong>Q. 모바일 화면에서도 보조지표 도서관과 하단 오실레이터를 볼 수 있나요?</strong><p>네. 모바일(360px~390px)에서도 하단 오실레이터 확대 라이트박스(⤢)와 터치 핀치 줌을 통해 PC와 동일한 80종 지표를 모두 활용할 수 있습니다.</p></div>
+        </div></section>
       </div>
       <div class="cta-row">
         <a class="btn" href="/?view=formula-vault">📚 보조지표 도서관 열기 →</a>

@@ -97,7 +97,23 @@
             }));
         }
         if (!memCache.quantHub) {
-            jobs.push(fetchJsonSafe(`data/quant_hub_cache.json?t=${cb}`, 7000).then(d => {
+            const loadQh = (typeof window.dajavataLoadQuantHubCache === 'function')
+                ? window.dajavataLoadQuantHubCache()
+                : Promise.all([
+                    fetchJsonSafe(`data/quant_hub_kr.json?t=${cb}`, 5500),
+                    fetchJsonSafe(`data/quant_hub_us.json?t=${cb}`, 5500)
+                ]).then(([kr, us]) => {
+                    if (kr || us) {
+                        const m = Object.assign({}, kr || {}, us || {});
+                        m.market_view = Object.assign({}, (kr && kr.market_view) || {}, (us && us.market_view) || {});
+                        m.rising = Object.assign({}, (kr && kr.rising) || {}, (us && us.rising) || {});
+                        m.promising = Object.assign({}, (kr && kr.promising) || {}, (us && us.promising) || {});
+                        m.money_flow = Object.assign({}, (us && us.money_flow) || {}, (kr && kr.money_flow) || {});
+                        return m;
+                    }
+                    return fetchJsonSafe(`data/quant_hub_cache.json?t=${cb}`, 7000);
+                });
+            jobs.push(loadQh.then(d => {
                 if (d) {
                     memCache.quantHub = d;
                     window._dajavataQuantHubCache = d;

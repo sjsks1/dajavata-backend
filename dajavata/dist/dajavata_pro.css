@@ -493,6 +493,12 @@
 
 .pro-pos { color: #f43f5e !important; font-weight: 700; }
 .pro-neg { color: #38bdf8 !important; font-weight: 700; }
+body.global-colors-theme .pro-pos { color: #10b981 !important; }
+body.global-colors-theme .pro-neg { color: #ef4444 !important; }
+body.light-theme .pro-pos { color: #dc2626 !important; }
+body.light-theme .pro-neg { color: #0284c7 !important; }
+body.light-theme.global-colors-theme .pro-pos { color: #047857 !important; }
+body.light-theme.global-colors-theme .pro-neg { color: #b91c1c !important; }
 
 /* 5. Watchlist KPI & Alert Badges */
 .pro-kpi-grid {

@@ -675,7 +675,8 @@ def generate_briefing_pages(today_ymd: str, themes_raw: list, details_map: dict,
         th_rows = "".join(th_rows_list)
 
         title = f"{ymd} 국내·글로벌 증시 데일리 브리핑 · 주도 테마 TOP 10 | DAJAVATA"
-        desc = f"{ymd} 증시 시황 요약: {hl}. {sm} 코스피·코스닥·미국 주요 지수 및 당일 주도 테마 TOP 10 수급 리포트."
+        raw_desc = f"{ymd} 증시 시황: {hl}. {sm} 코스피·코스닥·미국 지수 및 주도 테마 TOP 10 리포트."
+        desc = (raw_desc[:152].rstrip() + "…") if len(raw_desc) > 155 else raw_desc
         canonical = f"{SITE_ORIGIN}/briefing/{ymd}"
         ld_obj = {
             "@context": "https://schema.org",
@@ -687,14 +688,15 @@ def generate_briefing_pages(today_ymd: str, themes_raw: list, details_map: dict,
                     "image": f"{SITE_ORIGIN}/og-image.png",
                     "datePublished": ymd,
                     "dateModified": ymd,
-                    "author": {"@type": "Organization", "name": "DAJAVATA", "url": SITE_ORIGIN},
+                    "author": {"@type": "Organization", "@id": f"{SITE_ORIGIN}/#organization", "name": "DAJAVATA", "url": SITE_ORIGIN},
                     "publisher": {
                         "@type": "Organization",
+                        "@id": f"{SITE_ORIGIN}/#organization",
                         "name": "DAJAVATA",
                         "url": SITE_ORIGIN,
-                        "logo": {"@type": "ImageObject", "url": f"{SITE_ORIGIN}/og-image.png"},
+                        "logo": {"@type": "ImageObject", "url": f"{SITE_ORIGIN}/icon-512.png", "width": 512, "height": 512},
                     },
-                    "mainEntityOfPage": canonical,
+                    "mainEntityOfPage": {"@type": "WebPage", "@id": canonical},
                     "inLanguage": "ko-KR",
                 },
                 {

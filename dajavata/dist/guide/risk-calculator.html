@@ -15,7 +15,7 @@
   <meta name="twitter:card" content="summary_large_image">
   <meta name="theme-color" content="#0a0b10">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebPage","name":"포지션 사이징 & 1R 리스크 계산기 (수수료·세금·손익분기 포함) | DAJAVATA(다자바타)","description":"국내주식·미국주식·해외선물·크립토 전 자산군에서 왕복 수수료와 거래세를 포함한 1R 손실 한도 준수 수량, 손익분기 가격, 1호가 민감도를 자동 산출합니다.","url":"https://dajavata.com/guide/risk-calculator","inLanguage":"ko-KR"},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"DAJAVATA 메인","item":"https://dajavata.com/"},{"@type":"ListItem","position":2,"name":"기능 가이드","item":"https://dajavata.com/guide/"},{"@type":"ListItem","position":3,"name":"1R 리스크 계산기","item":"https://dajavata.com/guide/risk-calculator"}]}]}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebPage","name":"포지션 사이징 & 1R 리스크 계산기 (수수료·세금·손익분기 포함) | DAJAVATA(다자바타)","description":"국내주식·미국주식·해외선물·크립토 전 자산군에서 왕복 수수료와 거래세를 포함한 1R 손실 한도 준수 수량, 손익분기 가격, 1호가 민감도를 자동 산출합니다.","url":"https://dajavata.com/guide/risk-calculator","inLanguage":"ko-KR","publisher":{"@type":"Organization","@id":"https://dajavata.com/#organization","name":"DAJAVATA","url":"https://dajavata.com/"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"DAJAVATA 메인","item":"https://dajavata.com/"},{"@type":"ListItem","position":2,"name":"기능 가이드","item":"https://dajavata.com/guide/"},{"@type":"ListItem","position":3,"name":"1R 리스크 계산기","item":"https://dajavata.com/guide/risk-calculator"}]},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"ETF 종목은 증권거래세가 0%인데 자동으로 구분되나요?","acceptedAnswer":{"@type":"Answer","text":"네. 국내주식 모드에서 종목명에 KODEX, TIGER, ACE, RISE, SOL, KBSTAR 등 ETF 브랜드가 포함되면 거래세 모드가 자동으로 'ETF 0.00%'로 전환되어 세금을 과다 차감하지 않습니다."}},{"@type":"Question","name":"계산기에 입력한 내 계좌 자본금과 매매일지가 서버로 전송되나요?","acceptedAnswer":{"@type":"Answer","text":"아니요. 모든 자본금·매매계획·매매일지는 이용자 브라우저 내부(localStorage)에만 저장되는 100% Zero-PII 로컬 구조입니다. 사용자가 직접 Vault v3 JSON 백업을 내보내거나 소유권 복원 키로 클라우드 동기화를 요청할 때만 안전하게 이동됩니다."}},{"@type":"Question","name":"물타기(평단 하향)뿐 아니라 불타기(피라미딩) 계산도 가능한가요?","acceptedAnswer":{"@type":"Answer","text":"네. 트레이더 룸의 양방향 평단 역산기에서 목표 평단가가 현재 평단보다 높을 경우 '불타기·피라미딩' 모드로 자동 전환되며, 목표 상한 평단을 초과하지 않도록 내림(floor) 기준 안전 추가 수량을 계산합니다."}}]}]}</script>
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin="anonymous">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
   <style>
@@ -45,6 +45,12 @@
     footer { border-top:1px solid var(--border); background:rgba(15,20,30,0.85); padding:22px 20px; font-size:12.5px; color:var(--muted); }
     .footer-inner { max-width:920px; margin:0 auto; display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; }
     .footer-links { display:flex; gap:12px; flex-wrap:wrap; }
+    h2 { margin: 28px 0 10px; font-size: 18px; color: var(--strong); border-left: 3px solid #3b82f6; padding-left: 10px; }
+    .guide-sec p { margin: 0 0 12px; font-size: 14.5px; color: #cbd5e1; line-height: 1.85; }
+    .faq-list { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+    .faq-item { background: rgba(255,255,255,0.025); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+    .faq-item strong { display: block; color: #93c5fd; font-size: 14.2px; margin-bottom: 5px; }
+    .faq-item p { margin: 0; font-size: 13.8px; color: #cbd5e1; line-height: 1.75; }
     @media (max-width:640px) { .card { padding:20px 16px; } }
   </style>
   <meta name="google-adsense-account" content="ca-pub-1550353566137169">
@@ -63,6 +69,7 @@
         <a href="/guide/risk-calculator" aria-current="page">리스크 계산기</a>
         <a href="/guide/us-calendar">증시 캘린더</a>
         <a href="/guide/etf-compare">ETF·RRG</a>
+        <a href="/guide/crypto-desk">크립토 차익</a>
         <a href="/guide/portfolio-xray">포트폴리오 X-Ray</a>
       </nav>
     </div>
@@ -76,6 +83,17 @@
         <div class="mini"><strong>비용 포함 1R 한도 내림 산정</strong><p>매수·매도 수수료와 거래세까지 포함해 실제 손절 시 1R 허용 손실금을 절대 초과하지 않도록 최대 진입 수량을 정밀 내림합니다.</p></div>
         <div class="mini"><strong>비용 손익분기 가격 &amp; 1호가 민감도</strong><p>수수료·세금을 상쇄하는 최소 손익분기 호가와 1틱(호가) 변동 시 예상 손익을 즉시 보여줍니다.</p></div>
         <div class="mini"><strong>차트 → 계산기 원클릭 연동</strong><p>AI 차트 스캐너와 종목 브리핑에서 진입·손절·목표가를 한 번에 넘기고 뒤로/앞으로가기에도 상태를 복원합니다.</p></div>
+      </div>
+
+      <div class="guide-deep-wrap">
+      <section class="guide-sec"><h2>1. 1R 고정 리스크 포지션 사이징과 2026년 세제·호가 정밀 반영</h2><p>성공적인 트레이딩의 핵심은 승률이 아니라 손실 통제(1R 규율)입니다. 다자바타 리스크 계산기는 &#x27;적정 진입 수량 = 1회 허용 손실금(1R) ÷ (진입가와 손절가의 차이 × 계약 승수)&#x27; 공식에 거래 수수료와 세금을 정밀 결합합니다. 국내 주식은 2026년 KRX 증권거래세 0.20%와 ETF 비과세(0.00%, KODEX/TIGER/RISE 등 ETF 종목명 입력 시 자동 감지)를 구분하고, 국내 호가 단위와 업비트 원화 마켓 공식 호가 단위(1원 미만 소수점 ~ 100만 원대 1,000원 호가까지 전 구간) 및 5,000원 최소 주문 금액까지 자동 검산합니다.</p></section>
+      <section class="guide-sec"><h2>2. 실전 4단계 리스크 관리 워크플로우 (계산 → 검산 → 워치리스트 → 매매일지)</h2><p>첫째, 운용 자본금과 1R 리스크 비율(보통 0.5%~2.0%)을 입력하고 진입가·원칙 손절가·목표가를 설정합니다. 둘째, 하단 &#x27;손절·주문 계산 검산표&#x27;에서 비용 손익분기 가격, 1호가당 손익 민감도, 3분할 매수 래더, 현재 계좌 오픈 리스크(Portfolio Heat) 및 틸트 방어(연패 시 0.5R 축소) 경고를 점검합니다. 셋째, &#x27;주문 티켓 복사&#x27;로 핵심 수치를 클립보드에 복사하거나 &#x27;워치리스트 TP/SL 1클릭 등록&#x27;으로 실시간 감시를 시작합니다. 넷째, 청산 후 트레이더 룸 매매일지에 분할 청산 가중평균을 기록하면 R-배수 성과 곡선과 기대값(Expectancy)이 자동 집계됩니다.</p></section>
+      <section class="guide-sec"><h2>3. 실전 계산 예시: 2,000만 원 계좌 · 1R(1%) 국내주식 vs 업비트 코인</h2><p>자본금 2,000만 원에서 1R을 1%(20만 원)로 설정하고 50,000원 종목에 손절가 47,500원(-5%)으로 진입하면, 수수료·거래세를 반영한 최대 매수 수량은 약 77주(포지션 약 385만 원)로 산출되어 손절 시에도 실제 순손실이 20만 원을 초과하지 않습니다. 동일 조건을 업비트 원화 코인(왕복 수수료 0.10%, 거래세 0%)으로 전환하면 소수점 4~5자리까지 정밀 분할 수량이 계산되며, 계좌 전체 오픈 리스크가 설정 한도(예: 6%)를 넘기면 진입 전 경고 배너가 즉시 표시됩니다.</p></section>
+        <section class="guide-sec"><h2>자주 묻는 질문 (FAQ)</h2><div class="faq-list">
+          <div class="faq-item"><strong>Q. ETF 종목은 증권거래세가 0%인데 자동으로 구분되나요?</strong><p>네. 국내주식 모드에서 종목명에 KODEX, TIGER, ACE, RISE, SOL, KBSTAR 등 ETF 브랜드가 포함되면 거래세 모드가 자동으로 &#x27;ETF 0.00%&#x27;로 전환되어 세금을 과다 차감하지 않습니다.</p></div>
+          <div class="faq-item"><strong>Q. 계산기에 입력한 내 계좌 자본금과 매매일지가 서버로 전송되나요?</strong><p>아니요. 모든 자본금·매매계획·매매일지는 이용자 브라우저 내부(localStorage)에만 저장되는 100% Zero-PII 로컬 구조입니다. 사용자가 직접 Vault v3 JSON 백업을 내보내거나 소유권 복원 키로 클라우드 동기화를 요청할 때만 안전하게 이동됩니다.</p></div>
+          <div class="faq-item"><strong>Q. 물타기(평단 하향)뿐 아니라 불타기(피라미딩) 계산도 가능한가요?</strong><p>네. 트레이더 룸의 양방향 평단 역산기에서 목표 평단가가 현재 평단보다 높을 경우 &#x27;불타기·피라미딩&#x27; 모드로 자동 전환되며, 목표 상한 평단을 초과하지 않도록 내림(floor) 기준 안전 추가 수량을 계산합니다.</p></div>
+        </div></section>
       </div>
       <div class="cta-row">
         <a class="btn" href="/?view=trader&tab=trader-calc">리스크 계산기 바로 사용하기 →</a>

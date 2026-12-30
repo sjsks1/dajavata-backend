@@ -182,9 +182,23 @@
 
     function markItemRead(itemId) {
         const id = String(itemId || '');
-        if (!id || state.readIdSet.has(id)) return;
-        state.readIdSet.add(id);
-        state.readIds.unshift(id);
+        if (!id) return;
+        const idsToMark = [id];
+        // [v217 P2] Cluster-aware read: if dismissing a collapsed cluster card in unreadOnly mode, mark its hidden dupes read too
+        if (state.dedupeEnabled && !state.expandedClusters.has(id) && Array.isArray(state._lastClusters)) {
+            const cl = state._lastClusters.find((c) => c && c.rep && String(c.rep.id) === id);
+            if (cl && Array.isArray(cl.dupes)) {
+                cl.dupes.forEach((d) => { if (d && d.id) idsToMark.push(String(d.id)); });
+            }
+        }
+        let changed = false;
+        idsToMark.forEach((mid) => {
+            if (!mid || state.readIdSet.has(mid)) return;
+            state.readIdSet.add(mid);
+            state.readIds.unshift(mid);
+            changed = true;
+        });
+        if (!changed) return;
         if (state.readIds.length > MAX_READ_IDS) {
             const removed = state.readIds.splice(MAX_READ_IDS);
             removed.forEach((r) => state.readIdSet.delete(r));
@@ -1149,6 +1163,7 @@
         }
 
         const clustered = clusterDuplicateItems(filtered);
+        state._lastClusters = clustered;
         const visible = clustered.slice(0, state.visibleLimit);
         const savedExportBar = (state.activeTab === 'saved' && filtered.length > 0) ? `
             <div class="nw-saved-bar">
@@ -1466,6 +1481,7 @@
         if (highBtn) {
             highBtn.addEventListener('click', () => {
                 state.highOnly = !state.highOnly;
+                state.focusedIdx = -1;
                 state.visibleLimit = INITIAL_VISIBLE;
                 render();
             });
@@ -1474,6 +1490,7 @@
         if (unreadBtn) {
             unreadBtn.addEventListener('click', () => {
                 state.unreadOnly = !state.unreadOnly;
+                state.focusedIdx = -1;
                 state.visibleLimit = INITIAL_VISIBLE;
                 render();
             });
@@ -1501,6 +1518,7 @@
             window._nwKeyTriageBound = true;
             window.addEventListener('keydown', (e) => {
                 if (!isContainerVisible()) return;
+                if (document.querySelector('.modal-overlay.open, .tvp-modal-overlay, .dj-modal-open, dialog[open], #dajavata-stock-modal[style*="flex"]')) return;
                 const ae = document.activeElement;
                 const typing = !!(ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || ae.isContentEditable));
                 if (typing || e.ctrlKey || e.metaKey || e.altKey) return;

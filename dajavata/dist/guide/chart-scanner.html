@@ -15,7 +15,7 @@
   <meta name="twitter:card" content="summary_large_image">
   <meta name="theme-color" content="#0a0b10">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebPage","name":"AI 차트 스캐너 — ICT·SMC 8대 구름대 & 37대 퀀트 엔진(V1 18 + V2 15 + V3 4) | DAJAVATA(다자바타)","description":"국내 코스피·코스닥 4,200+ 및 미국 6,000+ 전 종목의 ICT FVG·오더블록·BPR, 37대 퀀트 엔진(V1 18 + V2 트레이딩뷰 TOP 15 5대 팩), 2분할 MTF 4단계, 바 리플레이와 과거 모의 백테스트를 무료로 활용하는 방법 안내.","url":"https://dajavata.com/guide/chart-scanner","inLanguage":"ko-KR"},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"DAJAVATA 메인","item":"https://dajavata.com/"},{"@type":"ListItem","position":2,"name":"기능 가이드","item":"https://dajavata.com/guide/"},{"@type":"ListItem","position":3,"name":"AI 차트 스캐너","item":"https://dajavata.com/guide/chart-scanner"}]}]}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebPage","name":"AI 차트 스캐너 — ICT·SMC 8대 구름대 & 37대 퀀트 엔진(V1 18 + V2 15 + V3 4) | DAJAVATA(다자바타)","description":"국내 코스피·코스닥 4,200+ 및 미국 6,000+ 전 종목의 ICT FVG·오더블록·BPR, 37대 퀀트 엔진(V1 18 + V2 트레이딩뷰 TOP 15 5대 팩), 2분할 MTF 4단계, 바 리플레이와 과거 모의 백테스트를 무료로 활용하는 방법 안내.","url":"https://dajavata.com/guide/chart-scanner","inLanguage":"ko-KR","publisher":{"@type":"Organization","@id":"https://dajavata.com/#organization","name":"DAJAVATA","url":"https://dajavata.com/"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"DAJAVATA 메인","item":"https://dajavata.com/"},{"@type":"ListItem","position":2,"name":"기능 가이드","item":"https://dajavata.com/guide/"},{"@type":"ListItem","position":3,"name":"AI 차트 스캐너","item":"https://dajavata.com/guide/chart-scanner"}]},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"일봉 데이터를 5년 이상 더 길게 볼 수 있나요?","acceptedAnswer":{"@type":"Answer","text":"네. 국내·미국 주식 일봉은 기본 5년(약 1,250봉)으로 고속 로드되며, 상단 타임프레임 바의 '10Y' 버튼을 누르면 즉시 10년(약 2,500봉)으로 확장됩니다. 주봉과 월봉은 최대 20~30년 장기 데이터를 제공합니다."}},{"@type":"Question","name":"백테스트 결과에 미래 데이터를 미리 보는 왜곡(리페인팅)이 없나요?","acceptedAnswer":{"@type":"Answer","text":"다자바타의 모든 백테스트는 신호 발생 봉의 종가에서 조건을 확정한 뒤 다음 봉 시가에 체결하며, 손절(SL)과 익절(TP) 판정 시 시가 갭을 최우선 적용(Open-Gap-First)하고 70/30 OOS 분할 및 3-Fold 워크포워드 검증을 함께 제공합니다."}},{"@type":"Question","name":"작도한 추세선·피보나치와 가격 알림은 어디에 저장되나요?","acceptedAnswer":{"@type":"Answer","text":"모든 작도와 가격 알림은 브라우저 내부 IndexedDB 및 localStorage에 자동 저장되며, 트레이더 룸의 Vault v3 JSON 백업 기능으로 언제든지 다른 PC로 안전하게 옮길 수 있습니다."}}]}]}</script>
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin="anonymous">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
   <style>
@@ -45,6 +45,12 @@
     footer { border-top:1px solid var(--border); background:rgba(15,20,30,0.85); padding:22px 20px; font-size:12.5px; color:var(--muted); }
     .footer-inner { max-width:920px; margin:0 auto; display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; }
     .footer-links { display:flex; gap:12px; flex-wrap:wrap; }
+    h2 { margin: 28px 0 10px; font-size: 18px; color: var(--strong); border-left: 3px solid #3b82f6; padding-left: 10px; }
+    .guide-sec p { margin: 0 0 12px; font-size: 14.5px; color: #cbd5e1; line-height: 1.85; }
+    .faq-list { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+    .faq-item { background: rgba(255,255,255,0.025); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+    .faq-item strong { display: block; color: #93c5fd; font-size: 14.2px; margin-bottom: 5px; }
+    .faq-item p { margin: 0; font-size: 13.8px; color: #cbd5e1; line-height: 1.75; }
     @media (max-width:640px) { .card { padding:20px 16px; } }
   </style>
   <meta name="google-adsense-account" content="ca-pub-1550353566137169">
@@ -63,6 +69,7 @@
         <a href="/guide/risk-calculator">리스크 계산기</a>
         <a href="/guide/us-calendar">증시 캘린더</a>
         <a href="/guide/etf-compare">ETF·RRG</a>
+        <a href="/guide/crypto-desk">크립토 차익</a>
         <a href="/guide/portfolio-xray">포트폴리오 X-Ray</a>
       </nav>
     </div>
@@ -76,6 +83,17 @@
         <div class="mini"><strong>8대 ICT·SMC 구름대 자동 작도</strong><p>Bullish/Bearish FVG, Order Block, IFVG, BPR을 방향별로 엄격 분리해 지지·저항 가격대를 자동 표시합니다.</p></div>
         <div class="mini"><strong>37대 퀀트 엔진(V1 18 + V2 15 + V3 4) &amp; 백테스터</strong><p>V1(VCP·오닐·앵커드 VWAP·슈퍼트렌드·로렌츠 ML 등 18종) + V2 5대 팩(CVD·포켓피벗·와이코프·와인스타인 4단계·CHOP·TD9·엘리엇·TPO·칼만·가우시안·Laguerre·다항회귀·돈치안·VW Z-Score)과 16종 통합 오실레이터, 2분할 MTF, 70/30 OOS 백테스트를 즉시 실행합니다.</p></div>
         <div class="mini"><strong>IndexedDB 대용량 작도 보관함</strong><p>40종목·30개 절단 없이 브라우저 IndexedDB에 종목별 수동 작도를 안전하게 저장하고 Vault JSON으로 백업합니다.</p></div>
+      </div>
+
+      <div class="guide-deep-wrap">
+      <section class="guide-sec"><h2>1. 37대 퀀트 엔진(V1·V2·V3)과 무-미래참조(Zero-Lookahead) 설계 원칙</h2><p>다자바타 AI 차트 스캐너는 국내 4,200+ 종목(코스피·코스닥·ETF·ETN), 미국 6,000+ 종목(NYSE·Nasdaq·AMEX), 업비트 원화 코인을 하나의 고속 캔버스에서 통합 분석합니다. 기본 5년 일봉(원클릭 10년 확장), 20년 주봉·월봉, 1분~8시간 11종 분·시봉을 지원하며, 가짜 합성 캔들은 0%로 차단하고 실제 거래소 OHLCV 데이터만 렌더링합니다. 모든 기술적 분석 엔진(V1 18종: ICT·SMC·OB·FVG·VCP·오닐 FTD·Stockbee·섀넌 AVWAP·VRVP, V2 15종: CVD·포켓피벗·와인스타인 4국면·CHOP·TD9·칼만·가우시안·KAMA·Laguerre·VW Z-Score, V3 4종: K-Means SuperTrend AI·인과 추세선·SSL Hybrid·돌파확률)은 현재 봉 종가 기준 과거 데이터만 참조하는 엄격한 인과성(Zero-Lookahead)을 준수합니다.</p></section>
+      <section class="guide-sec"><h2>2. 실전 4단계 차트 분석 및 리플레이 훈련 워크플로우</h2><p>첫째, 상단 툴바의 26-지표 종합 계기판(TV-02)과 37대 엔진 통합 컨센서스 레이더로 추세·모멘텀·수급 합의 방향을 먼저 파악합니다. 둘째, 차트 우클릭 메뉴(TV2-01)나 FRVP/AVP(고정구간 매물대 · nPOC), 전략 테스터 Pro(6대 인과 전략 + 3×3 OOS SL/TP 안정성 매트릭스)를 실행해 과거 구간별 손익비와 최대낙폭(MDD)을 수치로 검증합니다. 셋째, 바 리플레이(Bar Replay)와 블라인드 모드(🙈 종목명·날짜 숨김)를 켜고 키보드(Space/→/B/S/X)로 모의 매매 훈련을 수행한 뒤, 정체 공개 카드로 단순 보유(Buy &amp; Hold) 대비 알파를 점검합니다. 넷째, 6분할 멀티차트(1+2/2×2/2+3/3×2 · 1클릭 타일 최대화 · ESC 복원)로 주도 섹터나 관심종목 6개를 동시에 모니터링합니다.</p></section>
+      <section class="guide-sec"><h2>3. 실전 활용 예시: VCP 수축 + 섀넌 AVWAP 합류 타점 점검</h2><p>예를 들어 일봉에서 VCP(변동성 수축 패턴) 베이스가 형성된 종목에 섀넌 앵커드 VWAP과 V2 포켓피벗을 함께 켠 뒤, 하단 통합 분석 테이블에서 신호 발생일을 클릭하면 차트가 해당 시점으로 즉시 이동합니다. 이어서 전략 테스터의 3×3 SL/TP OOS(후반 30% 구간) 매트릭스에서 손절 4%·익절 10% 등 인접 파라미터가 고르게 양(+)의 성과를 내는지(플래토 안정성) 확인한 뒤, &#x27;리스크 계산기로 보내기&#x27; 버튼을 누르면 진입가·손절가가 트레이더 룸으로 즉시 전달됩니다.</p></section>
+        <section class="guide-sec"><h2>자주 묻는 질문 (FAQ)</h2><div class="faq-list">
+          <div class="faq-item"><strong>Q. 일봉 데이터를 5년 이상 더 길게 볼 수 있나요?</strong><p>네. 국내·미국 주식 일봉은 기본 5년(약 1,250봉)으로 고속 로드되며, 상단 타임프레임 바의 &#x27;10Y&#x27; 버튼을 누르면 즉시 10년(약 2,500봉)으로 확장됩니다. 주봉과 월봉은 최대 20~30년 장기 데이터를 제공합니다.</p></div>
+          <div class="faq-item"><strong>Q. 백테스트 결과에 미래 데이터를 미리 보는 왜곡(리페인팅)이 없나요?</strong><p>다자바타의 모든 백테스트는 신호 발생 봉의 종가에서 조건을 확정한 뒤 다음 봉 시가에 체결하며, 손절(SL)과 익절(TP) 판정 시 시가 갭을 최우선 적용(Open-Gap-First)하고 70/30 OOS 분할 및 3-Fold 워크포워드 검증을 함께 제공합니다.</p></div>
+          <div class="faq-item"><strong>Q. 작도한 추세선·피보나치와 가격 알림은 어디에 저장되나요?</strong><p>모든 작도와 가격 알림은 브라우저 내부 IndexedDB 및 localStorage에 자동 저장되며, 트레이더 룸의 Vault v3 JSON 백업 기능으로 언제든지 다른 PC로 안전하게 옮길 수 있습니다.</p></div>
+        </div></section>
       </div>
       <div class="cta-row">
         <a class="btn" href="/?view=scanner&code=005930&tf=1D">AI 차트 스캐너 바로 열기 →</a>

@@ -1506,7 +1506,9 @@ def _render_rss_post_html(post: Dict[str, Any], site_base_url: str) -> str:
 
         if btype == "heading":
             sec_idx += 1
-            out.append(f'<h2 id="sec-{sec_idx}">{_esc(text)}</h2>')
+            lvl = int(blk.get("level") or 2)
+            tag = "h3" if lvl >= 3 else "h2"
+            out.append(f'<{tag} id="sec-{sec_idx}">{_esc(text)}</{tag}>')
         elif btype == "paragraph":
             if text:
                 out.append(f"<p>{_esc(text)}</p>")
@@ -1600,12 +1602,26 @@ def write_rss_xml(
         p for p in (posts or [])
         if isinstance(p, dict) and str(p.get("id") or "").strip() and _SAFE_ID_RE.match(str(p.get("id")).strip())
     ]
-    for post in valid_posts:
+    for post in valid_posts[:14]:
         pid = safe_post_id(post["id"])
         title = str(post.get("title") or "").strip()
         link = f"{base}/company/{pid}"
         pub_rfc = _post_date_to_rfc2822(str(post.get("date") or ""))
-        body_html = _render_rss_post_html(post, site_base_url=base)
+        # [v217 P2] Lean RSS summary (<60KB total): first 2 paragraphs + lead chart thumbnail instead of 20KB full HTML dump
+        blocks = post.get("blocks") or []
+        paras = [str(b.get("text") or "").strip() for b in blocks if isinstance(b, dict) and b.get("type") == "paragraph" and str(b.get("text") or "").strip()]
+        lead_img = next((b for b in blocks if isinstance(b, dict) and b.get("type") == "image" and str(b.get("url") or "").strip()), None)
+        sum_parts = []
+        if lead_img:
+            r_u = str(lead_img.get("url") or "").strip()
+            abs_u = r_u if r_u.startswith(("http://", "https://")) else f"{base}/{r_u.lstrip('/')}"
+            sum_parts.append(f'<p><img src="{_esc(abs_u)}" alt="{_esc(str(lead_img.get("caption") or title))}" loading="lazy"></p>')
+        for p_txt in paras[:2]:
+            sum_parts.append(f"<p>{_esc(p_txt[:320])}</p>")
+        if not sum_parts:
+            sum_parts.append(f"<p>{_esc(title)} — DAJAVATA 기업분석 및 퀀트·차트 리포트 전문 보기</p>")
+        sum_parts.append(f'<p><a href="{_esc(link)}">리포트 전문 및 10종 차트 보기 →</a></p>')
+        body_html = "\n".join(sum_parts).replace("]]>", "]]]]><![CDATA[>")
         company_items.append(
             "    <item>\n"
             f"      <title>{xml_escape(title)}</title>\n"

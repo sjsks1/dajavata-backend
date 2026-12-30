@@ -15,7 +15,7 @@
   <meta name="twitter:card" content="summary_large_image">
   <meta name="theme-color" content="#0a0b10">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebPage","name":"포트폴리오 X-Ray — 상관관계 · 환노출/환헤지 · 적립식 백테스트 | DAJAVATA(다자바타)","description":"보유 종목의 실제 일봉 수익률 기반 상관관계 히트맵, 최대낙폭(MDD), 원/달러 환노출 vs 환헤지 비교, 숨은 테마 중복도 점검을 무료·무로그인으로 실행합니다.","url":"https://dajavata.com/guide/portfolio-xray","inLanguage":"ko-KR"},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"DAJAVATA 메인","item":"https://dajavata.com/"},{"@type":"ListItem","position":2,"name":"기능 가이드","item":"https://dajavata.com/guide/"},{"@type":"ListItem","position":3,"name":"포트폴리오 X-Ray","item":"https://dajavata.com/guide/portfolio-xray"}]}]}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebPage","name":"포트폴리오 X-Ray — 상관관계 · 환노출/환헤지 · 적립식 백테스트 | DAJAVATA(다자바타)","description":"보유 종목의 실제 일봉 수익률 기반 상관관계 히트맵, 최대낙폭(MDD), 원/달러 환노출 vs 환헤지 비교, 숨은 테마 중복도 점검을 무료·무로그인으로 실행합니다.","url":"https://dajavata.com/guide/portfolio-xray","inLanguage":"ko-KR","publisher":{"@type":"Organization","@id":"https://dajavata.com/#organization","name":"DAJAVATA","url":"https://dajavata.com/"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"DAJAVATA 메인","item":"https://dajavata.com/"},{"@type":"ListItem","position":2,"name":"기능 가이드","item":"https://dajavata.com/guide/"},{"@type":"ListItem","position":3,"name":"포트폴리오 X-Ray","item":"https://dajavata.com/guide/portfolio-xray"}]},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"X-Ray에 입력한 내 보유 종목과 비중이 다른 사람에게 공개되나요?","acceptedAnswer":{"@type":"Answer","text":"절대 아닙니다. X-Ray 시뮬레이션과 비중 데이터는 브라우저 내부(localStorage)에서만 연산·보관되는 Zero-PII 로컬 구조이며, 서버에 포트폴리오 내역을 저장하지 않습니다."}},{"@type":"Question","name":"TWR(시간가중 수익률)과 XIRR(금액가중 수익률)이 다르게 나오는 이유는 무엇인가요?","acceptedAnswer":{"@type":"Answer","text":"TWR은 매월 추가 납입(DCA) 금액의 크기와 무관하게 순수 자산 배분 전략 자체의 성과를 측정하고, XIRR은 실제로 돈이 들어간 시점과 금액을 반영한 투자자 체감 연환산 수익률을 보여줍니다. 적립식 비중이 클수록 두 수치를 함께 보는 것이 정확합니다."}},{"@type":"Question","name":"3-ETF 비교에서 X-Ray로 넘어오면 원래 입력해 둔 내 포트폴리오가 지워지나요?","acceptedAnswer":{"@type":"Answer","text":"아니요. 자동으로 '임시 비교 세션'으로 열리며 상단 배너의 [기존 보유 복원] 버튼을 누르면 원본 포트폴리오와 기간·투자금 설정이 100% 그대로 복구됩니다."}}]}]}</script>
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin="anonymous">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
   <style>
@@ -45,6 +45,12 @@
     footer { border-top:1px solid var(--border); background:rgba(15,20,30,0.85); padding:22px 20px; font-size:12.5px; color:var(--muted); }
     .footer-inner { max-width:920px; margin:0 auto; display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; }
     .footer-links { display:flex; gap:12px; flex-wrap:wrap; }
+    h2 { margin: 28px 0 10px; font-size: 18px; color: var(--strong); border-left: 3px solid #3b82f6; padding-left: 10px; }
+    .guide-sec p { margin: 0 0 12px; font-size: 14.5px; color: #cbd5e1; line-height: 1.85; }
+    .faq-list { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+    .faq-item { background: rgba(255,255,255,0.025); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+    .faq-item strong { display: block; color: #93c5fd; font-size: 14.2px; margin-bottom: 5px; }
+    .faq-item p { margin: 0; font-size: 13.8px; color: #cbd5e1; line-height: 1.75; }
     @media (max-width:640px) { .card { padding:20px 16px; } }
   </style>
   <meta name="google-adsense-account" content="ca-pub-1550353566137169">
@@ -63,6 +69,7 @@
         <a href="/guide/risk-calculator">리스크 계산기</a>
         <a href="/guide/us-calendar">증시 캘린더</a>
         <a href="/guide/etf-compare">ETF·RRG</a>
+        <a href="/guide/crypto-desk">크립토 차익</a>
         <a href="/guide/portfolio-xray" aria-current="page">포트폴리오 X-Ray</a>
       </nav>
     </div>
@@ -76,6 +83,17 @@
         <div class="mini"><strong>한·미 혼합 포트폴리오 환율 비교</strong><p>원화 기준 환노출(FX Exposed)과 환헤지(FX Hedged) 성과를 한 번의 토글로 비교하고 변동성 기여도를 분석합니다.</p></div>
         <div class="mini"><strong>상관관계 매트릭스 &amp; 테마 중복 경보</strong><p>종목 간 상관계수와 숨은 테마 집중도를 계산해 분산 효과를 직관적으로 점검합니다.</p></div>
         <div class="mini"><strong>Zero-PII 로컬 우선 저장</strong><p>편집 전 기본 예시는 개인 저장소·알림에 섞이지 않으며, 직접 편집한 포트폴리오만 브라우저에 안전하게 보관됩니다.</p></div>
+      </div>
+
+      <div class="guide-deep-wrap">
+      <section class="guide-sec"><h2>1. 국내·미국·크립토 혼합 포트폴리오 X-Ray와 TWR·XIRR 이중 수익률 분석</h2><p>다자바타 포트폴리오 X-Ray는 한국 주식·ETF, 미국 주식·ETF, 업비트 원화 코인(`KRW-*`)까지 최대 다종목 포트폴리오의 과거 성과를 한 번에 정밀 진단하는 무료 자산배분 엔진입니다. 크립토처럼 365일 거래되는 자산이 주식(252거래일)과 섞여 있어도 달력일 기준으로 정확한 1년·3년 관측 구간을 산출하며, 한·미 휴장일이 어긋나는 날에는 가상 종가로 가짜 리밸런싱을 실행하지 않고 모든 편입 자산이 실제 개장하는 날에 대기 현금과 리밸런싱을 체결하는 원자적 휴장일 가드를 적용합니다.</p></section>
+      <section class="guide-sec"><h2>2. 상관계수 히트맵, HRP·Black-Litterman 최적화 및 A/B 비파괴 비교 세션</h2><p>단순 수익률 비교를 넘어 편입 자산 간 상관계수 매트릭스(분산 효과 진단), 기여 위험도(Risk Contribution), 최대낙폭(MDD) 회복 기간, 분기/반기/연간 리밸런싱 vs 단순 보유(Buy &amp; Hold) 비교를 제공합니다. 또한 계층적 리스크 패리티(HRP)와 Black-Litterman 기대수익률 조정 비중을 시뮬레이션하고, 현재 주가·환율 기준 실제 매수 가능한 정수/소수(코인) 주문 주수 배분표까지 즉시 산출합니다. 퀀트 허브 3-ETF 비교나 프리셋에서 넘어온 포트폴리오는 기존 내 보유 비중을 덮어쓰지 않는 &#x27;임시 A/B 비교 세션&#x27;으로 안전하게 격리됩니다.</p></section>
+      <section class="guide-sec"><h2>3. 실전 활용 예시: 성장주 + 국채 + 금 + 비트코인 분산 효과 검증</h2><p>예를 들어 QQQ 40% · KODEX 200 20% · TLT 20% · GLD 10% · KRW-BTC 10% 조합을 입력하고 분기 리밸런싱과 원화 환노출을 선택하면, 단독 주식 포트폴리오 대비 MDD가 얼마나 낮아지고 샤프지수·XIRR이 어떻게 변하는지 즉시 비교할 수 있습니다. 분석 결과는 2400×1260 고해상도 PNG 브리핑 카드(다크/라이트/OLED/글로벌 색상반전 지원)로 저장해 투자 기록으로 남길 수 있습니다.</p></section>
+        <section class="guide-sec"><h2>자주 묻는 질문 (FAQ)</h2><div class="faq-list">
+          <div class="faq-item"><strong>Q. X-Ray에 입력한 내 보유 종목과 비중이 다른 사람에게 공개되나요?</strong><p>절대 아닙니다. X-Ray 시뮬레이션과 비중 데이터는 브라우저 내부(localStorage)에서만 연산·보관되는 Zero-PII 로컬 구조이며, 서버에 포트폴리오 내역을 저장하지 않습니다.</p></div>
+          <div class="faq-item"><strong>Q. TWR(시간가중 수익률)과 XIRR(금액가중 수익률)이 다르게 나오는 이유는 무엇인가요?</strong><p>TWR은 매월 추가 납입(DCA) 금액의 크기와 무관하게 순수 자산 배분 전략 자체의 성과를 측정하고, XIRR은 실제로 돈이 들어간 시점과 금액을 반영한 투자자 체감 연환산 수익률을 보여줍니다. 적립식 비중이 클수록 두 수치를 함께 보는 것이 정확합니다.</p></div>
+          <div class="faq-item"><strong>Q. 3-ETF 비교에서 X-Ray로 넘어오면 원래 입력해 둔 내 포트폴리오가 지워지나요?</strong><p>아니요. 자동으로 &#x27;임시 비교 세션&#x27;으로 열리며 상단 배너의 [기존 보유 복원] 버튼을 누르면 원본 포트폴리오와 기간·투자금 설정이 100% 그대로 복구됩니다.</p></div>
+        </div></section>
       </div>
       <div class="cta-row">
         <a class="btn" href="/?view=trader&tab=trader-analytics&sub=xray">포트폴리오 X-Ray 실행하기 →</a>

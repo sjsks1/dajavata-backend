@@ -1250,19 +1250,35 @@
                             clearTimeout(tid);
                         }
                     };
-                    const fallbackUrls = [
-                        `data/quant_hub_cache.json?t=${cb}`,
-                        `https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/quant_hub_cache.json?t=${cb}`,
-                        `/data/quant_hub_cache.json?t=${cb}`,
-                        'https://dajavata-backend.onrender.com/api/quant/hub',
-                        `https://cdn.jsdelivr.net/gh/sjsks1/dajavata-backend@main/data/quant_hub_cache.json?t=${cb}`
-                    ];
-                    for (const u of fallbackUrls) {
-                        const parsed = await fetchQ(u);
-                        if (parsed) {
-                            qHub = parsed;
-                            window._dajavataQuantHubCache = parsed;
-                            break;
+                    // [v217 Payload Diet] 경량 분할 JSON(kr + us) 우선 병합 로드 (캘린더 933KB 생략)
+                    const [krPart, usPart] = await Promise.all([
+                        fetchQ(`data/quant_hub_kr.json?t=${cb}`),
+                        fetchQ(`data/quant_hub_us.json?t=${cb}`)
+                    ]);
+                    if (krPart || usPart) {
+                        const merged = Object.assign({}, krPart || {}, usPart || {});
+                        merged.market_view = Object.assign({}, (krPart && krPart.market_view) || {}, (usPart && usPart.market_view) || {});
+                        merged.rising = Object.assign({}, (krPart && krPart.rising) || {}, (usPart && usPart.rising) || {});
+                        merged.promising = Object.assign({}, (krPart && krPart.promising) || {}, (usPart && usPart.promising) || {});
+                        merged.money_flow = Object.assign({}, (usPart && usPart.money_flow) || {}, (krPart && krPart.money_flow) || {});
+                        qHub = merged;
+                        window._dajavataQuantHubCache = merged;
+                    }
+                    if (!qHub) {
+                        const fallbackUrls = [
+                            `data/quant_hub_cache.json?t=${cb}`,
+                            `https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/quant_hub_cache.json?t=${cb}`,
+                            `/data/quant_hub_cache.json?t=${cb}`,
+                            'https://dajavata-backend.onrender.com/api/quant/hub',
+                            `https://cdn.jsdelivr.net/gh/sjsks1/dajavata-backend@main/data/quant_hub_cache.json?t=${cb}`
+                        ];
+                        for (const u of fallbackUrls) {
+                            const parsed = await fetchQ(u);
+                            if (parsed) {
+                                qHub = parsed;
+                                window._dajavataQuantHubCache = parsed;
+                                break;
+                            }
                         }
                     }
                 }
@@ -1872,11 +1888,12 @@
                                 const lVal = hasL ? parseFloat(pt.low !== undefined ? pt.low : pt.l) : Math.min(oVal, cVal);
                                 const formattedDate = dRaw.includes('-') ? dRaw.substring(0, 10) : `${dRaw.substring(0, 4)}-${dRaw.substring(4, 6)}-${dRaw.substring(6, 8)}`;
                                 dates.push(formattedDate);
+                                const gsDec = cVal < 1 ? 4 : 2;
                                 ohlc.push([
-                                    parseFloat(oVal.toFixed(2)),
-                                    parseFloat(cVal.toFixed(2)),
-                                    parseFloat(lVal.toFixed(2)),
-                                    parseFloat(hVal.toFixed(2))
+                                    parseFloat(oVal.toFixed(gsDec)),
+                                    parseFloat(cVal.toFixed(gsDec)),
+                                    parseFloat(lVal.toFixed(gsDec)),
+                                    parseFloat(hVal.toFixed(gsDec))
                                 ]);
                             }
                         }
@@ -10432,12 +10449,31 @@
     }
 
     // [P0-07] 개장 여부와 기간봉(주·월·연봉) 종료를 엄격 분리 + 휴장일/조기폐장/DST 경계 정직 표기
-    function evaluateLastCandleFinality(candles, tf, isIntraday, isOverseas = false, nowDate = null) {
+    function evaluateLastCandleFinality(candles, tf, isIntraday, isOverseas = false, nowDate = null, isCrypto = null) {
         if (!Array.isArray(candles) || candles.length === 0) {
             return { status: 'confirmed', isForming: false, reason: '캔들 없음' };
         }
         const last = candles[candles.length - 1];
         if (!last) return { status: 'confirmed', isForming: false, reason: '' };
+
+        const crypto24x7 = isCrypto === true || (isCrypto === null && !nowDate && !isOverseas && String(state.selectedStockCode || '').toUpperCase().startsWith('KRW-'));
+        if (crypto24x7) {
+            if (isIntraday) {
+                return { status: 'forming', isForming: true, reason: '24시간 크립토 진행 중 분봉 (마감 전)' };
+            }
+            const nowUtcYmd = new Date(nowDate instanceof Date ? nowDate.getTime() : Date.now()).toISOString().slice(0, 10);
+            const lastStr = typeof last.time === 'string' ? last.time.slice(0, 10) : '';
+            if (tf === '1D' && lastStr === nowUtcYmd) {
+                return { status: 'forming', isForming: true, reason: '24시간 크립토 당일 일봉 진행 중 (UTC 00:00 마감)' };
+            }
+            if (tf === '1W' && lastStr && getIsoWeekMondayKey(lastStr) === getIsoWeekMondayKey(nowUtcYmd)) {
+                return { status: 'forming', isForming: true, reason: '24시간 크립토 진행 중 주봉' };
+            }
+            if (tf === '1M' && lastStr && lastStr.slice(0, 7) === nowUtcYmd.slice(0, 7)) {
+                return { status: 'forming', isForming: true, reason: '24시간 크립토 진행 중 월봉' };
+            }
+            return { status: 'confirmed', isForming: false, reason: '24시간 크립토 마감 확정 봉' };
+        }
 
         const tz = isOverseas ? 'America/New_York' : 'Asia/Seoul';
         const refDate = nowDate instanceof Date ? nowDate : new Date();

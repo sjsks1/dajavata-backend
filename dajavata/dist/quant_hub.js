@@ -2615,11 +2615,8 @@
         const surpMode = (mkt === 'US' && state.calCategory === 'earnings') ? (state.calSurpriseFilter || 'all') : 'all';
         const impMode = state.calCategory === 'economic' ? (state.calImpactFilter || 'all') : 'all';
         const highMacroRe = /(FOMC|Fed|CPI|PCE|GDP|Nonfarm|Non-Farm|Payroll|Unemployment|기준금리|금융통화|물가|고용|PMI|Retail Sales)/i;
-        const searchFiltered = rawList.filter(e => {
+        const basePreSurpFiltered = rawList.filter(e => {
             if (state.calMyOnly && !isMyEv(e)) return false;
-            if (surpMode === 'beat' && e.surpriseStatus !== 'beat') return false;
-            if (surpMode === 'miss' && e.surpriseStatus !== 'miss') return false;
-            if (surpMode === 'bigbeat' && !(e.surpriseStatus === 'beat' && ((Number.isFinite(e.epsSurprisePct) && e.epsSurprisePct >= 10) || (e.epsSurprisePct == null && Number(e.epsAct) - Number(e.epsEst) >= 0.05)))) return false;
             if (impMode === 'high') {
                 const impStr = String(e.impact || e.badge || '').toLowerCase();
                 if (!impStr.includes('high') && !impStr.includes('높음') && !highMacroRe.test(String(e.title || ''))) return false;
@@ -2630,6 +2627,12 @@
             }
             if (!term) return true;
             return String(e.code || '').toLowerCase().includes(term) || String(e.title || '').toLowerCase().includes(term);
+        });
+        const searchFiltered = basePreSurpFiltered.filter(e => {
+            if (surpMode === 'beat' && e.surpriseStatus !== 'beat') return false;
+            if (surpMode === 'miss' && e.surpriseStatus !== 'miss') return false;
+            if (surpMode === 'bigbeat' && !(e.surpriseStatus === 'beat' && ((Number.isFinite(e.epsSurprisePct) && e.epsSurprisePct >= 10) || (e.epsSurprisePct == null && Number(e.epsAct) - Number(e.epsEst) >= 0.05)))) return false;
+            return true;
         });
 
         // 날짜별 카운트 집계
@@ -2996,16 +2999,26 @@
                 } catch (e) { state._lastCalMyWeekHits = []; return ''; }
             })()}
 
-            <!-- 5. [v152 U-07] US Earnings Beat-Rate 요약 스트립 + Pre/Post Market 2단 보드 -->
+            <!-- 5. [v152 U-07 / v217 P2] US Earnings Beat-Rate 요약 스트립 (서프라이즈 필터 적용 전 전체 모수 기준 계산) + Pre/Post Market 2단 보드 -->
             ${(() => {
                 if (mkt !== 'US' || state.calCategory !== 'earnings') return '';
-                const beats = displayEvents.filter(e => e.surpriseStatus === 'beat').length;
-                const misses = displayEvents.filter(e => e.surpriseStatus === 'miss').length;
-                const inlines = displayEvents.filter(e => e.surpriseStatus === 'inline').length;
+                const beatScope = basePreSurpFiltered.filter(e => {
+                    if (!state.calListMode && selectedDate) {
+                        if (e.date !== selectedDate) return false;
+                    } else if (e.date && !e.date.startsWith(ym)) {
+                        return false;
+                    }
+                    if (isKeyOnly && !e.isKey) return false;
+                    return true;
+                });
+                const summaryPool = beatScope.length ? beatScope : displayEvents;
+                const beats = summaryPool.filter(e => e.surpriseStatus === 'beat').length;
+                const misses = summaryPool.filter(e => e.surpriseStatus === 'miss').length;
+                const inlines = summaryPool.filter(e => e.surpriseStatus === 'inline').length;
                 const reported = beats + misses + inlines;
                 if (!reported) return '';
                 const beatRate = ((beats / reported) * 100).toFixed(1);
-                const surpVals = displayEvents.map(e => e.epsSurprisePct).filter(v => Number.isFinite(v));
+                const surpVals = summaryPool.map(e => e.epsSurprisePct).filter(v => Number.isFinite(v));
                 const avgSurp = surpVals.length ? (surpVals.reduce((a, b) => a + b, 0) / surpVals.length) : null;
                 return `
                     <div id="qh-cal-beat-summary" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; padding:9px 14px; border-radius:9px; background:rgba(16,185,129,0.08); border:1px solid rgba(16,185,129,0.3); font-size:12px;">

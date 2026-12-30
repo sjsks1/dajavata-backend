@@ -35,6 +35,7 @@ ALLOWED_DIRTY_EXACT = {p.as_posix() for p in config.COMPANY_DB_REL_PATHS} | {
     config.LLMS_TXT_REL_PATH.as_posix(),
     config.LLMS_FULL_REL_PATH.as_posix(),
     config.RSS_REL_PATH.as_posix(),
+    "dajavata/dist/index.html",
 }
 ALLOWED_DIRTY_PREFIXES = tuple(
     d.as_posix().rstrip("/") + "/"

@@ -4,18 +4,18 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>크립토 실시간 차익 데스크 · 업비트 김프 · 펀딩비 &amp; 24시간 WS 차트 가이드 | DAJAVATA(다자바타)</title>
-  <meta name="description" content="업비트 USDT 기준 김치 프리미엄(90종), Bybit·Gate·Bitget 8시간 정규화 펀딩비 차익(60종), 원화 마켓 주의/급등 경보 및 24시간 업비트 WebSocket 움직이는 캔들 차트 활용 가이드.">
+  <meta name="description" content="업비트 USDT 기준 실시간 김치 프리미엄(90종), Hyperliquid·Bybit·Gate·Bitget 4거래소 8시간 정규화 펀딩비 차익(60종), 원화 마켓 주의/급등 경보 및 24시간 업비트 WebSocket 코인 차트 실전 가이드.">
   <link rel="canonical" href="https://dajavata.com/guide/crypto-desk">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="DAJAVATA">
   <meta property="og:title" content="크립토 실시간 차익 데스크 · 업비트 김프 &amp; 펀딩비 가이드 | DAJAVATA(다자바타)">
-  <meta property="og:description" content="업비트 USDT 기준 김치 프리미엄, 3거래소 8시간 정규화 펀딩비 차익, 24시간 실시간 WebSocket 캔들 차트 안내.">
+  <meta property="og:description" content="업비트 USDT 기준 실시간 김치 프리미엄(90종), Hyperliquid·Bybit·Gate·Bitget 4거래소 8시간 정규화 펀딩비 차익(60종), 원화 마켓 주의/급등 경보 및 24시간 업비트 WebSocket 코인 차트 실전 가이드.">
   <meta property="og:url" content="https://dajavata.com/guide/crypto-desk">
   <meta property="og:image" content="https://dajavata.com/og-image.png">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="theme-color" content="#0a0b10">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebPage","name":"크립토 실시간 차익 데스크 · 업비트 김프 · 펀딩비 가이드 | DAJAVATA(다자바타)","description":"업비트 USDT 기준 김치 프리미엄, Bybit·Gate·Bitget 8시간 정규화 펀딩비 차익, 24시간 실시간 WebSocket 코인 차트 안내.","url":"https://dajavata.com/guide/crypto-desk","inLanguage":"ko-KR"},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"DAJAVATA 메인","item":"https://dajavata.com/"},{"@type":"ListItem","position":2,"name":"기능 가이드","item":"https://dajavata.com/guide/"},{"@type":"ListItem","position":3,"name":"크립토 차익 데스크","item":"https://dajavata.com/guide/crypto-desk"}]}]}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebPage","name":"크립토 실시간 차익 데스크 · 업비트 김프 · 펀딩비 가이드 | DAJAVATA(다자바타)","description":"업비트 USDT 기준 실시간 김치 프리미엄(90종), Hyperliquid·Bybit·Gate·Bitget 4거래소 8시간 정규화 펀딩비 차익(60종), 원화 마켓 주의/급등 경보 및 24시간 업비트 WebSocket 코인 차트 실전 가이드.","url":"https://dajavata.com/guide/crypto-desk","inLanguage":"ko-KR","publisher":{"@type":"Organization","@id":"https://dajavata.com/#organization","name":"DAJAVATA","url":"https://dajavata.com/"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"DAJAVATA 메인","item":"https://dajavata.com/"},{"@type":"ListItem","position":2,"name":"기능 가이드","item":"https://dajavata.com/guide/"},{"@type":"ListItem","position":3,"name":"크립토 차익 데스크","item":"https://dajavata.com/guide/crypto-desk"}]},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"크립토 차익 데스크 이용 시 거래소 API 키나 회원가입이 필요한가요?","acceptedAnswer":{"@type":"Answer","text":"아니요. 다자바타는 완전한 Zero-PII · 무로그인 아키텍처로 운영되며, 거래소 API 키 입력이나 계좌 연동을 일절 요구하지 않습니다. 모든 시세는 공개 시세 API와 업비트 공개 WebSocket(wss://api.upbit.com)을 통해 실시간으로 수신됩니다."}},{"@type":"Question","name":"Hyperliquid·Bybit·Gate·Bitget의 펀딩비 정산 주기가 다른데 어떻게 비교하나요?","acceptedAnswer":{"@type":"Answer","text":"Hyperliquid의 1시간 펀딩비는 ×8로, Bybit·Gate·Bitget의 1시간/4시간/8시간 계약은 각 계약의 실제 정산 주기 메타데이터를 조회해 8시간 기준(%)으로 자동 정규화한 뒤 연환산 APR과 7일 순캐리를 비교합니다."}},{"@type":"Question","name":"김프 알림을 등록하면 브라우저를 닫아도 알림이 오나요?","acceptedAnswer":{"@type":"Answer","text":"알림 설정은 개인정보 수집 없이 브라우저 로컬 저장소(localStorage)에만 보관되므로, 다자바타 탭이 열려 있는 동안 실시간 WebSocket 틱에 반응해 즉시 토스트·사운드 알림을 제공합니다."}}]}]}</script>
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin="anonymous">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
   <style>
@@ -45,6 +45,12 @@
     footer { border-top:1px solid var(--border); background:rgba(15,20,30,0.85); padding:22px 20px; font-size:12.5px; color:var(--muted); }
     .footer-inner { max-width:920px; margin:0 auto; display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; }
     .footer-links { display:flex; gap:12px; flex-wrap:wrap; }
+    h2 { margin: 28px 0 10px; font-size: 18px; color: var(--strong); border-left: 3px solid #3b82f6; padding-left: 10px; }
+    .guide-sec p { margin: 0 0 12px; font-size: 14.5px; color: #cbd5e1; line-height: 1.85; }
+    .faq-list { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+    .faq-item { background: rgba(255,255,255,0.025); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+    .faq-item strong { display: block; color: #93c5fd; font-size: 14.2px; margin-bottom: 5px; }
+    .faq-item p { margin: 0; font-size: 13.8px; color: #cbd5e1; line-height: 1.75; }
     @media (max-width:640px) { .card { padding:20px 16px; } }
   </style>
   <meta name="google-adsense-account" content="ca-pub-1550353566137169">
@@ -59,7 +65,9 @@
         <a href="/guide/">전체 가이드</a>
         <a href="/guide/chart-scanner">차트 스캐너</a>
         <a href="/guide/formula-studio">보조지표 도서관</a>
+        <a href="/guide/accumulation">매집대·VPVR</a>
         <a href="/guide/risk-calculator">리스크 계산기</a>
+        <a href="/guide/us-calendar">증시 캘린더</a>
         <a href="/guide/etf-compare">ETF·RRG</a>
         <a href="/guide/crypto-desk" aria-current="page">크립토 차익</a>
         <a href="/guide/portfolio-xray">포트폴리오 X-Ray</a>
@@ -70,11 +78,22 @@
     <article class="card">
       <span class="badge">FEATURE GUIDE · REAL-TIME CRYPTO DESK</span>
       <h1>크립토 실시간 차익 데스크 &amp; 24시간 업비트 WS 코인 차트</h1>
-      <p class="lead">업비트 USDT 기준 실시간 김치 프리미엄(90종), Bybit·Gate·Bitget 8시간 정규화 펀딩비 차익(60종), 원화 마켓 주의/급등 경보 및 AI 차트 스캐너 24시간 실시간 움직이는 코인 캔들 활용법.</p>
+      <p class="lead">업비트 USDT 기준 실시간 김치 프리미엄(90종), Hyperliquid·Bybit·Gate·Bitget 4거래소 8시간 정규화 펀딩비 차익(60종), 원화 마켓 주의/급등 경보 및 AI 차트 스캐너 24시간 실시간 움직이는 코인 캔들 활용법.</p>
       <div class="grid">
         <div class="mini"><strong>실질 김프 &amp; 목표 김프 알림</strong><p>업비트 실시간 테더(USDT) 가격 기준으로 90종 코인의 실질 김치 프리미엄과 빗썸 괴리를 계산하며, 로컬 브라우저 목표 김프 알림(Zero-PII)을 제공합니다.</p></div>
-        <div class="mini"><strong>3거래소 8시간 정규화 펀딩비</strong><p>Bybit · Gate · Bitget(1h/4h/8h 계약 주기 자동 보정)의 펀딩비를 8시간 기준으로 통일 비교해 연환산 APR과 숏/롱 차익 방향을 한눈에 보여줍니다.</p></div>
+        <div class="mini"><strong>4거래소 8시간 정규화 펀딩비</strong><p>Hyperliquid(1h×8) · Bybit · Gate · Bitget(1h/4h/8h 계약 주기 자동 보정 및 kPEPE/1000PEPE 밈코인 정규화 포함) 4거래소 펀딩비를 8시간 기준으로 통일 비교해 연환산 APR과 숏/롱 차익 방향을 한눈에 보여줍니다.</p></div>
         <div class="mini"><strong>24시간 실시간 WS 코인 차트 &amp; 원화 1R</strong><p>모든 코인 행을 클릭하면 AI 차트 스캐너(125+ 지표 · 6분할 코인 TOP6 WS 멀티차트)와 트레이더 룸 원화 코인 현물(0% 거래세 · 소수 수량) 리스크 계산기로 즉시 연결됩니다.</p></div>
+      </div>
+
+      <div class="guide-deep-wrap">
+      <section class="guide-sec"><h2>1. 실질 김치 프리미엄(Net Kimchi)과 4거래소 펀딩비 산출 원리</h2><p>다자바타 크립토 차익 데스크는 단순 원/달러 환율이 아닌 업비트 실시간 테더(KRW-USDT) 체결가를 기준으로 국내 현물 가격과 해외 USDT 마켓 가격의 괴리를 계산합니다. 특히 실제 차익거래 시 발생하는 왕복 수수료와 출금 마찰 비용(-0.15%)을 즉시 차감해 보여주는 &#x27;실전 순김프(Net Kimchi)&#x27; 토글을 통해, 명목 김프가 아닌 실제 체결 가능한 순스프레드를 직관적으로 점검할 수 있습니다. 펀딩비 탭에서는 정산 주기가 서로 다른 Hyperliquid(1시간), Bybit·Gate·Bitget(1/4/8시간)의 무기한 선물 펀딩비를 모두 8시간 표준 단위로 정규화하며, 1000배수 밈코인 계약(kPEPE·1000PEPE 등)까지 자동 통합해 동일 코인의 거래소 간 롱/숏 펀딩비 스프레드와 7일 순캐리, 왕복 수수료 손익분기(BE) 정산 횟수를 산출합니다.</p></section>
+      <section class="guide-sec"><h2>2. 실전 3단계 활용 워크플로우 (관찰 → 알림 → 1R 주문)</h2><p>첫째, 상단 실시간 업비트 WebSocket 5대 코인 스트립(BTC·ETH·XRP·SOL·DOGE·USDT)과 🗺️ 크립토 히트맵에서 역프리미엄(0% 미만) 또는 과열 프리미엄 구간을 포착합니다. 둘째, 관심 코인에 대해 &#x27;역프+펀딩 동시&#x27; 필터를 적용하고 목표 순김프 알림(예: BTC &lt;= 0.5% 또는 &gt;= 3.5%)을 로컬 브라우저(Zero-PII)에 등록하면 실시간 WS 틱과 연동해 조건 도달 즉시 알림을 받을 수 있습니다. 셋째, 종목 행을 클릭하면 AI 차트 스캐너(1분~월봉 15종 타임프레임 · 125+ 지표 · 6분할 코인 TOP6 WS 멀티차트)와 트레이더 룸 업비트 원화 현물 리스크 계산기(업비트 공식 호가 단위 자동 스냅 · 5,000원 최소주문 검증 · 0% 거래세)로 매끄럽게 이어집니다.</p></section>
+      <section class="guide-sec"><h2>3. 리스크 점검 예시 및 주의사항</h2><p>예를 들어 업비트 USDT가 1,450원이고 해외 현물이 100 USDT인 코인이 업비트에서 148,500원에 거래된다면 명목 김프는 +2.41%이지만, 실전 순김프(-0.15%) 기준으로는 +2.26%입니다. 여기에 해외 선물 펀딩비가 +0.05%/8h(연환산 약 +54.8%)라면 델타 중립 숏 포지션의 7일 순캐리가 수수료를 상쇄하는 데 몇 번의 정산이 필요한지 손익분기(BE) 컬럼에서 사전에 반드시 확인해야 합니다. 네트워크 혼잡에 따른 입출금 지연·거래소별 유의종목 지정 경보는 &#x27;원화 마켓 주의/급등&#x27; 탭에서 실시간으로 대조할 수 있습니다.</p></section>
+        <section class="guide-sec"><h2>자주 묻는 질문 (FAQ)</h2><div class="faq-list">
+          <div class="faq-item"><strong>Q. 크립토 차익 데스크 이용 시 거래소 API 키나 회원가입이 필요한가요?</strong><p>아니요. 다자바타는 완전한 Zero-PII · 무로그인 아키텍처로 운영되며, 거래소 API 키 입력이나 계좌 연동을 일절 요구하지 않습니다. 모든 시세는 공개 시세 API와 업비트 공개 WebSocket(wss://api.upbit.com)을 통해 실시간으로 수신됩니다.</p></div>
+          <div class="faq-item"><strong>Q. Hyperliquid·Bybit·Gate·Bitget의 펀딩비 정산 주기가 다른데 어떻게 비교하나요?</strong><p>Hyperliquid의 1시간 펀딩비는 ×8로, Bybit·Gate·Bitget의 1시간/4시간/8시간 계약은 각 계약의 실제 정산 주기 메타데이터를 조회해 8시간 기준(%)으로 자동 정규화한 뒤 연환산 APR과 7일 순캐리를 비교합니다.</p></div>
+          <div class="faq-item"><strong>Q. 김프 알림을 등록하면 브라우저를 닫아도 알림이 오나요?</strong><p>알림 설정은 개인정보 수집 없이 브라우저 로컬 저장소(localStorage)에만 보관되므로, 다자바타 탭이 열려 있는 동안 실시간 WebSocket 틱에 반응해 즉시 토스트·사운드 알림을 제공합니다.</p></div>
+        </div></section>
       </div>
       <div class="cta-row">
         <a class="btn" href="/?view=quant-crypto-desk">크립토 실시간 차익 데스크 열기 →</a>
