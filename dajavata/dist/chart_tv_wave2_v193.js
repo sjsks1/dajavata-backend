@@ -1852,6 +1852,7 @@
         const candles = getActiveCausalCandles();
         if (!candles.length) return;
         state.gotoOpen = true;
+        const isBlindNow = !!(document.body && document.body.classList.contains('tv2-replay-blind'));
         const minYmd = candleTimeToYmd(candles[0].time);
         const maxYmd = candleTimeToYmd(candles[candles.length - 1].time);
 
@@ -1862,7 +1863,79 @@
         ov.className = 'tvp-modal-overlay';
         ov.setAttribute('role', 'dialog');
         ov.setAttribute('aria-modal', 'true');
-        ov.setAttribute('aria-label', '지정 날짜로 차트 이동');
+        ov.setAttribute('aria-label', isBlindNow ? '블라인드 상대 봉 이동' : '지정 날짜로 차트 이동');
+
+        // Find highest/lowest candle indices in causal window
+        let hiIdx = 0, loIdx = 0;
+        for (let i = 1; i < candles.length; i++) {
+            if (Number(candles[i].high) > Number(candles[hiIdx].high)) hiIdx = i;
+            if (Number(candles[i].low) < Number(candles[loIdx].low)) loIdx = i;
+        }
+
+        // [v223 R02] In Blind Mode, show relative Bar # navigation instead of leaking absolute dates
+        if (isBlindNow) {
+            const totalBars = candles.length;
+            const jumpToBarNum = (barNum) => {
+                const st = getScannerState();
+                const idx = Math.max(0, Math.min(totalBars - 1, Math.round(Number(barNum) || totalBars) - 1));
+                if (!st || !st.chartInstance) return;
+                try {
+                    const span = Math.min(90, Math.max(25, Math.floor(totalBars * 0.35)));
+                    const from = Math.max(0, idx - Math.floor(span * 0.65));
+                    const to = Math.min(totalBars + 4, from + span);
+                    st.chartInstance.timeScale().setVisibleLogicalRange({ from, to });
+                    showToast(`🙈 Bar #${idx + 1} 위치로 이동했습니다`);
+                } catch (e) {}
+            };
+            ov.innerHTML = `
+                <div class="tvp-modal-card tv2-goto-card">
+                    <div class="tvp-modal-hdr">
+                        <div class="tvp-modal-title">🙈 블라인드 상대 봉 이동 <span class="tvp-modal-sub">절대 날짜 숨김</span></div>
+                        <button type="button" class="tvp-modal-close" id="tv2-goto-close" aria-label="닫기">✕</button>
+                    </div>
+                    <div class="tvp-modal-body">
+                        <div class="tv2-goto-range">현재 훈련 구간: <b>Bar #1</b> ~ <b>Bar #${totalBars}</b> (정답 보호 중)</div>
+                        <div class="tv2-goto-form">
+                            <input type="number" id="tv2-goto-bar-inp" class="tvd-inp" min="1" max="${totalBars}" value="${Math.max(1, totalBars - 20)}" aria-label="이동할 상대 봉 번호">
+                            <button type="button" class="tvd-btn-pri" id="tv2-goto-go">이동</button>
+                        </div>
+                        <div class="tv2-goto-presets">
+                            <button type="button" class="cwp-mini-pill-btn" data-tv2-bar="${Math.max(1, totalBars - 20)}">-20봉 전</button>
+                            <button type="button" class="cwp-mini-pill-btn" data-tv2-bar="${Math.max(1, totalBars - 50)}">-50봉 전</button>
+                            <button type="button" class="cwp-mini-pill-btn" data-tv2-bar="${hiIdx + 1}">🔺 구간 최고점 (Bar #${hiIdx + 1})</button>
+                            <button type="button" class="cwp-mini-pill-btn" data-tv2-bar="${loIdx + 1}">🔻 구간 최저점 (Bar #${loIdx + 1})</button>
+                            <button type="button" class="cwp-mini-pill-btn" id="tv2-goto-reveal-btn">👁️ 정답 공개 후 날짜 이동</button>
+                        </div>
+                    </div>
+                </div>
+            `;
+            ov.addEventListener('click', (e) => { if (e.target === ov) closeGoToDateModal(); });
+            document.body.appendChild(ov);
+            ov.querySelector('#tv2-goto-close').addEventListener('click', closeGoToDateModal);
+            const inpB = ov.querySelector('#tv2-goto-bar-inp');
+            const goB = () => { if (inpB) { jumpToBarNum(inpB.value); closeGoToDateModal(); } };
+            ov.querySelector('#tv2-goto-go').addEventListener('click', goB);
+            if (inpB) {
+                inpB.addEventListener('keydown', (e) => { if (e.key === 'Enter') goB(); });
+                setTimeout(() => { try { inpB.focus(); } catch (e) {} }, 30);
+            }
+            ov.querySelectorAll('[data-tv2-bar]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    jumpToBarNum(btn.getAttribute('data-tv2-bar'));
+                    closeGoToDateModal();
+                });
+            });
+            const revBtn = ov.querySelector('#tv2-goto-reveal-btn');
+            if (revBtn) {
+                revBtn.addEventListener('click', () => {
+                    state.blindReplay = false;
+                    applyBlindReplayClass();
+                    closeGoToDateModal();
+                    openGoToDateModal();
+                });
+            }
+            return;
+        }
 
         const shiftMonths = (monthsAgo) => {
             const dt = new Date(maxYmd + 'T00:00:00Z');
@@ -1872,12 +1945,6 @@
             return iso < minYmd ? minYmd : iso;
         };
 
-        // Find highest/lowest candle dates in causal window
-        let hiIdx = 0, loIdx = 0;
-        for (let i = 1; i < candles.length; i++) {
-            if (Number(candles[i].high) > Number(candles[hiIdx].high)) hiIdx = i;
-            if (Number(candles[i].low) < Number(candles[loIdx].low)) loIdx = i;
-        }
         const hiYmd = candleTimeToYmd(candles[hiIdx].time);
         const loYmd = candleTimeToYmd(candles[loIdx].time);
 
@@ -1936,11 +2003,16 @@
             _blindOrigTitle = null;
         }
         if (_blindOrigNodes.length) {
-            _blindOrigNodes.forEach(({ el, origText, origAria }) => {
+            _blindOrigNodes.forEach(({ el, origText, origHtml, origAria, origTitle, attrsOnly }) => {
                 if (!el || !el.isConnected) return;
-                if (origText !== null) el.textContent = origText;
+                if (!attrsOnly) {
+                    if (origHtml !== undefined && origHtml !== null) el.innerHTML = origHtml;
+                    else if (origText !== null) el.textContent = origText;
+                }
                 if (origAria === null) el.removeAttribute('aria-label');
-                else el.setAttribute('aria-label', origAria);
+                else if (origAria !== undefined) el.setAttribute('aria-label', origAria);
+                if (origTitle === null) el.removeAttribute('title');
+                else if (origTitle !== undefined) el.setAttribute('title', origTitle);
                 el.removeAttribute('data-tv2-blind-masked');
             });
             _blindOrigNodes = [];
@@ -1953,28 +2025,39 @@
         document.body.classList.toggle('tv2-replay-blind', active);
         if (!st || !st.replayMode) state.blindReplay = false;
         if (active) {
-            // Prune detached nodes from previous header re-renders
+            // Prune detached nodes from previous header/panel re-renders
             _blindOrigNodes = _blindOrigNodes.filter(item => item.el && item.el.isConnected);
             if (_blindOrigTitle === null) _blindOrigTitle = document.title;
             document.title = '🙈 블라인드 차트 훈련 — DAJAVATA';
             const maskTargets = [
-                { sel: '#cs-stock-header .cs-sh-name', label: '블라인드 종목' },
+                { sel: '#cs-stock-header .cs-sh-name', label: '자산 A (블라인드)' },
                 { sel: '#cs-stock-header .cs-sh-code', label: 'BLIND' },
                 { sel: '#cs-feed-meta-badge', label: '🙈 블라인드 훈련 중' },
-                // [v203 P2] Mask only inner label span of active tab chip so close button (×) & pin/flag DOM stay intact
-                { sel: '.cwp-tab-chip.active > span:not(.cwp-tab-pin-ico):not(.cwp-flag-dot-inline)', label: '🙈 블라인드' },
+                // [v203 P2 / v223 R02] Mask active tab label, container title & close button ARIA so zero ticker clues leak
+                { sel: '.cwp-tab-chip.active', label: '🙈 자산 A (블라인드 훈련 중)', attrsOnly: true },
+                { sel: '.cwp-tab-chip.active > span:not(.cwp-tab-pin-ico):not(.cwp-flag-dot-inline)', label: '🙈 자산 A' },
+                { sel: '.cwp-tab-chip.active .cwp-tab-close', label: '현재 탭 닫기', attrsOnly: true },
+                // [v223 R02] Mask lower MTF meta, SEC/Devil's Advocate copy & briefing metadata
+                { sel: '.cql-mtf-meta', label: '자산 A · 블라인드 훈련 구간 (절대 날짜 숨김)', useHtmlSave: true },
+                { sel: '.cs-da-flag-copy', label: '🙈 블라인드 훈련 중 종목·공시 단서가 가려져 있습니다. 정답 공개 후 확인 가능합니다.', useHtmlSave: true },
+                { sel: '#cs-briefing-card .cs-briefing-meta', label: '🙈 블라인드 훈련 중', useHtmlSave: true }
             ];
-            maskTargets.forEach(({ sel, label }) => {
-                const el = document.querySelector(sel);
-                if (!el || el.getAttribute('data-tv2-blind-masked') === '1') return;
-                _blindOrigNodes.push({
-                    el,
-                    origText: el.textContent,
-                    origAria: el.getAttribute('aria-label'),
+            maskTargets.forEach(({ sel, label, attrsOnly, useHtmlSave }) => {
+                document.querySelectorAll(sel).forEach(el => {
+                    if (!el || el.getAttribute('data-tv2-blind-masked') === '1') return;
+                    _blindOrigNodes.push({
+                        el,
+                        origText: attrsOnly ? null : el.textContent,
+                        origHtml: (!attrsOnly && useHtmlSave) ? el.innerHTML : null,
+                        origAria: el.getAttribute('aria-label'),
+                        origTitle: el.getAttribute('title'),
+                        attrsOnly: !!attrsOnly
+                    });
+                    el.setAttribute('data-tv2-blind-masked', '1');
+                    if (!attrsOnly) el.textContent = label;
+                    el.setAttribute('aria-label', label);
+                    if (el.hasAttribute('title') || attrsOnly) el.setAttribute('title', label);
                 });
-                el.setAttribute('data-tv2-blind-masked', '1');
-                el.textContent = label;
-                el.setAttribute('aria-label', label);
             });
         } else {
             restoreBlindDomMasks();
@@ -2384,14 +2467,16 @@
         }
     }
 
-    function computeMultiCompareStats(seriesList, maxYmd) {
+    function computeMultiCompareStats(seriesList, maxYmd, opts) {
         // seriesList: [{ code, name, candles: [{time, close}] }] (index 0 = base)
         if (!Array.isArray(seriesList) || !seriesList.length) return null;
-        // [v197 R03] If base series (index 0) uses intraday numeric epoch timestamps, any daily (YYYY-MM-DD) comparison series
-        // MUST exclude maxYmd (same-day unconfirmed daily close) to guarantee zero intraday lookahead!
+        // [v197 R03 / v223 R03] If base series uses intraday numeric epoch timestamps OR caller explicitly flags forceIntradayBase
+        // (when intraday replay re-fetches daily candles for comparison), ALL daily (YYYY-MM-DD / BusinessDay) series MUST exclude
+        // effMaxYmd (same-day unconfirmed daily close) so zero intraday lookahead can enter 4-stock compare!
         const baseCandles = (seriesList[0] && Array.isArray(seriesList[0].candles)) ? seriesList[0].candles : [];
         const baseLastCandle = baseCandles.length ? baseCandles[baseCandles.length - 1] : null;
-        const baseIsIntraday = !!(baseLastCandle && typeof baseLastCandle.time === 'number' && Number.isFinite(baseLastCandle.time));
+        const baseIsIntraday = !!(opts && opts.forceIntradayBase)
+            || !!(baseLastCandle && typeof baseLastCandle.time === 'number' && Number.isFinite(baseLastCandle.time));
         const effMaxYmd = maxYmd || (baseLastCandle ? candleTimeToYmd(baseLastCandle.time) : '');
 
         const maps = seriesList.map((s, idx) => {
@@ -2400,9 +2485,10 @@
                 const ymd = candleTimeToYmd(c.time);
                 const cl = Number(c.close);
                 if (!ymd || !(cl > 0)) return;
-                const isDailyString = typeof c.time === 'string' && /^\d{4}-\d{2}-\d{2}/.test(c.time);
+                const isDailyLike = (typeof c.time === 'string' && /^\d{4}-\d{2}-\d{2}/.test(c.time))
+                    || !!(c.time && typeof c.time === 'object' && Number.isFinite(Number(c.time.year)));
                 if (effMaxYmd) {
-                    if (baseIsIntraday && idx > 0 && isDailyString) {
+                    if (baseIsIntraday && isDailyLike && (idx > 0 || (opts && opts.forceIntradayBase))) {
                         if (!(ymd < effMaxYmd)) return;
                     } else if (ymd > effMaxYmd) {
                         return;
@@ -2522,12 +2608,21 @@
         });
 
         const reqSeq = ++_multiCmpReqSeq;
+        const lastCurBar = curCandles[curCandles.length - 1];
+        const isIntradayBase = !!(lastCurBar && typeof lastCurBar.time === 'number' && Number.isFinite(lastCurBar.time));
+        const reqCursorKey = `${curMeta.code}|${curCandles.length}|${String(lastCurBar ? lastCurBar.time : '')}`;
         const fetched = await Promise.all(codes.map(async c => ({ code: c, name: c === curMeta.code ? curMeta.name : c, candles: await fetchDailyCandlesForCompare(c) })));
         if (reqSeq !== _multiCmpReqSeq || !state.multiCmpOpen) return;
+        // [v223 R03] Ensure replay cursor / active stock did not move while awaiting async compare data
+        const liveNowCandles = getActiveCausalCandles();
+        const liveNowMeta = getActiveStockMeta(getScannerState());
+        const liveLastBar = liveNowCandles.length ? liveNowCandles[liveNowCandles.length - 1] : null;
+        const liveCursorKey = `${liveNowMeta ? liveNowMeta.code : ''}|${liveNowCandles.length}|${String(liveLastBar ? liveLastBar.time : '')}`;
+        if (liveCursorKey !== reqCursorKey) return;
         const valid = fetched.filter(x => x.candles && x.candles.length >= 10);
         const resEl = document.getElementById('tv2-mc-result');
         if (!resEl) return;
-        const cmp = computeMultiCompareStats(valid, maxYmd);
+        const cmp = computeMultiCompareStats(valid, maxYmd, { forceIntradayBase: isIntradayBase });
         if (!cmp) {
             resEl.innerHTML = '<div class="tvp-empty">공통 거래일(10일 이상)이 충분한 비교 종목을 추가해 주세요.</div>';
             return;
@@ -3067,24 +3162,32 @@
             </div>
             ${(() => {
                 if (!state.strategyBoardOpen || candles.length < 40) return '';
+                // [v223 B01] Never label full-sample results as OOS when candles.length < 60
+                const hasOosSample = candles.length >= 60;
                 const oosStartB = Math.floor(candles.length * 0.7);
                 const ranked = STRATEGY_CATALOG.map(cat => {
                     const rFull = computeStrategyBacktest(candles, buildStrategyCfg({ strategyId: cat.id }));
-                    const rOos = candles.length >= 60 ? computeStrategyBacktest(candles, buildStrategyCfg({ strategyId: cat.id, evalStartIdx: oosStartB })) : rFull;
+                    const rOos = hasOosSample ? computeStrategyBacktest(candles, buildStrategyCfg({ strategyId: cat.id, evalStartIdx: oosStartB })) : null;
                     return {
                         id: cat.id,
                         label: cat.label,
-                        oosRet: rOos ? Number(rOos.totalReturnPct || 0) : 0,
+                        hasOos: hasOosSample && !!rOos,
+                        oosRet: (hasOosSample && rOos) ? Number(rOos.totalReturnPct || 0) : null,
                         fullRet: rFull ? Number(rFull.totalReturnPct || 0) : 0,
                         pf: rFull ? Number(rFull.profitFactor || 0) : 0,
                         sharpe: rFull ? Number(rFull.sharpe || 0) : 0,
                         mdd: rFull ? Number(rFull.maxDd || 0) : 0,
                         trades: rFull ? Number(rFull.tradeCount || 0) : 0
                     };
-                }).sort((a, b) => (b.oosRet - a.oosRet) || (b.sharpe - a.sharpe));
+                }).sort((a, b) => hasOosSample
+                    ? ((b.oosRet - a.oosRet) || (b.sharpe - a.sharpe))
+                    : ((b.fullRet - a.fullRet) || (b.sharpe - a.sharpe)));
+                const boardHdr = hasOosSample
+                    ? '🏆 6대 인과 전략 원클릭 리더보드 (OOS 후반 30% 수익률 순 · 행 클릭 시 차트 즉시 투영)'
+                    : `🏆 6대 인과 전략 원클릭 리더보드 (전체 수익률 순 · OOS 분할은 60봉 이상부터 활성화, 현재 ${candles.length}봉)`;
                 return `
                     <div id="tv2-st-leaderboard" class="tv2-st-oos-grid tv2-st-board">
-                        <div class="tv2-st-oos-title">🏆 6대 인과 전략 원클릭 리더보드 (OOS 후반 30% 수익률 순 · 행 클릭 시 차트 즉시 투영)</div>
+                        <div class="tv2-st-oos-title">${boardHdr}</div>
                         <div style="overflow-x:auto;">
                             <table class="tv2-st-oos-tbl tv2-st-board-tbl">
                                 <thead>
@@ -3102,7 +3205,9 @@
                                     ${ranked.map((row, idx) => `
                                         <tr class="tv2-st-board-row${row.id === state.strategyId ? ' is-active' : ''}" data-st-board-id="${esc(row.id)}" title="클릭하여 ${esc(row.label)} 적용 및 차트 매매 투영">
                                             <td style="text-align:left;font-weight:700;">${idx === 0 ? '🥇' : (idx === 1 ? '🥈' : (idx === 2 ? '🥉' : `${idx + 1}.`))} ${esc(row.label)}</td>
-                                            <td class="${row.oosRet >= 0 ? 'tv2-pos' : 'tv2-neg'}"><b>${row.oosRet >= 0 ? '+' : ''}${row.oosRet.toFixed(1)}%</b></td>
+                                            ${row.hasOos
+                                                ? `<td class="${row.oosRet >= 0 ? 'tv2-pos' : 'tv2-neg'}"><b>${row.oosRet >= 0 ? '+' : ''}${row.oosRet.toFixed(1)}%</b></td>`
+                                                : `<td class="tvd-muted-sm" title="인과적 70/30 OOS 검증은 최소 60봉이 필요합니다 (현재 ${candles.length}봉)">표본 부족</td>`}
                                             <td class="${row.fullRet >= 0 ? 'tv2-pos' : 'tv2-neg'}">${row.fullRet >= 0 ? '+' : ''}${row.fullRet.toFixed(1)}%</td>
                                             <td>${row.pf >= 99 ? '∞' : row.pf.toFixed(2)}</td>
                                             <td>${row.sharpe.toFixed(2)}</td>
@@ -3169,24 +3274,37 @@
                 </div>
             </div>
 
-            <div class="tvp-sea-table-wrap" style="max-height:220px;overflow-y:auto;">
+            <div class="tvp-sea-table-wrap" id="tv2-st-ledger-wrap" style="max-height:220px;overflow-y:auto;">
                 <table class="tvp-sea-table">
                     <thead>
-                        <tr><th>#</th><th>진입일 (클릭→이동)</th><th>진입가</th><th>청산일</th><th>청산가</th><th>보유봉</th><th>순수익률</th><th>청산 사유</th></tr>
+                        <tr><th>#</th><th>구간</th><th>진입일 (클릭→이동)</th><th>진입가</th><th>청산일</th><th>청산가</th><th>보유봉</th><th>순수익률</th><th>낙폭(DD)</th><th>청산 사유</th></tr>
                     </thead>
                     <tbody>
-                        ${res.trades.slice().reverse().map((tr, idx) => `
+                        ${(() => {
+                            const oosCut = candles.length >= 60 ? Math.floor(candles.length * 0.7) : Infinity;
+                            let runEq = 100, runPk = 100;
+                            const enriched = res.trades.map(tr => {
+                                runEq *= (1 + (Number(tr.pnlPct) || 0) / 100);
+                                if (runEq > runPk) runPk = runEq;
+                                const ddAfter = runPk > 0 ? ((runEq - runPk) / runPk) * 100 : 0;
+                                const isOosTr = Number.isInteger(tr.entryIdx) && tr.entryIdx >= oosCut;
+                                return { ...tr, ddAfter, isOosTr };
+                            });
+                            return enriched.slice().reverse().map((tr, idx) => `
                             <tr class="tv2-st-trow" data-st-jump="${esc(tr.entryDate)}" data-st-jump-idx="${Number.isInteger(tr.entryIdx) ? tr.entryIdx : ''}" style="cursor:pointer;">
-                                <td>${res.trades.length - idx}</td>
+                                <td>${enriched.length - idx}</td>
+                                <td><span style="font-size:10px;padding:1px 5px;border-radius:4px;font-weight:700;background:${tr.isOosTr ? 'rgba(56,189,248,0.18)' : 'rgba(148,163,184,0.16)'};color:${tr.isOosTr ? '#38bdf8' : '#94a3b8'};">${candles.length < 60 ? '전체' : (tr.isOosTr ? 'OOS' : 'IS')}</span></td>
                                 <td><b>${esc(tr.entryDate)}</b></td>
                                 <td>${esc(fmtPx(tr.entryPx, meta.code))}</td>
                                 <td>${esc(tr.exitDate)}</td>
                                 <td>${esc(fmtPx(tr.exitPx, meta.code))}</td>
                                 <td>${tr.bars}봉</td>
                                 <td class="${tr.pnlPct >= 0 ? 'tv2-pos' : 'tv2-neg'}"><b>${tr.pnlPct >= 0 ? '+' : ''}${tr.pnlPct.toFixed(2)}%</b></td>
+                                <td class="${tr.ddAfter < -0.05 ? 'tv2-neg' : 'tvd-muted-sm'}">${tr.ddAfter.toFixed(1)}%</td>
                                 <td>${esc(tr.reason)}</td>
                             </tr>
-                        `).join('') || '<tr><td colspan="8" style="padding:18px;">해당 조건으로 발생한 매매 체결이 없습니다.</td></tr>'}
+                        `).join('') || '<tr><td colspan="10" style="padding:18px;">해당 조건으로 발생한 매매 체결이 없습니다.</td></tr>';
+                        })()}
                     </tbody>
                 </table>
             </div>

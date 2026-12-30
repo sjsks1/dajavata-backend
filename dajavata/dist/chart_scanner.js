@@ -1853,7 +1853,9 @@
                     return saveAndReturn(parseLivePriceInfos(earlyData.priceInfos, tf, stock, isOverseas, {
                         requestedTf: tf,
                         actualGranularity: (earlyData && earlyData.actualGranularity) ? String(earlyData.actualGranularity) : '',
-                        provider: (earlyData && earlyData.provider) ? earlyData.provider : (isOverseas ? 'Yahoo/Naver US API' : 'Naver/KRX 실시간 API')
+                        provider: (earlyData && earlyData.provider) ? earlyData.provider : (isOverseas ? 'Yahoo/Naver US API' : 'Naver/KRX 실시간 API'),
+                        partial: !!(earlyData && earlyData.partial),
+                        partialReason: (earlyData && earlyData.partialReason) ? String(earlyData.partialReason) : ''
                     }));
                 }
             }
@@ -1883,7 +1885,9 @@
                             return saveAndReturn(parseLivePriceInfos(data.priceInfos, tf, stock, isOverseas, {
                                 requestedTf: tf,
                                 actualGranularity: (data && data.actualGranularity) ? String(data.actualGranularity) : '',
-                                provider: (data && data.provider) ? data.provider : (isOverseas ? 'Yahoo/Naver US API' : 'Naver/KRX 실시간 API')
+                                provider: (data && data.provider) ? data.provider : (isOverseas ? 'Yahoo/Naver US API' : 'Naver/KRX 실시간 API'),
+                                partial: !!(data && data.partial),
+                                partialReason: (data && data.partialReason) ? String(data.partialReason) : ''
                             }));
                         }
                     }
@@ -13043,12 +13047,20 @@
         if (scBtn) {
             scBtn.addEventListener('click', () => openScannerShortcutsModal());
         }
-        // [v114 A-4] 차트 스캐너 활성 시 종목명·코드 기반 document.title 정합 동기화
+        // [v114 A-4 / v223 S02] 차트 스캐너 활성 시 중복 티커 (AAPL) (AAPL) 제거 + 블라인드 훈련 제목 보호
         if (isScannerVisible() && stock && stock.code && typeof window.dajavataUpdateSeoMeta === 'function') {
-            window.dajavataUpdateSeoMeta(
-                `${stock.name || stock.code} (${stock.code}) AI 차트 스캐너`,
-                `${stock.name || stock.code} 실시간 캔들, ICT·SMC 구름대, 18개 퀀트 지표 및 사후 성과 타임라인`
-            );
+            if (!(document.body && document.body.classList.contains('tv2-replay-blind'))) {
+                const _tNm = String(stock.name || '').trim();
+                const _tCd = String(stock.code || '').trim();
+                const _tSuffix = `(${_tCd})`;
+                const _tLabel = (!_tNm || _tNm.toUpperCase() === _tCd.toUpperCase())
+                    ? _tCd
+                    : (_tNm.toUpperCase().endsWith(_tSuffix.toUpperCase()) ? _tNm : `${_tNm} (${_tCd})`);
+                window.dajavataUpdateSeoMeta(
+                    `${_tLabel} AI 차트 스캐너`,
+                    `${_tLabel} 실시간 캔들, ICT·SMC 구름대, 18개 퀀트 지표 및 사후 성과 타임라인`
+                );
+            }
         }
         const mobFocusHdrBtn = headerEl.querySelector('#cs-btn-mobile-focus');
         if (mobFocusHdrBtn) {

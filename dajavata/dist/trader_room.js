@@ -2636,6 +2636,7 @@
 
             return {
                 assetType,
+                krxIsEtf,
                 direction,
                 entryPrice,
                 stopLoss,
@@ -5282,6 +5283,7 @@
                                 <div class="tw-ca-row"><span class="tw-ca-k">입력 진입가 · 방향</span><span class="tw-ca-v">${formatAssetVal(res.entryPrice, currentAsset, res.priceDecimals)} (${res.direction === 'Short' ? '숏' : '롱'})</span></div>
                                 <div class="tw-ca-row"><span class="tw-ca-k">입력 손절가 · 손절폭</span><span class="tw-ca-v">${formatAssetVal(res.stopLoss, currentAsset, res.priceDecimals)} (-${formatNumber(res.lossPercent, 2)}%)</span></div>
                                 <div class="tw-ca-row"><span class="tw-ca-k">유효 호가 · 1호가 민감도</span><span class="tw-ca-v">${res.effectiveTick} · ±${formatTickPnlVal(res.oneTickPnl, currentAsset)}</span></div>
+                                <div class="tw-ca-row" id="tr-calc-fee-rule-row"><span class="tw-ca-k">적용 시장 · 수수료/거래세 기준</span><span class="tw-ca-v">${currentAsset === 'krx' ? (res.krxIsEtf ? 'KRX ETF (거래세 0% · 매매수수료)' : 'KRX 일반주 (거래세 0.20% · 매매수수료)') : (currentAsset === 'crypto_krw' ? '업비트 KRW (편도 0.05% · 최소주문 5,000원)' : (currentAsset === 'us' ? '미국 주식 (USD · 호가 $0.01)' : (currentAsset === 'crypto' ? '글로벌 크립토 (USDT)' : '해외선물 (계약/틱 기준)')))}</span></div>
                                 <div class="tw-ca-row"><span class="tw-ca-k">최종 산출 수량 · 포지션액</span><span class="tw-ca-v">${formatNumber(res.qty, res.qtyDecimals || 0)} ${escTwHtml(res.unitName || '')} · ${formatAssetVal(res.notionalValue, currentAsset)}</span></div>
                                 <div class="tw-ca-row"><span class="tw-ca-k">1R 허용 한도 · 손절 시 순손실</span><span class="tw-ca-v">${formatAssetVal(res.allowedRisk, currentAsset)} / <b>-${formatAssetVal(res.netLoss, currentAsset)}</b>${res.stopFeeCost > 0 ? ` (비용 ${formatAssetVal(res.stopFeeCost, currentAsset)} 포함)` : ''}</span></div>
                                 <div class="tw-ca-row"><span class="tw-ca-k">비용 손익분기 · 목표 순손익</span><span class="tw-ca-v">${res.qty > 0 ? formatAssetVal(res.breakevenPrice, currentAsset, res.priceDecimals) : '-'} · ${res.targetPrice > 0 && res.rrRatio > 0 ? `${res.netProfit < 0 ? '-' : '+'}${formatAssetVal(Math.abs(res.netProfit), currentAsset)}` : '목표가 미입력'}</span></div>

@@ -3873,8 +3873,18 @@ def get_stock_chart(request: Request, code: str, periodType: str = "dayCandle", 
                         _chart_negative_cache.clear()
             raise
         if isinstance(result, dict) and result.get("priceInfos"):
+            # [v223 D02] Never overwrite an existing complete cached chart with a partial fallback; keep partial TTL short
+            prev_complete = (
+                isinstance(cached, dict)
+                and isinstance(cached.get("data"), dict)
+                and not cached["data"].get("partial")
+                and len(cached["data"].get("priceInfos") or []) > len(result.get("priceInfos") or [])
+            )
+            if result.get("partial") and prev_complete:
+                return result
             with _MEM_CACHE_LOCK:
-                _stock_chart_cache[clean_key] = {"ts": now_ts, "data": result}
+                store_ts = (now_ts - max(0, cache_ttl - 30)) if result.get("partial") else now_ts
+                _stock_chart_cache[clean_key] = {"ts": store_ts, "data": result}
                 _chart_negative_cache.pop(clean_key, None)
             _chart_cap = 160 if os.getenv("RENDER") else 500
             _prune_ttl_cache(_stock_chart_cache, max_size=_chart_cap, ttl_sec=3600)
@@ -4190,34 +4200,73 @@ def _fetch_upbit_candles_sync(code: str, periodType: str = "dayCandle") -> dict:
         return chunk, status, False
 
     def _fetch_pages(ep: str, pages: int = 2):
-        # [v221 Lossless Speed] For daily candles (pages>=3), fetch page 0 first then fetch remaining fixed-offset 199d chunks with bounded max_workers=2 (cuts 5 RTTs -> 3 RTTs, zero gaps, respects 429 cooldown)
+        # [v221 / v223 D02+D03] For daily candles (pages>=3), fetch page 0 first then fetch remaining fixed-offset 200d chunks
+        # with bounded max_workers=2. Retries failed chunks once; if a middle chunk still fails, truncates cleanly at the
+        # contiguous newest boundary (zero 198-day silent holes!) and flags is_partial=True. Tops up to 1,000 unique bars if needed.
         if ep == "days" and pages >= 3:
             first_chunk, last_status, had_transient_err = _fetch_one_upbit_page(ep, None)
             if not first_chunk:
-                return [], last_status, had_transient_err
-            all_rows = list(first_chunk)
+                return [], last_status, had_transient_err, False
             oldest_utc = first_chunk[-1].get("candle_date_time_utc") if isinstance(first_chunk[-1], dict) else None
             if len(first_chunk) < 200 or not oldest_utc:
-                return all_rows, last_status, had_transient_err
+                return list(first_chunk), last_status, had_transient_err, False
             try:
                 from concurrent.futures import ThreadPoolExecutor as _UpbitTPE
                 from datetime import datetime as _dt_upbit, timedelta as _td_upbit
                 oldest_dt = _dt_upbit.fromisoformat(str(oldest_utc).replace("Z", "+00:00"))
                 cursors = [
-                    (oldest_dt - _td_upbit(days=199 * k)).strftime("%Y-%m-%dT%H:%M:%S")
+                    (oldest_dt - _td_upbit(days=200 * k)).strftime("%Y-%m-%dT%H:%M:%S")
                     for k in range(pages - 1)
                 ]
+                chunk_results = [None] * len(cursors)
                 with _UpbitTPE(max_workers=2) as pool:
-                    futs = [pool.submit(_fetch_one_upbit_page, ep, cur) for cur in cursors]
-                    for fut in futs:
-                        ch, st_code, tr_err = fut.result()
-                        if st_code:
-                            last_status = st_code
-                        if tr_err:
-                            had_transient_err = True
-                        if ch:
-                            all_rows.extend(ch)
-                return all_rows, last_status, had_transient_err
+                    futs = [(idx, pool.submit(_fetch_one_upbit_page, ep, cur)) for idx, cur in enumerate(cursors)]
+                    for idx, fut in futs:
+                        chunk_results[idx] = fut.result()
+
+                # Retry failed chunks at most once (sequentially, respecting 429 cooldown)
+                for idx, res in enumerate(chunk_results):
+                    ch, st_code, tr_err = res
+                    if tr_err and time.time() >= _UPBIT_COOLDOWN_UNTIL:
+                        time.sleep(0.15)
+                        chunk_results[idx] = _fetch_one_upbit_page(ep, cursors[idx])
+
+                all_rows = list(first_chunk)
+                is_partial = False
+                oldest_full_utc = oldest_utc
+                last_full_len = len(first_chunk)
+                for idx, (ch, st_code, tr_err) in enumerate(chunk_results):
+                    if st_code:
+                        last_status = st_code
+                    if tr_err:
+                        had_transient_err = True
+                        # Stop before stitching past a failed chunk -> guarantees ZERO silent 198-day holes!
+                        is_partial = True
+                        break
+                    if not ch:
+                        # Newly listed coin reached pre-listing boundary cleanly
+                        last_full_len = 0
+                        break
+                    all_rows.extend(ch)
+                    last_full_len = len(ch)
+                    if isinstance(ch[-1], dict) and ch[-1].get("candle_date_time_utc"):
+                        oldest_full_utc = ch[-1]["candle_date_time_utc"]
+                    if len(ch) < 200:
+                        break
+
+                # [v223 D03] If all chunks succeeded and coin has deep history (>=200 on last chunk) but unique days < 200*pages,
+                # perform at most 1 bounded supplemental fetch to guarantee exact 1,000 unique candles.
+                if not is_partial and last_full_len >= 200 and oldest_full_utc:
+                    uniq_days = {r.get("candle_date_time_kst") for r in all_rows if isinstance(r, dict) and r.get("candle_date_time_kst")}
+                    target_days = 200 * pages
+                    if len(uniq_days) < target_days and time.time() >= _UPBIT_COOLDOWN_UNTIL:
+                        extra_ch, extra_st, extra_err = _fetch_one_upbit_page(ep, oldest_full_utc)
+                        if extra_st:
+                            last_status = extra_st
+                        if extra_ch and not extra_err:
+                            all_rows.extend(extra_ch)
+
+                return all_rows, last_status, had_transient_err, is_partial
             except Exception:
                 # Seamless fallback to sequential pagination below if cursor parse fails
                 pass
@@ -4226,12 +4275,15 @@ def _fetch_upbit_candles_sync(code: str, periodType: str = "dayCandle") -> dict:
         to_param = None
         last_status = 0
         had_transient_err = False
+        is_partial = False
         for p_idx in range(pages):
             if p_idx > 0:
                 time.sleep(0.04)
             chunk, last_status, tr_err = _fetch_one_upbit_page(ep, to_param)
             if tr_err:
                 had_transient_err = True
+                if all_rows:
+                    is_partial = True
                 break
             if not chunk:
                 break
@@ -4240,7 +4292,7 @@ def _fetch_upbit_candles_sync(code: str, periodType: str = "dayCandle") -> dict:
             if not oldest_utc or len(chunk) < 200:
                 break
             to_param = oldest_utc
-        return all_rows, last_status, had_transient_err
+        return all_rows, last_status, had_transient_err, is_partial
 
     spec = _parse_intraday_spec(pt)
     is_intra = spec is not None
@@ -4290,7 +4342,7 @@ def _fetch_upbit_candles_sync(code: str, periodType: str = "dayCandle") -> dict:
         upbit_ep = "days"
         pages = 5
 
-    raw, last_status, had_transient_err = _fetch_pages(upbit_ep, pages=pages)
+    raw, last_status, had_transient_err, is_partial = _fetch_pages(upbit_ep, pages=pages)
     if not raw:
         # [v178 B-12] Never poison 60s _chart_negative_cache on transient Upbit 429/5xx/network errors
         if had_transient_err or last_status in (429, 500, 502, 503, 504) or time.time() < _UPBIT_COOLDOWN_UNTIL:
@@ -4319,8 +4371,10 @@ def _fetch_upbit_candles_sync(code: str, periodType: str = "dayCandle") -> dict:
             asc.append({"kst": kst, "o": o, "h": h, "l": l, "c": c, "v": v})
         except Exception:
             continue
-    # [v221] Guarantee strict chronological ascending order across parallel daily chunks
+    # [v221 / v223 D03] Guarantee strict chronological ascending order & cap daily candles at exact 1,000 bars
     asc.sort(key=lambda x: x["kst"])
+    if upbit_ep == "days" and len(asc) > 1000:
+        asc = asc[-1000:]
 
     # Wall-clock KST bucket resampling for 2m / 45m / 90m / 2h / 8h (zero historical repainting)
     if is_intra and target_bucket_min > 0 and asc:
@@ -4383,13 +4437,17 @@ def _fetch_upbit_candles_sync(code: str, periodType: str = "dayCandle") -> dict:
                 "accumulatedTradingVolume": round(x["v"], 4),
             })
 
-    return {
+    out_payload: Dict[str, Any] = {
         "code": clean,
         "periodType": pt,
         "provider": "Upbit 실시간 API",
         "isCrypto": True,
+        "partial": bool(is_partial),
         "priceInfos": price_infos,
     }
+    if is_partial:
+        out_payload["partialReason"] = "일부 과거 구간 조회 지연으로 끊김 없는 최신 연속 구간만 표시합니다."
+    return out_payload
 
 
 def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle", chart_range: str = ""):
@@ -4469,22 +4527,29 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle", chart_
                             # [v197 D01] Yahoo silently downgrades interval=1mo&range=max to 3mo (quarterly) on long-lived tickers like AAPL.
                             # Detect granularity mismatch and re-fetch with range=30y to preserve true 1mo bars.
                             if is_us_month and actual_gran != "1mo":
-                                try:
-                                    yr_30 = _FAST_HTTP_SESSION.get(
-                                        f"https://{yf_host}/v8/finance/chart/{yf_ticker}?interval=1mo&range=30y",
-                                        headers=headers,
-                                        timeout=5,
-                                    )
-                                    if yr_30.status_code == 200:
-                                        ydata_30 = yr_30.json()
-                                        r30_list = (ydata_30.get("chart") or {}).get("result") or []
-                                        if r30_list and (r30_list[0].get("timestamp") or []):
-                                            res0 = r30_list[0]
-                                            meta0 = res0.get("meta") or {}
-                                            actual_gran = str(meta0.get("dataGranularity") or "1mo")
-                                            eff_range = "30y"
-                                except Exception:
-                                    pass
+                                for _fb_range in ("30y", "10y"):
+                                    try:
+                                        yr_30 = _FAST_HTTP_SESSION.get(
+                                            f"https://{yf_host}/v8/finance/chart/{yf_ticker}?interval=1mo&range={_fb_range}",
+                                            headers=headers,
+                                            timeout=5,
+                                        )
+                                        if yr_30.status_code == 200:
+                                            ydata_30 = yr_30.json()
+                                            r30_list = (ydata_30.get("chart") or {}).get("result") or []
+                                            if r30_list and (r30_list[0].get("timestamp") or []):
+                                                cand_gran = str(((r30_list[0].get("meta") or {}).get("dataGranularity")) or "1mo")
+                                                if cand_gran == "1mo":
+                                                    res0 = r30_list[0]
+                                                    meta0 = res0.get("meta") or {}
+                                                    actual_gran = cand_gran
+                                                    eff_range = _fb_range
+                                                    break
+                                    except Exception:
+                                        pass
+                                # [v223 D04] Never silently accept downgraded 3mo quarterly bars as 1mo monthly bars
+                                if actual_gran != "1mo":
+                                    continue
                             timestamps = res0.get("timestamp") or []
                             quote_list = ((res0.get("indicators") or {}).get("quote")) or []
                             if timestamps and quote_list:
@@ -4550,8 +4615,8 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle", chart_
                                                 merged_l = min(prev_bar["lowPrice"], bar_obj["lowPrice"])
                                                 merged_c = bar_obj["closePrice"]
                                                 merged_o, merged_h, merged_l, merged_c = _sanitize_ohlc_bar(merged_o, merged_h, merged_l, merged_c)
-                                                is_live_intraday_snap = (dt_obj.hour != 0 or dt_obj.minute != 0)
-                                                merged_v = (prev_bar["volume"] + bar_obj["volume"]) if is_live_intraday_snap else max(prev_bar["volume"], bar_obj["volume"])
+                                                # [v223 D01] Yahoo 1wk/1mo parent bar already includes cumulative period volume; trailing live snapshot overlaps -> idempotent max()
+                                                merged_v = max(prev_bar["volume"], bar_obj["volume"])
                                                 priceInfos[-1] = {
                                                     "localDate": prev_bar["localDate"],
                                                     "openPrice": round(merged_o, 4),

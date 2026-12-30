@@ -546,7 +546,31 @@
                 base = nextBase;
             }
         }
-        return out.length >= 2 ? out : candles;
+        if (out.length >= 2) {
+            ws.renkoFallbackActive = false;
+            ws.renkoBrickCount = out.length;
+            return out;
+        }
+        ws.renkoFallbackActive = true;
+        ws.renkoBrickCount = out.length;
+        return candles;
+    }
+
+    function syncRenkoStatusPill(isRenkoMode) {
+        const host = document.getElementById('cs-chart-canvas-box');
+        let pill = document.getElementById('cwp-renko-status-pill');
+        if (!isRenkoMode || !ws.renkoFallbackActive || !host) {
+            if (pill) pill.style.display = 'none';
+            return;
+        }
+        if (!pill) {
+            pill = document.createElement('div');
+            pill.id = 'cwp-renko-status-pill';
+            pill.style.cssText = 'position:absolute;top:40px;left:10px;z-index:26;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:700;background:rgba(15,23,42,0.88);color:#fbbf24;border:1px solid rgba(251,191,36,0.45);pointer-events:none;box-shadow:0 4px 12px rgba(0,0,0,0.3);';
+            host.appendChild(pill);
+        }
+        pill.textContent = `🧱 렌코 벽돌 형성 대기 (${ws.renkoBrickCount || 0}/2) · 원본 캔들 표시 중`;
+        pill.style.display = 'inline-flex';
     }
 
     // [v193 TV2-03] Color Bars Based on Previous Close (optional toggle)
@@ -619,6 +643,7 @@
                 cSer.setData(plotData);
             } catch (e) {}
         } else if (t === 'bar') {
+            syncRenkoStatusPill(false);
             try { cSer.applyOptions({ visible: false }); } catch (e) {}
             try {
                 ws.splitAltSeries = chart.addBarSeries({
@@ -638,6 +663,7 @@
                 ws.splitAltChart = chart;
             } catch (e) {}
         } else {
+            syncRenkoStatusPill(false);
             try { cSer.applyOptions({ visible: false }); } catch (e) {}
             const lineData = baseCandles
                 .filter(c => c && c.time != null && Number.isFinite(Number(c.close)))
@@ -695,6 +721,7 @@
             const rawPlot = (t === 'heikin')
                 ? computeHeikinAshi(baseCandles)
                 : (t === 'renko' ? computeRenkoCandles(baseCandles) : baseCandles);
+            syncRenkoStatusPill(t === 'renko');
             const dataToPlot = decoratePrevCloseColors(rawPlot, colors, isHollow);
             ws._lastHaBar = (t === 'heikin' && rawPlot.length >= 2) ? rawPlot[rawPlot.length - 2] : null;
             try {
@@ -712,6 +739,7 @@
                 cSer.setData(dataToPlot);
             } catch (e) {}
         } else if (t === 'bar') {
+            syncRenkoStatusPill(false);
             try { cSer.applyOptions({ visible: false }); } catch (e) {}
             try {
                 ws.altSeries = chart.addBarSeries({
@@ -731,6 +759,7 @@
                 ws.altSeriesChart = chart;
             } catch (e) {}
         } else {
+            syncRenkoStatusPill(false);
             try { cSer.applyOptions({ visible: false }); } catch (e) {}
             const lineData = baseCandles
                 .filter(c => c && c.time != null && Number.isFinite(Number(c.close)))
@@ -1035,7 +1064,15 @@
         ws.hlRaf = requestAnimationFrame(drawVisibleHLCallouts);
     }
 
-    // [v218 Track B-3] Persistent top-left inline OHLCV crosshair legend bar (Blind-mode safe)
+    function normLegendTimeKey(t) {
+        if (t == null) return '';
+        if (typeof t === 'object' && Number.isFinite(Number(t.year))) {
+            return `${t.year}-${String(t.month).padStart(2, '0')}-${String(t.day).padStart(2, '0')}`;
+        }
+        return String(t);
+    }
+
+    // [v218 Track B-3 / v223 R01] Persistent top-left inline OHLCV crosshair legend bar (strictly causal on active replay candles)
     function updateOhlcvLegendBar(bar, candles) {
         const host = document.getElementById('cs-chart-canvas-box');
         if (!host) return;
@@ -1048,7 +1085,26 @@
             host.appendChild(el);
         }
         const list = Array.isArray(candles) ? candles : getActiveSourceCandles();
-        const b = bar || (list.length ? list[list.length - 1] : null);
+        if (!list.length) {
+            el.style.display = 'none';
+            return;
+        }
+        // [v223 R01] Verify bar belongs to active causal list; drop stale future hover bar immediately on replay/stock change
+        let idx = -1;
+        let b = null;
+        if (bar && bar.time != null) {
+            const bk = normLegendTimeKey(bar.time);
+            idx = list.findIndex(c => normLegendTimeKey(c.time) === bk);
+            if (idx >= 0) {
+                b = list[idx];
+            } else {
+                ws.lastHoverBar = null;
+            }
+        }
+        if (!b) {
+            idx = list.length - 1;
+            b = list[idx];
+        }
         if (!b) {
             el.style.display = 'none';
             return;
@@ -1057,7 +1113,6 @@
         const code = (st && st.currentStock && st.currentStock.code) || (st && st.selectedStockCode) || '';
         const isUs = isUsCode(code);
         const isBlind = !!(document.body && document.body.classList.contains('tv2-replay-blind'));
-        const idx = list.findIndex(c => String(c.time) === String(b.time));
         const prev = idx > 0 ? list[idx - 1] : null;
         const baseClose = prev && Number(prev.close) > 0 ? Number(prev.close) : Number(b.open || 0);
         const chgPct = baseClose > 0 ? ((Number(b.close) - baseClose) / baseClose) * 100 : 0;
@@ -1066,8 +1121,46 @@
         const volNum = Number(b.volume || 0);
         const volTxt = volNum >= 1e8 ? `${(volNum / 1e8).toFixed(2)}억` : (volNum >= 1e4 ? `${(volNum / 1e4).toFixed(1)}만` : (volNum > 0 ? Math.round(volNum).toLocaleString() : '-'));
         const cls = chgPct >= 0 ? 'is-up' : 'is-down';
+        // [v223 Wave 4-1] Data freshness / reliability chip (확정 / 진행중 / 일부 누락 / 리플레이) with 1-click metadata popover (Blind-mode safe)
+        const dsMeta = (st && st.currentDataMeta) || {};
+        const isPartial = !!dsMeta.partial;
+        const isReplayNow = !!(st && st.replayMode);
+        const isForming = !!(st && st.lastCandleIsForming);
+        const statusLabel = isPartial
+            ? '⚠️ 일부누락'
+            : (isReplayNow ? '⏪ 리플레이' : (isForming ? '🟡 진행중' : '🟢 확정'));
+        const statusColor = isPartial ? '#fbbf24' : (isReplayNow ? '#c084fc' : (isForming ? '#fbbf24' : '#34d399'));
+        const statusTip = isBlind
+            ? '블라인드 훈련 모드 (절대 날짜·원천 숨김)'
+            : `${dsMeta.provider || '실시간 API'} · ${st && st.activeTimeframe ? st.activeTimeframe : '1D'}${dsMeta.actualGranularity ? ' (' + dsMeta.actualGranularity + ')' : ''} · ${list.length}봉${dsMeta.partialReason ? ' · ' + dsMeta.partialReason : ''} (클릭하여 상세 보기)`;
         el.style.display = 'inline-flex';
-        el.innerHTML = `<span class="cwp-leg-dt">${esc(dtStr)}</span><span>시 <b>${esc(fmtPrice(b.open, isUs))}</b></span><span>고 <b>${esc(fmtPrice(b.high, isUs))}</b></span><span>저 <b>${esc(fmtPrice(b.low, isUs))}</b></span><span>종 <b class="${up ? 'is-up' : 'is-down'}">${esc(fmtPrice(b.close, isUs))}</b></span><span class="cwp-leg-chg ${cls}">${chgPct >= 0 ? '+' : ''}${chgPct.toFixed(2)}%</span><span class="cwp-leg-vol">거래 ${esc(volTxt)}</span>`;
+        el.innerHTML = `<span class="cwp-leg-dt">${esc(dtStr)}</span><span>시 <b>${esc(fmtPrice(b.open, isUs))}</b></span><span>고 <b>${esc(fmtPrice(b.high, isUs))}</b></span><span>저 <b>${esc(fmtPrice(b.low, isUs))}</b></span><span>종 <b class="${up ? 'is-up' : 'is-down'}">${esc(fmtPrice(b.close, isUs))}</b></span><span class="cwp-leg-chg ${cls}">${chgPct >= 0 ? '+' : ''}${chgPct.toFixed(2)}%</span><span class="cwp-leg-vol">거래 ${esc(volTxt)}</span><button type="button" id="cwp-data-status-chip" class="cwp-data-status-chip" title="${esc(statusTip)}" style="margin-left:4px;padding:1px 6px;border-radius:999px;border:1px solid ${statusColor}66;background:rgba(15,23,42,0.72);color:${statusColor};font-size:10.5px;font-weight:700;cursor:pointer;line-height:1.35;pointer-events:auto;">${statusLabel}</button>`;
+        const stChip = el.querySelector('#cwp-data-status-chip');
+        if (stChip) {
+            stChip.addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                let pop = document.getElementById('cwp-data-status-pop');
+                if (pop) { pop.remove(); return; }
+                pop = document.createElement('div');
+                pop.id = 'cwp-data-status-pop';
+                pop.style.cssText = 'position:absolute;top:36px;left:10px;z-index:45;min-width:250px;max-width:340px;padding:10px 12px;border-radius:10px;background:rgba(15,23,42,0.96);color:#e2e8f0;border:1px solid rgba(56,189,248,0.38);box-shadow:0 12px 28px rgba(0,0,0,0.45);font-size:11.5px;line-height:1.55;pointer-events:auto;';
+                const lastB = list[list.length - 1];
+                pop.innerHTML = isBlind
+                    ? `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;"><strong>🙈 블라인드 훈련 데이터</strong><button type="button" id="cwp-ds-pop-x" style="background:none;border:none;color:#94a3b8;cursor:pointer;">✕</button></div><div>표시 구간: <b>Bar #1 ~ Bar #${list.length}</b></div><div>절대 날짜·종목·원천 정보는 정답 공개 전까지 보호됩니다.</div>`
+                    : `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;"><strong>📡 데이터 상태 · ${statusLabel}</strong><button type="button" id="cwp-ds-pop-x" style="background:none;border:none;color:#94a3b8;cursor:pointer;">✕</button></div><div>기준 마지막 봉: <b>${esc(fmtTime(lastB.time))}</b></div><div>주기 / 실제 간격: <b>${esc((st && st.activeTimeframe) || '1D')}</b>${dsMeta.actualGranularity ? ` (${esc(dsMeta.actualGranularity)})` : ''} · 총 <b>${list.length.toLocaleString()}봉</b></div><div>데이터 원천: <b>${esc(dsMeta.provider || '실시간 API')}</b></div>${dsMeta.partialReason ? `<div style="color:#fbbf24;margin-top:4px;">⚠️ ${esc(dsMeta.partialReason)}</div>` : ''}`;
+                host.appendChild(pop);
+                const xBtn = pop.querySelector('#cwp-ds-pop-x');
+                if (xBtn) xBtn.addEventListener('click', () => pop.remove());
+                const closeOut = (e2) => {
+                    if (!pop.isConnected) { document.removeEventListener('click', closeOut); return; }
+                    if (!pop.contains(e2.target) && e2.target !== stChip) {
+                        pop.remove();
+                        document.removeEventListener('click', closeOut);
+                    }
+                };
+                setTimeout(() => document.addEventListener('click', closeOut), 0);
+            });
+        }
     }
 
     function bindChartSubscriptions() {
@@ -1092,7 +1185,8 @@
                         updateOhlcvLegendBar(candles[candles.length - 1], candles);
                         return;
                     }
-                    const hit = candles.find(c => String(c.time) === String(param.time));
+                    const pk = normLegendTimeKey(param.time);
+                    const hit = candles.find(c => normLegendTimeKey(c.time) === pk);
                     if (hit) {
                         ws.lastHoverBar = hit;
                         updateOhlcvLegendBar(hit, candles);
@@ -2691,11 +2785,18 @@
         });
 
         window.addEventListener('dajavata:stock-changing', () => {
+            ws.lastHoverBar = null;
             closeUpbitCandleWs();
             clearRatioModeState(getScannerState(), false);
         });
 
+        window.addEventListener('dajavata:blind-changed', () => {
+            ws.lastHoverBar = null;
+            updateOhlcvLegendBar(null, getActiveSourceCandles());
+        });
+
         window.addEventListener('dajavata:replay-step', () => {
+            ws.lastHoverBar = null;
             const st = getScannerState();
             if (st && st.replayMode) {
                 closeUpbitCandleWs();
@@ -2704,6 +2805,7 @@
                 applyChartTypeAndColors();
                 syncUpbitCandleWs();
             }
+            updateOhlcvLegendBar(null, getActiveSourceCandles());
             // [v180 D-08] Keep #cwp-ratio-banner strictly causal on the sliced replay range (0 future ratio leak)
             if (ws.ratioActive) {
                 const bEl = document.getElementById('cwp-ratio-banner');

@@ -2513,11 +2513,14 @@
                         return true;
                     }).map(it => ({
                         startDate: it.date,
+                        uidSeed: `lockup-est|${it.code || it.name || ''}|${it.date || ''}|${it.milestone || ''}`,
                         title: `[의무보유 예상] ${it.name} (${it.milestone || '보호예수'})`,
                         desc: `상장일 ${it.listedDate || '-'} · ${it.note || '신규상장 표준 보호예수 주기 추정'}`
                     }));
                     const confRows = getFilteredSortedLockups(uSet).map(it => ({
                         startDate: it.date,
+                        // [v223 M02] Stable UID seed independent of mutable ratioPct revisions while keeping distinct tranches separate
+                        uidSeed: `lockup-conf|${it.code || it.name || ''}|${it.date || ''}|${it.reason || ''}|${it.releaseQty || ''}`,
                         title: `[의무보유 해제] ${it.name} (${Number(it.ratioPct || 0).toFixed(1)}%)`,
                         desc: `해제주식수 ${fmtNum(it.releaseQty)}주 · 사유: ${it.reason || '-'}`
                     }));

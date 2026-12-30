@@ -4131,25 +4131,36 @@
         const bMcBtn = container.querySelector('#pro-scr-batch-multichart');
         if (bMcBtn) {
             bMcBtn.addEventListener('click', () => {
+                // [v223 Wave 4-3] Preserve exact current screener sort order & pick matching multi-chart layout (1+2 / 2x2 / 2+3 / 3x2)
                 const picked = selectedScrCodes.size > 0
-                    ? Array.from(selectedScrCodes.values()).slice(0, 6)
+                    ? currentFilteredRef.filter(s => selectedScrCodes.has(s.code)).slice(0, 6)
                     : currentFilteredRef.slice(0, 6);
-                if (!picked.length) return;
+                const finalPicked = picked.length ? picked : Array.from(selectedScrCodes.values()).slice(0, 6);
+                if (!finalPicked.length) return;
+                const mcLayout = finalPicked.length === 3 ? '1+2' : (finalPicked.length <= 4 ? '2x2' : (finalPicked.length === 5 ? '2+3' : '3x2'));
+                const openPayload = {
+                    customStocks: finalPicked.map(s => ({ code: String(s.code).toUpperCase(), name: s.name || s.code })),
+                    layout: mcLayout
+                };
                 const li = document.querySelector('#scanner-menu-list li[data-action="chart-scanner"]');
                 if (li) li.click();
-                let tries = 0;
-                const waitMc = setInterval(() => {
-                    tries++;
-                    if (window.ChartMultiChart && typeof window.ChartMultiChart.open === 'function') {
-                        clearInterval(waitMc);
-                        window.ChartMultiChart.open({
-                            customStocks: picked.map(s => ({ code: String(s.code).toUpperCase(), name: s.name || s.code })),
-                            layout: picked.length <= 4 ? '2x2' : '3x2'
-                        });
-                    } else if (tries >= 30) {
-                        clearInterval(waitMc);
-                    }
-                }, 300);
+                const launch = () => {
+                    let tries = 0;
+                    const waitMc = setInterval(() => {
+                        tries++;
+                        if (window.ChartMultiChart && typeof window.ChartMultiChart.open === 'function') {
+                            clearInterval(waitMc);
+                            window.ChartMultiChart.open(openPayload);
+                        } else if (tries >= 35) {
+                            clearInterval(waitMc);
+                        }
+                    }, 220);
+                };
+                if (typeof window.ensureChartScannerLoaded === 'function') {
+                    window.ensureChartScannerLoaded().then(launch).catch(launch);
+                } else {
+                    launch();
+                }
             });
         }
 

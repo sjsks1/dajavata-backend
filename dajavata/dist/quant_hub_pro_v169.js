@@ -799,19 +799,24 @@
         if (!curve.length || invested <= 0) return null;
         const finalEq = curve[curve.length - 1].equity;
         const totalRet = ((finalEq - invested) / invested) * 100;
-        const actualYears = Math.max(0.25, (curve[curve.length - 1].ts - curve[0].ts) / (365.25 * 86400000));
+        const rawSpanYrs = (curve[curve.length - 1].ts - curve[0].ts) / (365.25 * 86400000);
+        const spanDays = Math.max(1, Math.round(rawSpanYrs * 365.25));
+        const isShortSpan = rawSpanYrs < 0.25;
+        const actualYears = Math.max(0.25, rawSpanYrs);
         cashflows.push({ ts: curve[curve.length - 1].ts, amt: finalEq });
         const xirr = computeXirrPct(cashflows);
         const unitCagr = (firstPx > 0 && lastPx > 0)
             ? ((Math.pow(Math.max(0.01, lastPx / firstPx), 1 / actualYears) - 1) * 100)
             : null;
         const isDcaMode = monthlyMan > 0;
-        const cagr = (xirr != null && Number.isFinite(xirr))
-            ? xirr
-            : ((Math.pow(Math.max(0.01, finalEq / invested), 1 / actualYears) - 1) * 100);
+        // [v223 B02] For short lump-sum windows (<0.25y), align displayed CAGR with unitCagr's stabilized horizon so display CAGR and Sharpe numerator never diverge (long-horizon & DCA XIRR unchanged)
+        const cagr = (!isDcaMode && isShortSpan && unitCagr != null)
+            ? unitCagr
+            : ((xirr != null && Number.isFinite(xirr))
+                ? xirr
+                : ((Math.pow(Math.max(0.01, finalEq / invested), 1 / actualYears) - 1) * 100));
 
         // [v204 Track B-2 / v207 P1-10] Causal unit-NAV risk-adjusted metrics with explicit Rf (Auto vs 0%), short-history protection, and sample Sortino
-        const rawSpanYrs = (curve[curve.length - 1].ts - curve[0].ts) / (365.25 * 86400000);
         const navRets = [];
         for (let i = 1; i < navPrices.length; i++) {
             if (navPrices[i - 1] > 0 && navPrices[i] > 0) navRets.push((navPrices[i] / navPrices[i - 1]) - 1);
@@ -836,8 +841,10 @@
                 const idx3m = (yc && Array.isArray(yc.maturities)) ? yc.maturities.indexOf('3M') : 1;
                 const targetIdx = idx3m >= 0 ? idx3m : 1;
                 const vals = latest && (Array.isArray(latest.values) ? latest.values : (Array.isArray(latest.rates) ? latest.rates : null));
-                if (vals && vals.length > targetIdx && Number.isFinite(Number(vals[targetIdx]))) {
-                    return Number(vals[targetIdx]);
+                const rawRf = (vals && vals.length > targetIdx) ? vals[targetIdx] : null;
+                // [v223 B03] Reject null/empty string so Number(null)===0 never masquerades as 0% Treasury yield (explicit numeric 0 remains valid)
+                if (rawRf !== null && rawRf !== undefined && rawRf !== '' && Number.isFinite(Number(rawRf))) {
+                    return Number(rawRf);
                 }
             } catch (e) {}
             return 4.0;
@@ -864,6 +871,8 @@
             sortino,
             calmar,
             enoughSample,
+            spanDays,
+            isShortSpan,
             metricType: isDcaMode ? 'XIRR' : 'CAGR',
             xirrConverged: xirr != null && Number.isFinite(xirr),
             maxDd,
@@ -1113,6 +1122,10 @@
                             ? `<button type="button" class="qhp-preset-btn" id="qhp-etf-open-compare-btn" data-top1="${esc(validSorted[0].code)}" data-top2="${esc(validSorted[1].code)}" title="1위(${esc(validSorted[0].code)}) 차트에 2위(${esc(validSorted[1].code)}) 비교 오버레이를 얹어 AI 차트 스캐너에서 엽니다">📈 1·2위 차트 비교 열기</button><button type="button" class="qhp-preset-btn" id="qhp-etf-open-xray-btn" title="비교 중인 ETF 종목들을 포트폴리오 X-Ray로 넘겨 상관계수·효율적 프론티어 정밀 진단">🧪 X-Ray 정밀 진단</button>`
                             : '';
                         const rfUsed = validSorted.length && validSorted[0].sim && Number.isFinite(validSorted[0].sim.rfPct) ? validSorted[0].sim.rfPct : (state.etfRfMode === 'zero' ? 0 : (state.etfCurrency === 'KRW' ? 3.25 : 4.0));
+                        const hasShortSpan = validSorted.some(r => r && r.sim && r.sim.isShortSpan);
+                        const currencyNotice = state.etfCurrency !== 'KRW'
+                            ? `<div id="qhp-etf-currency-notice" class="qhp-muted" style="font-size:11.5px;margin-bottom:6px;padding:5px 9px;border-radius:7px;background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.22);">💱 <strong>원통화 기준 (환율 미적용):</strong> 금액(만 원)은 입력 원금 단위의 가정 평가액이며, 실제 원화 환산 수익률은 상단 <b>🇰🇷 원화(KRW) 환산</b> 버튼으로 비교할 수 있습니다.${hasShortSpan ? ' · <b>⚠️ 91일 미만 단기 표본은 연환산 수익률이 보수적 최소기간(0.25년) 기준으로 통일됩니다.</b>' : ''}</div>`
+                            : (hasShortSpan ? `<div id="qhp-etf-currency-notice" class="qhp-muted" style="font-size:11.5px;margin-bottom:6px;padding:5px 9px;border-radius:7px;background:rgba(245,158,11,0.1);border:1px solid rgba(245,158,11,0.28);">⚠️ <strong>단기 표본 안내:</strong> 91일 미만 단기 거치식은 표시 CAGR과 Sharpe 분자를 동일 최소기간(0.25년)으로 통일해 연환산 과장을 방지합니다.</div>` : '');
                         return `
                         <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:6px;">
                             ${state.etfCommonWindow && state.etfCommonMeta ? `<div id="qhp-etf-common-info" class="qhp-common-info-bar" style="margin:0; flex:1;">📅 <strong>공통 관측 구간:</strong> ${esc(state.etfCommonMeta.startDate)} ~ ${esc(state.etfCommonMeta.endDate)} (가상 봉 보간 없음 · 종목 순서 무관 동일 기준)</div>` : '<span></span>'}
@@ -1125,6 +1138,7 @@
                                 ${top2Btn}
                             </div>
                         </div>
+                        ${currencyNotice}
                         <div class="qhp-hover-readout" id="qhp-etf-hover-readout" style="margin-bottom:6px;">${state.etfChartMode === 'mdd' ? '차트 위에 마우스를 올리면 날짜별 3종 ETF 전고점 대비 낙폭(Underwater MDD %)을 비교합니다' : '차트 위에 마우스를 올리거나 탭하면 날짜별 3종 ETF 평가금과 투자원금을 비교합니다'}</div>
                         <div class="qhp-chart-box">${buildEtfCompareSvg(state.etfResult)}</div>
                         <div class="qhp-table-wrap">

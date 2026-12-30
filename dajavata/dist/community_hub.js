@@ -3080,6 +3080,10 @@
         '2027-01-01', '2027-01-18', '2027-02-15', '2027-03-26', '2027-05-31',
         '2027-06-18', '2027-07-05', '2027-09-06', '2027-11-25', '2027-12-24'
     ]);
+    // [v223 M01] Official NYSE/NASDAQ 13:00 ET (780m) early-close half-days
+    const US_EARLY_CLOSE_1PM_2026_2027 = new Set([
+        '2026-11-27', '2026-12-24', '2027-07-02', '2027-11-26'
+    ]);
 
     // [v166 U-09a / v167 P2-10] Holiday-aware next-open / close countdown pill (CSAT 16:30 close + US DST offset + 60s refresh)
     function getTzUtcOffsetMin(tz, ymdStr) {
@@ -3113,12 +3117,14 @@
             const outYmd = `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
             return { ymd: outYmd, dow: dt.getUTCDay() };
         };
-        const calcOne = (tz, holidays, delayedSet, csatSet, defaultOpen, closeMin) => {
+        const calcOne = (tz, holidays, delayedSet, csatSet, defaultOpen, closeMin, earlyCloseSet, earlyCloseMin) => {
             const t = getTzParts(tz);
             if (!t.ymd) return '';
             const isHolToday = t.isWeekend || holidays.has(t.ymd);
             const todayOpen = (delayedSet && delayedSet.has(t.ymd)) ? 600 : defaultOpen;
-            const todayClose = (csatSet && csatSet.has(t.ymd)) ? 990 : closeMin;
+            const todayClose = (earlyCloseSet && earlyCloseSet.has(t.ymd) && earlyCloseMin)
+                ? earlyCloseMin
+                : ((csatSet && csatSet.has(t.ymd)) ? 990 : closeMin);
             if (!isHolToday) {
                 if (t.mins >= todayOpen && t.mins < todayClose) {
                     return `장중·마감 ${fmtDur(todayClose - t.mins)}`;
@@ -3141,8 +3147,8 @@
             return '휴장';
         };
         try {
-            const kr = calcOne('Asia/Seoul', KRX_HOLIDAYS_2026_2027, KRX_DELAYED_OPEN_10AM, KRX_CSAT_CLOSE_1630, 540, 930);
-            const us = calcOne('America/New_York', US_HOLIDAYS_2026_2027, null, null, 570, 960);
+            const kr = calcOne('Asia/Seoul', KRX_HOLIDAYS_2026_2027, KRX_DELAYED_OPEN_10AM, KRX_CSAT_CLOSE_1630, 540, 930, null, null);
+            const us = calcOne('America/New_York', US_HOLIDAYS_2026_2027, null, null, 570, 960, US_EARLY_CLOSE_1PM_2026_2027, 780);
             if (!kr && !us) return '';
             return `⏱️ 🇰🇷 ${kr} · 🇺🇸 ${us}`;
         } catch (e) {
@@ -3194,18 +3200,20 @@
         }
 
         if (mktType === 'US') {
-            // 미국 동부시간(America/New_York) 기준: 서머타임(EDT)과 동절기(EST)를 브라우저가 자동 변환 + NYSE/NASDAQ 공식 공휴일 반영
+            // 미국 동부시간(America/New_York) 기준: 서머타임(EDT)과 동절기(EST)를 브라우저가 자동 변환 + NYSE/NASDAQ 공식 공휴일 및 13:00 ET 조기 폐장일 반영
             const t = getTzParts('America/New_York');
             if (t.ymd && US_HOLIDAYS_2026_2027.has(t.ymd)) return { label: '장마감 (휴장일)', color: closedColor, dot: closedDot, isOpen: false };
             if (t.isWeekend) return { label: '장마감', color: closedColor, dot: closedDot, isOpen: false };
-            if (t.mins >= 570 && t.mins < 960) { // 09:30 ~ 16:00 ET (한국시간 밤 22:30/23:30 ~ 새벽 05:00/06:00)
-                return { label: '장중 · 실시간', color: openColor, dot: openDot, isOpen: true };
+            const isEarlyClose = !!(t.ymd && US_EARLY_CLOSE_1PM_2026_2027.has(t.ymd));
+            const usCloseMin = isEarlyClose ? 780 : 960; // 13:00 ET (조기폐장) or 16:00 ET
+            if (t.mins >= 570 && t.mins < usCloseMin) {
+                return { label: isEarlyClose ? '장중 · 조기폐장일(13시 ET)' : '장중 · 실시간', color: openColor, dot: openDot, isOpen: true };
             }
             if (t.mins >= 240 && t.mins < 570) { // 04:00 ~ 09:30 ET (한국시간 오후 17:00/18:00 ~ 22:30/23:30)
                 return { label: '프리마켓', color: warnColor, dot: warnDot, isOpen: false };
             }
-            if (t.mins >= 960 && t.mins < 1200) { // 16:00 ~ 20:00 ET
-                return { label: '애프터마켓 · 정규장마감', color: closedColor, dot: closedDot, isOpen: false };
+            if (t.mins >= usCloseMin && t.mins < 1200) { // 13:00/16:00 ~ 20:00 ET
+                return { label: isEarlyClose ? '장마감 (조기폐장)' : '애프터마켓 · 정규장마감', color: closedColor, dot: closedDot, isOpen: false };
             }
             return { label: '장마감', color: closedColor, dot: closedDot, isOpen: false };
         }
