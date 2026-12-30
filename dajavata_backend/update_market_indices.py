@@ -267,14 +267,48 @@ def overlay_naver_kr_index(idx_code, existing=None):
             )
             if rc.status_code == 200:
                 pts = rc.json().get("priceInfos") or []
-                vals = [round(_pnum(p.get("currentPrice") or p.get("closePrice")), 2) for p in pts if p.get("currentPrice") or p.get("closePrice")]
-                if len(vals) > 12:
-                    step = max(1, len(vals) // 12)
-                    cur_obj["series"] = vals[::step][:11] + [vals[-1]]
-                elif len(vals) >= 2:
-                    cur_obj["series"] = vals
+                pairs = []
+                for p in pts:
+                    val = _pnum(p.get("currentPrice") or p.get("closePrice"))
+                    ldt = str(p.get("localDateTime") or "").strip()
+                    if val <= 0 or len(ldt) < 12:
+                        continue
+                    try:
+                        dt = datetime.datetime.strptime(ldt[:14].ljust(14, "0"), "%Y%m%d%H%M%S").replace(tzinfo=KST)
+                        pairs.append((int(dt.timestamp()), round(val, 2)))
+                    except Exception:
+                        continue
+                if len(pairs) >= 2:
+                    dt_day = datetime.datetime.fromtimestamp(pairs[0][0], KST)
+                    s0 = int(dt_day.replace(hour=9, minute=0, second=0, microsecond=0).timestamp())
+                    s1 = int(dt_day.replace(hour=15, minute=30, second=0, microsecond=0).timestamp())
+                    if len(pairs) > 16:
+                        idxs = [round(i * (len(pairs) - 1) / 15) for i in range(16)]
+                        seen_i = []
+                        for ix in idxs:
+                            if not seen_i or ix != seen_i[-1]:
+                                seen_i.append(ix)
+                        pairs = [pairs[ix] for ix in seen_i]
+                    cur_obj["series"] = [p[1] for p in pairs]
+                    cur_obj["seriesTs"] = [p[0] for p in pairs]
+                    cur_obj["sessionStart"] = s0
+                    cur_obj["sessionEnd"] = s1
         except Exception:
             pass
+
+    # [v228.1] Sync terminal sparkline tip & timestamp with fresher Naver KR realtime price
+    if cur_obj.get("price", 0) > 0 and isinstance(cur_obj.get("series"), list) and len(cur_obj["series"]) >= 2:
+        cur_obj["series"][-1] = round(float(cur_obj["price"]), 2)
+        if isinstance(cur_obj.get("seriesTs"), list) and len(cur_obj["seriesTs"]) == len(cur_obj["series"]):
+            s0 = int(cur_obj.get("sessionStart") or 0)
+            s1 = int(cur_obj.get("sessionEnd") or 0)
+            mstat = str(cur_obj.get("marketStatus") or "").upper()
+            now_ep = int(datetime.datetime.now(datetime.timezone.utc).timestamp())
+            if s0 > 0 and s1 > s0:
+                if mstat == "CLOSE" or now_ep >= s1:
+                    cur_obj["seriesTs"][-1] = s1
+                elif mstat == "OPEN" and s0 <= now_ep < s1:
+                    cur_obj["seriesTs"][-1] = min(s1, max(int(cur_obj["seriesTs"][-1]), now_ep))
 
     return cur_obj if cur_obj.get("price", 0) > 0 else None
 

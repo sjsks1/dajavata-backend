@@ -2970,14 +2970,50 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
                                 rc = _FAST_HTTP_SESSION.get(f"https://api.stock.naver.com/chart/domestic/index/{c}?periodType=day", headers=headers, timeout=2.8)
                                 if rc.status_code == 200:
                                     pts = rc.json().get("priceInfos") or []
-                                    vals = [round(_pnum(p.get("currentPrice") or p.get("closePrice")), 2) for p in pts if p.get("currentPrice") or p.get("closePrice")]
-                                    if len(vals) > 12:
-                                        step = max(1, len(vals) // 12)
-                                        merged_kr["series"] = vals[::step][:11] + [vals[-1]]
-                                    elif len(vals) >= 2:
-                                        merged_kr["series"] = vals
+                                    pairs = []
+                                    _kr_tz = datetime.timezone(datetime.timedelta(hours=9))
+                                    for p in pts:
+                                        val = _pnum(p.get("currentPrice") or p.get("closePrice"))
+                                        ldt = str(p.get("localDateTime") or "").strip()
+                                        if val <= 0 or len(ldt) < 12:
+                                            continue
+                                        try:
+                                            dt_p = datetime.datetime.strptime(ldt[:14].ljust(14, "0"), "%Y%m%d%H%M%S").replace(tzinfo=_kr_tz)
+                                            pairs.append((int(dt_p.timestamp()), round(val, 2)))
+                                        except Exception:
+                                            continue
+                                    if len(pairs) >= 2:
+                                        dt_day = datetime.datetime.fromtimestamp(pairs[0][0], _kr_tz)
+                                        s0 = int(dt_day.replace(hour=9, minute=0, second=0, microsecond=0).timestamp())
+                                        s1 = int(dt_day.replace(hour=15, minute=30, second=0, microsecond=0).timestamp())
+                                        if len(pairs) > 16:
+                                            idxs = [round(i * (len(pairs) - 1) / 15) for i in range(16)]
+                                            seen_i = []
+                                            for ix in idxs:
+                                                if not seen_i or ix != seen_i[-1]:
+                                                    seen_i.append(ix)
+                                            pairs = [pairs[ix] for ix in seen_i]
+                                        merged_kr["series"] = [p[1] for p in pairs]
+                                        merged_kr["seriesTs"] = [p[0] for p in pairs]
+                                        merged_kr["sessionStart"] = s0
+                                        merged_kr["sessionEnd"] = s1
                             except Exception:
                                 pass
+                        # [v228.1] Keep KR sparkline terminal point & timestamp synced with fresher Naver realtime price
+                        if isinstance(merged_kr.get("series"), list) and len(merged_kr["series"]) >= 2:
+                            merged_kr["series"] = list(merged_kr["series"])
+                            merged_kr["series"][-1] = round(float(obj.get("price") or merged_kr["series"][-1]), 2)
+                            if isinstance(merged_kr.get("seriesTs"), list) and len(merged_kr["seriesTs"]) == len(merged_kr["series"]):
+                                merged_kr["seriesTs"] = list(merged_kr["seriesTs"])
+                                _ks0 = int(merged_kr.get("sessionStart") or 0)
+                                _ks1 = int(merged_kr.get("sessionEnd") or 0)
+                                _kmstat = str(merged_kr.get("marketStatus") or "").upper()
+                                _know = int(now_ts)
+                                if _ks0 > 0 and _ks1 > _ks0:
+                                    if _kmstat == "CLOSE" or _know >= _ks1:
+                                        merged_kr["seriesTs"][-1] = _ks1
+                                    elif _kmstat == "OPEN" and _ks0 <= _know < _ks1:
+                                        merged_kr["seriesTs"][-1] = min(_ks1, max(int(merged_kr["seriesTs"][-1]), _know))
                         indices_out[c] = merged_kr
                 except Exception:
                     pass
