@@ -143,9 +143,14 @@ jobs:
               sm_locs = [el.text.strip() for el in sm_root.findall(".//sm:loc", ns) if el.text]
               assert len(sm_locs) >= 50, f"sitemap.xml shrank unexpectedly: {len(sm_locs)}"
               for u in sm_locs:
-                  if u.startswith("https://dajavata.com/themes/theme-"):
-                      tid = u.rsplit("/theme-", 1)[-1]
-                      assert (dist / "themes" / f"theme-{tid}.html").is_file(), f"Broken sitemap theme: {u}"
+                  if not u.startswith("https://dajavata.com"):
+                      continue
+                  rel = u[len("https://dajavata.com"):].strip("/")
+                  if not rel:
+                      continue
+                  p_html = dist / f"{rel}.html"
+                  p_dir = dist / rel / "index.html"
+                  assert p_html.is_file() or p_dir.is_file(), f"Broken sitemap target (404): {u}"
           # [v153 / v230 UP-10] Core indices Plan A series/seriesTs/session bounds & GOLD/WTI parity
           mi_p = dist / "data" / "market_indices_cache.json"
           if mi_p.exists():
@@ -233,6 +238,8 @@ jobs:
                 cp "dajavata/dist/data/$cf" "dajavata_backend/data/$cf"
               fi
             done
+            # [v235 S14] Unstage remote CMS paths checked out from origin/main so commit only stages pipeline artifacts
+            git reset -q HEAD --               dajavata/dist/data/books_db.json               dajavata/dist/data/insights_db.json               dajavata/dist/data/learning_db.json               dajavata/dist/data/company_db.json               dajavata/dist/data/formula_library.json               dajavata/dist/books               dajavata/dist/insights               dajavata/dist/learning               dajavata/dist/company               dajavata/dist/data/post_images               dajavata/dist/data/company_images 2>/dev/null || true
             if [ "${SEO_OK:-0}" = "1" ]; then
               python dajavata_backend/generate_seo_pages.py || { echo "::error::Re-run generate_seo_pages.py failed after remote CMS sync"; exit 1; }
             fi
