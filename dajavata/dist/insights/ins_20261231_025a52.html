@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>추세선 그리는 법과 1-2-3 추세 전환 통계 정리, 그냥 그으면 속는 이유 | DAJAVATA</title>
+<meta name="description" content="주식 차트 공부할 때 제일 먼저 손대는 게 추세선임. 고점 두 개나 저점 두 개만 이어 놓으면 왠지 시장 방향이 다 보이는 것 같고, 선 깨지면 팔고 뚫으면 사면 될 것 같은 기분이 듦.">
+<link rel="canonical" href="https://dajavata.com/insights/ins_20261231_025a52">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="DAJAVATA">
+<meta property="og:title" content="추세선 그리는 법과 1-2-3 추세 전환 통계 정리, 그냥 그으면 속는 이유">
+<meta property="og:description" content="주식 차트 공부할 때 제일 먼저 손대는 게 추세선임. 고점 두 개나 저점 두 개만 이어 놓으면 왠지 시장 방향이 다 보이는 것 같고, 선 깨지면 팔고 뚫으면 사면 될 것 같은 기분이 듦.">
+<meta property="og:url" content="https://dajavata.com/insights/ins_20261231_025a52">
+<meta property="og:image" content="https://dajavata.com/og-image.png">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<meta name="google-adsense-account" content="ca-pub-1550353566137169">
+<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-1550353566137169" crossorigin="anonymous"></script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "Article", "headline": "추세선 그리는 법과 1-2-3 추세 전환 통계 정리, 그냥 그으면 속는 이유", "description": "주식 차트 공부할 때 제일 먼저 손대는 게 추세선임. 고점 두 개나 저점 두 개만 이어 놓으면 왠지 시장 방향이 다 보이는 것 같고, 선 깨지면 팔고 뚫으면 사면 될 것 같은 기분이 듦.", "datePublished": "2026-12-31", "dateModified": "2026-12-31", "inLanguage": "ko-KR", "wordCount": 5287, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://dajavata.com/insights/ins_20261231_025a52"}, "author": {"@type": "Organization", "name": "DAJAVATA", "url": "https://dajavata.com/"}, "publisher": {"@type": "Organization", "name": "DAJAVATA", "logo": {"@type": "ImageObject", "url": "https://dajavata.com/icon-512.png"}}}</script>
+<style>
+:root { --bg:#0a0b10; --surface:#111622; --surface-2:#171d2d; --border:rgba(148,163,184,0.16); --text:#e2e8f0; --strong:#ffffff; --muted:#94a3b8; --accent:#3b82f6; --emerald:#10b981; }
+*{box-sizing:border-box} html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--text);font-family:'Pretendard Variable','Pretendard','Malgun Gothic',-apple-system,sans-serif;line-height:1.78;-webkit-font-smoothing:antialiased}
+a{color:#60a5fa;text-decoration:none} a:hover{text-decoration:underline}
+.topbar{position:sticky;top:0;z-index:50;background:rgba(10,11,16,0.92);backdrop-filter:blur(10px);border-bottom:1px solid var(--border)}
+.topbar-inner{max-width:1020px;margin:0 auto;padding:12px 20px;display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.brand{display:inline-flex;align-items:center;gap:10px;color:var(--strong);font-weight:900;font-size:16px;letter-spacing:.8px}
+.brand:hover{text-decoration:none;opacity:.92}
+.nav-links{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:13.5px;font-weight:600}
+.nav-links a{color:#cbd5e1;padding:5px 10px;border-radius:6px}
+.nav-links a:hover,.nav-links a.active{background:rgba(59,130,246,0.15);color:#93c5fd;text-decoration:none}
+.nav-links a.cta{background:linear-gradient(135deg,#2563eb,#1d4ed8);color:#fff;padding:6px 12px}
+.container{max-width:960px;margin:0 auto;padding:28px 20px 64px}
+.breadcrumb{font-size:12.5px;color:var(--muted);margin-bottom:14px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.article-card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:32px}
+.badge{display:inline-flex;align-items:center;background:rgba(59,130,246,0.14);color:#60a5fa;border:1px solid rgba(59,130,246,0.28);font-size:12px;font-weight:700;padding:3px 10px;border-radius:999px}
+.article-header h1{margin:12px 0 14px;font-size:clamp(22px,3.2vw,30px);line-height:1.38;color:var(--strong);word-break:keep-all}
+.meta-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;padding-bottom:16px;margin-bottom:22px;border-bottom:1px solid var(--border);font-size:13px;color:var(--muted)}
+.btn-app{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:8px;background:rgba(59,130,246,0.16);border:1px solid rgba(59,130,246,0.4);color:#93c5fd;font-size:12.5px;font-weight:700}
+.btn-app:hover{background:#2563eb;color:#fff;text-decoration:none}
+.quick-scan{background:linear-gradient(135deg,rgba(16,185,129,0.08),rgba(59,130,246,0.07));border:1px solid rgba(16,185,129,0.26);border-left:4px solid #10b981;border-radius:12px;padding:18px 20px;margin:0 0 18px}
+.quick-scan-title{font-size:13.5px;font-weight:800;color:#34d399;margin:0 0 10px}
+.quick-scan-metrics{font-size:13px;font-weight:700;color:#f1f5f9;background:rgba(15,23,42,0.55);border:1px solid var(--border);border-radius:8px;padding:9px 13px;margin-bottom:10px}
+.quick-scan-text{margin:0;font-size:14.2px;color:#e2e8f0;line-height:1.7}
+.toc-box{background:rgba(15,23,42,0.45);border:1px solid var(--border);border-radius:12px;padding:16px 20px;margin:0 0 26px}
+.toc-title{font-size:13px;font-weight:800;color:#93c5fd;margin-bottom:10px}
+.toc-list{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px 16px}
+.toc-list a{font-size:13px;color:#cbd5e1;display:block;padding:4px 0}
+.toc-list a:hover{color:#60a5fa;text-decoration:none}
+.article-body h2{font-size:20px;color:var(--strong);margin:32px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--border);scroll-margin-top:78px}
+.article-body p{margin:0 0 16px;font-size:15.5px;color:#dbe4f0}
+.article-body ul,.article-body ol{margin:0 0 18px;padding-left:22px}
+.article-body li{margin-bottom:7px;font-size:15px}
+.article-body figure{margin:22px 0;text-align:center}
+.article-body figure img{max-width:100%;height:auto;border-radius:10px;border:1px solid var(--border);display:block;margin:0 auto}
+.article-body figcaption{font-size:12.5px;color:var(--muted);margin-top:8px}
+.article-body .callout{background:rgba(59,130,246,0.1);border:1px solid rgba(59,130,246,0.28);border-left:4px solid #3b82f6;border-radius:10px;padding:14px 16px;margin:18px 0;font-size:14.5px;color:#e2e8f0}
+.article-body blockquote{margin:18px 0;padding:12px 16px;border-left:3px solid #64748b;background:rgba(255,255,255,0.03);border-radius:0 8px 8px 0;color:#cbd5e1;font-size:14px}
+.article-body hr{border:none;border-top:1px solid var(--border);margin:24px 0}
+.tbl-wrap{overflow-x:auto;margin:18px 0;border:1px solid rgba(148,163,184,0.24);border-radius:10px}
+.article-body table{width:100%;border-collapse:collapse;font-size:14px}
+.article-body th,.article-body td{padding:11px 14px;border:1px solid rgba(148,163,184,0.22);text-align:left;vertical-align:top;line-height:1.6}
+.article-body th{background:rgba(59,130,246,0.14);color:#f8fafc;font-weight:800;white-space:nowrap}
+.article-body tbody tr:nth-child(even) td{background:rgba(148,163,184,0.04)}
+.disclaimer{margin-top:30px;padding:16px 18px;background:rgba(239,68,68,0.06);border:1px solid rgba(239,68,68,0.22);border-radius:10px;font-size:12.5px;color:var(--muted);line-height:1.65}
+.post-grid{display:flex;flex-direction:column;gap:14px}
+.post-item{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:20px 22px;display:block;transition:border-color .16s}
+.post-item:hover{border-color:rgba(59,130,246,0.5);text-decoration:none}
+.post-item h2{margin:6px 0 8px;font-size:18px;color:var(--strong)}
+.post-item p{margin:0;font-size:13.8px;color:var(--muted)}
+.footer{margin-top:40px;padding-top:20px;border-top:1px solid var(--border);font-size:12.5px;color:var(--muted);display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px}
+@media(max-width:680px){.article-card{padding:20px 16px}.container{padding:18px 14px 48px}}
+.katex-display{overflow-x:auto;overflow-y:hidden;padding:6px 0;}</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="/"><svg width="26" height="26" viewBox="0 0 256 256" aria-hidden="true"><rect x="8" y="8" width="240" height="240" rx="54" fill="#131826" stroke="rgba(96,165,250,0.28)" stroke-width="8"/><path fill="#3b82f6" d="M 56 48 H 132 C 182 48 216 81 216 128 C 216 175 182 208 132 208 H 56 C 51.6 208 48 204.4 48 200 V 56 C 48 51.6 51.6 48 56 48 Z M 76 76 V 180 H 130 C 164 180 188 158 188 128 C 188 98 164 76 130 76 H 76 Z"/><rect x="92" y="136" width="16" height="30" rx="4" fill="#60a5fa"/><rect x="116" y="116" width="16" height="50" rx="4" fill="#38bdf8"/><rect x="140" y="94" width="16" height="72" rx="4" fill="#f94d5d"/></svg><span>DAJAVATA</span></a>
+    <nav class="nav-links">
+      <a href="/">마켓 브리핑</a>
+      <a href="/books/" class="">투자 서재 · 북리뷰</a>
+      <a href="/company/">기업분석</a>
+      <a href="/learning/" class="">학습 자료</a>
+      <a href="/guide/">기능 가이드</a>
+      <a class="cta" href="/?view=insight&id=ins_20261231_025a52" rel="nofollow">앱에서 열기</a>
+    </nav>
+  </div>
+</header>
+<main class="container">
+  <div class="breadcrumb"><a href="/">홈</a> <span>›</span> <a href="/insights/">이것저것</a> <span>›</span> <span>추세선 그리는 법과 1-2-3 추세 전환 통계 정리, 그냥 그으면 속는 이유</span></div>
+  <article class="article-card">
+    <header class="article-header">
+      <span class="badge">이것저것 · 인사이트</span>
+      <h1>추세선 그리는 법과 1-2-3 추세 전환 통계 정리, 그냥 그으면 속는 이유</h1>
+      <div class="meta-row">
+        <span>작성일: 2026-12-31 · 작성: DAJAVATA · 읽기 약 10분</span>
+        <a class="btn-app" href="/?view=insight&id=ins_20261231_025a52" rel="nofollow">실시간 플랫폼에서 보기 →</a>
+      </div>
+    </header>
+    
+    <section class="quick-scan" aria-label="핵심 요약"><div class="quick-scan-title">📌 핵심 요약 (Quick Scan)</div><div class="quick-scan-metrics">1. 추세선에도 3가지 종류가 있음 (외부·내부·추세 곡선) | 2. 어떤 추세선이 진짜 먹힐까? 통계로 본 5가지 신뢰도 기준 | 3. 추세선으로 목표가 계산하</div><p class="quick-scan-text">주식 차트 공부할 때 제일 먼저 손대는 게 추세선임. 고점 두 개나 저점 두 개만 이어 놓으면 왠지 시장 방향이 다 보이는 것 같고, 선 깨지면 팔고 뚫으면 사면 될 것 같은 기분이 듦.</p></section>
+    <nav class="toc-box" aria-label="목차"><div class="toc-title">목차 (바로가기)</div><ul class="toc-list"><li><a href="#sec-1">1. 추세선에도 3가지 종류가 있음 (외부·내부·추세 곡선)</a></li><li><a href="#sec-2">2. 어떤 추세선이 진짜 먹힐까? 통계로 본 5가지 신뢰도 기준</a></li><li><a href="#sec-3">3. 추세선으로 목표가 계산하는 법과 추세대(채널) 활용</a></li><li><a href="#sec-4">4. 추세선 뚫렸다고 바로 추세 전환이 아님 (1-2-3 기법과 한계)</a></li><li><a href="#sec-5">5. 실전에서 은근히 놓치는 추세선 디테일 6가지</a></li><li><a href="#sec-6">6. 정리하며: 추세선 맹신하면 계좌 터지는 이유</a></li></ul></nav>
+    <div class="article-body">
+      <figure><img src="/data/post_images/img_20261231_154539_c1d4dc.webp" alt="참고 이미지" loading="lazy" width="1080" height="1080"></figure>
+<p>주식 차트 공부할 때 제일 먼저 손대는 게 추세선임. 고점 두 개나 저점 두 개만 이어 놓으면 왠지 시장 방향이 다 보이는 것 같고, 선 깨지면 팔고 뚫으면 사면 될 것 같은 기분이 듦. 근데 막상 실전 계좌에서 그렇게 매매해 보면, 이탈했다고 던진 다음 날 귀신같이 반등하거나 돌파 보고 따라 들어갔다가 윗꼬리에 물리는 일이 생각보다 너무 흔함.</p>
+<p>나도 예전에 추세선 하나만 대충 긋고 진입했다가 헛발질한 적이 여러 번 있어서, 차트 패턴 연구로 유명한 토마스 불코우스키의 정리 자료를 처음부터 다시 꺼내 읽으며 내 기준을 점검해 봄. 앞으로 추세선부터 지지·저항, 바닥·천정 패턴, 이벤트·예외형 패턴, 최종 체크리스트까지 총 15부에 걸쳐 하나도 빼놓지 않고 실전 관점으로 정리해 두려 함. 1부에서는 제일 기본이면서도 의외로 다들 감으로만 쓰고 있는 추세선의 통계와 실전 규칙부터 짚어 봄.</p>
+<h2 id="sec-1">1. 추세선에도 3가지 종류가 있음 (외부·내부·추세 곡선)</h2>
+<p>용어부터 짧게 정리하고 가면, 추세는 가격이 움직이는 가상의 경로고, 이탈일(Break day)은 하향 추세선 위나 상향 추세선 아래처럼 기준 가격대를 넘어서 종가가 형성된 날을 말함. 장중에 잠깐 스치고 돌아온 꼬리는 제외하고 종가 기준으로 판단함. 또 과거 두 고점을 이어 길게 연장해 둔 추세선이 한참 뒤 반등 국면에서 주가를 멈춰 세우는 천장 역할을 하기도 함.</p>
+<p>보통 추세선 하면 직선 하나만 떠올리는데, 실제로는 형태와 긋는 기준에 따라 외부 추세선, 내부 추세선, 추세 곡선 3가지로 나뉨.</p>
+<figure><img src="/data/post_images/img_20261231_154650_3053fb.webp" alt="외부 추세선, 내부 추세선, 추세 곡선 3가지 형태와 실전 구분 기준" loading="lazy" width="1280" height="695"><figcaption>외부 추세선, 내부 추세선, 추세 곡선 3가지 형태와 실전 구분 기준</figcaption></figure>
+<p>외부 추세선은 여러 고점이나 저점의 끝부분을 그대로 연결한 직선임. 상승 추세에서 저점을 이은 상향 추세선 아래로 종가가 밀리면 하락 전환 가능성을 경계해야 하고, 하락 추세에서 고점을 이은 하향 추세선 위로 종가가 올라서면 상승 전환 가능성을 체크하게 됨. 차트 보는 사람 대부분이 기본으로 쓰는 방식인데, 극단적인 고가나 저가를 찍은 소수 거래자의 심리가 강하게 반영된다는 특징이 있음.</p>
+<p>내부 추세선은 반대로 삐죽 튀어나온 꼬리를 무시하고 고점이나 저점의 평평한 몸통 구간을 관통해 긋는 직선임. 고점을 산이라고 치면 외부 추세선은 산 꼭대기에 난 제일 큰 나무 끝을 스치는 선이고, 내부 추세선은 산의 지면 본체를 지나가는 선에 가까움. 그래서 일부 기술적 분석가는 내부 추세선이 오히려 시장 대중의 평균적인 매매 행태를 더 잘 반영한다고 봄. 평소엔 외부 추세선을 기본으로 쓰되, 비정상적으로 긴 추세나 유독 튀는 꼬리가 섞인 차트에서는 내부 추세선을 같이 대보는 편이 훨씬 실전적임.</p>
+<p>마지막으로 추세 곡선은 포물선처럼 휘어지는 형태를 띰. 시장 참여자가 특정 종목에 과열돼서 처음엔 30~45도 기울기로 빠르게 끌어올리다가 나중엔 거의 수직에 가깝게 꺾여 올라갈 때 자주 나옴. 이런 포물선이나 가파른 곡선 추세선 아래로 종가가 무너지면 차익 물량이 한꺼번에 쏟아지며 급락으로 이어지는 경우가 많아서, 상승 속도가 지나치게 빨라질수록 오히려 빠져나올 준비를 해둬야 함.</p>
+<h2 id="sec-2">2. 어떤 추세선이 진짜 먹힐까? 통계로 본 5가지 신뢰도 기준</h2>
+<p>아무 선이나 대충 긋고 의미 부여해 봐야 소용없음. 자료에 정리된 과거 백테스트 통계를 뜯어보면, 이탈 이후 실제로 큰 주가 움직임이 나오는 추세선에는 꽤 뚜렷한 공통 조건 5가지가 있음.</p>
+<figure><img src="/data/post_images/img_20261231_154738_c0afc4.webp" alt="접점 간격, 접점 수, 추세선 길이, 기울기, 거래량별 이탈 후 주가 변동폭 통계 비교" loading="lazy" width="1280" height="786"><figcaption>접점 간격, 접점 수, 추세선 길이, 기울기, 거래량별 이탈 후 주가 변동폭 통계 비교</figcaption></figure>
+<p>첫째는 접점 간격임. 며칠 사이에 저점 몇 개가 다닥다닥 붙어 만든 선보다, 넉넉한 시간 간격을 두고 여러 번 확인된 선이 훨씬 무거움. 하향 추세선은 평균 접점 간격 중앙값인 29일 미만일 때 상향 이탈 후 평균 36% 올랐지만, 29일 이상이면 평균 41%까지 올라감. 상향 추세선도 똑같음. 중앙값 28일 미만은 하향 이탈 후 평균 14% 하락에 그쳤는데, 28일 이상은 평균 19%까지 빠짐.</p>
+<p>둘째는 접점 수임. 주가가 추세선에 많이 닿고 버틸수록 시장 참여자들 머릿속에도 그 선이 각인됨. 접점이 3개인 하향 추세선 85개는 상향 이탈 뒤 평균 33% 상승했지만, 접점이 5개인 하향 추세선 40개는 평균 57%나 뛰었음. 표본을 다시 4개 이하와 5개 이상으로 나눠 재검증해 봐도 35% 대 48%로 격차가 분명함. 상향 추세선에서도 접점이 많을수록 하향 이탈 충격이 커지는 흐름은 동일함.</p>
+<p>셋째는 추세선의 길이임. 하향 추세선 길이 중앙값인 139일을 기준으로 짧은 선은 이탈 뒤 평균 33% 상승, 긴 선은 평균 43% 상승을 기록함. 기간을 단기(3개월 내), 중기(3~6개월), 장기(6개월 이상)로 쪼개 보면 단기 34%, 중기 35%, 장기 46%로 6개월을 넘어가는 순간 파급력이 확 달라짐. 상향 추세선 역시 긴 선이 짧은 선보다 신뢰도가 높게 나옴.</p>
+<p>넷째는 기울기임. 수평선과 이루는 각도가 너무 가파른 추세선은 이탈 후 반전 움직임의 폭이 오히려 줄어드는 경향이 있음. 완만하고 밋밋하게 오래 이어진 추세선이 깨질 때 추세 전환의 무게감이 훨씬 큼. 다만 앞서 언급한 포물선형 추세 곡선처럼 단기 과열로 솟구친 뒤 꺾이는 자리는 반전 추세의 지속성과 별개로 단기 투매가 쏟아질 수 있으니 성격이 다름을 구분해서 봐야 함.</p>
+<p>다섯째는 거래량인데, 여기가 은근히 직관과 반대라 헷갈리기 쉬움. 추세선 진행 중 거래량 추세를 보면, 거래량이 늘어나던 상향 추세선이 하향 이탈할 때 평균 19% 하락했고(감소세일 땐 14%), 반대로 거래량이 줄어들던 하향 추세선이 상향 이탈할 때 평균 45% 상승함(증가세일 땐 30%). 즉 거래량이 추세선 기울기와 같은 방향(상향 추세선에서 증가, 하향 추세선에서 감소)으로 움직였을 때 이탈 뒤 변동폭이 커짐. 한편 이탈일 당일 거래량(breakout volume)을 직전 3개월 평균과 비교해 보면 상향 추세선은 평균 초과 시 19% 하락(이하 16% 하락), 하향 추세선은 평균 이하 시 39% 상승(초과 36% 상승)으로 나옴. 근데 보다시피 당일 이탈 거래량 차이는 고작 3%p 수준이라, 이탈일 거래량 하나만 보고 목표 변동폭을 단정 짓는 건 상당히 위험함.</p>
+<h2 id="sec-3">3. 추세선으로 목표가 계산하는 법과 추세대(채널) 활용</h2>
+<p>추세선이 깨졌을 때 대략 어디까지 갈 수 있을지 가늠하는 공식도 있음. 차트 패턴 전반에서는 보통 이탈 가격에 패턴 높이를 더하거나(상향 이탈), 이탈 가격에서 패턴 높이를 빼서(하향 이탈) 가격 목표점을 계산함. 물론 실전에서는 그 목표치까지 다 못 가고 중간에 멈추는 경우도 많아서, 보수적으로 잡을 때는 높이의 절반만 적용하는 습관이 안전함.</p>
+<figure><img src="/data/post_images/img_20261231_154812_78d325.webp" alt="추세선 목표가 계산법(A-B-C-D)과 1-2-3 추세 변화 확인기법 도식" loading="lazy" width="1280" height="731"><figcaption>추세선 목표가 계산법(A-B-C-D)과 1-2-3 추세 변화 확인기법 도식</figcaption></figure>
+<p>상향 추세선이 하향 이탈됐을 때 목표점을 구하는 순서는 단순함. 먼저 종가가 추세선 아래로 내려온 이탈 지점(D)을 찾음. 그다음 추세선과 가격이 마지막으로 만났던 접점(C)부터 이탈 지점(D) 사이 구간에서 주가가 추세선으로부터 가장 멀리 떨어져 있던 고점(A)을 골라, A에서 추세선까지 수직으로 내린 선분(AB)의 높이를 잼. 마지막으로 이탈 가격(D)에서 AB 높이를 빼면 목표 가격이 나옴. 자료 예시처럼 D가 33이고 AB 높이가 20.75라면, 33에서 20.75를 뺀 12.75가 하락 목표점이 됨. 하향 추세선을 위로 뚫었을 때도 똑같이 마지막 접점과 이탈 지점 사이 최대 수직 거리를 이탈 가격에 더하면 됨.</p>
+<p>이 계산법의 적중률은 상향 추세선 하향 이탈 시 63%, 하향 추세선 상향 이탈 시 80%로 집계됨. 특히 하향 추세선 돌파 쪽 적중률이 꽤 높긴 하지만, 반대로 말하면 20~37%는 목표치에 닿기 전에 꺾인다는 뜻이니 분할 대응 기준으로만 삼는 게 맞음.</p>
+<p>여기에 고점을 이은 직선과 저점을 이은 직선을 나란히 그으면 추세대(채널)가 만들어짐. 주가가 흘러가는 도랑이라고 보면 이해가 쉬움. 보통 주가가 추세대 하단에 닿으면 진입을 검토하고 상단에서 반전 기미가 보이면 일부 정리를 고민하게 됨. 근데 실전에서 진짜 눈여겨봐야 할 대목은 실패 신호임. 주가가 추세대 상단까지 가지 못하고 중간에 힘이 빠져 꺾이면 약세로 기울며 하향 이탈할 가능성이 커지고, 반대로 하단까지 내려오지 않고 먼저 돌려세우면 상향 이탈 가능성이 높아짐. 물론 100% 공식은 아니니 종가 확인은 별개로 해야 함.</p>
+<h2 id="sec-4">4. 추세선 뚫렸다고 바로 추세 전환이 아님 (1-2-3 기법과 한계)</h2>
+<p>많은 사람이 착각하는 부분 중 하나가 추세선 돌파와 추세 변화를 같은 뜻으로 보는 거임. 정의상 주가가 상향 추세선 아래에서 마감하면 더 이상 상승 추세가 아니라는 뜻일 뿐, 곧바로 하락 추세로 돌아섰다는 보장은 없음. 그냥 한동안 지루한 횡보(보합)로 빠질 수도 있음. 그래서 추세가 진짜 반대로 꺾였는지 확인하는 필터로 쓰이는 게 1-2-3 추세 변화 확인기법임.</p>
+<p>상승 추세에서 하락 전환을 확인하는 3단계는 이럼. 1단계로 최저점에서 최고점 방향의 저점들을 이어 상향 추세선을 긋되, 선이 중간 가격 움직임을 침범하면 안 됨(최저와 최고를 직선으로 그었을 때 캔들을 관통하면 오른쪽으로 밀어 가격을 침범하지 않게 수정함). 그 선을 종가로 깨는 곳이 1번 이탈 지점임. 2단계로 이탈 이후 주가가 다시 전고점을 시험하러 올라오지만(2번), 힘을 못 쓰고 고점 갱신에 실패함. 마지막 3단계로 1번 이탈 지점과 2번 고점 시험 사이에 만들어졌던 저점 수평선(3번) 아래로 종가가 밀리면 하락 전환 조건이 완성됨.</p>
+<p>하락 추세에서 상승 전환을 볼 때도 정확히 대칭임. 1단계로 최고점에서 최저점(D) 쪽으로 가격 침범 없이 하향 추세선을 긋고 종가 상향 이탈을 확인함. 2단계로 주가가 다시 저점을 시험하러 내려오지만(2A), 직전 최저점(D) 아래로 깨지지 않고 버팀. 3단계로 이탈 지점과 재시험 지점(2A) 사이에 형성된 고점 수평선(3A)을 위로 넘어서면 상승 전환 조건을 충족함.</p>
+<p>근데 여기서 숫자까지 냉정하게 뜯어볼 필요가 있음. 자료에서는 이탈 후 주가가 20% 이상 움직여야 추세 변화로 인정하고 백테스트를 돌림. 상향 추세선에서 1-2-3 조건을 만족한 67개 표본은 평균 21% 하락해, 조건 미충족 추세선(평균 17% 하락)보다 낙폭이 컸음. 하지만 정작 67개 중 최소 20% 하락을 정확히 맞힌 비율은 43%에 불과했고 표본 수도 넉넉하지 않음(이 매도 타이밍 지연을 보완하려는 게 빅터 스페란디오가 &#x27;월스트리트 명인들의 거래 방법&#x27;에서 다룬 2B 기법임). 하향 추세선도 마찬가지임. 조건에 맞은 101개 중 73%가 평균 35% 상승해 확률은 꽤 높았지만, 정작 1-2-3 조건과 상관없이 전체 하향 추세선 이탈의 평균 상승폭이 38%였음. 진입을 늦춰 안전마진을 챙기는 대신 초기 상승분 일부를 양보하는 구조라는 걸 알고 써야 함.</p>
+<h2 id="sec-5">5. 실전에서 은근히 놓치는 추세선 디테일 6가지</h2>
+<p>기본 규칙 외에 자료 후반부에 따로 묶여 있는 실전 디테일들이 있는데, 실제 차트 돌려볼 때 이게 은근히 쓸모가 많음.</p>
+<p>첫째, 차트 축 설정은 산술 차트보다 로그 차트가 유리함. 로그 차트는 절대 가격 폭이 아니라 비율(%) 변화로 축을 표시하기 때문에 추세선 이탈 신호가 산술 차트보다 더 빠르게 포착됨. 여기에 일봉 노이즈를 줄이려면 주간 차트(주봉)에 먼저 큰 추세선을 그어 두고 방향을 잡는 편이 신뢰도가 훨씬 높음.</p>
+<p>둘째, 주가와 추세선의 거리 변화로 힘(모멘텀)을 읽을 수 있음. 주가가 추세선에서 점점 멀어지면 모멘텀이 강해지는 중이고, 선에 자꾸 붙어 가까워지면 모멘텀이 식고 있다는 뜻임. 선을 일정하게 따라갈 때는 가격 변화율이 균일하게 유지됨. 또 추세선은 거울 같은 성질이 있어서 한쪽으로 비정상적으로 크게 돌출된 움직임은 종종 반대쪽 급락(또는 급등)으로 되돌려지는 경우가 있고, 가파른 추세선을 이탈한 뒤에는 대개 이전보다 느리고 완만한 새 추세선을 그리며 움직임.</p>
+<p>셋째, 하향 추세선을 뚫고 올라가 전고점보다 높은 새 고점을 만들었을 때 지지 자리를 미리 가늠하는 요령이 있음. 그 두 고점을 연결해 상향 선을 하나 긋고, 두 고점 사이의 저점에서 그 선과 평행하게 아래 선을 하나 더 그려두면, 아래쪽 평행선이 주가가 쉬어가거나 반전할 만한 가격대 힌트가 됨.</p>
+<p>넷째, 추세선 이탈 뒤에는 되돌림을 기본값으로 예상해야 함. 상향 추세선을 하향 이탈한 뒤 30일 이내에 다시 올라와 추세선이나 이탈 가격 근처를 건드리는 걸 상향 후퇴(pullback)라 하고, 반대로 하향 추세선을 상향 이탈한 뒤 30일 이내에 내려와 추세선이나 이탈가를 다시 확인하는 걸 하향 후퇴(throwback)라고 함. 여기서 꼭 지켜야 할 성립 조건이 하나 있는데, 이탈 지점과 후퇴 지점 사이에 반드시 빈 공간이 있어야 함. 이탈 가격 주변에 딱 붙어서 횡보하는 건 후퇴로 치지 않음.</p>
+<p>다섯째, 강한 상승세에서는 추세선을 잠깐 이탈해 한 달 정도 조정을 거친 뒤 원래 기울기와 거의 똑같은 각도로 다시 치고 올라가는 계단형 패턴이 종종 나옴. 이걸 조정 상승형(measured move up)이라 하고, 반대 하락 버전을 조정 하락형(measured move down)이라고 함(이 패턴은 뒤 회차에서 본격적으로 다룰 예정임).</p>
+<p>여섯째, 하향 이탈이 진짜인지 가짜인지 하루 전 캔들로 걸러내는 팁이 있음. 상향 추세선을 아래로 깼을 때, 바로 전날 종가가 장중 고가 근처에서 끝났다면 일시적 차익 실현 뒤 매수세가 다시 붙은 가짜 이탈일 가능성이 높음. 반대로 전날 종가가 장중 저가 근처에 처박혀 끝났다면 진짜 이탈일 확률이 커짐.</p>
+<h2 id="sec-6">6. 정리하며: 추세선 맹신하면 계좌 터지는 이유</h2>
+<figure><img src="/data/post_images/img_20261231_154854_611520.webp" alt="추세선에 관한 진실 핵심 조건과 실전 체크리스트 1장 요약 인포그래픽" loading="lazy" width="1080" height="2060"><figcaption>추세선에 관한 진실 핵심 조건과 실전 체크리스트 1장 요약 인포그래픽</figcaption></figure>
+<p>여기까지 읽으면 추세선 하나로 시장이 다 읽힐 것 같지만, 실전에서 써 보면 분명한 한계도 있음. 제일 큰 함정은 주관성임. 같은 종목 차트를 켜도 누구는 꼬리 끝에 긋고, 누구는 몸통에 긋고, 누구는 산술 차트 일봉으로, 누구는 로그 차트 주봉으로 봄. 긋는 방식이 조금만 달라도 이탈일이 며칠씩 어긋나고, 심지어 나중에 차트 지나간 뒤에 결과에 맞춰 선을 슬쩍 옮겨 그리는 자기합리화에 빠지기 쉬움.</p>
+<p>게다가 앞서 본 통계도 과거 미국 증시 표본 기준일 뿐이라 한국장처럼 테마 수급이나 개장 갭 변동성이 큰 시장에서는 속임수 이탈이 훨씬 자주 나옴. 목표가 적중률이 63~80%라는 말은, 열 번 중 두세 번은 계산대로 안 가고 반대로 꺾인다는 소리기도 함.</p>
+<p>결국 추세선은 접점 간격이 넓고(28~29일 이상), 접점이 많고(5개 이상), 6개월 이상 길면서 완만한 선만 추려 진입 확률을 가늠하고 이탈 시 빠져나올 기준을 세우는 용도로 쓸 때 제 몫을 함. 다음 2부에서는 차트 패턴 중에서도 제일 본질적이라는 지지와 저항(피보나치 되돌림, 수평 밀집 구간, 어림수, 실전 활용법)을 이어서 정리해 보려 함.</p>
+    </div>
+    <div class="disclaimer"><strong>투자 유의사항 및 면책 고지:</strong> 본 칼럼 및 인사이트는 정보 제공과 시장 연구 목적으로 작성되었으며, 특정 종목이나 자산의 매수·매도를 추천하거나 수익을 보장하지 않습니다. 모든 투자 결정의 법적 책임은 투자자 본인에게 있습니다.</div>
+  </article>
+  <footer class="footer">
+    <span>© 2026–2027 DAJAVATA</span>
+    <span><a href="/about">사이트 소개</a> · <a href="/privacy">개인정보처리방침</a> · <a href="/terms">이용약관</a> · <a href="/contact">문의</a></span>
+  </footer>
+</main>
+</body>
+</html>
