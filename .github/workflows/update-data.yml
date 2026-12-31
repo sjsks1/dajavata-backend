@@ -210,38 +210,33 @@ jobs:
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
 
-          # [v233 A11/U08] Before staging/pushing, fetch origin/main; if a CMS article was published concurrently,
-          # restore origin/main's latest CMS DBs/static pages/images first, re-run generate_seo_pages.py, and verify 0 post IDs lost.
+          # [v233 A11/U08 / v242 S11] If origin/main advanced during pipeline run, stash ONLY generated PUBLIC_FILES,
+          # reset cleanly to origin/main (zero 3-way rebase conflict on sitemap.xml/rss.xml & zero staged remote CMS leak),
+          # restore PUBLIC_FILES across all 3 data dirs, and re-run generate_seo_pages.py directly on top of origin/main.
+          PUBLIC_FILES="theme_cache.json all_stocks.json theme_details.json rrg_history.json market_indices_cache.json daily_briefing.json quant_hub_cache.json quant_hub_kr.json quant_hub_us.json quant_hub_calendar.json market_note_cache.json news_wire_cache.json news_ticker.json us_candles.json crypto_desk_cache.json"
           git fetch origin main
           REMOTE_SHA="$(git rev-parse origin/main)"
           if [ "$REMOTE_SHA" != "${START_SHA:-}" ]; then
-            echo "::notice::origin/main advanced ($START_SHA -> $REMOTE_SHA) during pipeline run; preserving remote CMS before commit"
-            for cms_p in \
-              dajavata/dist/data/books_db.json \
-              dajavata/dist/data/insights_db.json \
-              dajavata/dist/data/learning_db.json \
-              dajavata/dist/data/company_db.json \
-              dajavata/dist/data/formula_library.json \
-              dajavata/dist/books \
-              dajavata/dist/insights \
-              dajavata/dist/learning \
-              dajavata/dist/company \
-              dajavata/dist/data/post_images \
-              dajavata/dist/data/company_images \
-              dajavata/dist/sitemap.xml \
-              dajavata/dist/rss.xml \
-              dajavata/dist/llms.txt \
-              dajavata/dist/llms-full.txt; do
-              git checkout origin/main -- "$cms_p" 2>/dev/null || true
+            echo "::notice::origin/main advanced ($START_SHA -> $REMOTE_SHA) during pipeline run; rebasing cleanly on origin/main while preserving remote CMS"
+            rm -rf /tmp/pipeline_out && mkdir -p /tmp/pipeline_out
+            for f in $PUBLIC_FILES; do
+              [ -f "dajavata/dist/data/$f" ] && cp "dajavata/dist/data/$f" "/tmp/pipeline_out/$f" || true
             done
-            for cf in books_db.json insights_db.json learning_db.json company_db.json formula_library.json; do
-              if [ -f "dajavata/dist/data/$cf" ]; then
-                cp "dajavata/dist/data/$cf" "data/$cf"
-                cp "dajavata/dist/data/$cf" "dajavata_backend/data/$cf"
+            [ -f "dajavata/dist/data/briefing_archive.json" ] && cp "dajavata/dist/data/briefing_archive.json" "/tmp/pipeline_out/briefing_archive.json" || true
+            git reset --hard origin/main
+            for f in $PUBLIC_FILES; do
+              if [ -f "/tmp/pipeline_out/$f" ]; then
+                cp "/tmp/pipeline_out/$f" "data/$f"
+                cp "/tmp/pipeline_out/$f" "dajavata_backend/data/$f"
+                cp "/tmp/pipeline_out/$f" "dajavata/dist/data/$f"
               fi
             done
-            # [v235 S14] Unstage remote CMS paths checked out from origin/main so commit only stages pipeline artifacts
-            git reset -q HEAD --               dajavata/dist/data/books_db.json               dajavata/dist/data/insights_db.json               dajavata/dist/data/learning_db.json               dajavata/dist/data/company_db.json               dajavata/dist/data/formula_library.json               dajavata/dist/books               dajavata/dist/insights               dajavata/dist/learning               dajavata/dist/company               dajavata/dist/data/post_images               dajavata/dist/data/company_images 2>/dev/null || true
+            if [ -f "/tmp/pipeline_out/briefing_archive.json" ]; then
+              cp "/tmp/pipeline_out/briefing_archive.json" "data/briefing_archive.json"
+              cp "/tmp/pipeline_out/briefing_archive.json" "dajavata_backend/data/briefing_archive.json"
+              cp "/tmp/pipeline_out/briefing_archive.json" "dajavata/dist/data/briefing_archive.json"
+            fi
+            rm -rf /tmp/pipeline_out
             if [ "${SEO_OK:-0}" = "1" ]; then
               python dajavata_backend/generate_seo_pages.py || { echo "::error::Re-run generate_seo_pages.py failed after remote CMS sync"; exit 1; }
             fi
@@ -264,7 +259,6 @@ jobs:
           PY
 
           # Stage ONLY market pipeline JSONs + generated SEO artifacts (PUBLIC_FILES whitelist — never clobber concurrent CMS DB commits)
-          PUBLIC_FILES="theme_cache.json all_stocks.json theme_details.json rrg_history.json market_indices_cache.json daily_briefing.json quant_hub_cache.json quant_hub_kr.json quant_hub_us.json quant_hub_calendar.json market_note_cache.json news_wire_cache.json news_ticker.json us_candles.json crypto_desk_cache.json"
           for f in $PUBLIC_FILES; do
             [ -f "data/$f" ] && git add "data/$f" || true
             [ -f "dajavata_backend/data/$f" ] && git add "dajavata_backend/data/$f" || true
