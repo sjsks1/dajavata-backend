@@ -2804,7 +2804,7 @@
                     <span>시각차(Δ): ${esc(deltaTxt)}</span>
                 </div>
             </details>
-            <a href="/?view=quant-crypto-desk" class="cwp-cms-link" id="cwp-cms-desk-link" title="크립토 차익 데스크(김프·펀딩비) 열기">⚡ 차익 데스크 ↗</a>
+            <a href="/?view=quant-crypto-desk" rel="nofollow" class="cwp-cms-link" id="cwp-cms-desk-link" title="크립토 차익 데스크(김프·펀딩비) 열기">⚡ 차익 데스크 ↗</a>
         `;
         const dl = strip.querySelector('#cwp-cms-desk-link');
         if (dl) {

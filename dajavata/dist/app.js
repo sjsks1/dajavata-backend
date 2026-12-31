@@ -4083,10 +4083,10 @@ document.addEventListener('DOMContentLoaded', () => {
             <aside class="company-toc-box company-learning-cluster" aria-label="리포트 지표 학습 가이드">
                 <div class="company-toc-title">📖 이 리포트에 쓰인 차트 지표 해설 (인터랙티브 학습 가이드)</div>
                 <ul class="company-toc-list">
-                    <li><a href="/?view=learning-detail&id=learn_20261213_investor_accum" class="company-learn-jump" data-learn-id="learn_20261213_investor_accum">외국인·기관 매집 가격대(추정 평단가) &amp; 미국 VPVR 원리</a></li>
-                    <li><a href="/?view=learning-detail&id=learn_20261210_ict_smc" class="company-learn-jump" data-learn-id="learn_20261210_ict_smc">ICT·SMC 스마트머니 8대 구조(OB·FVG·IFVG·BPR) 해석법</a></li>
-                    <li><a href="/?view=learning-detail&id=learn_20261210_ma_volume" class="company-learn-jump" data-learn-id="learn_20261210_ma_volume">이동평균선(5·20·60·120·240일) 배열과 거래량 추세 읽기</a></li>
-                    <li><a href="/?view=learning-detail&id=learn_20261210_bb_rsi" class="company-learn-jump" data-learn-id="learn_20261210_bb_rsi">볼린저밴드(%B·밴드폭)와 Wilder RSI(14) 모멘텀 해석법</a></li>
+                    <li><a href="/learning/learn_20261213_investor_accum" class="company-learn-jump" data-learn-id="learn_20261213_investor_accum">외국인·기관 매집 가격대(추정 평단가) &amp; 미국 VPVR 원리</a></li>
+                    <li><a href="/learning/learn_20261210_ict_smc" class="company-learn-jump" data-learn-id="learn_20261210_ict_smc">ICT·SMC 스마트머니 8대 구조(OB·FVG·IFVG·BPR) 해석법</a></li>
+                    <li><a href="/learning/learn_20261210_ma_volume" class="company-learn-jump" data-learn-id="learn_20261210_ma_volume">이동평균선(5·20·60·120·240일) 배열과 거래량 추세 읽기</a></li>
+                    <li><a href="/learning/learn_20261210_bb_rsi" class="company-learn-jump" data-learn-id="learn_20261210_bb_rsi">볼린저밴드(%B·밴드폭)와 Wilder RSI(14) 모멘텀 해석법</a></li>
                 </ul>
             </aside>
         `;
@@ -5430,7 +5430,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         <div style="display:flex; flex-wrap:wrap; gap:10px; justify-content:center;">
                             <a href="/company/" style="display:inline-flex; align-items:center; gap:6px; padding:9px 16px; border-radius:8px; background:linear-gradient(135deg,#2563eb,#1d4ed8); color:#fff; font-weight:700; font-size:13px; text-decoration:none;">📊 기업개요 및 차트분석 보기 →</a>
                             <a href="/learning/" style="display:inline-flex; align-items:center; gap:6px; padding:9px 16px; border-radius:8px; background:rgba(16,185,129,0.14); border:1px solid rgba(16,185,129,0.35); color:#10b981; font-weight:700; font-size:13px; text-decoration:none;">📘 3D 도해 학습 자료 보기 →</a>
-                            <a href="/?view=market-note" style="display:inline-flex; align-items:center; gap:6px; padding:9px 16px; border-radius:8px; background:rgba(56,189,248,0.12); border:1px solid rgba(56,189,248,0.35); color:#38bdf8; font-weight:700; font-size:13px; text-decoration:none;">⚡ 마켓 인텔리전스 (PULSE) →</a>
+                            <a href="/?view=market-note" rel="nofollow" style="display:inline-flex; align-items:center; gap:6px; padding:9px 16px; border-radius:8px; background:rgba(56,189,248,0.12); border:1px solid rgba(56,189,248,0.35); color:#38bdf8; font-weight:700; font-size:13px; text-decoration:none;">⚡ 마켓 인텔리전스 (PULSE) →</a>
                         </div>
                     </div>
                 </td></tr>`;

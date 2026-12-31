@@ -9,6 +9,12 @@
 /dashboard/ / 301
 /pulse /?view=market-note 301
 /pulse/ /?view=market-note 301
+/pulse.html /?view=market-note 301
+/supply / 301
+/supply/ / 301
+/supply.html / 301
+/briefing/2026-12-25 /briefing/ 301
+/briefing/2026-12-25.html /briefing/ 301
 /ufo / 301
 /ufo/ / 301
 /ufo.html / 301

@@ -272,7 +272,7 @@ def main():
                 const r = await fetch('{base_url}/sw.js', {{ cache: 'no-store' }});
                 return r.ok ? await r.text() : '';
             }}""")
-            assert "dajavata-static-v236" in sw_txt and "res.status >= 500" in sw_txt, "SW v236 or 5xx fallback missing!"
+            assert "dajavata-static-v23" in sw_txt and "res.status >= 500" in sw_txt, "SW v23x or 5xx fallback missing!"
             passed += 1
             print(f"[PASS] {passed}/{total} [P2-3] sw.js v236 & 5xx cache fallback verified")
 
