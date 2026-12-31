@@ -429,7 +429,8 @@ body.light-theme.global-colors-theme .dj-pos,
 body.light-theme.global-colors-theme .mn-chg-up,
 body.light-theme.global-colors-theme .mh-rrg-ret-up,
 body.light-theme.global-colors-theme .sb-peer-chip.up b,
-body.light-theme.global-colors-theme .tw-stock-autocomplete-chg.up {
+body.light-theme.global-colors-theme .tw-stock-autocomplete-chg.up,
+body.light-theme.global-colors-theme .mh-idx-chg.up {
     color: #047857 !important;
 }
 
@@ -441,7 +442,8 @@ body.light-theme.global-colors-theme .dj-neg,
 body.light-theme.global-colors-theme .mn-chg-down,
 body.light-theme.global-colors-theme .mh-rrg-ret-dn,
 body.light-theme.global-colors-theme .sb-peer-chip.dn b,
-body.light-theme.global-colors-theme .tw-stock-autocomplete-chg.down {
+body.light-theme.global-colors-theme .tw-stock-autocomplete-chg.down,
+body.light-theme.global-colors-theme .mh-idx-chg.down {
     color: #b91c1c !important;
 }
 
@@ -3689,6 +3691,8 @@ body.global-colors-theme .tv2-cpat-badge.is-bear { background: rgba(185, 28, 28,
 .tv2-cpat-pill { padding: 1px 5px; border-radius: 4px; font-size: 10px; font-weight: 900; }
 .tv2-cpat-pill.is-bull { background: rgba(244, 63, 94, 0.22); color: var(--tvp-buy); }
 .tv2-cpat-pill.is-bear { background: rgba(59, 130, 246, 0.22); color: var(--tvp-sell); }
+body.global-colors-theme .tv2-cpat-pill.is-bull { background: rgba(16, 185, 129, 0.22); }
+body.global-colors-theme .tv2-cpat-pill.is-bear { background: rgba(239, 68, 68, 0.22); }
 .tv2-cpat-tip-desc { color: #cbd5e1; margin-bottom: 5px; }
 .tv2-cpat-tip-stat { padding-top: 5px; border-top: 1px solid rgba(148, 163, 184, 0.2); color: #93c5fd; font-size: 11px; }
 

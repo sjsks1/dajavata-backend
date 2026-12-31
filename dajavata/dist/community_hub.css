@@ -667,8 +667,8 @@ body.light-theme .mh-sec-sub {
 .mh-idx-chg.down { color: #3b82f6; }
 body.global-colors-theme .mh-idx-chg.up { color: #10b981; }
 body.global-colors-theme .mh-idx-chg.down { color: #ef4444; }
-body.light-theme.global-colors-theme .mh-idx-chg.up { color: #047857; }
-body.light-theme.global-colors-theme .mh-idx-chg.down { color: #b91c1c; }
+body.light-theme.global-colors-theme .mh-idx-chg.up { color: #047857 !important; }
+body.light-theme.global-colors-theme .mh-idx-chg.down { color: #b91c1c !important; }
 
 .mh-idx-chart-row {
     display: flex;

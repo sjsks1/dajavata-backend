@@ -1907,7 +1907,7 @@ body.light-theme .pro-scr-delta-bar {
     color: #0f172a;
 }
 
-body.oled-black-theme .pro-scr-delta-bar {
+body.oled-black-theme:not(.light-theme) .pro-scr-delta-bar {
     background: #000000;
     border-color: rgba(148, 163, 184, 0.28);
 }

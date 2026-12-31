@@ -1562,7 +1562,7 @@ def write_rss_xml(
     root_dir: Path,
     posts: List[Dict[str, Any]],
     site_base_url: str = config.SITE_BASE_URL,
-    max_briefing_items: int = 14,
+    max_briefing_items: int = 5,
 ) -> Path:
     """Self-contained RSS 2.0 writer that refreshes /company/* items while preserving existing /briefing/ (<=14), /guide/, /learning/, and /books/ items and their original pubDates."""
     import xml.etree.ElementTree as ET
@@ -1588,7 +1588,10 @@ def write_rss_xml(
                 if "/company/" in link_val:
                     continue
                 if "/briefing/" in link_val:
-                    if len(preserved_briefing) < max_briefing_items:
+                    # [v235 S23] Unified RSS policy: keep only existing on-disk briefing HTMLs (<=5)
+                    b_slug = link_val.rstrip("/").rsplit("/briefing/", 1)[-1]
+                    b_file = root_dir / "dajavata" / "dist" / "briefing" / f"{b_slug}.html"
+                    if b_slug and b_file.is_file() and len(preserved_briefing) < max_briefing_items:
                         preserved_briefing.append(item_blk)
                 else:
                     preserved_other.append(item_blk)
@@ -1652,8 +1655,9 @@ def write_rss_xml(
                 pass
         return 0.0
 
-    all_items = [_indent_item(x) for x in preserved_briefing] + company_items + [_indent_item(x) for x in preserved_other]
-    all_items.sort(key=_item_sort_ts, reverse=True)
+    briefing_sorted = sorted([_indent_item(x) for x in preserved_briefing], key=_item_sort_ts, reverse=True)[:max_briefing_items]
+    editorial_sorted = sorted(company_items + [_indent_item(x) for x in preserved_other], key=_item_sort_ts, reverse=True)[:max(0, 20 - len(briefing_sorted))]
+    all_items = sorted(briefing_sorted + editorial_sorted, key=_item_sort_ts, reverse=True)[:20]
 
     xml_lines = [
         '<?xml version="1.0" encoding="UTF-8"?>',

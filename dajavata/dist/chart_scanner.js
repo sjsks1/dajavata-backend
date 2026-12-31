@@ -6019,7 +6019,7 @@
         if (isOverseas && res.vpvr) {
             const v = res.vpvr;
             const gSign = v.gapPct >= 0 ? '+' : '';
-            const gCol = v.gapPct >= 0 ? '#f87171' : '#60a5fa';
+            const gCol = v.gapPct >= 0 ? 'var(--cs-up, #f87171)' : 'var(--cs-down, #60a5fa)';
             const modeLbl = v.hasRealVolume ? '🇺🇸 대량거래 VPVR · Anchor VWAP' : '🇺🇸 가격 체류 분포(TPO) · 중심가';
             pillsBox.innerHTML = `
                 <span class="cs-accum-pill" style="border-color:rgba(56,189,248,0.4); color:#7dd3fc;">
@@ -6044,7 +6044,7 @@
             const p = res[sp.key];
             if (!p || !p.avgPrice) return;
             const g = p.gapPct != null ? `${p.gapPct >= 0 ? '+' : ''}${p.gapPct.toFixed(1)}%` : '-';
-            const gCol = (p.gapPct || 0) >= 0 ? '#f87171' : '#60a5fa';
+            const gCol = (p.gapPct || 0) >= 0 ? 'var(--cs-up, #f87171)' : 'var(--cs-down, #60a5fa)';
             const tagNote = p.isNetSell ? ' (순매도 우세)' : '';
             items.push(`
                 <span class="cs-accum-pill" style="background:${sp.bg}; border-color:${sp.bd}; color:${sp.color};" title="기준: ${p.startDate}~${p.endDate} (${p.daysCount}거래일) · POC ${formatPrice(p.pocPrice, false)} · 핵심 매집대 ${formatPrice(p.vaLow, false)}~${formatPrice(p.vaHigh, false)}">
@@ -12531,7 +12531,7 @@
         if (opts && opts.skipUrlSync === true) {
             state._lastUrlCode = cleanCode;
             state._lastUrlTf = state.activeTimeframe;
-        } else if (isScannerVisible() && typeof window._dajavataUpdateUrlState === 'function') {
+        } else if (isScannerVisible() && typeof window._dajavataUpdateUrlState === 'function' && !(document.body && document.body.classList.contains('tv2-replay-blind'))) {
             if (state._lastUrlCode && state._lastUrlCode !== cleanCode) {
                 window._dajavataUpdateUrlState({ view: 'scanner', code: cleanCode, tf: state.activeTimeframe }, false);
             }
@@ -13147,7 +13147,7 @@
             ? window.DajavataWorkspaceUX.getHandoffContext()
             : null;
         const _handoffRetHtml = (_handoffCtxNow && _handoffCtxNow.fromView && _handoffCtxNow.fromView !== 'chart-scanner')
-            ? `<button type="button" class="cs-handoff-return-btn" id="cs-handoff-return-btn" data-return-view="${escCsHtml(_handoffCtxNow.fromView)}" title="직전 화면과 스크롤 위치로 즉시 복귀">← ${escCsHtml(_handoffCtxNow.fromLabel || '직전 화면')} 복귀</button>`
+            ? `<button type="button" class="cs-handoff-return-btn" id="cs-handoff-return-btn" data-return-view="${escCsHtml(_handoffCtxNow.fromView)}" data-return-action="${escCsHtml(_handoffCtxNow.fromAction || '')}" title="직전 화면과 스크롤 위치로 즉시 복귀">← ${escCsHtml(_handoffCtxNow.fromLabel || '직전 화면')} 복귀</button>`
             : '';
         if (stock && stock.code && window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.saveHandoffContext === 'function' && !isReplayActive) {
             window.DajavataWorkspaceUX.saveHandoffContext({
@@ -13268,6 +13268,7 @@
         if (handoffRetBtn) {
             handoffRetBtn.addEventListener('click', () => {
                 const targetV = handoffRetBtn.getAttribute('data-return-view') || 'home';
+                const savedAct = (handoffRetBtn.getAttribute('data-return-action') || '').trim();
                 const viewActionMap = {
                     'home': 'main-home',
                     'quant-hub': 'quant-rising',
@@ -13277,7 +13278,7 @@
                     'news-wire': 'news-wire',
                     'community-hub': 'community-vault'
                 };
-                const act = viewActionMap[targetV] || 'main-home';
+                const act = (savedAct && savedAct !== 'chart-scanner') ? savedAct : (viewActionMap[targetV] || 'main-home');
                 const li = document.querySelector(`#sidebar li[data-action="${act}"]`) || document.querySelector(`#dj-topnav [data-tn-action="${act}"]`);
                 if (li) li.click();
                 else if (window.ChartScanner && typeof window.ChartScanner.hide === 'function') window.ChartScanner.hide();
@@ -18296,7 +18297,11 @@
             splitBars: Array.isArray(state.splitMtfCandles) ? state.splitMtfCandles.length : 0,
             cmpName: (state._cmpLastMeta && state.compareSeries && state._cmpLastMeta.niceLabel) || (state.splitMtfCompare && (state.splitMtfCompare.name || state.splitMtfCompare.code)) || '',
             cmpDate: (_rpCausalCmpLast && (_rpCausalCmpLast.compDateStr || String(_rpCausalCmpLast.time || ''))) || '',
-            cmpRawCnt: (state.compareSeries && Array.isArray(state.compareMatchedRaw)) ? _rpCausalCmpRows.length : (Array.isArray(state.splitMtfCompareRawRows) ? state.splitMtfCompareRawRows.length : 0)
+            cmpRawCnt: (state.compareSeries && Array.isArray(state.compareMatchedRaw))
+                ? _rpCausalCmpRows.length
+                : (Array.isArray(state.splitMtfCompareRawRows)
+                    ? state.splitMtfCompareRawRows.filter(r => { const s = _toRpSec(r && (r.time !== undefined ? r.time : r.tk)); return Number.isFinite(s) && s <= _rpLastSec; }).length
+                    : 0)
         };
         if (showReport && paperSnap && paperSnap.pos && Array.isArray(full) && full[state.replayIdx]) {
             const curC = full[state.replayIdx];
@@ -18529,7 +18534,11 @@
                         splitBars: Array.isArray(state.splitMtfCandles) ? state.splitMtfCandles.length : 0,
                         cmpName: (state._cmpLastMeta && state.compareSeries && state._cmpLastMeta.niceLabel) || ((state.splitMtfCompare && state.splitMtfCompare.code) ? (state.splitMtfCompare.name || state.splitMtfCompare.code) : ''),
                         cmpDate: (_endCmpLast && (_endCmpLast.compDateStr || String(_endCmpLast.time || ''))) || '',
-                        cmpRawCnt: (state.compareSeries && Array.isArray(state.compareMatchedRaw)) ? _endCmpRows.length : (Array.isArray(state.splitMtfCompareRawRows) ? state.splitMtfCompareRawRows.length : 0)
+                        cmpRawCnt: (state.compareSeries && Array.isArray(state.compareMatchedRaw))
+                            ? _endCmpRows.length
+                            : (Array.isArray(state.splitMtfCompareRawRows)
+                                ? state.splitMtfCompareRawRows.filter(r => { const s = toTs(r && (r.time !== undefined ? r.time : r.tk)); return Number.isFinite(s) && s <= lastTs; }).length
+                                : 0)
                     });
                 }
             }
@@ -18630,7 +18639,10 @@
                 refreshBacktestPanelOnce();
             } else {
                 state.replayPickStartMode = false;
-                state.replayTimer = setInterval(() => applyReplayStep(state.replayIdx + 1), state.replaySpeedMs);
+                state.replayTimer = setInterval(() => {
+                    if (document.hidden || !isScannerVisible()) return;
+                    applyReplayStep(state.replayIdx + 1);
+                }, state.replaySpeedMs);
                 renderReplayDeck();
             }
         });
@@ -18638,7 +18650,10 @@
             state.replaySpeedMs = Number(e.target.value) || 700;
             if (state.replayTimer) {
                 clearInterval(state.replayTimer);
-                state.replayTimer = setInterval(() => applyReplayStep(state.replayIdx + 1), state.replaySpeedMs);
+                state.replayTimer = setInterval(() => {
+                    if (document.hidden || !isScannerVisible()) return;
+                    applyReplayStep(state.replayIdx + 1);
+                }, state.replaySpeedMs);
             }
         });
         const slIn = deck.querySelector('#cs-rp-sl');
@@ -21045,6 +21060,7 @@
                             name: String(name || code || '').trim(),
                             fromView: snap.fromView,
                             fromLabel: snap.fromLabel,
+                            fromAction: snap.fromAction || '',
                             scrollY: snap.scrollY
                         });
                     }
@@ -21215,20 +21231,22 @@
                 } else if (mkt === 'US' || mkt === 'overseas' || (state.selectedStockCode && isOverseasStock(state.selectedStockCode))) {
                     window.ChartScanner.setMarketFilter('overseas');
                 }
+                const bootNavSeq = Number(window._dajavataNavSeq || 0);
+                const stillScannerBoot = () => (Number(window._dajavataNavSeq || 0) === bootNavSeq && isScannerVisible());
                 if (presetParam) {
-                    setTimeout(() => window.ChartScanner.applyQuantPreset(presetParam, { preview: true }), 80);
+                    setTimeout(() => { if (stillScannerBoot()) window.ChartScanner.applyQuantPreset(presetParam, { preview: true }); }, 80);
                 } else {
                     if (params.get('ql')) {
                         const qlParam = params.get('ql');
-                        setTimeout(() => window.ChartScanner.applyQuantKeys(qlParam), 100);
+                        setTimeout(() => { if (stillScannerBoot()) window.ChartScanner.applyQuantKeys(qlParam); }, 100);
                     }
                     if (params.get('ql2')) {
                         const ql2Arr = params.get('ql2').split(',').map(s => s.trim()).filter(Boolean);
-                        setTimeout(() => { if (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.applyCustomKeys === 'function') window.ChartQuantLabV2.applyCustomKeys(ql2Arr, { persist: false }); }, 110);
+                        setTimeout(() => { if (stillScannerBoot() && window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.applyCustomKeys === 'function') window.ChartQuantLabV2.applyCustomKeys(ql2Arr, { persist: false }); }, 110);
                     }
                     if (params.get('ql3')) {
                         const ql3Arr = params.get('ql3').split(',').map(s => s.trim()).filter(Boolean);
-                        setTimeout(() => { if (window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.applyCustomKeys === 'function') window.ChartQuantLabV3.applyCustomKeys(ql3Arr, { persist: false }); }, 120);
+                        setTimeout(() => { if (stillScannerBoot() && window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.applyCustomKeys === 'function') window.ChartQuantLabV3.applyCustomKeys(ql3Arr, { persist: false }); }, 120);
                     }
                 }
             }

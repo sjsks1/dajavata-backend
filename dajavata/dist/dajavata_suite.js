@@ -5797,7 +5797,9 @@
         workspace.appendChild(origWrap);
         workspace.appendChild(subWrap);
 
+        let _calcTabSeq = 0;
         const activate = async (tab, pushUrl = true) => {
+            const myTabSeq = ++_calcTabSeq;
             tabBar.querySelectorAll('.dj-suite-tab-btn').forEach(b => b.classList.toggle('active', b.getAttribute('data-ctab') === tab));
             if (pushUrl) {
                 try {
@@ -5828,6 +5830,7 @@
                     window.dajavataUpdateSeoMeta('미국주식 양도세 계산기 (250만 공제)', '다자바타 미국주식 양도소득세 250만원 기본공제 시뮬레이터');
                 }
                 await ensureSuiteDatasets();
+                if (myTabSeq !== _calcTabSeq || !subWrap.isConnected) return;
                 const fxMeta = getUsdKrwMeta();
                 if (!taxCalcState.fxCustom && fxMeta.source !== 'fallback' && fxMeta.rate > 900 && fxMeta.rate < 2500) {
                     taxCalcState.fxRate = fxMeta.rate;

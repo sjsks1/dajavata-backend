@@ -5420,7 +5420,7 @@ body.light-theme .cs-cmp-pop-badge {
     border: 1px solid rgba(56, 189, 248, 0.45);
     border-radius: 10px;
     box-shadow: 0 14px 36px rgba(0, 0, 0, 0.58);
-    z-index: 1250;
+    z-index: 1700;
     padding: 10px 12px;
     box-sizing: border-box;
     color: #e2e8f0;

@@ -397,7 +397,8 @@
         } else {
             rowsHtml = filtered.map(renderRow).join('');
         }
-        const curChart = getCurrentScannerStock();
+        const isBlindWatch = !!(document.body && document.body.classList.contains('tv2-replay-blind'));
+        const curChart = isBlindWatch ? null : getCurrentScannerStock();
         const curWatched = curChart && list.some(it => String(it.code || '').toUpperCase() === curChart.code);
         const curQuickBtn = curChart
             ? `<button type="button" class="tvd-btn-pri" id="tvd-watch-add-cur" style="margin-top:6px;width:100%;font-size:11.5px;padding:5px 8px;" title="현재 열린 차트 종목을 관심종목에 추가/해제">${curWatched ? `★ ${esc(curChart.name)} 관심 해제` : `⭐ ${esc(curChart.name)} 관심 추가`}</button>`
@@ -699,8 +700,16 @@
         if (calFilter === 'mine' || calFilter === 'review') {
             if (window.DajavataUserUniverse && typeof window.DajavataUserUniverse.getUniverse === 'function') {
                 try {
-                    const uni = window.DajavataUserUniverse.getUniverse() || [];
-                    uni.forEach(u => {
+                    // [v235 S01] DajavataUserUniverse.getUniverse() returns { codes: Set, names: Set, items: Array }
+                    const uni = window.DajavataUserUniverse.getUniverse();
+                    if (uni && uni.codes && typeof uni.codes.forEach === 'function') {
+                        uni.codes.forEach(c => { if (c) myCodes.add(String(c).toUpperCase()); });
+                    }
+                    if (uni && uni.names && typeof uni.names.forEach === 'function') {
+                        uni.names.forEach(n => { if (n) myNames.add(String(n).trim().toUpperCase()); });
+                    }
+                    const uniArr = Array.isArray(uni) ? uni : (Array.isArray(uni && uni.items) ? uni.items : []);
+                    uniArr.forEach(u => {
                         if (u && u.code) myCodes.add(String(u.code).toUpperCase());
                         if (u && u.name) myNames.add(String(u.name).trim().toUpperCase());
                     });
@@ -1410,7 +1419,7 @@
         window.addEventListener('dajavata:chart-rendered', onScannerChartSync);
         window.addEventListener('dajavata:scanner-chart-rendered', onScannerChartSync);
         window.addEventListener('dajavata:replay-step', () => refreshIfOpen(['gauge']));
-        window.addEventListener('dajavata:blind-changed', () => refreshIfOpen(['gauge', 'alerts', 'notes']));
+        window.addEventListener('dajavata:blind-changed', () => refreshIfOpen(['watch', 'gauge', 'alerts', 'notes']));
         // [v234 B14] Vault v3 복원 즉시 우측 독 숨김 상태·배지·열린 패널 재동기화
         window.addEventListener('dajavata:vault-restored', () => {
             try { dockState.railHidden = localStorage.getItem(DOCK_HIDDEN_KEY) === '1'; } catch (e) {}

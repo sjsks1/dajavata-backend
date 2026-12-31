@@ -1042,7 +1042,14 @@
             { key: 'dajavata_wl_sections_v1', label: '워치리스트 사용자 섹션 폴더', type: 'json' },
             { key: 'dajavata_tv_dock_hidden_v1', label: '우측 유틸리티 독 표시 설정', type: 'raw' },
             { key: 'dajavata_review_ack_v1', label: '내 종목 오늘의 검토 큐 확인 기록', type: 'json' },
-            { key: 'dajavata_replay_debrief_v1', label: '블라인드 리플레이 복기 카드 (실매매 분리)', type: 'json' }
+            { key: 'dajavata_replay_debrief_v1', label: '블라인드 리플레이 복기 카드 (실매매 분리)', type: 'json' },
+            { key: 'dajavata_tv2_prodraw_v1', label: 'TV2 프로 작도 (피보나치·회귀채널·피치포크)', type: 'json' },
+            { key: 'dajavata_tv2_vp_v1', label: 'FRVP / 앵커드 매물대(Volume Profile)', type: 'json' },
+            { key: 'dajavata_blind_stats_v1', label: '블라인드 리플레이 훈련 누적 통계', type: 'json' },
+            { key: 'dajavata_fav_draw_tools_v1', label: '즐겨찾기 드로잉 툴바 핀 설정', type: 'json' },
+            { key: 'dajavata_tv_events_v1', label: '차트 이벤트 마커 표시 설정', type: 'raw' },
+            { key: 'dajavata_tv_sessions_v1', label: '차트 장중 세션 구분선 설정', type: 'raw' },
+            { key: 'dajavata_tv2_prevclose_v1', label: '차트 전일 종가 기준선 설정', type: 'raw' }
         ],
         ROLLBACK_KEY: 'dajavata_vault_rollback_v1',
         sanitizeTraderDb(rawObj) {
@@ -1077,15 +1084,17 @@
                 if (f.styleOverrides && typeof f.styleOverrides === 'object') {
                     const so = f.styleOverrides;
                     const safeSo = {};
-                    if (Array.isArray(so.plots)) safeSo.plots = so.plots.map(pl => pl ? ({ color: pl.color, negColor: pl.negColor, style: pl.style, width: pl.width, visible: pl.visible }) : null);
-                    ['fillColor', 'fillColor2', 'showSignals', 'color', 'bullColor', 'bearColor', 'alpha'].forEach(k => { if (so[k] !== undefined) safeSo[k] = so[k]; });
+                    if (Array.isArray(so.plots)) safeSo.plots = so.plots.map(pl => pl ? ({ color: pl.color, negColor: pl.negColor, style: pl.style, width: pl.width, visible: pl.visible, enabled: pl.enabled }) : null);
+                    if (so.fill && typeof so.fill === 'object') safeSo.fill = { enabled: so.fill.enabled, upColor: so.fill.upColor, downColor: so.fill.downColor };
+                    ['fillColor', 'fillColor2', 'showSignals', 'color', 'bullColor', 'bearColor', 'buyColor', 'sellColor', 'shape', 'alpha'].forEach(k => { if (so[k] !== undefined) safeSo[k] = so[k]; });
                     if (Array.isArray(so.rules)) safeSo.rules = so.rules.map(r => r ? ({ color: r.color, enabled: r.enabled }) : null);
                     return Object.keys(safeSo).length ? safeSo : null;
                 }
                 if (f.userStyled) {
                     const safeSo = {};
-                    if (Array.isArray(f.plots)) safeSo.plots = f.plots.map(pl => pl ? ({ color: pl.color, negColor: pl.negColor, style: pl.style, width: pl.width, visible: pl.visible }) : null);
-                    ['fillColor', 'fillColor2', 'showSignals', 'color', 'bullColor', 'bearColor', 'alpha'].forEach(k => { if (f[k] !== undefined) safeSo[k] = f[k]; });
+                    if (Array.isArray(f.plots)) safeSo.plots = f.plots.map(pl => pl ? ({ color: pl.color, negColor: pl.negColor, style: pl.style, width: pl.width, visible: pl.visible, enabled: pl.enabled }) : null);
+                    if (f.fill && typeof f.fill === 'object') safeSo.fill = { enabled: f.fill.enabled, upColor: f.fill.upColor, downColor: f.fill.downColor };
+                    ['fillColor', 'fillColor2', 'showSignals', 'color', 'bullColor', 'bearColor', 'buyColor', 'sellColor', 'shape', 'alpha'].forEach(k => { if (f[k] !== undefined) safeSo[k] = f[k]; });
                     if (Array.isArray(f.rules)) safeSo.rules = f.rules.map(r => r ? ({ color: r.color, enabled: r.enabled }) : null);
                     return Object.keys(safeSo).length ? safeSo : null;
                 }

@@ -203,8 +203,19 @@
         }
     }
 
+    // [v235 S04] In-flight Promise 공유 + 10초 단기 캐시로 /api/community/data 3중 동시 호출 차단
+    let _commLoadPromise = null;
+    let _commLoadedAt = 0;
+
     // 커뮤니티 DB 로드 (백엔드 -> 로컬 정적 JSON -> GitHub Raw -> localStorage 오버레이)
-    async function ensureCommunityDataLoaded() {
+    async function ensureCommunityDataLoaded(force = false) {
+        if (!force && state.db && _commLoadedAt > 0 && (Date.now() - _commLoadedAt) < 10000) {
+            return state.db;
+        }
+        if (!force && _commLoadPromise) {
+            return _commLoadPromise;
+        }
+        const runLoad = (async () => {
         let localOverride = null;
         try {
             localStorage.removeItem('dajavata_alpha_community_db_v1');
@@ -226,7 +237,7 @@
         for (const u of urls) {
             try {
                 const ctrl = new AbortController();
-                const tid = setTimeout(() => ctrl.abort(), 2800);
+                const tid = setTimeout(() => ctrl.abort(), u.startsWith(API_BASE) ? 8000 : 3500);
                 const fetchOpts = { cache: 'no-cache', signal: ctrl.signal };
                 if (u.startsWith(API_BASE)) {
                     const hdrs = {};
@@ -278,7 +289,15 @@
         }
         recomputeAllTiers();
         saveLocalCommunityDb();
+        _commLoadedAt = Date.now();
         return state.db;
+        })();
+        _commLoadPromise = runLoad;
+        try {
+            return await runLoad;
+        } finally {
+            if (_commLoadPromise === runLoad) _commLoadPromise = null;
+        }
     }
 
     function saveLocalCommunityDb() {
@@ -5283,17 +5302,27 @@
                         if (mode === 'replay') {
                             const li = document.querySelector('#scanner-menu-list li[data-action="chart-scanner"]');
                             if (li) li.click();
+                            const rpNavSeq = Number(window._dajavataNavSeq || 0);
                             let tries = 0;
                             const waitRp = setInterval(() => {
                                 tries++;
+                                const scBox = document.getElementById('chart-scanner-container');
+                                const scVis = !!(scBox && getComputedStyle(scBox).display !== 'none');
+                                if (Number(window._dajavataNavSeq || 0) !== rpNavSeq || (tries > 2 && !scVis)) {
+                                    clearInterval(waitRp);
+                                    return;
+                                }
                                 const st = window.ChartScanner && typeof window.ChartScanner.getState === 'function' ? window.ChartScanner.getState() : null;
-                                if (st && Array.isArray(st.currentCandles) && st.currentCandles.length >= 60 && typeof window.ChartScanner.startBarReplay === 'function') {
+                                if (scVis && st && Array.isArray(st.currentCandles) && st.currentCandles.length >= 60 && typeof window.ChartScanner.startBarReplay === 'function') {
                                     clearInterval(waitRp);
                                     const lo = Math.floor(st.currentCandles.length * 0.35);
                                     const hi = Math.floor(st.currentCandles.length * 0.72);
                                     const idx = lo + Math.floor(Math.random() * Math.max(1, hi - lo));
                                     window.ChartScanner.startBarReplay(idx);
                                     setTimeout(() => {
+                                        if (Number(window._dajavataNavSeq || 0) !== rpNavSeq) return;
+                                        const sc2 = document.getElementById('chart-scanner-container');
+                                        if (!sc2 || getComputedStyle(sc2).display === 'none') return;
                                         const bBtn = document.getElementById('tv2-rp-blind-btn');
                                         if (bBtn && !document.body.classList.contains('tv2-replay-blind')) bBtn.click();
                                     }, 220);

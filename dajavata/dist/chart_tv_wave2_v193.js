@@ -2751,7 +2751,13 @@
         const liveNowMeta = getActiveStockMeta(getScannerState());
         const liveLastBar = liveNowCandles.length ? liveNowCandles[liveNowCandles.length - 1] : null;
         const liveCursorKey = `${liveNowMeta ? liveNowMeta.code : ''}|${liveNowCandles.length}|${String(liveLastBar ? liveLastBar.time : '')}`;
-        if (liveCursorKey !== reqCursorKey) return;
+        if (liveCursorKey !== reqCursorKey) {
+            // [v235 S03] If base stock just finished loading while modal is still open, re-render once instead of stalling on spinner
+            if (state.multiCmpOpen && liveNowCandles.length >= 10) {
+                setTimeout(() => { if (state.multiCmpOpen) renderMultiCmpBody(); }, 60);
+            }
+            return;
+        }
         const valid = fetched.filter(x => x.candles && x.candles.length >= 10);
         const resEl = document.getElementById('tv2-mc-result');
         if (!resEl) return;
@@ -3919,10 +3925,12 @@
                 };
                 try {
                     if (window.ChartScanner && typeof window.ChartScanner.selectStock === 'function') {
-                        await window.ChartScanner.selectStock(pick.code, pick.name);
+                        await window.ChartScanner.selectStock(pick.code, pick.name, { skipUrlSync: true });
                     }
+                    if (!state.blindPrep || !isScannerVisible()) { removeVeil(); return; }
                     let tries = 0;
                     const waitCandles = () => {
+                        if (!state.blindPrep || !isScannerVisible()) { removeVeil(); return; }
                         const stNow = getScannerState();
                         const rawC = (stNow && (stNow.replayFullCandles || stNow.currentCandles || stNow.candles)) || [];
                         if (rawC.length >= 60 && window.ChartScanner && typeof window.ChartScanner.startBarReplay === 'function') {
@@ -4054,6 +4062,8 @@
             setProDrawMode(null);
             state.blindPrep = false;
             state.blindReplay = false;
+            const prepVeil = document.getElementById('tv2-blind-prep-veil');
+            if (prepVeil) prepVeil.remove();
             applyBlindReplayClass();
             const mtfBar = document.getElementById('tv2-mtf-matrix-bar');
             if (mtfBar) mtfBar.remove();

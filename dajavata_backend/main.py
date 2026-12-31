@@ -1298,12 +1298,14 @@ def is_valid_num(val):
         return False
 
 def fetch_stock_data(symbol: str, count: int = 300):
-    """[v232 P1-19] Pure-Python Naver fchart OHLCV loader (zero pandas/numpy RSS overhead on Render 512MB)."""
+    """[v232 P1-19 / v235 S12] Pure-Python Naver fchart OHLCV loader (zero pandas/numpy RSS overhead on Render 512MB; catches upstream errors cleanly)."""
     url = f"https://fchart.stock.naver.com/sise.nhn?symbol={symbol}&timeframe=day&count={count}&requestType=0"
-    res = _FAST_HTTP_SESSION.get(url, timeout=5)
-    res.raise_for_status()
-
-    root = ET.fromstring(res.text)
+    try:
+        res = _FAST_HTTP_SESSION.get(url, timeout=5)
+        res.raise_for_status()
+        root = ET.fromstring(res.text)
+    except (requests.RequestException, ET.ParseError) as exc:
+        raise HTTPException(status_code=503, detail="차트 데이터 일시 지연") from exc
     items = root.findall('.//item')
     if not items:
         return None
@@ -2230,7 +2232,6 @@ def get_theme_details(theme_name: str):
 def get_stocks():
     return stock_list
 
-_live_fundamentals_cache = None
 _live_fundamentals_time = 0
 _LIVE_FUNDAMENTALS_LOCK = threading.Lock()
 
@@ -2239,7 +2240,7 @@ _live_fundamentals_encoded: Optional[Dict[str, Any]] = None
 
 @app.get("/api/stocks/fundamentals")
 def get_stocks_fundamentals(request: Request, response: Response):
-    global _live_fundamentals_cache, _live_fundamentals_time, _live_fundamentals_encoded
+    global _live_fundamentals_time, _live_fundamentals_encoded
     response.headers["Cache-Control"] = "public, max-age=30, stale-while-revalidate=60"
     now = time.time()
     if _live_fundamentals_encoded and (now - _live_fundamentals_time < 60):
@@ -2255,7 +2256,7 @@ def get_stocks_fundamentals(request: Request, response: Response):
 
 
 def _load_stocks_fundamentals_locked(response: Response, now: float):
-    global _live_fundamentals_cache, _live_fundamentals_time
+    global _live_fundamentals_time, _live_fundamentals_encoded
 
     candidate_paths = [
         'data/all_stocks.json',
@@ -2268,20 +2269,23 @@ def _load_stocks_fundamentals_locked(response: Response, now: float):
     existing_stock_files.sort(key=lambda x: os.path.getmtime(x), reverse=True)
     file_path = existing_stock_files[0] if existing_stock_files else None
 
-    # [v150 P1-24] Check GitHub Raw with 10-min ETag cooldown so Render [skip ci] gets fresh non-price fundamentals
+    # [v150 P1-24 / v235 S11] Check GitHub Raw with 10-min ETag cooldown (Render keeps lightweight ts/etag metadata even after dropping payload)
     raw_stocks_data = None
     try:
         raw_entry = _get_raw_etag_cache("all_stocks.json")
-        if raw_entry and raw_entry.get("data") is not None and (now - float(raw_entry.get("ts") or 0) < 600.0):
-            raw_stocks_data = raw_entry.get("data")
+        if raw_entry and (now - float(raw_entry.get("ts") or 0) < 600.0):
+            if raw_entry.get("data") is not None:
+                raw_stocks_data = raw_entry.get("data")
+            # Else on Render with stripped payload: honor 10-min cooldown & fall back to local disk without re-downloading Raw every 60s
         else:
             hdrs = {"User-Agent": "DAJAVATA-Backend/1.0"}
-            if raw_entry and raw_entry.get("etag") and raw_entry.get("data") is not None:
+            if raw_entry and raw_entry.get("etag"):
                 hdrs["If-None-Match"] = raw_entry["etag"]
             rr = _FAST_HTTP_SESSION.get(f"{_GITHUB_RAW_DATA_BASE}/all_stocks.json", headers=hdrs, timeout=4)
-            if rr.status_code == 304 and raw_entry and raw_entry.get("data") is not None:
+            if rr.status_code == 304 and raw_entry:
                 _touch_raw_etag_ts("all_stocks.json", now)
-                raw_stocks_data = raw_entry.get("data")
+                if raw_entry.get("data") is not None:
+                    raw_stocks_data = raw_entry.get("data")
             elif rr.status_code == 200:
                 parsed_st = rr.json()
                 if isinstance(parsed_st, list) and len(parsed_st) > 50:
@@ -2311,15 +2315,15 @@ def _load_stocks_fundamentals_locked(response: Response, now: float):
                 update_str = now_k.strftime("%m.%d %H:%M")
                 updated_iso = now_k.strftime("%Y-%m-%d %H:%M:%S")
                 _overlay_live_krx_on_stock_list(data, live_map, update_str)
-                global _live_fundamentals_encoded
                 result = {"stocks": sanitize(data), "updated_at": updated_iso}
-                _live_fundamentals_cache = result
                 _live_fundamentals_encoded = _encode_cached_json_payload(result)
                 _live_fundamentals_time = now
-                # [v232 UP-10] Single-copy RAM diet on Render: drop duplicate raw dict while keeping lightweight ETag meta
+                # [v232 UP-10 / v235 S11] Single-copy RAM diet on Render: null out heavy payload but preserve ts/etag so 10-min cooldown works
                 if os.getenv("RENDER"):
                     with _MEM_CACHE_LOCK:
-                        _RAW_JSON_ETAG_CACHE.pop("all_stocks.json", None)
+                        ent_r = _RAW_JSON_ETAG_CACHE.get("all_stocks.json")
+                        if isinstance(ent_r, dict):
+                            ent_r["data"] = None
                 return result
             else:
                 # Do NOT cache un-overlaid cold-boot disk prices for 60s or stamp a fake future slot
@@ -2362,7 +2366,7 @@ def _load_stocks_fundamentals_locked(response: Response, now: float):
                             stocks_extracted.append(s_copy)
                 if stocks_extracted:
                     result = {"stocks": sanitize(stocks_extracted), "updated_at": updated_iso}
-                    _live_fundamentals_cache = result
+                    _live_fundamentals_encoded = _encode_cached_json_payload(result)
                     _live_fundamentals_time = now
                     return result
             except Exception as e:
@@ -3150,13 +3154,15 @@ def get_stock_briefing(request: Request, code: str):
     import urllib.parse
     clean_code = _validate_ticker_code(code)
     now_ts = time.time()
-    brief_ttl = 300 if _is_kr_market_open_kst() else 900
+    is_crypto_brief = str(clean_code or "").upper().startswith("KRW-")
+    brief_ttl = 60 if is_crypto_brief else (300 if _is_kr_market_open_kst() else 900)
+    brief_swr_max = 180 if is_crypto_brief else 1800
     cached = _stock_briefing_cache.get(clean_code)
     if cached:
         age = now_ts - cached["ts"]
         if age < brief_ttl:
             return cached["data"]
-        if age < 1800:
+        if age < brief_swr_max:
             # [v212 P1-18] Bounded SWR pool & inflight cap protects Render 0.1-CPU / 512MB from thread bursts
             _swr_cap = 6 if os.getenv("RENDER") else 16
             with _swr_lock:
@@ -3331,12 +3337,13 @@ def _fetch_stock_briefing_uncached(clean_code: str, now_ts: float):
             "news": []
         }
         if crypto_res["closePrice"] is not None:
+            # [v235 S10] Keep shared dict prune TTL at 1800s so crypto writes never purge KR/US stock briefings (read path enforces 60s crypto TTL)
             _cache_set(
                 _stock_briefing_cache,
                 clean_up,
                 {"ts": now_ts, "data": crypto_res},
                 max_size=120 if os.getenv("RENDER") else 300,
-                ttl_sec=60,
+                ttl_sec=1800,
             )
         return crypto_res
 
@@ -4043,6 +4050,9 @@ def get_stock_chart(request: Request, code: str, periodType: str = "dayCandle", 
     _check_rate_limit("stock_chart", get_client_ip(request), max_req=70, window_sec=60.0)
     clean_code = _validate_ticker_code(code)
     period_clean = str(periodType or "dayCandle").strip()
+    # [v235 S22] Preserve case-sensitive '1M' (Monthly) so it never gets lowercased to '1m' (1-minute)
+    if period_clean == "1M":
+        period_clean = "monthCandle"
     if period_clean not in _ALLOWED_CHART_PERIODS and _parse_intraday_spec(period_clean) is None:
         raise HTTPException(status_code=400, detail="Invalid periodType")
     periodType = period_clean
@@ -4103,8 +4113,10 @@ def get_stock_chart(request: Request, code: str, periodType: str = "dayCandle", 
     with key_lock:
         now_ts = time.time()
         cached = _stock_chart_cache.get(clean_key)
-        if cached and (now_ts - cached["ts"] < cache_ttl):
-            _cached_partial = bool(isinstance(cached.get("data"), dict) and cached["data"].get("partial"))
+        _cached_partial_lk = bool(cached and isinstance(cached.get("data"), dict) and cached["data"].get("partial"))
+        _retry_after_lk = float(cached.get("partial_retry_at") or 0.0) if cached else 0.0
+        if cached and ((now_ts - cached["ts"] < cache_ttl) or (now_ts < _retry_after_lk and not _cached_partial_lk)):
+            _cached_partial = _cached_partial_lk
             if "bytes" not in cached or "etag" not in cached:
                 enc_c = _encode_cached_json_payload(cached["data"])
                 cached["bytes"] = enc_c["bytes"]
@@ -4139,7 +4151,10 @@ def get_stock_chart(request: Request, code: str, periodType: str = "dayCandle", 
 
 def _parse_intraday_spec(periodType: str):
     """분/시봉 요청(1m~8h, minute1~minute60 등)을 (목표 분단위, Yahoo native interval, Yahoo range, 리샘플 여부)로 정규화"""
-    pt = str(periodType or "").strip().lower()
+    raw_pt = str(periodType or "").strip()
+    if raw_pt == "1M":
+        return None
+    pt = raw_pt.lower()
     spec_map = {
         "1m": (1, "1m", "5d", False),
         "minute1": (1, "1m", "5d", False),

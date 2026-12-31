@@ -29,8 +29,12 @@
         overflow-x: clip;
     }
 
-    /* 모바일 사이드바 동적 뷰포트(100dvh) 대응 및 하단 여백 확보 */
+    /* 모바일 사이드바 동적 뷰포트(100dvh) 대응 및 플로팅 바(z=900~1650) 상위 레이어 보장 ([v235 S17]) */
+    .sidebar-overlay {
+        z-index: 1750 !important;
+    }
     .sidebar {
+        z-index: 1800 !important;
         height: 100dvh !important;
         padding-bottom: 52px !important;
         box-sizing: border-box;

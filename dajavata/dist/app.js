@@ -5759,7 +5759,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.getPrefs === 'function') {
                     wantOled = !!window.DajavataWorkspaceUX.getPrefs().oledBlack;
                 } else {
-                    const rawUx = JSON.parse(localStorage.getItem('dajavata_workspace_ux_v1') || '{}');
+                    const rawUx = JSON.parse(localStorage.getItem('dajavata_workspace_prefs_v1') || '{}');
                     wantOled = !!(rawUx && rawUx.oledBlack);
                 }
             } catch (e) {}
@@ -7818,7 +7818,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     : (isSecond
                         ? `<span style="background:rgba(56,189,248,0.18); color:#38bdf8; border:1px solid rgba(56,189,248,0.4); padding:1px 7px; border-radius:4px; font-size:11px; font-weight:800;">🥈 2위 부대장 (${t.rank}/${t.total})</span>`
                         : `<span style="background:rgba(148,163,184,0.15); color:#cbd5e1; padding:1px 6px; border-radius:4px; font-size:11px; font-weight:700;">테마 내 ${t.rank}위 / ${t.total}종목</span>`);
-                const avgColor = t.avgDay1 >= 0 ? '#f87171' : '#60a5fa';
+                const avgCls = t.avgDay1 >= 0 ? 'text-up' : 'text-down';
                 const avgSign = t.avgDay1 > 0 ? '+' : '';
                 const leaderDay1 = t.leader && t.leader.day1 !== undefined ? `${t.leader.day1 > 0 ? '+' : ''}${Number(t.leader.day1).toFixed(2)}%` : '';
 
@@ -7826,7 +7826,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     <div class="sb-theme-card">
                         <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
                             <a href="#" class="sb-jump-theme" data-theme="${escapeHtml(t.themeName)}" style="color:#ffffff; font-weight:800; font-size:13px; text-decoration:none;">
-                                #${escapeHtml(t.themeName)} <span style="color:${avgColor}; font-size:12px;">(${avgSign}${t.avgDay1.toFixed(2)}%)</span>
+                                #${escapeHtml(t.themeName)} <span class="${avgCls}" style="font-size:12px;">(${avgSign}${t.avgDay1.toFixed(2)}%)</span>
                             </a>
                             ${rankBadge}
                         </div>

@@ -415,7 +415,10 @@
         fetchMacroCalendarOnce().then(() => {
             updateMacroCountdownPills();
             if (!_macroCountdownTimer) {
-                _macroCountdownTimer = setInterval(updateMacroCountdownPills, 1000);
+                _macroCountdownTimer = setInterval(() => {
+                    if (document.hidden) return;
+                    updateMacroCountdownPills();
+                }, 1000);
             }
         });
         if (!window._djMainHomeRenderedChipBound) {
@@ -1274,6 +1277,7 @@
                 compareLabel: ctx.compareLabel !== undefined ? String(ctx.compareLabel || '').trim() : (prev.compareLabel || ''),
                 fromView: ctx.fromView !== undefined ? String(ctx.fromView || '').trim() : (prev.fromView || ''),
                 fromLabel: ctx.fromLabel !== undefined ? String(ctx.fromLabel || '').trim() : (prev.fromLabel || ''),
+                fromAction: ctx.fromAction !== undefined ? String(ctx.fromAction || '').trim() : (prev.fromAction || ''),
                 scrollY: (ctx.scrollY !== undefined && ctx.scrollY !== null && ctx.scrollY !== '' && Number.isFinite(Number(ctx.scrollY)))
                     ? Math.max(0, Math.round(Number(ctx.scrollY)))
                     : (prev.scrollY || 0),
@@ -1367,7 +1371,14 @@
                 const mh = document.getElementById('main-home-dashboard');
                 if (mh && mh.scrollTop > 0) scrollY = Math.round(mh.scrollTop);
             }
-            return { fromView, fromLabel, scrollY };
+            const activeLi = document.querySelector('#sidebar li.active[data-action]');
+            const fromAction = activeLi ? String(activeLi.getAttribute('data-action') || '').trim() : '';
+            if (fromAction === 'custom-screener') fromLabel = '조건검색식';
+            else if (fromAction === 'pro-watchlist') fromLabel = '워치리스트';
+            else if (fromAction === 'quant-crypto-desk') fromLabel = '크립토 데스크';
+            else if (fromAction === 'quant-calendar') fromLabel = '증시 캘린더';
+            else if (fromAction === 'trader-journal') fromLabel = '매매일지';
+            return { fromView, fromLabel, fromAction, scrollY };
         },
         updateMacroCountdownPills,
         openPrefsPopover: renderUxPopover

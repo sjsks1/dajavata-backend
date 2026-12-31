@@ -359,6 +359,10 @@ body.light-theme .cs-mc-tile-price {
 .cs-mc-tile-chg.flat { background: rgba(148, 163, 184, 0.15); color: #cbd5e1; }
 body.light-theme .cs-mc-tile-chg.pos { background: #fee2e2; color: #dc2626; }
 body.light-theme .cs-mc-tile-chg.neg { background: #dbeafe; color: #2563eb; }
+body.global-colors-theme .cs-mc-tile-chg.pos { background: rgba(16, 185, 129, 0.16); color: #34d399; }
+body.global-colors-theme .cs-mc-tile-chg.neg { background: rgba(239, 68, 68, 0.16); color: #f87171; }
+body.light-theme.global-colors-theme .cs-mc-tile-chg.pos { background: #d1fae5; color: #047857; }
+body.light-theme.global-colors-theme .cs-mc-tile-chg.neg { background: #fee2e2; color: #b91c1c; }
 body.light-theme .cs-mc-tile-chg.flat { background: #e2e8f0; color: #475569; }
 .cs-mc-sig-badge {
     padding: 2px 6px;

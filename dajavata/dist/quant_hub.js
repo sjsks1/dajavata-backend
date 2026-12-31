@@ -3877,7 +3877,7 @@
                 const fVal = Number(kf.foreign) || 0;
                 const iVal = Number(kf.institution) || 0;
                 const pVal = Number(kf.personal) || 0;
-                const fmtFlow = (v) => `<span style="color:${v > 0 ? '#f87171' : (v < 0 ? '#60a5fa' : 'var(--text-main)')}; font-weight:700;">${v > 0 ? '+' : ''}${Math.round(v).toLocaleString()}억</span>`;
+                const fmtFlow = (v) => `<span class="${v > 0 ? 'qh-pos' : (v < 0 ? 'qh-neg' : '')}" style="font-weight:700;">${v > 0 ? '+' : ''}${Math.round(v).toLocaleString()}억</span>`;
                 const leader = (fVal > 0 && iVal > 0) ? '🔥 외인·기관 쌍끌이 매수' : (fVal > 0 ? '🌍 외국인 순매수 주도' : (iVal > 0 ? '🏛️ 기관 순매수 방어' : '🧑 개인 저가 매수 유입'));
                 return `
                                                 <tr>
@@ -4068,7 +4068,7 @@
     // 메인 컨테이너 렌더링 및 이벤트 바인딩
     async function render() {
         const container = document.getElementById('quant-hub-container');
-        if (!container) return;
+        if (!container || container.style.display === 'none') return;
 
         // [v180 D-25] Monotonic render sequence & active-tab guard to prevent stale async fetches clobbering switched views
         state._renderSeq = (state._renderSeq || 0) + 1;
@@ -4724,7 +4724,8 @@
                         const d = await r.json();
                         if (d && d.rows && d.rows.length > 0) {
                             state.dynamicGuruHoldingsUS[reqCik] = d.rows.slice(0, 30);
-                            if (state.selectedGuruCikUS === reqCik) render();
+                            const qhBox = document.getElementById('quant-hub-container');
+                            if (state.selectedGuruCikUS === reqCik && state.currentTab === 'quant-guru' && qhBox && qhBox.style.display !== 'none') render();
                             return true;
                         }
                     }
@@ -5008,6 +5009,7 @@
     const _bootQuantHubDeepLink = () => {
         try {
             if (window.QuantHub && window.QuantHub._navigatedOnce) return;
+            if (window._dajavataUserNavigated) return;
             const params = new URLSearchParams(window.location.search);
             const v = params.get('view');
             if (v === 'quant' || (v && v.startsWith('quant-'))) {

@@ -432,15 +432,21 @@
     async function openScanner(code, name, invert = false) {
         const clean = String(code || '').replace(/\.(KS|KQ)$/i, '').replace(/^\^/, '').trim();
         if (!clean || clean.includes('=')) return;
+        const navSeqStart = typeof window._dajavataBumpNavSeq === 'function' ? window._dajavataBumpNavSeq() : Number(window._dajavataNavSeq || 0);
         if (!(window.ChartScanner && window.ChartScanner.__loaded) && typeof window.ensureChartScannerLoaded === 'function') {
             try {
                 await window.ensureChartScannerLoaded();
             } catch (e) {}
         }
+        if (Number(window._dajavataNavSeq || 0) !== navSeqStart) return;
         if (typeof window.openInDajavataScanner === 'function') {
             await window.openInDajavataScanner(clean, name || clean, { invertScale: !!invert });
             if (window.ChartScanner && typeof window.ChartScanner.setInvertScale === 'function') {
-                setTimeout(() => window.ChartScanner.setInvertScale(!!invert), 180);
+                setTimeout(() => {
+                    if (Number(window._dajavataNavSeq || 0) !== navSeqStart) return;
+                    const sc = document.getElementById('chart-scanner-container');
+                    if (sc && getComputedStyle(sc).display !== 'none') window.ChartScanner.setInvertScale(!!invert);
+                }, 180);
             }
         }
     }

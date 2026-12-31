@@ -3621,6 +3621,7 @@
     }
 
     async function renderCustomScreenerView(container) {
+        const myRenderSeq = (proState._renderSeq = (proState._renderSeq || 0) + 1);
         document.title = '나만의 조건검색식 (PRO) | DAJAVATA(다자바타)';
         const isUsMkt = proState.screenerMarket === 'US';
         let stocks = [];
@@ -3630,6 +3631,7 @@
         } else {
             stocks = await ensureStocksLoaded();
         }
+        if (myRenderSeq !== proState._renderSeq || proState.activeView !== 'custom-screener' || !container || container.style.display === 'none') return;
         const filtered = filterScreenerStocks(stocks, proState.screenerMarket);
         const savedPresets = loadSavedPresets();
         const f = proState.screenerFilters;
@@ -3859,6 +3861,16 @@
             if (bX) bX.disabled = cnt === 0;
             // [v234 UP-08] 스크리너 체크 선택도 공용 비교 바스켓(2~4종)과 실시간 동기화
             if (typeof syncCompareBasketFromMap === 'function') syncCompareBasketFromMap(selectedScrCodes);
+        };
+        // [v235 S03] 바스켓 해제 시 스크리너 내부 Map 및 배지 동기 초기화 훅
+        proState._clearScreenerSelection = () => {
+            selectedScrCodes.clear();
+            const lbl = container.querySelector('#pro-scr-sel-cnt');
+            const bW = container.querySelector('#pro-scr-batch-watch');
+            const bX = container.querySelector('#pro-scr-batch-xray');
+            if (lbl) lbl.textContent = '체크박스로 종목 선택(최대 8종) →';
+            if (bW) bW.disabled = true;
+            if (bX) bX.disabled = true;
         };
         const bWatchBtn = container.querySelector('#pro-scr-batch-watch');
         if (bWatchBtn) {
@@ -4193,9 +4205,11 @@
                     : srcList.slice(0, 6);
                 const finalPicked = picked.length
                     ? picked
-                    : Array.from(selectedScrCodes.values()).slice(0, 6).map(cd => {
-                        const hit = (Array.isArray(stocks) ? stocks : []).find(x => String(x && x.code || '').toUpperCase() === String(cd).toUpperCase());
-                        return hit || { code: String(cd).toUpperCase(), name: String(cd).toUpperCase() };
+                    : Array.from(selectedScrCodes.entries()).slice(0, 6).map(([cdKey, stVal]) => {
+                        if (stVal && typeof stVal === 'object' && stVal.code) return stVal;
+                        const cdUp = String(cdKey || '').trim().toUpperCase();
+                        const hit = (Array.isArray(stocks) ? stocks : []).find(x => String(x && x.code || '').toUpperCase() === cdUp);
+                        return hit || { code: cdUp, name: cdUp };
                     });
                 if (!finalPicked.length) return;
                 const mcLayout = finalPicked.length === 3 ? 3 : (finalPicked.length <= 4 ? 4 : (finalPicked.length === 5 ? 5 : 6));
@@ -4205,11 +4219,18 @@
                 };
                 const li = document.querySelector('#scanner-menu-list li[data-action="chart-scanner"]');
                 if (li) li.click();
+                const mcNavSeq = Number(window._dajavataNavSeq || 0);
                 const launch = () => {
                     let tries = 0;
                     const waitMc = setInterval(() => {
                         tries++;
-                        if (window.ChartMultiChart && typeof window.ChartMultiChart.open === 'function') {
+                        const scEl = document.getElementById('chart-scanner-container');
+                        const scVis = !!(scEl && getComputedStyle(scEl).display !== 'none');
+                        if (Number(window._dajavataNavSeq || 0) !== mcNavSeq || (tries > 2 && !scVis)) {
+                            clearInterval(waitMc);
+                            return;
+                        }
+                        if (scVis && window.ChartMultiChart && typeof window.ChartMultiChart.open === 'function') {
                             clearInterval(waitMc);
                             window.ChartMultiChart.open(openPayload);
                         } else if (tries >= 35) {
@@ -5477,6 +5498,10 @@
                         saveWlSections(secCfg);
                     }
                 } catch (e) {}
+                if (proState.compareBasket) {
+                    proState.compareBasket.delete(String(cd || '').trim().toUpperCase());
+                    renderProCompareBasketBar();
+                }
                 saveWatchlist(next);
                 syncWlCryptoWs();
                 renderWatchlistView(container, false);
@@ -6101,12 +6126,18 @@
 
         bar.querySelector('#pro-basket-tv2-cmp').addEventListener('click', () => {
             removeProCompareBasketBar();
+            const navSeqStart = typeof window._dajavataBumpNavSeq === 'function' ? window._dajavataBumpNavSeq() : Number(window._dajavataNavSeq || 0);
             openStockInScanner(first.code, first.name || first.code);
             const launchCmp = () => {
                 let tries = 0;
                 const iv = setInterval(() => {
                     tries++;
-                    if (window.DajavataTvWave2 && typeof window.DajavataTvWave2.openMultiCmpModal === 'function') {
+                    if (Number(window._dajavataNavSeq || 0) !== navSeqStart) { clearInterval(iv); return; }
+                    const scEl = document.getElementById('chart-scanner-container');
+                    const scVis = !!(scEl && getComputedStyle(scEl).display !== 'none');
+                    const st = window.ChartScanner && typeof window.ChartScanner.getState === 'function' ? window.ChartScanner.getState() : null;
+                    const firstReady = !!(st && String(st.selectedStockCode || '').toUpperCase() === first.code && !st.isLoadingChart && Array.isArray(st.currentCandles) && st.currentCandles.length >= 10);
+                    if (scVis && window.DajavataTvWave2 && typeof window.DajavataTvWave2.openMultiCmpModal === 'function' && (firstReady || tries >= 22)) {
                         clearInterval(iv);
                         window.DajavataTvWave2.openMultiCmpModal(codes);
                     } else if (tries >= 35) {
@@ -6123,9 +6154,11 @@
 
         bar.querySelector('#pro-basket-etf-cmp').addEventListener('click', () => {
             removeProCompareBasketBar();
+            const navSeqStart = typeof window._dajavataBumpNavSeq === 'function' ? window._dajavataBumpNavSeq() : Number(window._dajavataNavSeq || 0);
             const isFirstUs = isUsStockCode(first.code);
             const navOpt = { market: isFirstUs ? 'US' : 'KR', compareTickers: codes.slice(0, 3) };
             const goEtf = () => {
+                if (Number(window._dajavataNavSeq || 0) !== navSeqStart) return;
                 if (window.QuantHub && typeof window.QuantHub.navigate === 'function') {
                     window.QuantHub.navigate('quant-etf-finder', navOpt);
                 }
@@ -6139,6 +6172,7 @@
 
         bar.querySelector('#pro-basket-xray').addEventListener('click', () => {
             removeProCompareBasketBar();
+            const navSeqStart = typeof window._dajavataBumpNavSeq === 'function' ? window._dajavataBumpNavSeq() : Number(window._dajavataNavSeq || 0);
             const eq = Math.floor(100 / items.length);
             const holdings = items.map((s, i) => ({
                 code: s.code,
@@ -6151,11 +6185,13 @@
                 window.dispatchEvent(new CustomEvent('dajavata:xray-updated', { detail: { source: 'pro-basket', count: holdings.length } }));
             } catch (e) {}
             const goXray = () => {
+                if (Number(window._dajavataNavSeq || 0) !== navSeqStart) return;
                 if (window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
                     Promise.resolve(window.TraderRoom.navigate('trader-analytics')).then(() => {
                         let tries = 0;
                         const waitXray = setInterval(() => {
                             tries++;
+                            if (Number(window._dajavataNavSeq || 0) !== navSeqStart) { clearInterval(waitXray); return; }
                             const xBtn = document.querySelector('#dj-analytics-tabs [data-atab="xray"]');
                             if (xBtn) { clearInterval(waitXray); xBtn.click(); }
                             else if (tries >= 25) clearInterval(waitXray);
@@ -6172,14 +6208,19 @@
 
         bar.querySelector('#pro-basket-clear').addEventListener('click', () => {
             if (proState.compareBasket) proState.compareBasket.clear();
+            if (typeof proState._clearScreenerSelection === 'function') {
+                try { proState._clearScreenerSelection(); } catch (e) {}
+            }
             document.querySelectorAll('.pro-basket-chk, .pro-scr-chk').forEach(el => { el.checked = false; });
             removeProCompareBasketBar();
         });
     }
 
     async function renderWatchlistView(container, doLiveFetch = true) {
+        const myRenderSeq = (proState._renderSeq = (proState._renderSeq || 0) + 1);
         document.title = '관심종목 워치리스트 | DAJAVATA(다자바타)';
         await Promise.all([ensureStocksLoaded(), ensureUsPoolLoaded()]);
+        if (myRenderSeq !== proState._renderSeq || proState.activeView !== 'pro-watchlist' || !container || container.style.display === 'none') return;
         if (!window._dajavataMarketNoteCache || !window._dajavataNewsWireCache || !window.globalThemeDetailsStore || Object.keys(window.globalThemeDetailsStore).length <= 20) {
             ensureIntelCaches();
         }
@@ -6444,11 +6485,18 @@
                 const openPayload = { customTickers: picked.map(x => ({ code: String(x.code).toUpperCase(), name: x.name || x.code })), layout: mcLayout };
                 const li = document.querySelector('#scanner-menu-list li[data-action="chart-scanner"]');
                 if (li) li.click();
+                const mcNavSeq = Number(window._dajavataNavSeq || 0);
                 const launch = () => {
                     let tries = 0;
                     const waitMc = setInterval(() => {
                         tries++;
-                        if (window.ChartMultiChart && typeof window.ChartMultiChart.open === 'function') {
+                        const scEl = document.getElementById('chart-scanner-container');
+                        const scVis = !!(scEl && getComputedStyle(scEl).display !== 'none');
+                        if (Number(window._dajavataNavSeq || 0) !== mcNavSeq || (tries > 2 && !scVis)) {
+                            clearInterval(waitMc);
+                            return;
+                        }
+                        if (scVis && window.ChartMultiChart && typeof window.ChartMultiChart.open === 'function') {
                             clearInterval(waitMc);
                             window.ChartMultiChart.open(openPayload);
                         } else if (tries >= 35) clearInterval(waitMc);
@@ -6795,6 +6843,10 @@
         const activeLi = document.querySelector(`.menu-section li[data-action="${viewName}"]`);
         if (activeLi) activeLi.classList.add('active');
 
+        if (proState.activeView !== viewName) {
+            if (proState.compareBasket) proState.compareBasket.clear();
+            removeProCompareBasketBar();
+        }
         proState.activeView = viewName;
         box.style.display = 'flex';
         box.scrollTop = 0;
