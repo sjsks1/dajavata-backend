@@ -1040,7 +1040,9 @@
             { key: 'dajavata_workspace_prefs_v1', label: '화면 커스텀(OLED·차트색상·유형)', type: 'json' },
             { key: 'dajavata_kimp_alerts_v1', label: '크립토 로컬 김프 목표 알림', type: 'json' },
             { key: 'dajavata_wl_sections_v1', label: '워치리스트 사용자 섹션 폴더', type: 'json' },
-            { key: 'dajavata_tv_dock_hidden_v1', label: '우측 유틸리티 독 표시 설정', type: 'raw' }
+            { key: 'dajavata_tv_dock_hidden_v1', label: '우측 유틸리티 독 표시 설정', type: 'raw' },
+            { key: 'dajavata_review_ack_v1', label: '내 종목 오늘의 검토 큐 확인 기록', type: 'json' },
+            { key: 'dajavata_replay_debrief_v1', label: '블라인드 리플레이 복기 카드 (실매매 분리)', type: 'json' }
         ],
         ROLLBACK_KEY: 'dajavata_vault_rollback_v1',
         sanitizeTraderDb(rawObj) {

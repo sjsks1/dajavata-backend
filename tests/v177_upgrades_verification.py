@@ -108,9 +108,9 @@ def run_suite(base_url: str):
 const fs = require('fs');
 const vm = require('vm');
 const src = fs.readFileSync('dajavata/dist/quant_hub_pro_v169.js', 'utf8');
-const s0 = src.indexOf('function computeXirrPct');
+const s0 = src.indexOf('function computeXirrWithMeta');
 const s1 = src.indexOf('function buildEtfCompareSvg');
-const ctx = {};
+const ctx = { state: { etfRfMode: 'auto', lastCache: null } };
 vm.runInNewContext(src.slice(s0, s1), ctx);
 const us = JSON.parse(fs.readFileSync('dajavata/dist/data/us_candles.json', 'utf8'));
 const arrA = (us.SPY && us.SPY['1D']) || (us.NVDA && us.NVDA['1D']) || [];

@@ -4930,9 +4930,14 @@
             return defH;
         };
         const isMobView = window.innerWidth <= 768;
-        const tickerReserveH = getSavedSlotH('dj_mh_h_ticker', isMobView ? 58 : 54);
-        const dailyReserveH = getSavedSlotH('dj_mh_h_daily', isMobView ? 120 : 84);
-        const pulseReserveH = getSavedSlotH('dj_mh_h_pulse', isMobView ? 68 : 57);
+        const tickerReserveH = getSavedSlotH('dj_mh_h_ticker', isMobView ? 64 : 54);
+        const dailyReserveH = getSavedSlotH('dj_mh_h_daily', isMobView ? 128 : 84);
+        const pulseReserveH = getSavedSlotH('dj_mh_h_pulse', isMobView ? 74 : 57);
+        let isObDismissedSync = false;
+        try { isObDismissedSync = localStorage.getItem('dajavata_onboarded_v1') === '1'; } catch (e) {}
+        const onboardReserveH = isObDismissedSync
+            ? 32
+            : getSavedSlotH('dj_mh_h_onboard', isMobView ? 172 : 44);
 
         box.innerHTML = `
             <!-- [0-A단 / v199 P01] 초경량 실시간 속보 1줄 티커 바 (사전 높이 예약으로 초기 CLS 방지) -->
@@ -4947,8 +4952,8 @@
             <!-- [0-C단] 오늘의 우선 점검 큐 (U-6 · 관찰 항목 0건 시 완전 숨김) -->
             <div id="mh-morning-triage-slot" style="display:none;"></div>
 
-            <!-- [0-D단 / v140 Upgrade 2] 첫 방문자 10초 무료 진단 & 3대 투자 스타일 원클릭 온보딩 바 (접기 기억) -->
-            <div id="mh-onboarding-slot"></div>
+            <!-- [0-D단 / v140 Upgrade 2 / v233 A06] 첫 방문자 30초 빠른 시작 온보딩 바 (사전 높이 예약으로 모바일 CLS 방지) -->
+            <div id="mh-onboarding-slot" style="min-height:${onboardReserveH}px;"></div>
 
             <!-- [1단] 당일 실시간 국내·글로벌 주요 증시 상황판 (참고 이미지 2 스타일) -->
             <div class="mh-section-block">
@@ -5229,6 +5234,7 @@
                         </div>
                     `;
                     const resBtn = obSlot.querySelector('#mh-ob-restore');
+                    obSlot.style.minHeight = '32px';
                     if (resBtn) resBtn.addEventListener('click', () => {
                         try { localStorage.removeItem('dajavata_onboarded_v1'); } catch (e) {}
                         renderOnboardingSlot();
@@ -5254,6 +5260,10 @@
                 const saveHomeScroll = () => {
                     try { sessionStorage.setItem('dj_mh_return_scroll', String(Math.round(window.scrollY || 0))); } catch (e) {}
                 };
+                try {
+                    const obH = Math.round(obSlot.getBoundingClientRect().height || 0);
+                    if (obH >= 40 && obH <= 420) sessionStorage.setItem('dj_mh_h_onboard', String(obH));
+                } catch (e) {}
                 const diagBtn = obSlot.querySelector('#mh-ob-quick-diag');
                 if (diagBtn) diagBtn.addEventListener('click', () => {
                     saveHomeScroll();

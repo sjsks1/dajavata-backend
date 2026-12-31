@@ -80,14 +80,23 @@ def main():
             cd_u = pg.evaluate("""() => {
                 const presets = document.querySelectorAll('[data-fund-fee-preset]').length;
                 const combo = !!document.getElementById('qhp-fund-rev-combo');
-                const sortBe = !!document.querySelector('th[data-fund-sort="be_intervals"]');
+                const sortBeEl = document.querySelector('[data-fund-sort="be_intervals"]');
+                const sortBe = !!sortBeEl;
+                let sortFlipped = false;
+                if (sortBeEl) {
+                    sortBeEl.click();
+                    const firstAsc = (document.querySelector('#qhp-fund-tbody tr:first-child td:nth-child(8)') || {}).textContent || '';
+                    document.querySelector('[data-fund-sort="be_intervals"]')?.click();
+                    const firstDesc = (document.querySelector('#qhp-fund-tbody tr:first-child td:nth-child(8)') || {}).textContent || '';
+                    sortFlipped = (firstAsc.trim() !== firstDesc.trim());
+                }
                 const p04 = document.querySelector('[data-fund-fee-preset="0.04"]');
                 if (p04) p04.click();
                 const feeVal = (document.getElementById('qhp-fund-fee-inp') || {}).value || '';
                 const has7d = (document.getElementById('qhp-fund-tbody') || {}).innerText.includes('7일');
-                return { presets, combo, sortBe, feeVal, has7d };
+                return { presets, combo, sortBe, sortFlipped, feeVal, has7d };
             }""")
-            assert cd_u["presets"] == 3 and cd_u["combo"] and cd_u["sortBe"] and cd_u["feeVal"] == "0.04" and cd_u["has7d"], f"Track B-2 Crypto upgrades failed: {cd_u}"
+            assert cd_u["presets"] == 3 and cd_u["combo"] and cd_u["sortBe"] and cd_u["sortFlipped"] and cd_u["feeVal"] == "0.04" and cd_u["has7d"], f"Track B-2 Crypto upgrades failed: {cd_u}"
             print(f"[PASS] 3/6 Track B-2 Crypto Fee Presets + 7d Net Carry + Combo Filter verified: {cd_u}")
 
             # 3. [Track B-1] ETF Comparator Cached Instant Rf Toggle + 1-Click X-Ray Handoff Button

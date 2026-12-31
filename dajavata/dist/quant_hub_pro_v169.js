@@ -680,11 +680,14 @@
         }
     }
 
-    function computeXirrPct(cashflows) {
-        if (!Array.isArray(cashflows) || cashflows.length < 2) return null;
+    function computeXirrWithMeta(cashflows) {
+        if (!Array.isArray(cashflows) || cashflows.length < 2) return { value: null, reason: 'short_span' };
         const t0 = cashflows[0].ts;
         const yrs = cashflows.map(cf => (cf.ts - t0) / (365.25 * 86400000));
-        if (yrs[yrs.length - 1] < 0.08) return null;
+        if (yrs[yrs.length - 1] < 0.08) return { value: null, reason: 'short_span' };
+        const hasNeg = cashflows.some(cf => cf.amt < 0);
+        const hasPos = cashflows.some(cf => cf.amt > 0);
+        if (!hasNeg || !hasPos) return { value: null, reason: 'no_sign_change' };
         const evalNpv = (rate) => {
             let npv = 0, dnpv = 0;
             for (let i = 0; i < cashflows.length; i++) {
@@ -699,7 +702,7 @@
         for (let iter = 0; iter < 40; iter++) {
             const { npv, dnpv } = evalNpv(r);
             if (!Number.isFinite(npv)) break;
-            if (Math.abs(npv) < 1e-6) return r * 100;
+            if (Math.abs(npv) < 1e-6) return { value: r * 100, reason: null };
             if (!Number.isFinite(dnpv) || Math.abs(dnpv) < 1e-10) break;
             const nextR = r - npv / dnpv;
             if (!Number.isFinite(nextR) || nextR <= -0.98 || nextR > 20) break;
@@ -713,12 +716,16 @@
             for (let iter = 0; iter < 60; iter++) {
                 const mid = (lo + hi) * 0.5;
                 const fMid = evalNpv(mid).npv;
-                if (!Number.isFinite(fMid)) return null;
-                if (Math.abs(fMid) < 1e-6 || (hi - lo) < 1e-7) return mid * 100;
+                if (!Number.isFinite(fMid)) return { value: null, reason: 'not_converged' };
+                if (Math.abs(fMid) < 1e-6 || (hi - lo) < 1e-7) return { value: mid * 100, reason: null };
                 if (fLo * fMid <= 0) { hi = mid; fHi = fMid; } else { lo = mid; fLo = fMid; }
             }
         }
-        return null;
+        return { value: null, reason: 'not_converged' };
+    }
+
+    function computeXirrPct(cashflows) {
+        return computeXirrWithMeta(cashflows).value;
     }
 
     function simulateLumpDca(candles, fxMap, isUs, lumpMan, monthlyMan, years, currencyMode, windowOverride) {
@@ -804,18 +811,22 @@
         const spanDays = Math.max(1, Math.round(rawSpanYrs * 365.25));
         const isShortSpan = rawSpanYrs < 0.25;
         const actualYears = Math.max(0.25, rawSpanYrs);
+        const installmentCount = cashflows.length;
         cashflows.push({ ts: curve[curve.length - 1].ts, amt: finalEq });
-        const xirr = computeXirrPct(cashflows);
+        const xirrMeta = computeXirrWithMeta(cashflows);
+        const xirr = xirrMeta.value;
+        const xirrConverged = xirr != null && Number.isFinite(xirr);
         const unitCagr = (firstPx > 0 && lastPx > 0)
             ? ((Math.pow(Math.max(0.01, lastPx / firstPx), 1 / actualYears) - 1) * 100)
             : null;
         const isDcaMode = monthlyMan > 0;
-        // [v223 B02] For short lump-sum windows (<0.25y), align displayed CAGR with unitCagr's stabilized horizon so display CAGR and Sharpe numerator never diverge (long-horizon & DCA XIRR unchanged)
+        const fallbackAnnRet = (Math.pow(Math.max(0.01, finalEq / invested), 1 / actualYears) - 1) * 100;
+        // [v223 B02 / v233 A03] Never label an unconverged/short-span DCA fallback as XIRR; preserve lump-sum CAGR & converged DCA XIRR identically
         const cagr = (!isDcaMode && isShortSpan && unitCagr != null)
             ? unitCagr
-            : ((xirr != null && Number.isFinite(xirr))
+            : (xirrConverged
                 ? xirr
-                : ((Math.pow(Math.max(0.01, finalEq / invested), 1 / actualYears) - 1) * 100));
+                : (isDcaMode ? null : fallbackAnnRet));
 
         // [v204 Track B-2 / v207 P1-10] Causal unit-NAV risk-adjusted metrics with explicit Rf (Auto vs 0%), short-history protection, and sample Sortino
         const navRets = [];
@@ -833,7 +844,7 @@
         const downDenom = Math.max(1, navRets.length - 1);
         const downSq = downBars.reduce((a, b) => a + b * b, 0) / downDenom;
         const downAnnVol = enoughSample ? Math.sqrt(Math.max(0, downSq) * barsPerYr) * 100 : null;
-        const baseAnnRet = unitCagr != null ? unitCagr : cagr;
+        const baseAnnRet = unitCagr != null ? unitCagr : (cagr != null ? cagr : fallbackAnnRet);
         const resolveAutoRf = () => {
             if (currencyMode === 'KRW') return 3.25;
             try {
@@ -874,8 +885,11 @@
             enoughSample,
             spanDays,
             isShortSpan,
-            metricType: isDcaMode ? 'XIRR' : 'CAGR',
-            xirrConverged: xirr != null && Number.isFinite(xirr),
+            installmentCount,
+            fallbackAnnRet,
+            metricType: isDcaMode ? (xirrConverged ? 'XIRR' : 'XIRR_UNAVAILABLE') : 'CAGR',
+            xirrConverged,
+            xirrReason: xirrMeta.reason,
             maxDd,
             curve,
             fxAdjusted: applyFx,
@@ -1118,7 +1132,8 @@
                 ? `<div class="qhp-err">${esc(state.etfError)}</div>`
                 : state.etfResult
                     ? (() => {
-                        const validSorted = state.etfResult.filter(r => r && r.sim).sort((a, b) => (b.sim.totalRet || -9999) - (a.sim.totalRet || -9999));
+                        const finiteTotalRet = (r) => (r && r.sim && Number.isFinite(r.sim.totalRet) ? r.sim.totalRet : -Infinity);
+                        const validSorted = state.etfResult.filter(r => r && r.sim).sort((a, b) => finiteTotalRet(b) - finiteTotalRet(a));
                         const top2Btn = validSorted.length >= 2
                             ? `<button type="button" class="qhp-preset-btn" id="qhp-etf-open-compare-btn" data-top1="${esc(validSorted[0].code)}" data-top2="${esc(validSorted[1].code)}" title="1위(${esc(validSorted[0].code)}) 차트에 2위(${esc(validSorted[1].code)}) 비교 오버레이를 얹어 AI 차트 스캐너에서 엽니다">📈 1·2위 차트 비교 열기</button><button type="button" class="qhp-preset-btn" id="qhp-etf-open-xray-btn" title="비교 중인 ETF 종목들을 포트폴리오 X-Ray로 넘겨 상관계수·효율적 프론티어 정밀 진단">🧪 X-Ray 정밀 진단</button>`
                             : '';
@@ -1161,9 +1176,20 @@
                                         if (!r.sim) {
                                             return `<tr><td><strong>${esc(r.code)}</strong></td><td colspan="7" class="qhp-muted">데이터 조회 불가</td></tr>`;
                                         }
-                                        const annTip = r.sim.unitCagr != null
-                                            ? `${r.sim.metricType || 'XIRR'}: ${r.sim.cagr >= 0 ? '+' : ''}${r.sim.cagr.toFixed(2)}% · 단위가격 CAGR: ${r.sim.unitCagr >= 0 ? '+' : ''}${r.sim.unitCagr.toFixed(2)}%`
-                                            : '';
+                                        const xirrReasonLabel = (rsn) => {
+                                            if (rsn === 'short_span') return '단기 표본';
+                                            if (rsn === 'no_sign_change') return '현금흐름 단방향';
+                                            return '미수렴';
+                                        };
+                                        const isXirrUnavail = r.sim.metricType === 'XIRR_UNAVAILABLE' || (state.etfMonthlyMan > 0 && !r.sim.xirrConverged);
+                                        const annTip = isXirrUnavail
+                                            ? `XIRR 산출 불가 (${xirrReasonLabel(r.sim.xirrReason)} · 표본 ${r.sim.spanDays}일, ETF XIRR 최소 0.08년/29일 · X-Ray 최소 0.05년/19일) · 누적수익률: ${r.sim.totalRet >= 0 ? '+' : ''}${r.sim.totalRet.toFixed(2)}%${r.sim.unitCagr != null ? ` · 단위가격 CAGR: ${r.sim.unitCagr >= 0 ? '+' : ''}${r.sim.unitCagr.toFixed(2)}%` : ''}`
+                                            : (r.sim.unitCagr != null && r.sim.cagr != null
+                                                ? `${r.sim.metricType || 'XIRR'}: ${r.sim.cagr >= 0 ? '+' : ''}${r.sim.cagr.toFixed(2)}% · 단위가격 CAGR: ${r.sim.unitCagr >= 0 ? '+' : ''}${r.sim.unitCagr.toFixed(2)}%`
+                                                : '');
+                                        const annCellHtml = isXirrUnavail
+                                            ? `<span class="qhp-muted" style="font-size:11px;font-weight:700;" data-xirr-unavail="1">산출 불가 (${xirrReasonLabel(r.sim.xirrReason)})</span>`
+                                            : fmtPctCell(r.sim.cagr);
                                         const sortinoTxt = r.sim.sortino === Infinity ? '∞' : (r.sim.sortino != null ? r.sim.sortino.toFixed(2) : '-');
                                         const riskTip = r.sim.enoughSample === false
                                             ? '표본 25거래일 미만으로 연환산 위험지표 생략'
@@ -1178,7 +1204,7 @@
                                                 <td>${fmtManwon(r.sim.invested)}</td>
                                                 <td><strong>${fmtManwon(r.sim.finalEquity)}</strong></td>
                                                 <td>${fmtPctCell(r.sim.totalRet)}</td>
-                                                <td title="${esc(annTip)}">${fmtPctCell(r.sim.cagr)}</td>
+                                                <td title="${esc(annTip)}">${annCellHtml}</td>
                                                 <td><span class="qhp-down">${r.sim.maxDd.toFixed(1)}%</span></td>
                                                 <td title="${esc(riskTip)}" style="font-variant-numeric:tabular-nums;"><strong>${riskTxt}</strong> ${r.sim.enoughSample === false ? '' : `<span class="qhp-muted" style="font-size:10.5px;">(σ ${r.sim.annVol != null ? r.sim.annVol.toFixed(0) : '-'}%)</span>`}</td>
                                             </tr>
@@ -1187,6 +1213,44 @@
                                 </tbody>
                             </table>
                         </div>
+                        <details id="qhp-etf-audit-details" style="margin-top:8px;font-size:11.5px;border:1px solid rgba(148,163,184,0.22);border-radius:8px;padding:6px 10px;">
+                            <summary style="cursor:pointer;font-weight:700;user-select:none;">🔍 계산 근거 · 현금흐름 검산 (첫 투자일 · 납입 횟수 · 환율 시작일 · XIRR 수렴 여부)</summary>
+                            <div style="margin-top:6px;overflow-x:auto;">
+                                <table class="qhp-table" style="min-width:0 !important;width:100% !important;font-size:11px;">
+                                    <thead>
+                                        <tr>
+                                            <th>종목</th>
+                                            <th>첫 투자일</th>
+                                            <th>납입 횟수</th>
+                                            <th>환율 시작일</th>
+                                            <th>표본 일수</th>
+                                            <th>누적 수익률</th>
+                                            <th>XIRR/CAGR 상태</th>
+                                            <th>단위가격 CAGR</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        ${state.etfResult.filter(r => r && r.sim).map(r => {
+                                            const s = r.sim;
+                                            const stTxt = state.etfMonthlyMan > 0
+                                                ? (s.xirrConverged ? `XIRR 수렴 (${s.xirr >= 0 ? '+' : ''}${s.xirr.toFixed(2)}%)` : `산출 불가 (${s.xirrReason === 'short_span' ? '단기 표본 <29일' : (s.xirrReason === 'no_sign_change' ? '현금흐름 단방향' : '미수렴')})`)
+                                                : `거치식 CAGR (${s.cagr != null ? ((s.cagr >= 0 ? '+' : '') + s.cagr.toFixed(2) + '%') : '-'})`;
+                                            return `<tr>
+                                                <td><strong>${esc(r.code)}</strong></td>
+                                                <td>${esc(s.startDate)}</td>
+                                                <td>${s.installmentCount || 1}회</td>
+                                                <td>${esc(s.fxStartDate || (s.fxAdjusted ? s.startDate : '미적용'))}</td>
+                                                <td>${s.spanDays}일</td>
+                                                <td>${fmtPctCell(s.totalRet)}</td>
+                                                <td>${esc(stTxt)}</td>
+                                                <td>${s.unitCagr != null ? fmtPctCell(s.unitCagr) : '-'}</td>
+                                            </tr>`;
+                                        }).join('')}
+                                    </tbody>
+                                </table>
+                                <div class="qhp-muted" style="margin-top:4px;font-size:10.5px;">※ 기준 안내: ETF 비교 XIRR은 최소 0.08년(약 29일) 이상 현금흐름 수렴 시 산출하며, 포트폴리오 X-Ray XIRR은 최소 0.05년(약 19일) 이상 기준을 사용합니다. 미수렴·단기 표본은 누적 수익률과 단위가격 CAGR을 함께 참고하세요.</div>
+                            </div>
+                        </details>
                     `;
                     })()
                     : '<div class="qhp-muted" style="padding:10px 2px;">프리셋을 선택하거나 티커 3종·투자 금액을 입력한 뒤 <strong>[비교 실행]</strong>을 누르면 실측 주가와 환율을 반영해 비교합니다.</div>';

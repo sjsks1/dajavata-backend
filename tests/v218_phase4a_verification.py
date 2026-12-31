@@ -73,14 +73,18 @@ def run():
         check("1. Scanner OHLCV Legend + 6-Strategy Leaderboard (6 ranked rows)", st_res["hasLeg"] and st_res["hasBdBtn"] and st_res["rowCount"] == 6, str(st_res))
 
         # 2. Quant Lab Backtest Modal: Statistical Confidence Strip (Wilson CI + Half-Kelly + Max Loss Streak)
-        bt_res = page.evaluate("""() => {
+        bt_res = page.evaluate(r"""() => {
             const btBtn = document.getElementById('cs-btn-ql-backtest') || document.querySelector('[data-ql-action="backtest"]');
             if (btBtn) btBtn.click();
             const strip = document.getElementById('cql-bt-stat-conf-strip');
             const txt = strip ? strip.textContent : '';
             const closeBtn = document.querySelector('#cql-backtest-modal .cql-modal-close, #cql-backtest-modal button[aria-label="닫기"]');
             if (closeBtn) closeBtn.click();
-            return { opened: !!document.getElementById('cql-backtest-modal') || !!strip, hasWilson: txt.includes('Wilson 95%'), hasKelly: txt.includes('Half-Kelly') };
+            return {
+                opened: !!document.getElementById('cql-backtest-modal') || !!strip,
+                hasWilson: /Wilson CI:\s*\d+(?:\.\d+)?~\d+(?:\.\d+)?%/.test(txt),
+                hasKelly: txt.includes('Half-Kelly')
+            };
         }""")
         check("2. Backtest Modal Wilson 95% CI & Half-Kelly strip", bt_res["hasWilson"] and bt_res["hasKelly"], str(bt_res))
 

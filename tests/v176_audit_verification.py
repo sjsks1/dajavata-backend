@@ -114,7 +114,7 @@ const trSrc = fs.readFileSync('dajavata/dist/trader_room.js', 'utf8');
 // D-02: Verify official Upbit KRW tick grid + ANIME 2.72 * (1 - 1.5*3.3427/100) = 2.58362 -> 2.58
 const fnStart = trSrc.indexOf('function getUpbitKrwTickUnit');
 const fnEnd = trSrc.indexOf('const Calculator = {');
-const ctx = {};
+const ctx = { window: {} };
 vm.runInNewContext(trSrc.slice(fnStart, fnEnd), ctx);
 const animeStop = ctx.snapUpbitKrwPrice(2.72 * (1 - (3.3427 * 1.5) / 100), 'floor');
 const bigtimeTick = ctx.getUpbitKrwTickUnit(6.77);
@@ -155,11 +155,16 @@ vCtx.writeFormulaVaultIdbFallback({ version: 3, formulas: [{ id: 'x' }], favorit
         page.goto(f"{base_url}/", wait_until="domcontentloaded", timeout=35000)
         page.wait_for_function("() => Array.isArray(window.allThemes) && window.allThemes.length > 0", timeout=20000)
         page.wait_for_timeout(800)
-        # Clear cached pool to test true cold first search
-        page.evaluate("() => { delete window._dajavataSidebarCryptoPool; window._dajavataSidebarCryptoLoading = false; }")
-        inp = page.locator('input[placeholder="검색어를 입력하세요"]')
-        inp.fill("빅타임")
-        inp.dispatch_event("input")
+        # Clear cached pool to test true cold first search (sidebar is DOM-live under v184 PC topnav)
+        page.evaluate("""() => {
+            delete window._dajavataSidebarCryptoPool;
+            window._dajavataSidebarCryptoLoading = false;
+            const inp = document.querySelector('input[placeholder="검색어를 입력하세요"]');
+            if (inp) {
+                inp.value = '빅타임';
+                inp.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+        }""")
         page.wait_for_function(
             "() => (document.querySelector('#theme-table tbody') || {}).innerText?.includes('KRW-BIGTIME')",
             timeout=12000,
@@ -167,8 +172,13 @@ vCtx.writeFormulaVaultIdbFallback({ version: 3, formulas: [{ id: 'x' }], favorit
         sb_txt = page.locator("#theme-table tbody").inner_text()
         record("D-18 First sidebar coin search auto-renders after async load",
                "KRW-BIGTIME" in sb_txt or "빅타임" in sb_txt, f"tbody_len={len(sb_txt)}")
-        inp.fill("")
-        inp.dispatch_event("input")
+        page.evaluate("""() => {
+            const inp = document.querySelector('input[placeholder="검색어를 입력하세요"]');
+            if (inp) {
+                inp.value = '';
+                inp.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+        }""")
 
         # Ctrl+K general search & /crypto slash command
         page.keyboard.press("Control+k")

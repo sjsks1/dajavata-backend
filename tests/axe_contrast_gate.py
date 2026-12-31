@@ -97,7 +97,7 @@ def main():
                 for s in item["samples"][:2]:
                     print(f"      [{item['id']}] {s['target']} -> {s['msg'][:110]}")
     print(f"\nTOTAL: color-contrast nodes={total_contrast_nodes}, critical={total_critical}")
-    if args.strict and total_critical > 0:
+    if args.strict and (total_critical > 0 or total_contrast_nodes > 0):
         sys.exit(1)
     print("AXE_CONTRAST_GATE_DONE")
 

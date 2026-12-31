@@ -9911,11 +9911,15 @@
         if (!matched || matched.length < 6) return null;
         const rx = [];
         const ry = [];
+        let prevIdx = 0;
         for (let i = 1; i < matched.length; i++) {
-            const p0 = matched[i - 1].stockClose;
+            // [v233 A01] Do not double-count holiday carried-forward comparison closes as artificial 0% return pairs
+            if (matched[i].isCarriedForward) continue;
+            const p0 = matched[prevIdx].stockClose;
             const p1 = matched[i].stockClose;
-            const c0 = matched[i - 1].compClose;
+            const c0 = matched[prevIdx].compClose;
             const c1 = matched[i].compClose;
+            prevIdx = i;
             if (p0 > 0 && c0 > 0) {
                 rx.push((p1 - p0) / p0);
                 ry.push((c1 - c0) / c0);
@@ -10013,8 +10017,11 @@
         const corrStr = corr !== null ? `r = ${corr.toFixed(2)}` : '-';
         const corrDesc = corr === null ? '' : (corr >= 0.7 ? '강한 동조화' : (corr >= 0.35 ? '부분 동조화' : '독자 행보(디커플링)'));
 
+        const settleInfoHtml = (compareMeta && compareMeta.isCrossMarket && compareMeta.lastCompDate)
+            ? ` <span class="cs-duel-desc" id="cs-duel-settle-badge" title="교차시장 확정 시각 인과 매칭(미래 종가 원천 차단)">· ${escH(compareMeta.compMarketLabel || '상대시장')} ${escH(compareMeta.lastCompDate)} 확정</span>`
+            : '';
         const sampleInfoHtml = compareMeta
-            ? `<span>표본: <b class="cs-duel-a">${compareMeta.matchedCount}/${compareMeta.baseCount}봉</b>${compareMeta.periodSpan ? ` <span class="cs-duel-desc">(${escH(compareMeta.periodSpan)}${compareMeta.maxLagLabel ? ` · 최대시차 ${escH(compareMeta.maxLagLabel)}` : ''})</span>` : ''}</span>`
+            ? `<span>표본: <b class="cs-duel-a">${compareMeta.matchedCount}/${compareMeta.baseCount}봉</b>${compareMeta.periodSpan ? ` <span class="cs-duel-desc">(${escH(compareMeta.periodSpan)}${compareMeta.maxLagLabel ? ` · 최대시차 ${escH(compareMeta.maxLagLabel)}` : ''})</span>` : ''}${settleInfoHtml}<span id="cs-duel-cursor-prov" class="cs-duel-desc" style="margin-left:4px;"></span></span>`
             : '';
 
         bar.style.display = 'block';
@@ -10190,7 +10197,32 @@
             });
             compPointsTs.sort((a, b) => a.ts - b.ts);
 
-            // 미래 봉 참조 원천 차단(pt.ts <= targetTs) + 동일 비교 봉 중복 사용 차단 (#07)
+            // [v233 A01 + U01] 시장별 정규장 확정 시각 기반 인과 매칭 (KR 15:30 KST / US 16:00 ET DST / Upbit D+1 09:00 KST)
+            const getUsCloseUtcHour = (yr, mo1, day) => {
+                // US DST (2007+): 2nd Sunday of March ~ 1st Sunday of November -> EDT (20:00 UTC), else EST (21:00 UTC)
+                if (mo1 < 3 || mo1 > 11) return 21;
+                if (mo1 > 3 && mo1 < 11) return 20;
+                const firstDow = new Date(Date.UTC(yr, mo1 - 1, 1)).getUTCDay();
+                if (mo1 === 3) {
+                    const secondSun = 1 + ((7 - firstDow) % 7) + 7;
+                    return day >= secondSun ? 20 : 21;
+                }
+                const firstSun = 1 + ((7 - firstDow) % 7);
+                return day < firstSun ? 20 : 21;
+            };
+            const getMarketSettleTs = (dayStr, mkt) => {
+                const s = String(dayStr || '').slice(0, 10);
+                if (s.length < 10) return 0;
+                const yr = Number(s.slice(0, 4));
+                const mo1 = Number(s.slice(5, 7));
+                const dy = Number(s.slice(8, 10));
+                if (!Number.isFinite(yr) || !Number.isFinite(mo1) || !Number.isFinite(dy)) return 0;
+                if (mkt === 'US') return Math.floor(Date.UTC(yr, mo1 - 1, dy, getUsCloseUtcHour(yr, mo1, dy), 0, 0) / 1000);
+                if (mkt === 'CRYPTO') return Math.floor(Date.UTC(yr, mo1 - 1, dy, 0, 0, 0) / 1000) + 86400;
+                return Math.floor(Date.UTC(yr, mo1 - 1, dy, 6, 30, 0) / 1000); // KRX 15:30 KST = 06:30 UTC
+            };
+
+            // 미래 봉 참조 원천 차단(pt.ts <= targetTs) + 동일 비교 봉 중복 사용 차단 (#07 / v233 A01)
             const baseCandles = state.currentCandles;
             const matched = [];
             const usedCompTs = new Set();
@@ -10198,54 +10230,104 @@
             const isMainOverseas = isOverseasStock(state.currentStock);
             const isMainCrypto = String((state.currentStock && state.currentStock.code) || '').trim().toUpperCase().startsWith('KRW-');
             const isCompareCrypto = String(compareSym || '').trim().toUpperCase().startsWith('KRW-');
-            const isCrossMarketIntra = isIntraTf && ((isMainOverseas !== isCompareOverseas) || (isMainCrypto !== isCompareCrypto));
+            const mainMarketKind = isMainCrypto ? 'CRYPTO' : (isMainOverseas ? 'US' : 'KR');
+            const compMarketKind = isCompareCrypto ? 'CRYPTO' : (isCompareOverseas ? 'US' : 'KR');
+            const isCrossMarketIntra = isIntraTf && (mainMarketKind !== compMarketKind);
+            const isCrossMarketDaily = !isIntraTf && (mainMarketKind !== compMarketKind);
             let usedCrossMarketLag = false;
+
+            const compPointsSettle = isCrossMarketDaily
+                ? Array.from(compByDate.entries()).map(([dKey, cl]) => ({
+                    dateStr: dKey,
+                    settleTs: getMarketSettleTs(dKey, compMarketKind),
+                    close: cl
+                })).filter(pt => pt.settleTs > 0 && pt.close > 0).sort((a, b) => a.settleTs - b.settleTs)
+                : [];
+            const crossDailyTolSec = tf === '1W' ? (86400 * 10) : ((tf === '1M' || tf === '1Y') ? (86400 * 35) : (86400 * 5));
             const maxTolSec = isCrossMarketIntra ? (86400 * 4) : (isIntraTf ? (tfMinutes * 60) : (tf === '1W' ? 86400 * 6 : ((tf === '1M' || tf === '1Y') ? 86400 * 3 : 0)));
             let compIdx = 0;
+            let compSettleIdx = 0;
             for (let bIdx = 0; bIdx < baseCandles.length; bIdx++) {
                 const c = baseCandles[bIdx];
                 let cv = null;
                 let matchedTs = null;
                 let lagSec = 0;
+                let compDateStr = null;
+                let baseSettleTs = null;
+                let isCarriedForward = false;
                 const targetTs = typeof c.time === 'number'
                     ? Number(c.time)
                     : Math.floor(new Date(String(c.time).slice(0, 10) + 'T00:00:00Z').getTime() / 1000);
 
-                // 1순위: 정확히 같은 봉/날짜 교집합
-                if (!isIntraTf && typeof c.time === 'string') {
-                    const exactDay = compByDate.get(c.time.slice(0, 10));
-                    if (exactDay > 0 && !usedCompTs.has(targetTs)) {
-                        cv = exactDay;
+                if (isCrossMarketDaily && compPointsSettle.length > 0) {
+                    const baseDayStr = typeof c.time === 'string'
+                        ? c.time.slice(0, 10)
+                        : new Date(Number(c.time) * 1000).toISOString().slice(0, 10);
+                    baseSettleTs = getMarketSettleTs(baseDayStr, mainMarketKind);
+                    while (compSettleIdx + 1 < compPointsSettle.length && compPointsSettle[compSettleIdx + 1].settleTs <= baseSettleTs) {
+                        compSettleIdx++;
+                    }
+                    const candS = compPointsSettle[compSettleIdx];
+                    if (candS && candS.settleTs <= baseSettleTs) {
+                        const lag = baseSettleTs - candS.settleTs;
+                        if (lag >= 0 && lag <= crossDailyTolSec && candS.close > 0) {
+                            cv = candS.close;
+                            matchedTs = candS.settleTs;
+                            lagSec = lag;
+                            compDateStr = candS.dateStr;
+                            isCarriedForward = usedCompTs.has(candS.settleTs);
+                            usedCompTs.add(candS.settleTs);
+                            if (lag > 0) usedCrossMarketLag = true;
+                        }
+                    }
+                } else {
+                    // 1순위: 정확히 같은 봉/날짜 교집합 (동일 시장)
+                    if (!isIntraTf && typeof c.time === 'string') {
+                        const exactDay = compByDate.get(c.time.slice(0, 10));
+                        if (exactDay > 0 && !usedCompTs.has(targetTs)) {
+                            cv = exactDay;
+                            matchedTs = targetTs;
+                            lagSec = 0;
+                            compDateStr = c.time.slice(0, 10);
+                        }
+                    } else if (compByExactTs.has(targetTs) && (isCrossMarketIntra || !usedCompTs.has(targetTs))) {
+                        cv = compByExactTs.get(targetTs);
                         matchedTs = targetTs;
                         lagSec = 0;
                     }
-                } else if (compByExactTs.has(targetTs) && (isCrossMarketIntra || !usedCompTs.has(targetTs))) {
-                    cv = compByExactTs.get(targetTs);
-                    matchedTs = targetTs;
-                    lagSec = 0;
-                }
 
-                // 2순위: 허용 시차 내 직전 과거 봉만 허용 (미래 봉 pt.ts > targetTs 절대 배제)
-                if (cv == null && maxTolSec > 0 && compPointsTs.length > 0) {
-                    while (compIdx + 1 < compPointsTs.length && compPointsTs[compIdx + 1].ts <= targetTs) {
-                        compIdx++;
-                    }
-                    const cand = compPointsTs[compIdx];
-                    if (cand && cand.ts <= targetTs) {
-                        const lag = targetTs - cand.ts;
-                        if (lag >= 0 && lag <= maxTolSec && cand.close > 0 && (isCrossMarketIntra || !usedCompTs.has(cand.ts))) {
-                            cv = cand.close;
-                            matchedTs = cand.ts;
-                            lagSec = lag;
-                            if (isCrossMarketIntra && lag > tfMinutes * 60) usedCrossMarketLag = true;
+                    // 2순위: 허용 시차 내 직전 과거 봉만 허용 (미래 봉 pt.ts > targetTs 절대 배제)
+                    if (cv == null && maxTolSec > 0 && compPointsTs.length > 0) {
+                        while (compIdx + 1 < compPointsTs.length && compPointsTs[compIdx + 1].ts <= targetTs) {
+                            compIdx++;
+                        }
+                        const cand = compPointsTs[compIdx];
+                        if (cand && cand.ts <= targetTs) {
+                            const lag = targetTs - cand.ts;
+                            if (lag >= 0 && lag <= maxTolSec && cand.close > 0 && (isCrossMarketIntra || !usedCompTs.has(cand.ts))) {
+                                cv = cand.close;
+                                matchedTs = cand.ts;
+                                lagSec = lag;
+                                if (isCrossMarketIntra && lag > tfMinutes * 60) usedCrossMarketLag = true;
+                            }
                         }
                     }
                 }
 
                 if (cv && cv > 0 && matchedTs !== null) {
-                    if (!isCrossMarketIntra) usedCompTs.add(matchedTs);
+                    if (!isCrossMarketIntra && !isCrossMarketDaily) usedCompTs.add(matchedTs);
                     if (lagSec > maxLagSec) maxLagSec = lagSec;
-                    matched.push({ time: c.time, stockClose: c.close, compClose: cv, baseIdx: bIdx });
+                    matched.push({
+                        time: c.time,
+                        stockClose: c.close,
+                        compClose: cv,
+                        baseIdx: bIdx,
+                        compDate: compDateStr,
+                        compSettleTs: matchedTs,
+                        baseSettleTs,
+                        lagSec,
+                        isCarriedForward
+                    });
                 }
             }
             if (matched.length < 3) {
@@ -10299,11 +10381,22 @@
                 lastValueVisible: true
             });
             state.compareSeriesData = scaledPoints.slice();
+            const _cmpMap = new Map();
+            matched.forEach(m => { _cmpMap.set(String(m.time), m); });
+            state._cmpMatchedByTimeKey = _cmpMap;
+            const _compMktLabel = compMarketKind === 'US' ? '미국장' : (compMarketKind === 'CRYPTO' ? '업비트' : '한국장');
+            const _lagFmt = maxLagSec === 0
+                ? '0분(정확 일치)'
+                : (maxLagSec >= 86400 ? `${(maxLagSec / 86400).toFixed(1)}일` : (maxLagSec >= 3600 ? `${(maxLagSec / 3600).toFixed(1)}시간` : `${Math.round(maxLagSec / 60)}분`));
             state._cmpLastMeta = {
                 compareSym,
                 niceLabel,
                 baseCount: baseCandles.length,
-                maxLagLabel: (maxLagSec === 0 ? '0분(정확 일치)' : (maxLagSec >= 86400 ? `${Math.round(maxLagSec / 86400)}일` : `${Math.round(maxLagSec / 60)}분`)) + (usedCrossMarketLag ? ' · 시차 직전종가 연동' : '')
+                isCrossMarket: isCrossMarketDaily || isCrossMarketIntra,
+                compMarketKind,
+                compMarketLabel: _compMktLabel,
+                lastCompDate: (matched[matched.length - 1] && matched[matched.length - 1].compDate) || '',
+                maxLagLabel: _lagFmt + (usedCrossMarketLag ? ' · 확정시각 인과 매칭' : '')
             };
             if (state.replayMode) {
                 const toTsCmp = (t) => typeof t === 'number' ? t : Math.floor(new Date(String(t).slice(0, 10) + 'T00:00:00Z').getTime() / 1000);
@@ -10350,7 +10443,10 @@
                 matchedCount: matched.length,
                 baseCount: baseCandles.length,
                 periodSpan,
-                maxLagLabel
+                maxLagLabel,
+                isCrossMarket: state._cmpLastMeta.isCrossMarket,
+                compMarketLabel: state._cmpLastMeta.compMarketLabel,
+                lastCompDate: state._cmpLastMeta.lastCompDate
             });
             state._cwpLastCompareRaw = raw;
             try { window.dispatchEvent(new CustomEvent('dajavata:compare-updated', { detail: { symbol: compareSym, label: niceLabel, basis: state.compareBasis || 'abs', raw } })); } catch (e) {}
@@ -12986,6 +13082,15 @@
         const mtfTrendStripHtml = compute3TfTrendStripHtml(stock, dataset);
         const sizeMeta = getStockSizeMeta(stock);
         const dsMeta = state.currentDatasetMeta || {};
+        if (stock && stock.code && window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.saveHandoffContext === 'function' && !isReplayActive) {
+            window.DajavataWorkspaceUX.saveHandoffContext({
+                code: stock.code,
+                name: stock.name || stock.code,
+                tf: state.activeTimeframe || '1D',
+                compareSym: (state._cmpLastMeta && state.compareSeries) ? state._cmpLastMeta.compareSym : '',
+                compareLabel: (state._cmpLastMeta && state.compareSeries) ? state._cmpLastMeta.niceLabel : ''
+            });
+        }
         const actualTfLabel = getTimeframeLabel(dsMeta.actualTf || state.activeTimeframe);
         const tfBadgeSuffix = dsMeta.isFallbackDaily
             ? `요청 ${tfLabel} → 실제 일봉 대체`
@@ -12996,10 +13101,10 @@
             : (state.lastCandleIsForming ? '진행봉' : '실측');
         const loadedBarsCnt = Array.isArray(state.currentCandles) ? state.currentCandles.length : 0;
         const trustParts = [];
-        if (loadedBarsCnt > 0) trustParts.push(`${loadedBarsCnt.toLocaleString()}봉`);
+        if (loadedBarsCnt > 0) trustParts.push(dsMeta.partial ? `부분 이력 ${loadedBarsCnt.toLocaleString()}봉` : `${loadedBarsCnt.toLocaleString()}봉`);
         if (dsMeta.lastBarKst) trustParts.push(`마지막 봉 ${dsMeta.lastBarKst}`);
         if (dsMeta.provider) trustParts.push(dsMeta.provider);
-        trustParts.push(sourceQualityLabel);
+        trustParts.push(dsMeta.partial ? '일부 수신·재시도 대기' : sourceQualityLabel);
         if (dsMeta.isCloseOnly) trustParts.push('종가 기준(고·저가 결측)');
         const replayCursorDateStr = isReplayActive && replayCurBar ? formatReplayBarLabel(replayCurBar.time) : '';
         const feedMetaHtml = isReplayActive
@@ -15958,6 +16063,24 @@
                 if (state.splitMtfEnabled && state.splitMtfChart && state.splitMtfSeries && !state._syncingSplitXhair) {
                     syncCrosshairToSplitMtf(param && param.time != null ? param.time : null);
                 }
+                const cmpProvEl = document.getElementById('cs-duel-cursor-prov');
+                if (cmpProvEl && state.compareSeries && state._cmpMatchedByTimeKey && !document.body.classList.contains('tv2-replay-blind')) {
+                    if (param && param.time != null) {
+                        const tKey = String(param.time);
+                        const mRow = state._cmpMatchedByTimeKey.get(tKey);
+                        const metaC = state._cmpLastMeta || {};
+                        const baseLbl = typeof param.time === 'number' ? formatLastBarKst(param.time).replace(' KST', '') : tKey.slice(0, 10);
+                        if (mRow) {
+                            const lagH = mRow.lagSec > 0 ? ` (-${(mRow.lagSec / 3600).toFixed(1)}h)` : '';
+                            const cfTag = mRow.isCarriedForward ? ' · 휴장 직전종가' : '';
+                            cmpProvEl.textContent = `| 커서 ${baseLbl} → ${metaC.niceLabel || ''} ${mRow.compDate || baseLbl} ${metaC.compMarketLabel || ''} 확정${lagH}${cfTag}`;
+                        } else {
+                            cmpProvEl.textContent = `| 커서 ${baseLbl} → 비교 미확정`;
+                        }
+                    } else {
+                        cmpProvEl.textContent = '';
+                    }
+                }
             });
 
             // 바 리플레이 [✂️ 시작봉 선택] 모드: 차트 캔들 클릭 시 해당 봉을 시작점으로 설정
@@ -17846,10 +17969,16 @@
                                     <tr><td style="padding:4px 6px; opacity:0.82;">기본 차트 시점</td><td style="padding:4px 6px; font-family:monospace; text-align:right;">${escCsHtml(fmtRpTs(lastRpTime))} (${rpSliceLen}/${rpFullLen}봉)</td></tr>
                                     <tr><td style="padding:4px 6px; opacity:0.82;">2분할 MTF 연동</td><td style="padding:4px 6px; font-family:monospace; text-align:right;">${splitOn ? `활성 (${splitBars}봉 · 미래참조 0건)` : '미사용'}</td></tr>
                                     <tr><td style="padding:4px 6px; opacity:0.82;">비교 오버레이 표본</td><td style="padding:4px 6px; font-family:monospace; text-align:right;">${cmpName ? `${escCsHtml(cmpName)} (원본 ${cmpRawCnt}봉 · 리플레이 상한 절단)` : '미사용'}</td></tr>
+                                    <tr><td style="padding:4px 6px; opacity:0.82;">제외된 미래 봉</td><td style="padding:4px 6px; font-family:monospace; text-align:right;">${Math.max(0, rpFullLen - rpSliceLen)}봉 완전 차단${auditSnap && auditSnap.isBlind ? ' · 블라인드 ON' : ''}</td></tr>
                                     <tr><td style="padding:4px 6px; opacity:0.82;">체결·통계 분리</td><td style="padding:4px 6px; text-align:right;">리플레이 시점 종가 체결 · 실매매 통계 미혼입</td></tr>
                                 </tbody>
                             </table>
-                            <div style="display:flex; justify-content:flex-end; margin-top:6px;">
+                            <div id="cs-rprep-debrief-card" style="margin-top:8px; padding:7px 9px; border-radius:7px; background:rgba(56,189,248,0.08); border:1px solid rgba(56,189,248,0.22); font-size:11px; line-height:1.5;">
+                                <strong>🧠 당시 가용 정보 복기 요약 (U09)</strong><br>
+                                기준 시각 <code>${escCsHtml(fmtRpTs(lastRpTime))}</code> (${escCsHtml((auditSnap && auditSnap.tf) || state.activeTimeframe || '1D')}) · 미래 <b>${Math.max(0, rpFullLen - rpSliceLen)}봉</b> 제외${cmpName ? ` · 비교 ${escCsHtml(cmpName)}${auditSnap && auditSnap.cmpDate ? ` (${escCsHtml(auditSnap.cmpDate)} 확정)` : ''}` : ''} · 실매매 통계와 완전 분리 보관
+                            </div>
+                            <div style="display:flex; justify-content:flex-end; gap:6px; margin-top:6px; flex-wrap:wrap;">
+                                <button type="button" class="cs-dsb-btn" id="cs-rprep-save-debrief" style="padding:3px 9px; font-size:11px;" title="원시 시계열·수식 복제 없이 당시 시점 요약 복기 카드만 로컬 저장 (Vault v3 연동)">🗂️ 복기 카드 로컬 저장</button>
                                 <button type="button" class="cs-dsb-btn" id="cs-rprep-copy-audit" style="padding:3px 9px; font-size:11px;" title="인과 검증 시점·표본·성과 요약을 마크다운으로 클립보드 복사">📋 검증 로그 복사</button>
                             </div>
                         </details>
@@ -17873,6 +18002,41 @@
         ov._csModalClose = closeReportModal;
         ov.querySelector('#cs-rprep-close').addEventListener('click', closeReportModal);
         ov.querySelector('#cs-rprep-ok').addEventListener('click', closeReportModal);
+        // [v233 U09] Save lightweight 'Available-at-Time' debrief card locally (isolated from real trading stats; 0 raw candle/formula duplication)
+        const saveDebriefBtn = ov.querySelector('#cs-rprep-save-debrief');
+        if (saveDebriefBtn) {
+            saveDebriefBtn.addEventListener('click', () => {
+                try {
+                    const DEBRIEF_KEY = 'dajavata_replay_debrief_v1';
+                    const prevList = JSON.parse(localStorage.getItem(DEBRIEF_KEY) || '[]');
+                    const arr = Array.isArray(prevList) ? prevList : [];
+                    const fullLenVal = auditSnap ? auditSnap.fullLen : 0;
+                    const sliceLenVal = auditSnap ? auditSnap.sliceLen : 0;
+                    arr.unshift({
+                        id: 'debrief-' + Date.now(),
+                        savedAt: new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' ') + ' KST',
+                        code: (stock && stock.code) || '',
+                        name: (stock && stock.name) || '리플레이 종목',
+                        tf: (auditSnap && auditSnap.tf) || state.activeTimeframe || '1D',
+                        cursorTime: (auditSnap && auditSnap.lastBarTime != null) ? String(auditSnap.lastBarTime) : '',
+                        excludedFutureBars: Math.max(0, fullLenVal - sliceLenVal),
+                        isBlind: !!(auditSnap && auditSnap.isBlind),
+                        cmpName: (auditSnap && auditSnap.cmpName) || '',
+                        cmpDate: (auditSnap && auditSnap.cmpDate) || '',
+                        trades: Number(pp.trades || 0),
+                        winRate: Number(winRate.toFixed(1)),
+                        realizedPct: Number((pp.realizedPct || 0).toFixed(2)),
+                        maxDd: Number((pp.maxDd || 0).toFixed(2))
+                    });
+                    localStorage.setItem(DEBRIEF_KEY, JSON.stringify(arr.slice(0, 40)));
+                    saveDebriefBtn.disabled = true;
+                    saveDebriefBtn.textContent = '✅ 복기 카드 저장됨';
+                    showScannerToast('🗂️ 당시 가용 정보 복기 카드가 로컬에 저장되었습니다 (실매매 통계 분리)');
+                } catch (e) {
+                    showScannerToast('⚠️ 복기 카드 저장 중 오류가 발생했습니다.');
+                }
+            });
+        }
         // [v166 U-02] 1-click Markdown causal verification log copy
         const copyAuditBtn = ov.querySelector('#cs-rprep-copy-audit');
         if (copyAuditBtn) {
@@ -17998,14 +18162,20 @@
         const full = state.replayFullCandles;
         const paperSnap = state.replayPaper ? { ...state.replayPaper, history: [...(state.replayPaper.history || [])] } : null;
         const stSnap = state.currentStock;
+        const _rpFullLen = Array.isArray(full) ? full.length : (Array.isArray(state.currentCandles) ? state.currentCandles.length : 0);
+        const _rpSliceLen = Array.isArray(full) ? Math.min(full.length, Math.max(1, Number(state.replayIdx || 0) + 1)) : 0;
         const auditSnap = {
-            fullLen: Array.isArray(full) ? full.length : (Array.isArray(state.currentCandles) ? state.currentCandles.length : 0),
-            sliceLen: Array.isArray(full) ? Math.min(full.length, Math.max(1, Number(state.replayIdx || 0) + 1)) : 0,
+            fullLen: _rpFullLen,
+            sliceLen: _rpSliceLen,
+            excludedFutureBars: Math.max(0, _rpFullLen - _rpSliceLen),
+            isBlind: document.body.classList.contains('tv2-replay-blind'),
+            tf: state.activeTimeframe || '1D',
             lastBarTime: (Array.isArray(full) && full[state.replayIdx]) ? full[state.replayIdx].time : null,
             splitOn: !!state.splitMtfEnabled,
             splitBars: Array.isArray(state.splitMtfCandles) ? state.splitMtfCandles.length : 0,
-            cmpName: (state.splitMtfCompare && state.splitMtfCompare.code) ? (state.splitMtfCompare.name || state.splitMtfCompare.code) : '',
-            cmpRawCnt: Array.isArray(state.splitMtfCompareRawRows) ? state.splitMtfCompareRawRows.length : 0
+            cmpName: (state._cmpLastMeta && state.compareSeries && state._cmpLastMeta.niceLabel) || (state.splitMtfCompare && (state.splitMtfCompare.name || state.splitMtfCompare.code)) || '',
+            cmpDate: (state._cmpLastMeta && state.compareSeries && state._cmpLastMeta.lastCompDate) || '',
+            cmpRawCnt: (state.compareSeries && Array.isArray(state.compareMatchedRaw)) ? state.compareMatchedRaw.length : (Array.isArray(state.splitMtfCompareRawRows) ? state.splitMtfCompareRawRows.length : 0)
         };
         if (showReport && paperSnap && paperSnap.pos && Array.isArray(full) && full[state.replayIdx]) {
             const curC = full[state.replayIdx];

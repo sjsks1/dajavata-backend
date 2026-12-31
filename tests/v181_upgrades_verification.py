@@ -191,9 +191,9 @@ def run_playwright_checks(base_url: str):
         mob_page.wait_for_function("() => !!document.querySelector('[data-wl-edit=\"KRW-BTC\"]')", timeout=20000)
         mob_page.wait_for_timeout(300)
         mob_page.click('[data-wl-edit="KRW-BTC"]')
-        mob_page.wait_for_function("() => !!document.querySelector('tr[data-wl-editing] .pro-input')", timeout=15000)
+        mob_page.wait_for_function("() => !!document.querySelector('#pro-wl-mob-sheet .pro-input, tr[data-wl-editing] .pro-input')", timeout=15000)
         u10_mob = mob_page.evaluate("""() => {
-            const inp = document.querySelector('tr[data-wl-editing] .pro-input');
+            const inp = document.querySelector('#pro-wl-mob-sheet .pro-input, tr[data-wl-editing] .pro-input');
             const fs = inp ? parseFloat(getComputedStyle(inp).fontSize) : 0;
             const ovf = document.documentElement.scrollWidth - window.innerWidth;
             return { ok: !!(inp && fs >= 15.5 && ovf <= 2), fs, ovf };

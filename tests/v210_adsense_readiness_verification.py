@@ -52,8 +52,6 @@ def main():
         pages_must_have = [
             f"{base_url}/",
             f"{base_url}/about" if live else f"{base_url}/about.html",
-            f"{base_url}/contact" if live else f"{base_url}/contact.html",
-            f"{base_url}/privacy" if live else f"{base_url}/privacy.html",
             f"{base_url}/learning/learn_20261210_ict_smc" if live else f"{base_url}/learning/learn_20261210_ict_smc.html",
             f"{base_url}/company/" if live else f"{base_url}/company/index.html",
         ]
@@ -64,11 +62,21 @@ def main():
             assert "pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-1550353566137169" in body, f"Missing adsbygoogle.js on {u}"
             assert "dkqk_485@naver.com" not in body, f"Legacy naver email leaked on {u}"
 
-        # Policy exclusions: embed iframe keeps noindex & no ads; empty books/index.html has no ads
+        # Utility/legal pages (/contact, /privacy): intentionally omit adsbygoogle.js per AdSense policy while keeping account meta & clean email
+        for u_util in (f"{base_url}/contact" if live else f"{base_url}/contact.html", f"{base_url}/privacy" if live else f"{base_url}/privacy.html"):
+            st_u, _, u_body = fetch_text(u_util)
+            assert st_u == 200 and 'content="ca-pub-1550353566137169"' in u_body and "dkqk_485@naver.com" not in u_body, f"{u_util} verification failed"
+
+        # Policy exclusions: embed iframe keeps noindex & no ads; books/index.html matches real published book count
         _, _, emb_txt = fetch_text(f"{base_url}/learning/embed_ict_smc" if live else f"{base_url}/learning/embed_ict_smc.html")
         assert "noindex, follow" in emb_txt and "adsbygoogle" not in emb_txt, "embed_ict_smc policy violated"
         _, _, books_txt = fetch_text(f"{base_url}/books/" if live else f"{base_url}/books/index.html")
-        assert "adsbygoogle" not in books_txt, "empty books/index.html must not carry adsbygoogle"
+        import json as _json_b
+        books_posts = (_json_b.loads((DIST / "data" / "books_db.json").read_text(encoding="utf-8")).get("posts") or [])
+        if books_posts:
+            assert "adsbygoogle" in books_txt and "noindex" not in books_txt.lower(), "populated books/index.html must be indexed with adsbygoogle"
+        else:
+            assert "adsbygoogle" not in books_txt, "empty books/index.html must not carry adsbygoogle"
         print("[PASS] 1/4 ads.txt, ca-pub-1550353566137169 tags (content pages only), policy exclusions & contact@dajavata.com verified")
 
         # 2. E-E-A-T /about & /contact verification (Cloudflare Email Obfuscation encodes HTML mailto on live)

@@ -1006,6 +1006,7 @@
         padding: 10px 10px 24px !important;
         gap: 14px !important;
         overflow-x: clip !important;
+        min-height: 100dvh;
     }
 
     .mh-section-block {

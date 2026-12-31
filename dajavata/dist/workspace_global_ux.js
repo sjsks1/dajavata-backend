@@ -1247,6 +1247,63 @@
         return !!updated.globalColors;
     }
 
+    // [v233 U03] Lightweight Context-Preserving Cross-View Handoff (sessionStorage only, 0 extra GETs, Zero-PII)
+    const HANDOFF_STORAGE_ID = 'dj_handoff_ctx_v1';
+    function saveHandoffContext(ctx) {
+        if (!ctx || typeof ctx !== 'object') return null;
+        try {
+            const prev = getHandoffContext() || {};
+            const merged = {
+                code: String(ctx.code || prev.code || '').trim().toUpperCase(),
+                name: String(ctx.name || prev.name || '').trim(),
+                tf: String(ctx.tf || prev.tf || '').trim(),
+                compareSym: ctx.compareSym !== undefined ? String(ctx.compareSym || '').trim() : (prev.compareSym || ''),
+                compareLabel: ctx.compareLabel !== undefined ? String(ctx.compareLabel || '').trim() : (prev.compareLabel || ''),
+                fromView: ctx.fromView !== undefined ? String(ctx.fromView || '').trim() : (prev.fromView || ''),
+                scrollY: Number.isFinite(Number(ctx.scrollY)) ? Math.max(0, Math.round(Number(ctx.scrollY))) : (prev.scrollY || 0),
+                ts: Date.now()
+            };
+            sessionStorage.setItem(HANDOFF_STORAGE_ID, JSON.stringify(merged));
+            try { window.dispatchEvent(new CustomEvent('dajavata:handoff-updated', { detail: merged })); } catch (e) {}
+            return merged;
+        } catch (e) {
+            return null;
+        }
+    }
+    function getHandoffContext() {
+        try {
+            const raw = sessionStorage.getItem(HANDOFF_STORAGE_ID);
+            if (!raw) return null;
+            const parsed = JSON.parse(raw);
+            if (!parsed || typeof parsed !== 'object') return null;
+            if (Date.now() - Number(parsed.ts || 0) > 30 * 60 * 1000) return null;
+            return parsed;
+        } catch (e) {
+            return null;
+        }
+    }
+    function clearHandoffContext() {
+        try { sessionStorage.removeItem(HANDOFF_STORAGE_ID); } catch (e) {}
+    }
+    function restoreReturnScroll() {
+        const ctx = getHandoffContext();
+        const sy = ctx && Number.isFinite(Number(ctx.scrollY)) ? Number(ctx.scrollY) : 0;
+        if (sy > 0) {
+            setTimeout(() => {
+                try {
+                    const mh = document.getElementById('main-home-dashboard');
+                    if (mh && getComputedStyle(mh).display !== 'none' && mh.scrollHeight > mh.clientHeight + 20) {
+                        mh.scrollTop = sy;
+                    } else {
+                        window.scrollTo({ top: sy, behavior: 'auto' });
+                    }
+                } catch (e) {}
+            }, 80);
+            return true;
+        }
+        return false;
+    }
+
     window.DajavataWorkspaceUX = {
         getPrefs,
         setPrefs,
@@ -1260,6 +1317,10 @@
         setFlag,
         getTabs,
         setTabs,
+        saveHandoffContext,
+        getHandoffContext,
+        clearHandoffContext,
+        restoreReturnScroll,
         updateMacroCountdownPills,
         openPrefsPopover: renderUxPopover
     };

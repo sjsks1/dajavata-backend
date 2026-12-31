@@ -44,10 +44,14 @@ def main():
             ctx = b.new_context(viewport={"width": 1440, "height": 900})
             pg = ctx.new_page()
             pg.on("pageerror", lambda e: pe.append(str(e)))
+            # [v233 A08] Persistent cross-navigation CSP accumulator via expose_function (never lost on pg.goto)
+            pg.expose_function("__v232ReportCsp", lambda msg: csp.append(str(msg)))
             pg.add_init_script("""() => {
                 window.__v232Csp = [];
                 document.addEventListener('securitypolicyviolation', e => {
-                    window.__v232Csp.push(e.violatedDirective + ' -> ' + e.blockedURI);
+                    const entry = location.pathname + location.search + ' | ' + e.violatedDirective + ' -> ' + e.blockedURI;
+                    window.__v232Csp.push(entry);
+                    if (typeof window.__v232ReportCsp === 'function') window.__v232ReportCsp(entry);
                 });
             }""")
 
@@ -149,27 +153,49 @@ def main():
             passed += 1
             print(f"[PASS] {passed}/{total} [P0-2 + UP-4] MultiChart customStocks/layout '1+2' -> 3 tiles + benchmark broadcast & drag-swap verified")
 
-            # 6. [P0-1, P1-4, UP-2] Compare Overlay (no isUsMarketCode ReferenceError) + Duel Bar % axis button
-            cmp_res = pg.evaluate("""async () => {
-                try {
-                    await window.ChartScanner.applyCompare('NVDA', '엔비디아');
-                } catch (e) {
-                    return { err: String(e) };
-                }
+            # 6. [P0-1, P1-4, UP-2, v233 A07] Compare Overlay (wait for async duel bar & verify real % axis toggle 0->2->0)
+            if not live:
+                def _mock_cmp_nvda(route):
+                    url = route.request.url
+                    if "/api/chart/NVDA" in url or "/api/chart/005930" in url:
+                        import datetime as _dt_c, json as _json_c
+                        is_nv = "NVDA" in url
+                        bars = []
+                        d0 = _dt_c.date(2026, 1, 2)
+                        px = 120.0 if is_nv else 70000.0
+                        for i in range(60):
+                            dd = d0 + _dt_c.timedelta(days=i)
+                            if dd.weekday() >= 5:
+                                continue
+                            px = px * (1.0 + (0.004 if (i % 2 == 0) else -0.002))
+                            bars.append({"localDate": dd.strftime("%Y%m%d"), "openPrice": round(px * 0.995, 2), "highPrice": round(px * 1.01, 2), "lowPrice": round(px * 0.99, 2), "closePrice": round(px, 2), "accumulatedTradingVolume": 1000000})
+                        route.fulfill(status=200, content_type="application/json", body=_json_c.dumps({"priceInfos": bars}))
+                        return
+                    route.continue_()
+                pg.route("**/api/chart/**", _mock_cmp_nvda)
+            pg.evaluate("() => { window.ChartScanner.applyCompare('NVDA', '엔비디아'); }")
+            pg.wait_for_function("() => { const b = document.getElementById('cs-duel-pct-axis-btn'); return !!(b && b.offsetParent !== null); }", timeout=20000)
+            cmp_res = pg.evaluate("""() => {
                 const bar = document.getElementById('cs-compare-duel-bar');
                 const pctBtn = document.getElementById('cs-duel-pct-axis-btn');
-                let pctClicked = false;
-                if (pctBtn) {
-                    pctBtn.click();
-                    pctClicked = true;
+                const getMode = () => (window.ChartWorkspacePro && typeof window.ChartWorkspacePro.getPriceScaleMode === 'function')
+                    ? window.ChartWorkspacePro.getPriceScaleMode() : -1;
+                const modeBefore = getMode();
+                pctBtn.click();
+                const modeAfterOn = getMode();
+                pctBtn.click();
+                const modeAfterOff = getMode();
+                const clearBtn = document.getElementById('cs-duel-clear-btn') || document.querySelector('#cs-compare-select');
+                if (document.getElementById('cs-duel-clear-btn')) {
+                    document.getElementById('cs-duel-clear-btn').click();
+                } else if (window.ChartScanner && typeof window.ChartScanner.clearCompare === 'function') {
+                    window.ChartScanner.clearCompare();
                 }
-                const clearBtn = document.getElementById('cs-duel-clear-btn');
-                if (clearBtn) clearBtn.click();
-                return { err: null, hasBar: !!bar, hasPctBtn: !!pctBtn, pctClicked };
+                return { err: null, hasBar: !!bar, hasPctBtn: !!pctBtn, modeBefore, modeAfterOn, modeAfterOff };
             }""")
-            assert not cmp_res.get("err"), f"Compare Overlay threw error: {cmp_res}"
+            assert not cmp_res.get("err") and cmp_res.get("hasPctBtn") and cmp_res.get("modeAfterOn") == 2 and cmp_res.get("modeAfterOff") == cmp_res.get("modeBefore"), f"Compare Overlay % axis toggle failed: {cmp_res}"
             passed += 1
-            print(f"[PASS] {passed}/{total} [P0-1 + P1-4 + UP-2] Compare Overlay 0 ReferenceError & Duel Bar % Axis verified ({cmp_res})")
+            print(f"[PASS] {passed}/{total} [P0-1 + P1-4 + UP-2 + A07] Compare Overlay & real % Axis toggle ({cmp_res['modeBefore']}->{cmp_res['modeAfterOn']}->{cmp_res['modeAfterOff']}) verified")
 
             # 7. [P0-6, UP-3] Wave2 Pro Drawings Summary / Toggle / Delete / Undo API
             w2_res = pg.evaluate("""() => {
@@ -251,9 +277,9 @@ def main():
             passed += 1
             print(f"[PASS] {passed}/{total} [P3-6b + UP-8b] Crypto Desk 24h breakeven filter & empty blur restore verified ({cd_res})")
 
-            # 11. [UP-7b] Screener Mini-Chart Cards score badge + Watchlist KRW FX
+            # 11. [UP-7b + A07] Screener Mini-Chart Cards score badge (>=1 real card rendered)
             pg.goto(f"{base_url}/?view=screener", wait_until="domcontentloaded", timeout=45000)
-            pg.wait_for_function("() => !!document.getElementById('pro-scr-toggle-score')", timeout=30000)
+            pg.wait_for_function("() => !!document.getElementById('pro-scr-toggle-score') && document.querySelectorAll('#pro-scr-tbody tr, [data-scr-code]').length >= 1", timeout=30000)
             scr_res = pg.evaluate("""() => {
                 const scBtn = document.getElementById('pro-scr-toggle-score');
                 const cardBtn = document.querySelector('[data-scr-view="cards"]');
@@ -261,22 +287,24 @@ def main():
                 scBtn.click();
                 cardBtn.click();
                 const cards = document.querySelectorAll('.pro-scr-mini-card, [data-scr-card-code]').length;
-                return { ok: cards >= 0, cards };
+                return { ok: cards >= 1, cards };
             }""")
-            assert scr_res.get("ok"), f"Screener check failed: {scr_res}"
+            assert scr_res.get("ok"), f"Screener check failed (expected >=1 card): {scr_res}"
             passed += 1
-            print(f"[PASS] {passed}/{total} [UP-7b] Global Screener Mini-Chart Cards + 5-Axis Score toggle verified ({scr_res})")
+            print(f"[PASS] {passed}/{total} [UP-7b + A07] Global Screener Mini-Chart Cards + 5-Axis Score toggle verified ({scr_res})")
 
-            # 12. [P2-3] Service Worker v236 + 5xx fallback check
+            # 12. [P2-3 + A07] Service Worker exact cache version + 5xx fallback check
             sw_txt = pg.evaluate(f"""async () => {{
                 const r = await fetch('{base_url}/sw.js', {{ cache: 'no-store' }});
                 return r.ok ? await r.text() : '';
             }}""")
-            assert "dajavata-static-v23" in sw_txt and "res.status >= 500" in sw_txt, "SW v23x or 5xx fallback missing!"
+            import re as _re_sw
+            m_sw_local = _re_sw.search(r"SW_CACHE\s*=\s*['\"]([^'\"]+)['\"]", (DIST / "sw.js").read_text(encoding="utf-8"))
+            expected_sw = m_sw_local.group(1) if m_sw_local else "dajavata-static-v237"
+            assert (expected_sw in sw_txt) and ("res.status >= 500" in sw_txt), f"SW {expected_sw} or 5xx fallback missing!"
             passed += 1
-            print(f"[PASS] {passed}/{total} [P2-3] sw.js v236 & 5xx cache fallback verified")
+            print(f"[PASS] {passed}/{total} [P2-3 + A07] sw.js {expected_sw} & 5xx cache fallback verified")
 
-            csp.extend(pg.evaluate("() => window.__v232Csp || []"))
             b.close()
     finally:
         if httpd:

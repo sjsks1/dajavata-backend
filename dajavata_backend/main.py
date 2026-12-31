@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 import weakref
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
@@ -1341,7 +1341,7 @@ def compute_hts_rsi(closes: List[float], period: int = 14) -> List[Optional[floa
         delta = closes[i] - closes[i - 1]
         u = delta if delta > 0.0 else 0.0
         d = -delta if delta < 0.0 else 0.0
-        if avg_u is None:
+        if avg_u is None or avg_d is None:
             avg_u = u
             avg_d = d
         else:
@@ -1357,14 +1357,14 @@ def compute_hts_rsi(closes: List[float], period: int = 14) -> List[Optional[floa
     return out
 
 
-def _rolling_sma(vals: List[Optional[float]], window: int) -> List[Optional[float]]:
+def _rolling_sma(vals: Sequence[Optional[float]], window: int) -> List[Optional[float]]:
     n = len(vals)
     out: List[Optional[float]] = [None] * n
     for i in range(window - 1, n):
         seg = vals[i - window + 1:i + 1]
         if any(v is None for v in seg):
             continue
-        out[i] = sum(seg) / float(window)
+        out[i] = sum(float(v) for v in seg if v is not None) / float(window)
     return out
 
 
@@ -1409,7 +1409,7 @@ def get_smc_data(request: Request, symbol: str):
             raise HTTPException(status_code=404, detail="Stock not found")
 
         dates = [r['Date'] for r in rows]
-        closes = [r['Close'] for r in rows]
+        closes: List[float] = [float(r['Close']) for r in rows]
         ohlc = [[r['Open'], r['Close'], r['Low'], r['High']] for r in rows]
         volumes = [r['Volume'] for r in rows]
 
@@ -2937,15 +2937,21 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
                         _prev_obj = indices_out.get(k) if isinstance(indices_out.get(k), dict) else None
                         _prev_ser = _prev_obj.get("series") if _prev_obj else None
                         _new_ser = val.get("series")
+                        _ss_raw = val.get("sessionStart")
+                        _se_raw = val.get("sessionEnd")
+                        _ss_i = int(_ss_raw) if isinstance(_ss_raw, (int, float)) else 0
+                        _se_i = int(_se_raw) if isinstance(_se_raw, (int, float)) else 0
                         _has_plan_a = bool(
                             isinstance(val.get("seriesTs"), list)
                             and isinstance(_new_ser, list)
                             and len(val["seriesTs"]) == len(_new_ser)
-                            and int(val.get("sessionStart") or 0) > 0
-                            and int(val.get("sessionEnd") or 0) > int(val.get("sessionStart") or 0)
+                            and _ss_i > 0
+                            and _se_i > _ss_i
                         )
                         if not _has_plan_a and isinstance(_new_ser, list) and len(_new_ser) < 3 and isinstance(_prev_ser, list) and len(_prev_ser) >= 4:
-                            val["series"] = list(_prev_ser[-11:]) + [round(float(val.get("price") or _new_ser[-1]), 2)]
+                            _px_raw = val.get("price")
+                            _px_num = float(_px_raw) if isinstance(_px_raw, (int, float)) and _px_raw else float(_new_ser[-1])
+                            val["series"] = list(_prev_ser[-11:]) + [round(_px_num, 2)]
                             val.pop("seriesTs", None)
                             val.pop("sessionStart", None)
                             val.pop("sessionEnd", None)
@@ -3990,6 +3996,43 @@ def _get_chart_swr_pool():
     return _CHART_SWR_POOL
 
 
+def _commit_chart_cache_entry(clean_key: str, result: Dict[str, Any], cache_ttl: float, now_ts: Optional[float] = None) -> Tuple[Optional[Dict[str, Any]], bool]:
+    """[v233 A02] Unified lock-safe chart cache commit used by BOTH sync fetch and SWR background worker.
+    Never overwrites an existing complete cached history with a shorter partial fallback;
+    keeps partial TTL short and pre-encodes bytes+ETag consistently across both paths.
+    Returns (stored_or_kept_entry, was_written)."""
+    if not isinstance(result, dict) or not result.get("priceInfos"):
+        return None, False
+    ts_now = time.time() if now_ts is None else float(now_ts)
+    is_partial = bool(result.get("partial"))
+    new_len = len(result.get("priceInfos") or [])
+    _chart_cap = 160 if os.getenv("RENDER") else 500
+    with _MEM_CACHE_LOCK:
+        prev = _stock_chart_cache.get(clean_key)
+        prev_complete = (
+            isinstance(prev, dict)
+            and isinstance(prev.get("data"), dict)
+            and not prev["data"].get("partial")
+            and len(prev["data"].get("priceInfos") or []) > new_len
+        )
+        if is_partial and prev_complete and isinstance(prev, dict):
+            # Preserve complete history; record short retry cooldown so SWR doesn't thrash
+            prev["partial_retry_at"] = ts_now + 30.0
+            return prev, False
+        store_ts = (ts_now - max(0.0, float(cache_ttl) - min(30.0, float(cache_ttl)))) if is_partial else ts_now
+        _enc_ch = _encode_cached_json_payload(result)
+        entry = {
+            "ts": store_ts,
+            "data": result,
+            "bytes": _enc_ch["bytes"],
+            "etag": _enc_ch["etag"],
+        }
+        _stock_chart_cache[clean_key] = entry
+        _chart_negative_cache.pop(clean_key, None)
+    _prune_ttl_cache(_stock_chart_cache, max_size=_chart_cap, ttl_sec=3600)
+    return entry, True
+
+
 @app.get("/api/chart/{code}")
 def get_stock_chart(request: Request, code: str, periodType: str = "dayCandle", range: str = ""):
     _check_rate_limit("stock_chart", get_client_ip(request), max_req=70, window_sec=60.0)
@@ -4013,16 +4056,19 @@ def get_stock_chart(request: Request, code: str, periodType: str = "dayCandle", 
         cache_ttl = 90 if is_intra else (600 if _is_kr_market_open_kst() else 1800)
     if cached:
         age = now_ts - cached["ts"]
+        _cached_partial = bool(isinstance(cached.get("data"), dict) and cached["data"].get("partial"))
         if age < cache_ttl:
             if "bytes" not in cached or "etag" not in cached:
                 enc_c = _encode_cached_json_payload(cached["data"])
                 cached["bytes"] = enc_c["bytes"]
                 cached["etag"] = enc_c["etag"]
-            return _serve_preencoded_json(request, cached["bytes"], cached["etag"], f"public, max-age={min(60, cache_ttl)}")
+            _cc_hit = "no-store" if _cached_partial else f"public, max-age={min(60, cache_ttl)}"
+            return _serve_preencoded_json(request, cached["bytes"], cached["etag"], _cc_hit)
         if age < 3600:
             _swr_cap = 8 if os.getenv("RENDER") else 24
+            _retry_after = float(cached.get("partial_retry_at") or 0.0)
             with _swr_lock:
-                should_spawn = (clean_key not in _chart_swr_inflight) and (len(_chart_swr_inflight) < _swr_cap)
+                should_spawn = (now_ts >= _retry_after) and (clean_key not in _chart_swr_inflight) and (len(_chart_swr_inflight) < _swr_cap)
                 if should_spawn:
                     _chart_swr_inflight.add(clean_key)
             if should_spawn:
@@ -4030,7 +4076,7 @@ def get_stock_chart(request: Request, code: str, periodType: str = "dayCandle", 
                     try:
                         res = _fetch_stock_chart_uncached(clean_code, periodType, chart_range=range_norm)
                         if isinstance(res, dict) and res.get("priceInfos"):
-                            _cache_set(_stock_chart_cache, clean_key, {"ts": time.time(), "data": res}, max_size=160 if os.getenv("RENDER") else 400, ttl_sec=3600)
+                            _commit_chart_cache_entry(clean_key, res, cache_ttl)
                     except Exception:
                         pass
                     finally:
@@ -4041,13 +4087,23 @@ def get_stock_chart(request: Request, code: str, periodType: str = "dayCandle", 
                 except Exception:
                     with _swr_lock:
                         _chart_swr_inflight.discard(clean_key)
-            return cached["data"]
+            if "bytes" not in cached or "etag" not in cached:
+                enc_c = _encode_cached_json_payload(cached["data"])
+                cached["bytes"] = enc_c["bytes"]
+                cached["etag"] = enc_c["etag"]
+            _cc_swr = "no-store" if _cached_partial else f"public, max-age={min(30, cache_ttl)}"
+            return _serve_preencoded_json(request, cached["bytes"], cached["etag"], _cc_swr)
     key_lock = _get_chart_key_lock(clean_key)
     with key_lock:
         now_ts = time.time()
         cached = _stock_chart_cache.get(clean_key)
         if cached and (now_ts - cached["ts"] < cache_ttl):
-            return cached["data"]
+            _cached_partial = bool(isinstance(cached.get("data"), dict) and cached["data"].get("partial"))
+            if "bytes" not in cached or "etag" not in cached:
+                enc_c = _encode_cached_json_payload(cached["data"])
+                cached["bytes"] = enc_c["bytes"]
+                cached["etag"] = enc_c["etag"]
+            return _serve_preencoded_json(request, cached["bytes"], cached["etag"], "no-store" if _cached_partial else f"public, max-age={min(60, cache_ttl)}")
         try:
             result = _fetch_stock_chart_uncached(clean_code, periodType, chart_range=range_norm)
         except HTTPException as he:
@@ -4058,22 +4114,13 @@ def get_stock_chart(request: Request, code: str, periodType: str = "dayCandle", 
                         _chart_negative_cache.clear()
             raise
         if isinstance(result, dict) and result.get("priceInfos"):
-            # [v223 D02] Never overwrite an existing complete cached chart with a partial fallback; keep partial TTL short
-            prev_complete = (
-                isinstance(cached, dict)
-                and isinstance(cached.get("data"), dict)
-                and not cached["data"].get("partial")
-                and len(cached["data"].get("priceInfos") or []) > len(result.get("priceInfos") or [])
-            )
-            if result.get("partial") and prev_complete:
-                return result
-            with _MEM_CACHE_LOCK:
-                store_ts = (now_ts - max(0, cache_ttl - 30)) if result.get("partial") else now_ts
-                _enc_ch = _encode_cached_json_payload(result)
-                _stock_chart_cache[clean_key] = {"ts": store_ts, "data": result, "bytes": _enc_ch["bytes"], "etag": _enc_ch["etag"]}
-                _chart_negative_cache.pop(clean_key, None)
-            _chart_cap = 160 if os.getenv("RENDER") else 500
-            _prune_ttl_cache(_stock_chart_cache, max_size=_chart_cap, ttl_sec=3600)
+            committed_entry, was_written = _commit_chart_cache_entry(clean_key, result, cache_ttl, now_ts=now_ts)
+            if result.get("partial") and not was_written:
+                _enc_p = _encode_cached_json_payload(result)
+                return _serve_preencoded_json(request, _enc_p["bytes"], _enc_p["etag"], "no-store")
+            if committed_entry is not None:
+                _cc_sync = "no-store" if result.get("partial") else f"public, max-age={min(60, cache_ttl)}"
+                return _serve_preencoded_json(request, committed_entry["bytes"], committed_entry["etag"], _cc_sync)
         elif not result or (isinstance(result, dict) and not result.get("priceInfos")):
             with _MEM_CACHE_LOCK:
                 _chart_negative_cache[clean_key] = now_ts
@@ -4404,7 +4451,7 @@ def _fetch_upbit_candles_sync(code: str, periodType: str = "dayCandle") -> dict:
                     (oldest_dt - _td_upbit(days=200 * k)).strftime("%Y-%m-%dT%H:%M:%S")
                     for k in range(pages - 1)
                 ]
-                chunk_results = [None] * len(cursors)
+                chunk_results: List[Optional[Tuple[Any, int, bool]]] = [None] * len(cursors)
                 with _UpbitTPE(max_workers=2) as pool:
                     futs = [(idx, pool.submit(_fetch_one_upbit_page, ep, cur)) for idx, cur in enumerate(cursors)]
                     for idx, fut in futs:
@@ -4412,6 +4459,8 @@ def _fetch_upbit_candles_sync(code: str, periodType: str = "dayCandle") -> dict:
 
                 # Retry failed chunks at most once (sequentially, respecting 429 cooldown)
                 for idx, res in enumerate(chunk_results):
+                    if res is None:
+                        continue
                     ch, st_code, tr_err = res
                     if tr_err and time.time() >= _UPBIT_COOLDOWN_UNTIL:
                         time.sleep(0.15)
@@ -4421,7 +4470,11 @@ def _fetch_upbit_candles_sync(code: str, periodType: str = "dayCandle") -> dict:
                 is_partial = False
                 oldest_full_utc = oldest_utc
                 last_full_len = len(first_chunk)
-                for idx, (ch, st_code, tr_err) in enumerate(chunk_results):
+                for idx, res_item in enumerate(chunk_results):
+                    if res_item is None:
+                        is_partial = True
+                        break
+                    ch, st_code, tr_err = res_item
                     if st_code:
                         last_status = st_code
                     if tr_err:
@@ -4796,10 +4849,10 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle", chart_
                                             if prev_bar["localDate"] == d_str:
                                                 priceInfos[-1] = bar_obj
                                             else:
-                                                merged_o = prev_bar["openPrice"]
-                                                merged_h = max(prev_bar["highPrice"], bar_obj["highPrice"])
-                                                merged_l = min(prev_bar["lowPrice"], bar_obj["lowPrice"])
-                                                merged_c = bar_obj["closePrice"]
+                                                merged_o = float(prev_bar["openPrice"])
+                                                merged_h = max(float(prev_bar["highPrice"]), float(bar_obj["highPrice"]))
+                                                merged_l = min(float(prev_bar["lowPrice"]), float(bar_obj["lowPrice"]))
+                                                merged_c = float(bar_obj["closePrice"])
                                                 merged_o, merged_h, merged_l, merged_c = _sanitize_ohlc_bar(merged_o, merged_h, merged_l, merged_c)
                                                 # [v223 D01] Yahoo 1wk/1mo parent bar already includes cumulative period volume; trailing live snapshot overlaps -> idempotent max()
                                                 merged_v = max(prev_bar["volume"], bar_obj["volume"])

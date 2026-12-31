@@ -153,6 +153,7 @@ def run_p0_suite(base_url: str):
         calc_res = page_a.evaluate("""() => {
             const R = window.TraderRoom._RiskEngine;
             const krFeeOn = R.calculate({ assetType: 'krx', capital: 10000000, riskMode: 'percent', riskValue: 1, entryPrice: 72000, stopLoss: 69100, targetPrice: 77800, includeFees: true });
+            const krEtfOn = R.calculate({ assetType: 'krx', krxIsEtf: true, capital: 10000000, riskMode: 'percent', riskValue: 1, entryPrice: 72000, stopLoss: 69100, targetPrice: 77800, includeFees: true });
             const krFeeOff = R.calculate({ assetType: 'krx', capital: 10000000, riskMode: 'percent', riskValue: 1, entryPrice: 72000, stopLoss: 69100, targetPrice: 77800, includeFees: false });
             const krZero = R.calculate({ assetType: 'krx', capital: 250000, riskMode: 'percent', riskValue: 1, entryPrice: 72000, stopLoss: 69100, targetPrice: 77800, includeFees: true });
             const usInt = R.calculate({ assetType: 'us', capital: 10000, riskMode: 'percent', riskValue: 1, entryPrice: 140, stopLoss: 135, targetPrice: 155, includeFees: true, allowFractional: false });
@@ -162,6 +163,7 @@ def run_p0_suite(base_url: str):
             const custom = R.calculate({ assetType: 'custom', capital: 10000000, riskMode: 'percent', riskValue: 1, entryPrice: 50000, stopLoss: 48000, targetPrice: 56000, customMultiplier: 2, customFeePct: 0.2, includeFees: true });
             return {
                 krFeeOn: { qty: krFeeOn.qty, netLoss: Math.round(krFeeOn.netLoss), allowed: krFeeOn.allowedRisk },
+                krEtfOn: { qty: krEtfOn.qty, netLoss: Math.round(krEtfOn.netLoss), allowed: krEtfOn.allowedRisk },
                 krFeeOff: { qty: krFeeOff.qty, netLoss: Math.round(krFeeOff.netLoss), allowed: krFeeOff.allowedRisk },
                 krZero: { qty: krZero.qty, warnLen: krZero.warnings.length },
                 usInt: { qty: usInt.qty, netLoss: Number(usInt.netLoss.toFixed(2)), allowed: usInt.allowedRisk },
@@ -171,10 +173,13 @@ def run_p0_suite(base_url: str):
                 custom: { qty: custom.qty, netLoss: Math.round(custom.netLoss), allowed: custom.allowedRisk }
             };
         }""")
+        # [v233 A10] 2026 KRX stock tax 0.20% + 0.015%x2 -> 32 * (2900 + 141100*0.00015 + 69100*0.002) = 97,900; ETF 0.00% tax strictly lower
         all_under_1r = (
             calc_res["krFeeOn"]["qty"] == 32
-            and calc_res["krFeeOn"]["netLoss"] == 97457
+            and calc_res["krFeeOn"]["netLoss"] == 97900
             and calc_res["krFeeOn"]["netLoss"] <= calc_res["krFeeOn"]["allowed"]
+            and calc_res["krEtfOn"]["netLoss"] <= calc_res["krEtfOn"]["allowed"]
+            and calc_res["krEtfOn"]["qty"] >= calc_res["krFeeOn"]["qty"]
             and calc_res["krFeeOff"]["qty"] == 34
             and calc_res["krFeeOff"]["netLoss"] <= calc_res["krFeeOff"]["allowed"]
             and calc_res["krZero"]["qty"] == 0
@@ -534,6 +539,23 @@ def run_p0_suite(base_url: str):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("--url", default="http://127.0.0.1:8789")
+    ap.add_argument("--url", default="")
     args = ap.parse_args()
-    run_p0_suite(args.url)
+    if args.url:
+        run_p0_suite(args.url)
+    else:
+        import http.server, socketserver, threading
+        from pathlib import Path
+        dist_dir = str(Path(__file__).resolve().parent.parent / "dajavata" / "dist")
+        class _QH(http.server.SimpleHTTPRequestHandler):
+            def __init__(self, *a, **kw):
+                super().__init__(*a, directory=dist_dir, **kw)
+            def log_message(self, *a):
+                pass
+        srv = socketserver.TCPServer(("127.0.0.1", 0), _QH)
+        port = srv.server_address[1]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            run_p0_suite(f"http://127.0.0.1:{port}")
+        finally:
+            srv.shutdown()

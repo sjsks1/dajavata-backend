@@ -68,6 +68,9 @@ def main():
         }
         import re as _re
         undef_raw = (undef_r.stdout or "") + "\n" + (undef_r.stderr or "")
+        if undef_r.returncode not in (0, 1) and "eslint(no-undef):" not in undef_raw:
+            print(f"[FAIL] oxlint no-undef firewall execution error (rc={undef_r.returncode})")
+            all_ok = False
         undef_bad = []
         for blk in undef_raw.split("eslint(no-undef):")[1:]:
             first_ln = blk.splitlines()[0].strip() if blk.splitlines() else ""
@@ -84,7 +87,8 @@ def main():
         else:
             print("[PASS] oxlint no-undef firewall (0 undefined symbols)")
     else:
-        print("[SKIP] oxlint not installed")
+        print("[FAIL] oxlint not installed (required tool missing)")
+        all_ok = False
 
     # 2. ruff — Python fatal/undefined/syntax error scanner (F821,F822,F823,E9)
     if Path(RUFF_EXE).exists():
@@ -127,7 +131,9 @@ def main():
             allow_fail=not args.strict_osv,
         )
     else:
-        print("[SKIP] osv-scanner not installed")
+        print("[FAIL] osv-scanner not installed" if args.strict_osv else "[SKIP] osv-scanner not installed")
+        if args.strict_osv:
+            all_ok = False
 
     # 6. stylelint — CSS syntax & duplicate-property guard (using local config)
     stylelint = NODE_BIN / "stylelint.cmd"
@@ -139,6 +145,9 @@ def main():
             [str(stylelint), "--config", str(cfg), *css_files],
             allow_fail=not args.strict_css,
         )
+    elif args.strict_css:
+        print("[FAIL] stylelint or config missing under --strict-css")
+        all_ok = False
 
     print("\n" + ("QUALITY_GATE_ALL_PASS" if all_ok else "QUALITY_GATE_FAILED"))
     sys.exit(0 if all_ok else 1)

@@ -2859,7 +2859,7 @@
             }
             return;
         }
-        closeCommandPalette();
+        closeCommandPalette({ skipRestoreFocus: true });
         if (item.kind === 'slash-exec') {
             const effMode = (subAction === 'append' || subAction === 'overwrite') ? subAction : (item.noteMode || 'overwrite');
             executeSlashCommand(item.cmd, item.raw || null, item.extraText || '', effMode);
@@ -3378,7 +3378,13 @@
         });
     }
 
+    let _cmdkReturnFocusEl = null;
+
     async function openCommandPalette() {
+        const curActive = document.activeElement;
+        if (curActive && curActive !== document.body && curActive !== document.documentElement) {
+            _cmdkReturnFocusEl = curActive;
+        }
         const ov = ensureCmdkModal();
         ov.classList.add('open');
         const inp = ov.querySelector('#pro-cmdk-input');
@@ -3403,9 +3409,18 @@
         renderCmdkResults(inp.value || '');
     }
 
-    function closeCommandPalette() {
+    function closeCommandPalette(opts) {
         const ov = document.getElementById('pro-cmdk-overlay');
         if (ov) ov.classList.remove('open');
+        const skipRestore = !!(opts && opts.skipRestoreFocus);
+        const retEl = _cmdkReturnFocusEl;
+        _cmdkReturnFocusEl = null;
+        if (!skipRestore && retEl && retEl.isConnected && typeof retEl.focus === 'function') {
+            try {
+                const st = getComputedStyle(retEl);
+                if (st.display !== 'none' && st.visibility !== 'hidden') retEl.focus();
+            } catch (e) {}
+        }
     }
 
     // =========================================================================

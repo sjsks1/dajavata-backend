@@ -74,7 +74,7 @@ def main():
               const feeInp = !!document.getElementById('qhp-fund-fee-inp');
               const cols = Array.from(document.querySelectorAll('.qhp-table thead th')).map(t => t.textContent.trim());
               const firstBe = (document.querySelector('#qhp-fund-tbody tr:first-child td:nth-child(8)') || {}).textContent || '';
-              return { feeInp, cols: cols.length, hasBeCol: cols.includes('손익분기'), firstBe: firstBe.trim() };
+              return { feeInp, cols: cols.length, hasBeCol: cols.some(c => c.includes('손익분기') && c.includes('7일')), firstBe: firstBe.trim() };
             }""")
             assert cd_be["feeInp"] and cd_be["hasBeCol"] and cd_be["cols"] == 9 and "회" in cd_be["firstBe"], f"Track B-1 Breakeven column failed: {cd_be}"
             print(f"[PASS] 4/5 Track B-1 Crypto Desk Net-of-Fee Breakeven column: {cd_be}")

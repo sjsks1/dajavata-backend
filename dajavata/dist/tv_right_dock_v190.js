@@ -662,13 +662,13 @@
         }
         const rawList = dockState.calendarCache;
         if (!rawList.length) return '<div class="tvd-empty">표시할 주요 일정이 없습니다.</div>';
-        const calFilter = dockState.calFilter || 'all'; // [v209 Track C-2 / v212 P1-15] 'all' | 'macro' | 'mine'
-        const sourcePool = (calFilter === 'mine' && Array.isArray(dockState.calendarFullCache) && dockState.calendarFullCache.length)
+        const calFilter = dockState.calFilter || 'all'; // [v209 Track C-2 / v212 P1-15 / v233 U06] 'all' | 'macro' | 'mine' | 'review'
+        const sourcePool = ((calFilter === 'mine' || calFilter === 'review') && Array.isArray(dockState.calendarFullCache) && dockState.calendarFullCache.length)
             ? dockState.calendarFullCache
             : rawList;
         const myCodes = new Set();
         const myNames = new Set();
-        if (calFilter === 'mine') {
+        if (calFilter === 'mine' || calFilter === 'review') {
             if (window.DajavataUserUniverse && typeof window.DajavataUserUniverse.getUniverse === 'function') {
                 try {
                     const uni = window.DajavataUserUniverse.getUniverse() || [];
@@ -693,11 +693,20 @@
                 } catch (e) {}
             }
         }
+        const REVIEW_ACK_KEY = 'dajavata_review_ack_v1';
+        let reviewAckMap = {};
+        try {
+            const rawAck = JSON.parse(localStorage.getItem(REVIEW_ACK_KEY) || '{}');
+            if (rawAck && typeof rawAck === 'object' && !Array.isArray(rawAck)) reviewAckMap = rawAck;
+        } catch (e) {}
+        const makeEvAckId = (ev) => `${String(ev.date || '').slice(0, 10)}|${String(ev.code || ev.badge || '').toUpperCase()}|${String(ev.title || '').slice(0, 32)}`;
+
         const list = sourcePool.filter(ev => {
             if (calFilter === 'macro') return ev.badge === '🏛️' || !ev.code;
-            if (calFilter === 'mine') {
+            if (calFilter === 'mine' || calFilter === 'review') {
                 // Exclude pure macro events (no ticker code) so 2-letter US tickers like AI/ON/IT never false-match macro titles
                 const c = String(ev.code || '').toUpperCase();
+                if (calFilter === 'review' && ev.badge === '🏛️') return true;
                 if (!c) return false;
                 if (myCodes.has(c)) return true;
                 const t = String(ev.title || '').toUpperCase();
@@ -705,6 +714,8 @@
             }
             return true;
         });
+        const reviewUncheckedCnt = calFilter === 'review' ? list.filter(ev => !reviewAckMap[makeEvAckId(ev)]).length : 0;
+        const reviewCheckedCnt = calFilter === 'review' ? (list.length - reviewUncheckedCnt) : 0;
         const todayUtcMs = Date.parse(new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10) + 'T00:00:00Z');
         const fmtDDayBadge = (dtStr) => {
             const tMs = Date.parse(String(dtStr || '').slice(0, 10) + 'T00:00:00Z');
@@ -719,21 +730,35 @@
                 ${[
                     { id: 'all', lbl: '전체' },
                     { id: 'macro', lbl: '🏛️ 거시·FOMC' },
-                    { id: 'mine', lbl: '⭐ 내 종목' }
+                    { id: 'mine', lbl: '⭐ 내 종목' },
+                    { id: 'review', lbl: '✅ 오늘 검토' }
                 ].map(f => `<button type="button" class="tvd-btn-sec${calFilter === f.id ? ' active' : ''}" data-tvd-cal-filter="${f.id}" style="padding:4px 9px;font-size:11px;">${f.lbl}</button>`).join('')}
             </div>
+            ${calFilter === 'review' ? `<div id="tvd-review-summary" style="font-size:11px;opacity:0.86;margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;"><span>미확인 <b>${reviewUncheckedCnt}건</b> · 확인 완료 <b>${reviewCheckedCnt}건</b></span><span style="font-size:10px;opacity:0.75;">로컬 저장 · Vault v3 연동</span></div>` : ''}
             <div class="tvd-list">
-                ${list.length ? list.map(ev => `
-                    <div class="tvd-cal-row"${ev.code ? ` data-tvd-open="${esc(ev.code)}" data-tvd-name="${esc(ev.title)}" style="cursor:pointer;"` : ''}>
+                ${list.length ? list.map(ev => {
+                    const ackId = makeEvAckId(ev);
+                    const isAck = !!reviewAckMap[ackId];
+                    const isEst = /추정|예상|milestone/i.test(String(ev.sub || '') + ' ' + String(ev.title || ''));
+                    const kindPill = calFilter === 'review'
+                        ? `<span style="font-size:9.5px;padding:1px 5px;border-radius:999px;border:1px solid ${isEst ? 'rgba(245,158,11,0.45)' : 'rgba(16,185,129,0.45)'};color:${isEst ? '#f59e0b' : '#10b981'};margin-left:4px;">${isEst ? '추정' : '확정'}</span>`
+                        : '';
+                    const ackBtnHtml = calFilter === 'review'
+                        ? `<button type="button" class="tvd-btn-sec${isAck ? ' active' : ''}" data-tvd-ack-id="${esc(ackId)}" style="margin-top:4px;padding:2px 7px;font-size:10.5px;">${isAck ? '✓ 확인함' : '○ 확인 체크'}</button>`
+                        : '';
+                    return `
+                    <div class="tvd-cal-row"${ev.code ? ` data-tvd-open="${esc(ev.code)}" data-tvd-name="${esc(ev.title)}" style="cursor:pointer;${isAck && calFilter === 'review' ? 'opacity:0.6;' : ''}"` : (isAck && calFilter === 'review' ? ' style="opacity:0.6;"' : '')}>
                         <div class="tvd-cal-top">
                             <span class="tvd-cal-ico">${esc(ev.badge)}</span>
-                            <strong class="tvd-cal-t">${esc(ev.title)}</strong>
+                            <strong class="tvd-cal-t">${esc(ev.title)}${kindPill}</strong>
                             ${fmtDDayBadge(ev.date)}
                             <span class="tvd-cal-dt">${esc(ev.date)}</span>
                         </div>
                         ${ev.sub ? `<div class="tvd-cal-sub">${esc(ev.sub)}</div>` : ''}
+                        ${ackBtnHtml}
                     </div>
-                `).join('') : '<div class="tvd-empty" style="padding:16px;">해당 조건에 맞는 임박 일정이 없습니다.</div>'}
+                `;
+                }).join('') : '<div class="tvd-empty" style="padding:16px;">해당 조건에 맞는 임박 일정이 없습니다.</div>'}
             </div>
             <div class="tvd-foot-actions">
                 <button type="button" class="tvd-btn-full" id="tvd-open-full-cal">📅 증시 일정 캘린더 전체 열기</button>
@@ -962,6 +987,28 @@
         body.querySelectorAll('[data-tvd-cal-filter]').forEach(btn => {
             btn.addEventListener('click', () => {
                 dockState.calFilter = btn.getAttribute('data-tvd-cal-filter') || 'all';
+                renderDrawerBody();
+            });
+        });
+        body.querySelectorAll('[data-tvd-ack-id]').forEach(btn => {
+            btn.addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                const ackId = btn.getAttribute('data-tvd-ack-id');
+                if (!ackId) return;
+                try {
+                    const key = 'dajavata_review_ack_v1';
+                    const raw = JSON.parse(localStorage.getItem(key) || '{}');
+                    const map = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+                    if (map[ackId]) delete map[ackId];
+                    else map[ackId] = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+                    // Prune entries older than 30 days to keep localStorage tiny
+                    const cutoff = Date.now() - 30 * 86400000;
+                    Object.keys(map).forEach(k => {
+                        const t = Date.parse(String(map[k] || '') + 'T00:00:00Z');
+                        if (Number.isFinite(t) && t < cutoff) delete map[k];
+                    });
+                    localStorage.setItem(key, JSON.stringify(map));
+                } catch (e) {}
                 renderDrawerBody();
             });
         });

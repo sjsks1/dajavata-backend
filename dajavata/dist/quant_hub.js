@@ -903,6 +903,13 @@
         const meta = getResolvedModuleMeta(state.currentTab);
         const rawUpd = (state.cache && state.cache.updated_at) ? state.cache.updated_at : '';
         const updatedStr = formatEffectiveQuantUpdateTime(rawUpd);
+        const qhStatusPill = (() => {
+            if (!state.cache) return '<span id="qh-data-status-pill" style="display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;font-size:10px;font-weight:700;background:rgba(245,158,11,0.16);color:#f59e0b;">로딩 중</span>';
+            if (state.cache.warming) return '<span id="qh-data-status-pill" style="display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;font-size:10px;font-weight:700;background:rgba(245,158,11,0.16);color:#f59e0b;" title="백엔드 최신 스냅샷 갱신 중">갱신 중</span>';
+            const srcTag = String(state.cache.source || '').toLowerCase();
+            if (srcTag.includes('live') || srcTag.includes('api')) return '<span id="qh-data-status-pill" style="display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;font-size:10px;font-weight:700;background:rgba(16,185,129,0.16);color:#10b981;" title="실시간 API 데이터 기준">LIVE</span>';
+            return '<span id="qh-data-status-pill" style="display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;font-size:10px;font-weight:700;background:rgba(56,189,248,0.14);color:#38bdf8;" title="사전 구축 캐시 스냅샷 기준">저장본</span>';
+        })();
 
         const tabs = [
             { id: 'quant-rising', icon: 'ph-lightning', label: '급등 초입 포착' },
@@ -923,7 +930,7 @@
                         <span class="qh-badge">${esc(meta.badge)}</span>
                         <h2 class="qh-page-title">${esc(meta.title)}</h2>
                     </div>
-                    <p class="qh-subtitle">${esc(meta.sub)} · <span style="opacity:0.8;">업데이트: ${esc(updatedStr)}</span></p>
+                    <p class="qh-subtitle">${esc(meta.sub)} · <span style="opacity:0.8;">업데이트: ${esc(updatedStr)}</span>${qhStatusPill}</p>
                 </div>
                 <div class="qh-controls-right">
                     <div class="qh-market-switch" role="group" aria-label="시장 선택">

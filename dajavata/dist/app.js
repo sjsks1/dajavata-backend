@@ -25,6 +25,7 @@ window.dajavataFormatSignedPct = function (v, digits = 1) {
 
 // [v179 U-01 / v197 T01] Unified cross-module asset price & precision formatter (KR equity / US equity / Upbit KRW / Ratio)
 window.dajavataFormatAssetPrice = function (val, opts) {
+    if (val === null || val === undefined || (typeof val === 'string' && val.trim() === '')) return '-';
     const n = Number(val);
     if (!Number.isFinite(n)) return '-';
     const o = (opts && typeof opts === 'object')

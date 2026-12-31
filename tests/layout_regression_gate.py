@@ -54,10 +54,11 @@ def main():
             for pname, vp, mob, light, views in profiles:
                 ctx = browser.new_context(viewport=vp, is_mobile=mob, has_touch=mob, locale="ko-KR", timezone_id="Asia/Seoul")
                 page = ctx.new_page()
-                pe, ce = [], []
+                pe, ce, csp = [], [], []
                 page.on("pageerror", lambda e: pe.append(str(e)))
                 page.on("console", lambda m: ce.append(m.text) if (m.type == "error" and not (is_local and "ERR_CONNECTION_REFUSED" in m.text)) else None)
-                page.add_init_script("window.__csp=[];document.addEventListener('securitypolicyviolation',e=>window.__csp.push(e.violatedDirective+':'+e.blockedURI));")
+                page.expose_function("__layoutReportCsp", lambda msg: csp.append(str(msg)))
+                page.add_init_script("window.__csp=[];document.addEventListener('securitypolicyviolation',e=>{const m=location.pathname+location.search+'|'+e.violatedDirective+':'+e.blockedURI;window.__csp.push(m);if(typeof window.__layoutReportCsp==='function')window.__layoutReportCsp(m);});")
 
                 for vpath in views:
                     page.goto(base + vpath, wait_until="domcontentloaded", timeout=35000)
@@ -120,7 +121,6 @@ def main():
                         slug = "home" if vpath == "/" else vpath.split("=")[-1]
                         page.screenshot(path=str(BASELINES / f"{pname}_{slug}.png"))
 
-                csp = page.evaluate("() => window.__csp || []")
                 if pe:
                     errors.append(f"[{pname}] pageerror: {pe[:3]}")
                 if ce:

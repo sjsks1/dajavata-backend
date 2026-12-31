@@ -1005,6 +1005,8 @@ def update_llms_full_and_rss(today_ymd: str, themes_raw: list, brief_urls: list,
                         f"      <link>{esc(latest_brief_url)}</link>\n"
                         f"      <guid isPermaLink=\"true\">{esc(latest_brief_url)}</guid>\n"
                         f"      <pubDate>{pub_rfc}</pubDate>\n"
+                        "      <category>데일리 시황</category>\n"
+                        "      <dc:creator>DAJAVATA</dc:creator>\n"
                         f"      <description>{esc(brief_ymd)} 코스피·코스닥·나스닥·S&amp;P500·원달러 환율 및 당일 주도 테마 TOP 10 자동 리포트</description>\n"
                         "    </item>\n"
                     )
@@ -1013,20 +1015,32 @@ def update_llms_full_and_rss(today_ymd: str, themes_raw: list, brief_urls: list,
                         idx = m_anchor.start()
                         rss_txt = rss_txt[:idx] + item_xml + rss_txt[idx:]
                         changed = True
-                # Prune /briefing/ items whose HTML file was removed OR beyond latest 14
+                # [v233 A14] Unified RSS cap: up to 5 latest valid /briefing/ items + up to 15 editorial/guide items (<=20 total, GUID-deduped)
                 brief_seen = 0
-                def _cap_brief_items(m):
-                    nonlocal brief_seen
+                editorial_seen = 0
+                seen_guids = set()
+                def _cap_rss_items(m):
+                    nonlocal brief_seen, editorial_seen
                     blk = m.group(0)
+                    m_g = re.search(r"<guid[^>]*>(.*?)</guid>", blk, flags=re.S)
+                    guid = m_g.group(1).strip() if m_g else ""
+                    if guid:
+                        if guid in seen_guids:
+                            return ""
+                        seen_guids.add(guid)
                     m_b = re.search(r"/briefing/(20\d{2}-\d{2}-\d{2})", blk)
                     if m_b:
                         if not (BRIEFING_OUT / f"{m_b.group(1)}.html").is_file():
                             return ""
                         brief_seen += 1
-                        if brief_seen > 14:
+                        if brief_seen > 5:
                             return ""
+                        return blk
+                    editorial_seen += 1
+                    if editorial_seen > 15:
+                        return ""
                     return blk
-                pruned_txt = re.sub(r"\s*<item>.*?</item>", _cap_brief_items, rss_txt, flags=re.S)
+                pruned_txt = re.sub(r"\s*<item>.*?</item>", _cap_rss_items, rss_txt, flags=re.S)
                 if pruned_txt != rss_txt:
                     rss_txt = pruned_txt
                     changed = True
@@ -1034,8 +1048,9 @@ def update_llms_full_and_rss(today_ymd: str, themes_raw: list, brief_urls: list,
                 if changed and "<lastBuildDate>" in rss_txt:
                     rss_txt = re.sub(r"<lastBuildDate>.*?</lastBuildDate>", f"<lastBuildDate>{pub_rfc}</lastBuildDate>", rss_txt, count=1)
                 if changed:
+                    ET.fromstring(rss_txt.encode("utf-8"))
                     rss_path.write_text(rss_txt, encoding="utf-8")
-                    print(f"[SEO] Updated rss.xml ({brief_ymd}, capped <=14 briefing items).")
+                    print(f"[SEO] Updated rss.xml ({brief_ymd}, unified <=5 briefing + <=15 editorial).")
         except Exception as e:
             print(f"[SEO][WARN] rss.xml update skipped: {e}")
 
