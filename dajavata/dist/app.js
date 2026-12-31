@@ -346,7 +346,7 @@ function dajavataIsValidHigh52Candidate(s) {
     async function fetchOrReuse(force = false, ttlMs = 60000) {
         const cache = window._dajavataHeatmapLiveCache;
         const wasWarming = !!(cache && cache.data && cache.data.warming === true);
-        const effectiveTtl = wasWarming ? Math.min(ttlMs, 6000) : ttlMs;
+        const effectiveTtl = wasWarming ? Math.min(ttlMs, 4500) : ttlMs;
         if (!force && cache && cache.data && cache.data.stocks && Object.keys(cache.data.stocks).length > 0) {
             if ((Date.now() - Number(cache.ts || 0)) < effectiveTtl) {
                 return cache.data;
@@ -373,7 +373,10 @@ function dajavataIsValidHigh52Candidate(s) {
                 const isWarmingPayload = data.warming === true;
                 const prevLiveCache = window._dajavataHeatmapLiveCache;
                 const prevWasLive = Boolean(prevLiveCache && prevLiveCache.data && prevLiveCache.data.warming !== true);
-                if (!isWarmingPayload || !prevWasLive) {
+                const prevUpd = String((prevLiveCache && prevLiveCache.data && prevLiveCache.data.updated_at) || '');
+                const nextUpd = String(data.updated_at || '');
+                const isOlderWarming = isWarmingPayload && prevUpd && nextUpd && nextUpd < prevUpd;
+                if ((!isWarmingPayload || !prevWasLive) && !isOlderWarming) {
                     window._dajavataHeatmapLiveCache = { ts: nowTs, data };
                 }
                 // [v138 U-02] Sync live Yahoo/Naver USD/KRW FX into global cache + notify TraderRoom/Pro/Suite

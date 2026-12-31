@@ -3008,6 +3008,7 @@
         liveSyncInFlight: false,
         liveRetryCount: 0,
         staticIndicesLoaded: false,
+        _indicesLiveLocked: false,
         indicesUpdatedAt: '',
         autoRefreshTimer: null,
         quantCache: null,
@@ -3548,9 +3549,22 @@
         `;
     }
 
+    function parseSnapshotEpochMs(tsStr) {
+        if (!tsStr) return NaN;
+        const raw = String(tsStr).trim();
+        if (!raw) return NaN;
+        const iso = /^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}/.test(raw)
+            ? raw.replace(' ', 'T') + '+09:00'
+            : raw;
+        const ms = Date.parse(iso);
+        return Number.isFinite(ms) ? ms : NaN;
+    }
+
     // 백엔드에서 받아온 28대 글로벌 실시간 지수(indices)를 INDEX_GROUPS의 모든 대형/미니 카드에 반영
-    function applyLiveIndicesToGroups(idxMap) {
+    function applyLiveIndicesToGroups(idxMap, opts = {}) {
         if (!idxMap || typeof idxMap !== 'object') return false;
+        const forceOverwrite = !!(opts && opts.force);
+        const incomingUpdatedMs = (opts && Number.isFinite(Number(opts.updatedMs))) ? Number(opts.updatedMs) : NaN;
         const fmtN = (v) => Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
         const parseIdxNum = (v) => {
             if (v === null || v === undefined || v === '') return NaN;
@@ -3568,6 +3582,23 @@
             if (!live || !live.price) return;
             const price = Number(live.price);
             if (!Number.isFinite(price) || price <= 0) return;
+            const hasLiveTs = Array.isArray(live.seriesTs) && Array.isArray(live.series) && live.seriesTs.length === live.series.length;
+            const curLastTs = (Array.isArray(item.seriesTs) && item.seriesTs.length > 0)
+                ? Number(item.seriesTs[item.seriesTs.length - 1])
+                : 0;
+            const liveLastTs = (hasLiveTs && live.seriesTs.length > 0)
+                ? Number(live.seriesTs[live.seriesTs.length - 1])
+                : 0;
+            // [v240.1] Monotonic freshness guard: never let a late stale static snapshot roll back a newer intraday curve
+            if (!forceOverwrite) {
+                if (Number.isFinite(curLastTs) && curLastTs > 0) {
+                    if (!Number.isFinite(liveLastTs) || liveLastTs <= 0 || liveLastTs < curLastTs) return;
+                    if (liveLastTs === curLastTs && Array.isArray(item.series) && Array.isArray(live.series) && live.series.length < item.series.length) return;
+                }
+                if (Number.isFinite(item._lastUpdatedMs) && item._lastUpdatedMs > 0 && Number.isFinite(incomingUpdatedMs) && incomingUpdatedMs < item._lastUpdatedMs) {
+                    return;
+                }
+            }
             // [P0-09] 선물 실측 키(STOXX50F/DAXF 등) 부재 시 현물 참조임을 명시 (선물 실측 위장 금지)
             if (isFuturesSlot && !hasDirectKey) {
                 item.isSpotProxy = true;
@@ -3594,7 +3625,6 @@
             if (live.high52) item.high52 = fmtN(live.high52);
             if (live.low52) item.low52 = fmtN(live.low52);
             // [v227/v228/v229 P2-1] Preserve rich curve & sync real session timestamps/bounds without stale metadata skew
-            const hasLiveTs = Array.isArray(live.seriesTs) && Array.isArray(live.series) && live.seriesTs.length === live.series.length;
             const liveS0 = Number(live.sessionStart);
             const liveS1 = Number(live.sessionEnd);
             const hasLiveBounds = Number.isFinite(liveS0) && liveS0 > 0 && Number.isFinite(liveS1) && liveS1 > liveS0;
@@ -3617,6 +3647,9 @@
                 }
             }
             if (live.marketStatus) item.apiStatus = live.marketStatus;
+            if (Number.isFinite(incomingUpdatedMs) && incomingUpdatedMs > 0) {
+                item._lastUpdatedMs = Math.max(Number(item._lastUpdatedMs || 0), incomingUpdatedMs);
+            }
             changed = true;
         };
 
@@ -3624,6 +3657,9 @@
             if (!p || !p.id) return;
             const live = idxMap[p.id];
             if (!live || !live.price) return;
+            if (!forceOverwrite && Number.isFinite(p._lastUpdatedMs) && p._lastUpdatedMs > 0 && Number.isFinite(incomingUpdatedMs) && incomingUpdatedMs < p._lastUpdatedMs) {
+                return;
+            }
             const pref = p.prefix || '';
             const suff = p.suffix || '';
             const isUp = Number(live.chg) >= 0;
@@ -3634,6 +3670,9 @@
             p.up = isUp;
             if (live.high52) p.sub = `52주 최고 ${pref}${fmtN(live.high52)}${suff}`;
             if (live.marketStatus) p.apiStatus = live.marketStatus;
+            if (Number.isFinite(incomingUpdatedMs) && incomingUpdatedMs > 0) {
+                p._lastUpdatedMs = Math.max(Number(p._lastUpdatedMs || 0), incomingUpdatedMs);
+            }
             changed = true;
         };
 
@@ -3704,8 +3743,19 @@
             });
         }
 
-        const applySnapshotPayload = (data, isLiveBackend = false) => {
+        const applySnapshotPayload = (data, isLiveBackend = false, opts = {}) => {
             if (!data || !data.ok) return false;
+            const isWarmingPayload = data.warming === true;
+            const forceApply = !!(opts && opts.force);
+            const incomingMs = parseSnapshotEpochMs(data.updated_at);
+            const currentMs = parseSnapshotEpochMs(homeState.indicesUpdatedAt);
+            // [v240.1] Race-condition shield: never let a late static/stale snapshot clobber newer live indices or themes
+            if (!forceApply && !isLiveBackend) {
+                if (homeState._indicesLiveLocked) return false;
+                if (Number.isFinite(incomingMs) && Number.isFinite(currentMs) && incomingMs < currentMs) {
+                    return false;
+                }
+            }
             let updated = false;
             if (data.stocks && Object.keys(data.stocks).length > 10) {
                 const rmap = data.stocks;
@@ -3729,33 +3779,39 @@
                     });
                 });
             }
-            if (data.indices && applyLiveIndicesToGroups(data.indices)) {
+            if (data.indices && applyLiveIndicesToGroups(data.indices, { force: forceApply || (isLiveBackend && !isWarmingPayload), updatedMs: incomingMs })) {
                 updated = true;
+            }
+            if (isLiveBackend && !isWarmingPayload && data.indices && Object.keys(data.indices).length > 0) {
+                homeState._indicesLiveLocked = true;
             }
             // [v138 U-02] Broadcast live USD/KRW FX snapshot globally so TraderRoom / Pro / Suite never fall back to 1,380원
             if (data.indices && data.indices.USDKRW && Number(data.indices.USDKRW.price) >= 900) {
                 const prevFxCache = window._dajavataMarketIndicesCache;
                 const prevIsLive = !!(prevFxCache && prevFxCache._isLive);
-                if (isLiveBackend || !prevIsLive) {
+                const prevFxMs = parseSnapshotEpochMs(prevFxCache && prevFxCache.updated_at);
+                const isNewerFx = !Number.isFinite(prevFxMs) || !Number.isFinite(incomingMs) || incomingMs >= prevFxMs;
+                if ((isLiveBackend && !isWarmingPayload) || (!prevIsLive && isNewerFx)) {
                     window._dajavataMarketIndicesCache = {
                         ...(prevFxCache || {}),
                         indices: { ...((prevFxCache && prevFxCache.indices) || {}), ...data.indices },
                         updated_at: data.updated_at || (prevFxCache && prevFxCache.updated_at) || '',
-                        _isLive: !!isLiveBackend
+                        _isLive: !!(isLiveBackend && !isWarmingPayload)
                     };
                     try {
                         window.dispatchEvent(new CustomEvent('dajavata:fx-updated', {
-                            detail: { rate: Number(data.indices.USDKRW.price), updatedAt: data.updated_at || '', isLive: !!isLiveBackend }
+                            detail: { rate: Number(data.indices.USDKRW.price), updatedAt: data.updated_at || '', isLive: !!(isLiveBackend && !isWarmingPayload) }
                         }));
                     } catch (e) {}
                 }
             }
-            if (Array.isArray(data.topThemes) && data.topThemes.length >= 2) {
+            if (Array.isArray(data.topThemes) && data.topThemes.length >= 2 && (isLiveBackend || !homeState._indicesLiveLocked)) {
                 homeState.liveTopThemes = data.topThemes.slice(0, 4);
                 updated = true;
             }
-            const isWarmingPayload = data.warming === true;
-            if (data.updated_at && (!isWarmingPayload || !homeState.indicesUpdatedAt) && (!homeState.indicesUpdatedAt || String(data.updated_at) >= String(homeState.indicesUpdatedAt))) {
+            const isNewerUpdatedAt = !homeState.indicesUpdatedAt
+                || (Number.isFinite(incomingMs) && Number.isFinite(currentMs) ? incomingMs >= currentMs : String(data.updated_at) >= String(homeState.indicesUpdatedAt));
+            if (data.updated_at && isNewerUpdatedAt) {
                 homeState.indicesUpdatedAt = String(data.updated_at);
                 if (isLiveBackend && !isWarmingPayload) {
                     window._mainHomeLiveUpdatedAt = String(data.updated_at);
@@ -3774,7 +3830,7 @@
             const isLocalHost = (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
             const isSnapFresh = (snap) => {
                 if (!snap || !snap.indices || !snap.updated_at) return false;
-                const ts = Date.parse(String(snap.updated_at).replace(' ', 'T') + '+09:00');
+                const ts = parseSnapshotEpochMs(snap.updated_at);
                 return Number.isFinite(ts) && (Date.now() - ts) < (90 * 60 * 1000);
             };
             const localFetchP = (!forceFetch && window._dajavataMarketIndicesPromise)
@@ -3785,16 +3841,25 @@
             if (!forceFetch && !window._dajavataMarketIndicesPromise) window._dajavataMarketIndicesPromise = localFetchP;
             localFetchP
                 .then(async (localSnap) => {
-                    if (localSnap && localSnap.indices) window._dajavataMarketIndicesCache = localSnap;
+                    if (localSnap && localSnap.indices) {
+                        const prevGlobalIdx = window._dajavataMarketIndicesCache;
+                        const prevMs = parseSnapshotEpochMs(prevGlobalIdx && prevGlobalIdx.updated_at);
+                        const locMs = parseSnapshotEpochMs(localSnap.updated_at);
+                        if (!(prevGlobalIdx && prevGlobalIdx._isLive) && (!Number.isFinite(prevMs) || !Number.isFinite(locMs) || locMs >= prevMs)) {
+                            window._dajavataMarketIndicesCache = localSnap;
+                        }
+                    }
                     let bestSnap = (localSnap && localSnap.indices) ? localSnap : null;
-                    if (!isLocalHost && (!bestSnap || !isSnapFresh(bestSnap))) {
+                    const curLiveFresh = homeState._indicesLiveLocked
+                        || (Number.isFinite(parseSnapshotEpochMs(homeState.indicesUpdatedAt)) && (Date.now() - parseSnapshotEpochMs(homeState.indicesUpdatedAt)) < (90 * 60 * 1000));
+                    if (!isLocalHost && !curLiveFresh && (!bestSnap || !isSnapFresh(bestSnap))) {
                         const rawSnap = await fetch(`https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/market_indices_cache.json?t=${cbIdx}`, { cache: 'no-cache' })
                             .then(r => r.ok ? r.json() : null).catch(() => null);
                         if (rawSnap && rawSnap.indices && (!bestSnap || String(rawSnap.updated_at || '') > String(bestSnap.updated_at || ''))) {
                             bestSnap = rawSnap;
                         }
                     }
-                    if (bestSnap && applySnapshotPayload(bestSnap, false)) {
+                    if (bestSnap && !homeState._indicesLiveLocked && applySnapshotPayload(bestSnap, false)) {
                         const box = document.getElementById('main-home-dashboard');
                         if (isMainHomeVisible(box)) {
                             renderMainHomeDashboardSafe(true);
@@ -3880,7 +3945,7 @@
                         } catch (e) {}
                     }
                 }
-                const updated = applySnapshotPayload(data, !isWarmingSeed);
+                const updated = applySnapshotPayload(data, !isWarmingSeed, { force: !!forceFetch });
                 const box = document.getElementById('main-home-dashboard');
                 if (updated && isMainHomeVisible(box)) {
                     renderMainHomeDashboardSafe(!forceFetch);

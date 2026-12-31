@@ -8,6 +8,7 @@ import argparse
 import datetime
 import functools
 import http.server
+import json
 import pathlib
 import socketserver
 import sys
@@ -84,7 +85,7 @@ def main() -> int:
             with urllib.request.urlopen(urllib.request.Request(f"{base}/sw.js", headers=hdrs), timeout=20) as r:
                 body = r.read().decode("utf-8", errors="ignore")
                 cc = ", ".join(r.headers.get_all("Cache-Control") or [])
-            check("LIVE /sw.js single Cache-Control & dajavata-static-v247", ("max-age=0" in cc) and ("max-age=86400" not in cc) and ("dajavata-static-v247" in body), f"cc={cc!r}")
+            check("LIVE /sw.js single Cache-Control & dajavata-static-v248", ("max-age=0" in cc) and ("max-age=86400" not in cc) and ("dajavata-static-v248" in body), f"cc={cc!r}")
         except Exception as e:
             check("LIVE /sw.js check", False, str(e))
 
@@ -111,6 +112,91 @@ def main() -> int:
                 });
                 """
             )
+
+            # 0. v240.1 Home US Index Sparkline Monotonic Freshness Guard (local race-condition sim & live fresh-curve check)
+            if not is_live:
+                # Simulate fast live heatmap-live (05:27 KST, 16 bars) followed 500ms later by stale static snapshot (23:42 KST, 13 bars)
+                stale_ts = [1798727400 + i * 60 for i in range(13)]
+                stale_ser = [24670.34 - i * 8.5 for i in range(13)]
+                live_ts = [1798727400 + i * 1400 for i in range(15)] + [1798748819]
+                live_ser = [24531.88 - i * 3.2 for i in range(16)]
+                def _handle_hm(route):
+                    route.fulfill(
+                        status=200,
+                        content_type="application/json",
+                        body=json.dumps({
+                            "ok": True,
+                            "warming": True,
+                            "updated_at": "2027-01-01 05:27:06",
+                            "stocks": {"005930": {"price": 179000, "chg": -2.56, "marcap_eok": 10465000}},
+                            "indices": {
+                                "NASDAQ": {
+                                    "price": 24482.29, "chg": -247.53, "chgPct": -1.00, "prev": 24729.82,
+                                    "high": 24704.32, "low": 24429.38, "high52": 27722.75, "low52": 20690.25,
+                                    "series": live_ser, "seriesTs": live_ts,
+                                    "sessionStart": 1798727400, "sessionEnd": 1798750800,
+                                },
+                                "USDKRW": {"price": 1328.70, "chg": -7.80, "chgPct": -0.58},
+                            },
+                        }),
+                    )
+                def _handle_stale(route):
+                    import time as _t
+                    _t.sleep(0.55)
+                    route.fulfill(
+                        status=200,
+                        content_type="application/json",
+                        body=json.dumps({
+                            "ok": True,
+                            "updated_at": "2026-12-31 23:42:40",
+                            "indices": {
+                                "NASDAQ": {
+                                    "price": 24559.18, "chg": -170.64, "chgPct": -0.69, "prev": 24729.82,
+                                    "high": 24704.32, "low": 24551.41, "high52": 27722.75, "low52": 20690.25,
+                                    "series": stale_ser, "seriesTs": stale_ts,
+                                    "sessionStart": 1798727400, "sessionEnd": 1798750800,
+                                },
+                                "USDKRW": {"price": 1336.50, "chg": 0.0, "chgPct": 0.0},
+                            },
+                        }),
+                    )
+                page.route("**/api/market/heatmap-live*", _handle_hm)
+                page.route("**/data/market_indices_cache.json*", _handle_stale)
+                page.goto(f"{base_url}/", wait_until="domcontentloaded", timeout=35000)
+                page.wait_for_timeout(1600)
+                race_chk = page.evaluate(
+                    """() => {
+                        const w = [...document.querySelectorAll('.mh-idx-svg-wrap[data-uplot-series]')].find(el => (el.getAttribute('data-uplot-name') || '').includes('나스닥'));
+                        if (!w) return { ok: false };
+                        const ser = (w.getAttribute('data-uplot-series') || '').split(',').filter(Boolean);
+                        const ts = (w.getAttribute('data-uplot-ts') || '').split(',').map(Number).filter(Number.isFinite);
+                        return { ok: ser.length === 16 && ts[ts.length - 1] === 1798748819, len: ser.length, tailTs: ts[ts.length - 1] || 0 };
+                    }"""
+                )
+                page.unroute("**/api/market/heatmap-live*", _handle_hm)
+                page.unroute("**/data/market_indices_cache.json*", _handle_stale)
+                check("v240.1 Late stale static snapshot NEVER rolls back live 16-bar NASDAQ sparkline", race_chk.get("ok") is True, str(race_chk))
+            else:
+                page.goto(f"{base_url}/", wait_until="domcontentloaded", timeout=35000)
+                page.wait_for_timeout(4500)
+                live_us = page.evaluate(
+                    """() => {
+                        const out = {};
+                        document.querySelectorAll('.mh-idx-svg-wrap[data-uplot-series]').forEach(w => {
+                            const nm = w.getAttribute('data-uplot-name') || '';
+                            if (nm.includes('나스닥') || nm.includes('S&P') || nm.includes('반도체')) {
+                                const ts = (w.getAttribute('data-uplot-ts') || '').split(',').map(Number).filter(Number.isFinite);
+                                const s0 = Number(w.getAttribute('data-uplot-sstart') || 0);
+                                const s1 = Number(w.getAttribute('data-uplot-send') || 0);
+                                const spanPct = (s1 > s0 && ts.length >= 2) ? Math.round(((ts[ts.length - 1] - s0) / (s1 - s0)) * 100) : 0;
+                                out[nm] = { cnt: ts.length, tailTs: ts[ts.length - 1] || 0, spanPct };
+                            }
+                        });
+                        return out;
+                    }"""
+                )
+                all_span_ok = len(live_us) == 3 and all(v["cnt"] >= 14 and v["spanPct"] >= 50 for v in live_us.values())
+                check("v240.1 LIVE Home US sparklines (NASDAQ/S&P500/SOX) show full live curve (never rolled back to 3%)", all_span_ok, str(live_us))
 
             # 1. UP-08 Screener Share URL & TOP3 X-Ray buttons + URL filter hydration
             page.goto(f"{base_url}/?view=screener&scr_mkt=KR&scr_q=삼성", wait_until="domcontentloaded", timeout=35000)

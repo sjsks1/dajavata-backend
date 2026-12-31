@@ -115,12 +115,12 @@ def main():
                 body = resp.read().decode("utf-8", errors="ignore")
                 cc = ", ".join(resp.headers.get_all("Cache-Control") or [])
             check(
-                "LIVE /sw.js single Cache-Control & dajavata-static-v247",
-                ("max-age=0" in cc) and ("max-age=86400" not in cc) and ("dajavata-static-v247" in body),
+                "LIVE /sw.js single Cache-Control & dajavata-static-v248",
+                ("max-age=0" in cc) and ("max-age=86400" not in cc) and ("dajavata-static-v248" in body),
                 f"cc={cc!r}",
             )
         except Exception as e:
-            check("LIVE /sw.js single Cache-Control & dajavata-static-v247", False, str(e))
+            check("LIVE /sw.js single Cache-Control & dajavata-static-v248", False, str(e))
 
         try:
             req = urllib.request.Request(f"{base}/", headers=hdrs)
