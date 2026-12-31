@@ -229,7 +229,9 @@ jobs:
               dajavata/dist/data/post_images \
               dajavata/dist/data/company_images \
               dajavata/dist/sitemap.xml \
-              dajavata/dist/rss.xml; do
+              dajavata/dist/rss.xml \
+              dajavata/dist/llms.txt \
+              dajavata/dist/llms-full.txt; do
               git checkout origin/main -- "$cms_p" 2>/dev/null || true
             done
             for cf in books_db.json insights_db.json learning_db.json company_db.json formula_library.json; do
