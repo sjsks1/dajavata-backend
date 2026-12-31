@@ -221,6 +221,7 @@ def run_tests(base_url: str, is_live: bool = False):
             if (li) li.click();
         }""")
         page.wait_for_function("() => document.querySelectorAll('.pro-basket-chk').length >= 2", timeout=20000)
+        page.wait_for_timeout(500)
         basket_ok = page.evaluate("""() => {
             const chks = Array.from(document.querySelectorAll('.pro-basket-chk'));
             if (chks.length < 2) return { ok: false, cnt: chks.length };
@@ -282,12 +283,13 @@ def run_tests(base_url: str, is_live: bool = False):
         # ------------------------------------------------------------------
         if is_live:
             import urllib.request
-            with urllib.request.urlopen(f"{base_url}/sw.js", timeout=15) as resp:
+            sw_req = urllib.request.Request(f"{base_url}/sw.js", headers={"User-Agent": "DAJAVATA-Verify/234", "Cache-Control": "no-cache"})
+            with urllib.request.urlopen(sw_req, timeout=15) as resp:
                 cc_hdrs = resp.headers.get_all("Cache-Control") or []
                 cc_joined = ", ".join(cc_hdrs)
                 body = resp.read().decode("utf-8", errors="ignore")
-            sw_ok = ("max-age=0" in cc_joined) and ("max-age=86400" not in cc_joined) and ("dajavata-static-v239" in body)
-            check("T12 Live /sw.js single Cache-Control (no max-age=86400) & v239 (B05)", sw_ok, f"Cache-Control={cc_joined!r}")
+            sw_ok = ("max-age=0" in cc_joined) and ("max-age=86400" not in cc_joined) and ("dajavata-static-v240" in body)
+            check("T12 Live /sw.js single Cache-Control (no max-age=86400) & v240 (B05)", sw_ok, f"Cache-Control={cc_joined!r}")
 
         browser.close()
 

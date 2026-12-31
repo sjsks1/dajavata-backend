@@ -1263,7 +1263,7 @@
             };
             window.ensureTraderRoomLoaded = function () {
                 if (window.TraderRoom && !window.TraderRoom.__isStub) return Promise.resolve(window.TraderRoom);
-                return loadModuleOnce('trader', ['dajavata_suite.js?v=55', 'trader_room.js?v=83'], function () { return window.TraderRoom; });
+                return loadModuleOnce('trader', ['dajavata_suite.js?v=55', 'trader_room.js?v=84'], function () { return window.TraderRoom; });
             };
             window.ensureQuantHubLoaded = function () {
                 if (window.QuantHub && !window.QuantHub.__isStub && window.QuantHubProV169 && window.CryptoDeskV170) return Promise.resolve(window.QuantHub);

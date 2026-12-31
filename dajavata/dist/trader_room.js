@@ -9886,7 +9886,12 @@
             const v = sp.get('view');
             if (v === 'trader' || v === 'trader-room') {
                 const tab = sp.get('tab') || 'trader-today';
+                const bootSeq = Number(window._dajavataNavSeq || 0);
                 setTimeout(() => {
+                    // [v234.1] 지연 로드 직후 다른 뷰로 빠르게 전환한 경우 80ms 타이머가 화면을 탈취하지 않도록 _dajavataNavSeq + URL 이중 가드
+                    if (Number(window._dajavataNavSeq || 0) !== bootSeq) return;
+                    const curV = new URLSearchParams(window.location.search).get('view');
+                    if (curV !== 'trader' && curV !== 'trader-room') return;
                     const ws = document.getElementById('trader-workspace-container');
                     if (window.TraderRoom.currentView === tab && ws && ws.style.display !== 'none') return;
                     window.TraderRoom.navigate(tab, {}, { skipUrlPush: true });
