@@ -31,6 +31,9 @@ jobs:
         with:
           ref: main
           fetch-depth: 10
+
+      - name: Record starting base SHA (v233 A11/U08 remote-CMS conflict guard)
+        run: echo "START_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
       
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -197,11 +200,62 @@ jobs:
           print("[CI Smoke Gate] Backend AST, split JSONs, crypto desk, 0 equity perps, 0 KR guru ETF leaks, sitemap 0-404, RSS XML & llms-full links OK")
           PY
 
-      - name: Commit and push if changed
+      - name: Commit and push if changed (v233 A11/U08 Remote-CMS-First Guard)
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
-          PUBLIC_FILES="theme_cache.json all_stocks.json theme_details.json rrg_history.json market_indices_cache.json daily_briefing.json quant_hub_cache.json quant_hub_kr.json quant_hub_us.json quant_hub_calendar.json market_note_cache.json news_wire_cache.json news_ticker.json us_candles.json crypto_desk_cache.json formula_library.json insights_db.json company_db.json learning_db.json books_db.json math_db.json"
+
+          # [v233 A11/U08] Before staging/pushing, fetch origin/main; if a CMS article was published concurrently,
+          # restore origin/main's latest CMS DBs/static pages/images first, re-run generate_seo_pages.py, and verify 0 post IDs lost.
+          git fetch origin main
+          REMOTE_SHA="$(git rev-parse origin/main)"
+          if [ "$REMOTE_SHA" != "${START_SHA:-}" ]; then
+            echo "::notice::origin/main advanced ($START_SHA -> $REMOTE_SHA) during pipeline run; preserving remote CMS before commit"
+            for cms_p in \
+              dajavata/dist/data/books_db.json \
+              dajavata/dist/data/insights_db.json \
+              dajavata/dist/data/learning_db.json \
+              dajavata/dist/data/company_db.json \
+              dajavata/dist/data/formula_library.json \
+              dajavata/dist/books \
+              dajavata/dist/insights \
+              dajavata/dist/learning \
+              dajavata/dist/company \
+              dajavata/dist/data/post_images \
+              dajavata/dist/data/company_images \
+              dajavata/dist/sitemap.xml \
+              dajavata/dist/rss.xml; do
+              git checkout origin/main -- "$cms_p" 2>/dev/null || true
+            done
+            for cf in books_db.json insights_db.json learning_db.json company_db.json formula_library.json; do
+              if [ -f "dajavata/dist/data/$cf" ]; then
+                cp "dajavata/dist/data/$cf" "data/$cf"
+                cp "dajavata/dist/data/$cf" "dajavata_backend/data/$cf"
+              fi
+            done
+            if [ "${SEO_OK:-0}" = "1" ]; then
+              python dajavata_backend/generate_seo_pages.py || { echo "::error::Re-run generate_seo_pages.py failed after remote CMS sync"; exit 1; }
+            fi
+          fi
+
+          # Verify every remote CMS post ID still exists locally before staging
+          python - << 'PY'
+          import json, subprocess, pathlib
+          root = pathlib.Path(".")
+          for db_rel in ("dajavata/dist/data/books_db.json", "dajavata/dist/data/insights_db.json", "dajavata/dist/data/learning_db.json", "dajavata/dist/data/company_db.json"):
+              r = subprocess.run(["git", "show", f"origin/main:{db_rel}"], capture_output=True, text=True, encoding="utf-8")
+              if r.returncode != 0 or not r.stdout.strip():
+                  continue
+              rem_ids = {str(p.get("id")) for p in (json.loads(r.stdout).get("posts") or []) if isinstance(p, dict) and p.get("id")}
+              loc_p = root / db_rel
+              loc_ids = {str(p.get("id")) for p in (json.loads(loc_p.read_text(encoding="utf-8")).get("posts") or []) if isinstance(p, dict) and p.get("id")} if loc_p.is_file() else set()
+              missing = rem_ids - loc_ids
+              assert not missing, f"Blocked push — remote CMS post IDs missing in {db_rel}: {sorted(missing)[:5]}"
+          print("[v233 U08] Verified 100% remote CMS post IDs preserved.")
+          PY
+
+          # Stage ONLY market pipeline JSONs + generated SEO artifacts (PUBLIC_FILES whitelist — never clobber concurrent CMS DB commits)
+          PUBLIC_FILES="theme_cache.json all_stocks.json theme_details.json rrg_history.json market_indices_cache.json daily_briefing.json quant_hub_cache.json quant_hub_kr.json quant_hub_us.json quant_hub_calendar.json market_note_cache.json news_wire_cache.json news_ticker.json us_candles.json crypto_desk_cache.json"
           for f in $PUBLIC_FILES; do
             [ -f "data/$f" ] && git add "data/$f" || true
             [ -f "dajavata_backend/data/$f" ] && git add "dajavata_backend/data/$f" || true
@@ -222,7 +276,7 @@ jobs:
             git commit -m "Auto-update theme data [skip ci]"
             PUSH_OK=0
             for _attempt in 1 2 3; do
-              if git pull --rebase -X theirs --autostash origin main && git push origin HEAD:main; then
+              if git pull --rebase --autostash origin main && git push origin HEAD:main; then
                 PUSH_OK=1
                 break
               fi
