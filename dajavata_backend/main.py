@@ -14,6 +14,7 @@ import secrets
 import threading
 import re
 import shutil
+import tempfile
 import http.cookiejar
 import requests
 from requests.adapters import HTTPAdapter as _HTTPAdapter
@@ -650,9 +651,9 @@ def sanitize_html_content(raw_html: str) -> str:
     cleaned = re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f]+', ' ', cleaned)
 
     def _decode_all_entities(s: str) -> str:
-        # Normalize semicolon-less hex/decimal HTML5 numeric character references before html.unescape
-        s2 = re.sub(r'&#[xX]([0-9a-fA-F]{1,6});?', lambda m: chr(min(int(m.group(1), 16), 0x10FFFF)), s)
-        s2 = re.sub(r'&#([0-9]{1,7});?', lambda m: chr(min(int(m.group(1), 10), 0x10FFFF)), s2)
+        # [v239 F02] Normalize HTML5 numeric character references including arbitrary leading zeros (&#x0000003a;, &#00000058;)
+        s2 = re.sub(r'&#[xX]0*([0-9a-fA-F]+);?', lambda m: chr(min(int(m.group(1), 16), 0x10FFFF)), s)
+        s2 = re.sub(r'&#0*([0-9]+);?', lambda m: chr(min(int(m.group(1), 10), 0x10FFFF)), s2)
         return _html_lib.unescape(s2)
 
     def _scrub_uri_attr(m):
@@ -699,9 +700,9 @@ def sanitize_html_content(raw_html: str) -> str:
             cleaned,
             flags=re.IGNORECASE | re.DOTALL,
         )
-        # 2. 닫히지 않은 위험/메타 단일 태그 제거
+        # 2. 닫히지 않은 위험/메타 단일 태그 제거 ([v239 F02] EOF 미닫힘 태그 <script ... 도 차단)
         cleaned = re.sub(
-            r'<\s*/?\s*(script|iframe|object|embed|applet|svg|math|form|style|meta|base|link|input|button|textarea|template)[^>]*>',
+            r'<\s*/?\s*(script|iframe|object|embed|applet|svg|math|form|style|meta|base|link|input|button|textarea|template)[^>]*(?:>|$)',
             '',
             cleaned,
             flags=re.IGNORECASE,
@@ -2265,7 +2266,9 @@ def get_stocks_fundamentals(request: Request, response: Response):
 def _load_stocks_fundamentals_locked(response: Response, now: float):
     global _live_fundamentals_time, _live_fundamentals_encoded
 
+    tmp_raw_path = os.path.join(tempfile.gettempdir(), 'dajavata_all_stocks_raw.json')
     candidate_paths = [
+        tmp_raw_path,
         'data/all_stocks.json',
         'dajavata_backend/data/all_stocks.json',
         '../data/all_stocks.json',
@@ -2276,17 +2279,18 @@ def _load_stocks_fundamentals_locked(response: Response, now: float):
     existing_stock_files.sort(key=lambda x: os.path.getmtime(x), reverse=True)
     file_path = existing_stock_files[0] if existing_stock_files else None
 
-    # [v150 P1-24 / v235 S11] Check GitHub Raw with 10-min ETag cooldown (Render keeps lightweight ts/etag metadata even after dropping payload)
+    # [v150 P1-24 / v235 S11 / v239 F08] Check GitHub Raw with 10-min ETag cooldown & atomic /tmp persistence on Render (0 extra RAM, no revert to stale deploy disk)
     raw_stocks_data = None
+    has_tmp_raw = os.path.exists(tmp_raw_path) and os.path.getsize(tmp_raw_path) > 1000
     try:
         raw_entry = _get_raw_etag_cache("all_stocks.json")
-        if raw_entry and (now - float(raw_entry.get("ts") or 0) < 600.0):
+        if raw_entry and (now - float(raw_entry.get("ts") or 0) < 600.0) and (raw_entry.get("data") is not None or has_tmp_raw):
             if raw_entry.get("data") is not None:
                 raw_stocks_data = raw_entry.get("data")
-            # Else on Render with stripped payload: honor 10-min cooldown & fall back to local disk without re-downloading Raw every 60s
+            # Else on Render with stripped payload: honor 10-min cooldown & read freshest /tmp persisted GitHub Raw file
         else:
             hdrs = {"User-Agent": "DAJAVATA-Backend/1.0"}
-            if raw_entry and raw_entry.get("etag"):
+            if raw_entry and raw_entry.get("etag") and (raw_entry.get("data") is not None or has_tmp_raw):
                 hdrs["If-None-Match"] = raw_entry["etag"]
             rr = _FAST_HTTP_SESSION.get(f"{_GITHUB_RAW_DATA_BASE}/all_stocks.json", headers=hdrs, timeout=4)
             if rr.status_code == 304 and raw_entry:
@@ -2298,6 +2302,13 @@ def _load_stocks_fundamentals_locked(response: Response, now: float):
                 if isinstance(parsed_st, list) and len(parsed_st) > 50:
                     _set_raw_etag_cache("all_stocks.json", now, rr.headers.get("ETag") or "", parsed_st)
                     raw_stocks_data = parsed_st
+                    try:
+                        _tmp_part = tmp_raw_path + ".tmp"
+                        with open(_tmp_part, "w", encoding="utf-8") as _tf:
+                            json.dump(parsed_st, _tf, ensure_ascii=False, separators=(",", ":"))
+                        os.replace(_tmp_part, tmp_raw_path)
+                    except Exception:
+                        pass
     except Exception:
         fb_entry = _get_raw_etag_cache("all_stocks.json")
         if fb_entry and fb_entry.get("data") is not None:
@@ -2524,7 +2535,7 @@ def get_us_stocks_realtime(request: Request, codes: str, fresh: int = 0):
         yf_to_orig = {}
         yf_syms = []
         for orig in sym_batch:
-            yfs = orig.replace(".", "-")
+            yfs = _to_yahoo_symbol(orig)
             yf_to_orig[yfs] = orig
             yf_syms.append(yfs)
         q_syms = urllib.parse.quote(",".join(yf_syms), safe=",")
@@ -2570,7 +2581,7 @@ def get_us_stocks_realtime(request: Request, codes: str, fresh: int = 0):
         return batch_out
 
     def _fetch_one_us(sym):
-        yf_sym = sym.replace(".", "-")
+        yf_sym = _to_yahoo_symbol(sym)
         enc_sym = urllib.parse.quote(yf_sym)
         for host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
             url = f"https://{host}/v8/finance/chart/{enc_sym}?interval=1d&range=1d"
@@ -3372,7 +3383,7 @@ def _fetch_stock_briefing_uncached(clean_code: str, now_ts: float):
 
     if not is_korean:
         base_sym = clean_code.split(".")[0] if clean_code.endswith((".O", ".N", ".K", ".A")) else clean_code
-        yf_sym = base_sym.replace(".", "-")
+        yf_sym = _to_yahoo_symbol(base_sym)
         us_headers = {'User-Agent': headers['User-Agent']}
 
         def _us_chart_meta():
@@ -4208,6 +4219,42 @@ def _us_eastern_tz_for_ts(ts: float) -> datetime.timezone:
     return datetime.timezone(datetime.timedelta(hours=-4 if (dst_start <= dt_utc < dst_end) else -5))
 
 
+def _to_yahoo_symbol(sym: str) -> str:
+    """[v239 F10] Convert only US single-letter share classes (BRK.B -> BRK-B) while preserving exchange suffixes (.KS, .MI, .LS, .NYB, .HK, .T)."""
+    return re.sub(r"^([A-Z]{1,5})\.([A-Z])$", r"\1-\2", str(sym or "").strip().upper())
+
+
+def _resolve_yahoo_bar_tz(meta0: Optional[Dict[str, Any]], ts: float):
+    """[v239 F01] Resolve exchange timezone for Yahoo chart bars so non-US indices/FX (^KS11, ^KQ11, ^N225, KRW=X) never shift back -1 day/month/year."""
+    tz_name = str((meta0 or {}).get("exchangeTimezoneName") or "").strip()
+    if not tz_name or tz_name in ("America/New_York", "US/Eastern"):
+        return _us_eastern_tz_for_ts(ts)
+    try:
+        from zoneinfo import ZoneInfo
+        return ZoneInfo(tz_name)
+    except Exception:
+        pass
+    _known_offsets = {
+        "Asia/Seoul": 9 * 3600,
+        "Asia/Tokyo": 9 * 3600,
+        "Asia/Hong_Kong": 8 * 3600,
+        "Asia/Taipei": 8 * 3600,
+        "Asia/Shanghai": 8 * 3600,
+        "Asia/Singapore": 8 * 3600,
+        "UTC": 0,
+        "Etc/UTC": 0,
+    }
+    if tz_name in _known_offsets:
+        return datetime.timezone(datetime.timedelta(seconds=_known_offsets[tz_name]))
+    gmtoff = (meta0 or {}).get("gmtoffset")
+    if gmtoff is not None:
+        try:
+            return datetime.timezone(datetime.timedelta(seconds=int(gmtoff)))
+        except Exception:
+            pass
+    return _us_eastern_tz_for_ts(ts)
+
+
 def _resample_daily_period(bars: list, periodType: str, vol_key: str = "volume", price_digits: int = 4) -> list:
     """일봉 리스트를 weekCandle / monthCandle / yearCandle로 정확히 집계"""
     if not bars or periodType not in ("weekCandle", "week", "monthCandle", "month", "yearCandle", "year"):
@@ -4756,7 +4803,7 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle", chart_
                 yf_ticker = urllib.parse.quote(ticker)
             else:
                 base_ticker = ticker.split('.')[0] if ticker.endswith(('.O', '.N', '.K', '.A')) else ticker
-                yf_ticker = base_ticker.replace('.', '-')
+                yf_ticker = urllib.parse.quote(_to_yahoo_symbol(base_ticker))
 
             # 1차: Yahoo Finance v8 Chart API (전 세계 모든 미국 주식·ETF 6,000+ 실시간 지원 — 일봉 기본 5년/온디맨드 10년 + 주봉 20년 + 월봉 전체(3mo 강제축소 시 30y 정통월봉 폴백) + 전 분/시봉 1m~8h)
             yf_interval = "1d"
@@ -4858,7 +4905,8 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle", chart_
                                             "volume": v_val
                                         })
                                     else:
-                                        dt_obj = datetime.datetime.fromtimestamp(ts, tz=_us_eastern_tz_for_ts(ts))
+                                        # [v239 F01] Use actual security exchange timezone (Asia/Seoul, Asia/Tokyo, Europe/London, etc.) so non-US indices/FX never shift back -1 day/month/year
+                                        dt_obj = datetime.datetime.fromtimestamp(ts, tz=_resolve_yahoo_bar_tz(meta0, ts))
                                         d_str = dt_obj.strftime("%Y%m%d")
                                         bar_obj = {
                                             "localDate": d_str,
@@ -4928,7 +4976,8 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle", chart_
                     pass
 
             # 2차: 네이버 해외 증권 포맷 후보 (.O = 나스닥, .N = 뉴욕, .A = 아멕스, .K = 아르카)
-            naver_pt = periodType if periodType in ("dayCandle", "weekCandle", "monthCandle", "yearCandle", "day") else "dayCandle"
+            _pt_norm = {"week": "weekCandle", "month": "monthCandle", "year": "yearCandle"}.get(periodType, periodType)
+            naver_pt = _pt_norm if _pt_norm in ("dayCandle", "weekCandle", "monthCandle", "yearCandle", "day") else "dayCandle"
             candidates = [f"{base_ticker}.O", f"{base_ticker}.N", f"{base_ticker}.A", f"{base_ticker}.K", ticker]
             for cand in candidates:
                 url = f"https://api.stock.naver.com/chart/foreign/item/{cand}?periodType={naver_pt}"
@@ -4937,6 +4986,9 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle", chart_
                     if r.status_code == 200:
                         data = r.json()
                         if data.get('priceInfos') and len(data['priceInfos']) > 0:
+                            if us_intra_spec is not None and naver_pt == "dayCandle":
+                                data["actualPeriod"] = "dayCandle"
+                                data["periodFallback"] = True
                             return data
                 except Exception:
                     pass

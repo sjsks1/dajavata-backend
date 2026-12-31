@@ -367,13 +367,8 @@ body.light-theme #sb-flow-summary-badge[style*="#34d399"] { color: #047857 !impo
 body.light-theme #qh-cal-beat-summary span[style*="#38bdf8"],
 body.light-theme #qh-cal-macro-rx-strip strong[style*="#38bdf8"],
 body.light-theme .mn-kpi-val[style*="#38bdf8"],
-body.light-theme .mn-card span[style*="#38bdf8"],
-body.light-theme #sb-flow-summary-badge[style*="#38bdf8"] { color: #0369a1 !important; }
+body.light-theme .mn-card span[style*="#38bdf8"] { color: #0369a1 !important; }
 body.light-theme .mn-card small[style*="#f59e0b"] { color: #b45309 !important; }
-body.light-theme #sb-price-hero[style*="#f87171"],
-body.light-theme #sb-price-hero[style*="#ef4444"] { color: #be123c !important; }
-body.light-theme #sb-price-hero[style*="#60a5fa"] { color: #0369a1 !important; }
-body.light-theme #sb-price-hero[style*="#10b981"] { color: #047857 !important; }
 
 /* ---------- 3.5. Site-Wide Global Color Flip (Choice 1: Green↑ / Red↓ across Charts, Scanner, Pro, Suite & Market Intel) ---------- */
 body.global-colors-theme {
@@ -3503,7 +3498,9 @@ body.tv2-replay-blind #cs-chart-loading-pill {
 }
 
 /* [v230 UP-4] Floating Live Drag HUD for Pro Drawings (OLS Reg Channel / FRVP / Bar Pattern / Pitchfork) */
-body.tv2-replay-blind #cs-compare-duel-bar {
+body.tv2-replay-blind #cs-compare-duel-bar,
+body.tv2-replay-blind #cs-rp-pick-start,
+body.tv2-replay-blind #cs-trust-panel-wrap {
     display: none !important;
 }
 

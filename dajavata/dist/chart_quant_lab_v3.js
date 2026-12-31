@@ -504,7 +504,9 @@
             signals,
             bias,
             summary: `사선저항 ${resTxt} · 사선지지 ${supTxt} · 확정돌파 ${signals.length}회`,
-            detailText: lastSig ? `최근 확정 돌파: ${lastSig.label} (${dateKey(lastSig.time)})` : '확정 피벗 사선 추적 중'
+            detailText: lastSig
+                ? `최근 확정 돌파: ${lastSig.label} (${(document.body && document.body.classList.contains('tv2-replay-blind')) ? `Bar #${(lastSig.idx != null ? lastSig.idx + 1 : 0)}` : dateKey(lastSig.time)})`
+                : '확정 피벗 사선 추적 중'
         };
     }
 
@@ -1320,8 +1322,9 @@
             });
             if (Array.isArray(res.signals)) {
                 const intra = isIntradayTf(state.tf);
+                const isBlindV3 = !!(document.body && document.body.classList.contains('tv2-replay-blind'));
                 res.signals.forEach(s => {
-                    const tStr = dateKey(s.time, intra) || String(s.time || '');
+                    const tStr = isBlindV3 ? `Bar #${s.idx != null ? s.idx + 1 : 0}` : (dateKey(s.time, intra) || String(s.time || ''));
                     allSignals.push({
                         idx: s.idx,
                         time: s.time,

@@ -82,19 +82,24 @@
         const isUp = v > 0;
         // KR default: up=red, down=blue; Global flip: up=green, down=red
         let rgb;
-        if (isGlobal) {
-            rgb = isUp ? [16, 185, 129] : [239, 68, 68];
-        } else {
-            rgb = isUp ? [239, 68, 68] : [59, 130, 246];
-        }
         if (isLight) {
-            const alpha = (0.18 + intensity * 0.62).toFixed(2);
-            const fg = intensity > 0.45 ? '#ffffff' : '#0f172a';
+            if (isGlobal) {
+                rgb = isUp ? [4, 120, 87] : [185, 28, 28];
+            } else {
+                rgb = isUp ? [185, 28, 28] : [29, 78, 216];
+            }
+            const alpha = (0.16 + intensity * 0.74).toFixed(2);
+            const fg = intensity > 0.65 ? '#ffffff' : '#0f172a';
             return {
                 bg: `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha})`,
                 border: `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, 0.45)`,
                 fg
             };
+        }
+        if (isGlobal) {
+            rgb = isUp ? [16, 185, 129] : [239, 68, 68];
+        } else {
+            rgb = isUp ? [239, 68, 68] : [59, 130, 246];
         }
         const alpha = (0.24 + intensity * 0.66).toFixed(2);
         return {
@@ -959,7 +964,7 @@
                         direction: 'long',
                         targetPrice: 0,
                         stopPrice: 0,
-                        addedAt: new Date().toISOString().slice(0, 10)
+                        addedAt: new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10)
                     }, ...curList];
                 try { localStorage.setItem(WATCHLIST_KEY, JSON.stringify(next.slice(0, 60))); } catch (err) {}
                 window.dispatchEvent(new CustomEvent('dajavata:watchlist-updated'));
@@ -1513,7 +1518,9 @@
             const curCode = String(cs.getSelectedCode() || '').trim().toUpperCase();
             if (!curCode || curCode !== code) return null;
             const st = cs._debugState || (typeof cs.getState === 'function' ? cs.getState() : null);
-            if (!st || (st.timeframe && st.timeframe !== '1D' && st.timeframe !== 'dayCandle')) return null;
+            const tf = st && (st.activeTimeframe || st.timeframe);
+            const loadedCode = st && String(st.loadedStockCode || '').trim().toUpperCase();
+            if (!st || !tf || (tf !== '1D' && tf !== 'dayCandle') || st.replayMode || st.isLoadingChart || (loadedCode && loadedCode !== code)) return null;
             const closes = extractValidCloses(st.currentCandles || st.candles, HOVER_SPARK_BARS);
             return closes.length >= 5 ? closes : null;
         } catch (e) {
@@ -1783,7 +1790,7 @@
             const pbrStr = (meta && Number(meta.PBR) > 0) ? `${Number(meta.PBR).toFixed(2)}x` : '-';
             const mcStr = (meta && Number(meta.marcap) > 0)
                 ? (meta.marcap >= 1e12 ? `${(meta.marcap / 1e12).toFixed(1)}조` : `${Math.round(meta.marcap / 1e8).toLocaleString()}억`)
-                : (isCrypto && meta && Number.isFinite(meta.kimp) ? `김프 ${meta.kimp >= 0 ? '+' : ''}${meta.kimp.toFixed(2)}%` : '-');
+                : (isCrypto && meta && Number.isFinite(meta.kimp) ? `${meta.kimp >= 0 ? '+' : ''}${meta.kimp.toFixed(2)}%` : '-');
 
             card.innerHTML = `
                 <div class="tvp-hp-head">
@@ -1877,7 +1884,7 @@
                         direction: 'long',
                         targetPrice: 0,
                         stopPrice: 0,
-                        addedAt: new Date().toISOString().slice(0, 10)
+                        addedAt: new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10)
                     }, ...curList];
                 try { localStorage.setItem(WATCHLIST_KEY, JSON.stringify(next.slice(0, 60))); } catch (e) {}
                 window.dispatchEvent(new CustomEvent('dajavata:watchlist-updated'));

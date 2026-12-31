@@ -3548,9 +3548,10 @@
 
         // 2. 월별 IPO 상장 추이 (Jan ~ Dec, 2026~2027+ 동적 해넘이 대응 — v163 YR-03 연도-데이터 쌍 정합)
         const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+        const nowYearFallback = String(new Date().getFullYear());
         const targetYearStr = mkt === 'KR'
-            ? String(mf.krIpoCurrentYear || (ipoYears[ipoYears.length - 1]?.y) || 2026)
-            : String((ipoYears[ipoYears.length - 1]?.y) || 2026);
+            ? String(mf.krIpoCurrentYear || (ipoYears[ipoYears.length - 1]?.y) || nowYearFallback)
+            : String((ipoYears[ipoYears.length - 1]?.y) || nowYearFallback);
         const usMonthsMap = incFunds ? (mf.ipoMonthsAll || mf.ipoMonths || {}) : (mf.ipoMonths || {});
         const krMonthsMap = mf.krIpoMonthsByYear || {};
         let curYearStr = targetYearStr;
@@ -3559,15 +3560,17 @@
             if (Array.isArray(krMonthsMap[targetYearStr])) {
                 monthsArr = krMonthsMap[targetYearStr];
             } else {
-                curYearStr = '2026';
-                monthsArr = mf.krIpoMonths2026 || [7, 8, 9, 6, 8, 11, 9, 10, 7, 12, 7, 0];
+                const availKrYears = Object.keys(krMonthsMap).filter(y => Array.isArray(krMonthsMap[y])).sort();
+                const latestKrYear = availKrYears.length ? availKrYears[availKrYears.length - 1] : nowYearFallback;
+                curYearStr = latestKrYear;
+                monthsArr = krMonthsMap[latestKrYear] || mf.krIpoMonths2026 || [7, 8, 9, 6, 8, 11, 9, 10, 7, 12, 7, 0];
             }
         } else {
             if (Array.isArray(usMonthsMap[targetYearStr])) {
                 monthsArr = usMonthsMap[targetYearStr];
             } else {
                 const availUsYears = Object.keys(usMonthsMap).filter(y => Array.isArray(usMonthsMap[y])).sort();
-                const latestUsYear = availUsYears.length ? availUsYears[availUsYears.length - 1] : '2026';
+                const latestUsYear = availUsYears.length ? availUsYears[availUsYears.length - 1] : nowYearFallback;
                 curYearStr = latestUsYear;
                 monthsArr = usMonthsMap[latestUsYear] || [18, 24, 29, 26, 31, 28, 33, 27, 35, 36, 0, 0];
             }
@@ -4380,8 +4383,9 @@
                 const nm = tile.getAttribute('data-tvtm-name') || tk;
                 if (tk && typeof window.openInDajavataScanner === 'function') {
                     window.openInDajavataScanner(tk, nm);
-                } else if (tk && window.ChartScanner && typeof window.ChartScanner.openStock === 'function') {
-                    window.ChartScanner.openStock(tk, nm);
+                } else if (tk && window.ChartScanner && typeof window.ChartScanner.selectStock === 'function') {
+                    if (typeof window.ChartScanner.show === 'function') window.ChartScanner.show();
+                    window.ChartScanner.selectStock(tk, nm);
                 }
             });
         });
@@ -5027,4 +5031,14 @@
     } else {
         _bootQuantHubDeepLink();
     }
+    // [v239 F20] Re-render ETF Finder Heatmap on theme/global-color-flip toggle when visible
+    const _reRenderQhTheme = () => {
+        const _qhEl = document.getElementById('quant-hub-container');
+        if (!_qhEl || _qhEl.style.display === 'none' || _qhEl.offsetParent === null) return;
+        if (state.currentTab === 'quant-etf' && document.getElementById('qh-etf-heatmap-card')) {
+            render();
+        }
+    };
+    window.addEventListener('dajavata:theme-changed', _reRenderQhTheme);
+    window.addEventListener('dajavata:candle-colors-changed', _reRenderQhTheme);
 })();

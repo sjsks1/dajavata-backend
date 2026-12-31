@@ -706,12 +706,16 @@
             }
         }
         st._cwpSplitAltSeries = ws.splitAltSeries || null;
-        // [v237 R03] Transfer split MTF markers onto active split alt series when split candlestick is hidden
+        // [v237 R03 / v239 F12] Transfer split MTF markers onto active split alt series & notify horizontal price line sync
         try {
             const origSplitMarkers = (typeof cSer.markers === 'function' ? cSer.markers() : []) || [];
             if (ws.splitAltSeries && origSplitMarkers.length) {
                 ws.splitAltSeries.setMarkers(origSplitMarkers);
             }
+        } catch (e) {}
+        try {
+            st._splitMtfHorizSig = '';
+            window.dispatchEvent(new CustomEvent('dajavata:split-chart-type-changed', { detail: { chartType: t } }));
         } catch (e) {}
     }
 
@@ -1064,15 +1068,17 @@
             if (x == null || y == null || !Number.isFinite(x) || !Number.isFinite(y)) return;
             if (x < 40 || x > w - 85 || y < 14 || y > h - 30) return;
 
+            const invY = (st && st.invertPriceScale) ? true : false;
+            const placeAbove = invY ? !isHigh : isHigh;
             const text = `${isHigh ? '▲' : '▼'} ${fmtPrice(bar.val, isUs)}`;
             ctx.font = '700 11px Pretendard, sans-serif';
             const tw = ctx.measureText(text).width + 12;
             const bx = Math.min(Math.max(x + 8, 8), w - tw - 76);
-            const by = isHigh ? Math.max(6, y - 22) : Math.min(h - 46, y + 6);
+            const by = placeAbove ? Math.max(6, y - 22) : Math.min(h - 46, y + 6);
 
             ctx.beginPath();
             ctx.moveTo(x, y);
-            ctx.lineTo(bx + 4, isHigh ? by + 17 : by);
+            ctx.lineTo(bx + 4, placeAbove ? by + 17 : by);
             ctx.strokeStyle = isHigh ? colors.up : colors.down;
             ctx.lineWidth = 1;
             ctx.stroke();

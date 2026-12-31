@@ -6512,19 +6512,24 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!activeTargets) activeTargets = { entry: 0, support: 0, stop: 0, tp1: 0, tp2: 0, market: 'KOSDAQ' };
             closeBriefingModal();
             if (window.TraderRoom) {
-                const isUs = window.dajavataIsUsStock(activeStock);
+                const codeStr = String(activeStock.code || '').trim().toUpperCase();
+                const isCrypto = codeStr.startsWith('KRW-');
+                const isUs = !isCrypto && window.dajavataIsUsStock(activeStock);
                 const rawP = Number(activeTargets.entry || activeStock.current_price || 0);
-                const price = isUs ? Number(rawP.toFixed(2)) : Math.round(rawP);
-                const stopP = isUs ? Number((activeTargets.stop || rawP * 0.96).toFixed(2)) : Math.round(activeTargets.stop || rawP * 0.96);
-                const targetP = isUs ? Number((activeTargets.tp1 || rawP * 1.08).toFixed(2)) : Math.round(activeTargets.tp1 || rawP * 1.08);
+                const roundCalcPx = (v) => (typeof window.dajavataRoundAssetPrice === 'function'
+                    ? window.dajavataRoundAssetPrice(v, { code: codeStr, isUs, isCryptoKrw: isCrypto })
+                    : (isUs ? Number(Number(v).toFixed(2)) : Math.round(Number(v))));
+                const price = roundCalcPx(rawP);
+                const stopP = roundCalcPx(activeTargets.stop || rawP * 0.96);
+                const targetP = roundCalcPx(activeTargets.tp1 || rawP * 1.08);
                 updateUrlState({ view: 'trader', tab: 'trader-calc', code: activeStock.code, id: null, name: null, action: null });
                 window.TraderRoom.navigate('trader-calc', {
-                    assetType: isUs ? 'us' : 'krx',
+                    assetType: isCrypto ? 'crypto_krw' : (isUs ? 'us' : 'krx'),
                     currency: isUs ? 'USD' : 'KRW',
                     stockName: activeStock.name,
                     symbol: activeStock.code,
                     code: activeStock.code,
-                    market: isUs ? (activeStock.market || 'US') : (activeStock.market || activeTargets.market || 'KOSDAQ'),
+                    market: isCrypto ? 'UPBIT' : (isUs ? (activeStock.market || 'US') : (activeStock.market || activeTargets.market || 'KOSDAQ')),
                     atrEstimated: !!activeTargets.atrEstimated,
                     source: activeTargets.atrEstimated ? '종목 브리핑 (ATR 결측 · 3.5% 가정 기준)' : '종목 브리핑',
                     entryPrice: price,
@@ -7511,24 +7516,26 @@ document.addEventListener('DOMContentLoaded', () => {
             // 종합 기술적 관찰 배지 (무거래/정지 및 중립 YMYL 문구 준수)
             const verdictEl = document.getElementById('sb-verdict-badge');
             if (verdictEl) {
+                verdictEl.style.cssText = '';
+                verdictEl.classList.remove('sb-verdict-neutral', 'sb-verdict-hot', 'sb-verdict-bull', 'sb-verdict-oversold', 'sb-verdict-trend');
                 if (isFlatOrHalted) {
                     verdictEl.textContent = '⏸️ 거래 정지 또는 무거래 보합 구간 — 기술적 지표 산출 제한';
-                    verdictEl.style.cssText = 'background:rgba(148,163,184,0.18); color:#cbd5e1; border:1px solid rgba(148,163,184,0.4);';
+                    verdictEl.classList.add('sb-verdict-neutral');
                 } else if (rsi >= 74) {
                     verdictEl.textContent = '⚠️ 단기 과열 · 변동성 확대 관찰 (추격 유의)';
-                    verdictEl.style.cssText = 'background:rgba(239,68,68,0.18); color:#f87171; border:1px solid rgba(239,68,68,0.45);';
+                    verdictEl.classList.add('sb-verdict-hot');
                 } else if (isAligned && volRatio >= 150 && rsi >= 50 && rsi < 74) {
                     verdictEl.textContent = '🔥 수급·거래량 유입 강세 (돌파 및 눌림 관찰 구간)';
-                    verdictEl.style.cssText = 'background:rgba(16,185,129,0.18); color:#34d399; border:1px solid rgba(16,185,129,0.45);';
+                    verdictEl.classList.add('sb-verdict-bull');
                 } else if (rsi <= 38 || (stock.neglect52 !== undefined && stock.neglect52 <= 20)) {
                     verdictEl.textContent = '🛡️ 과매도 바닥 지지권 (지지선 이탈 여부 관찰)';
-                    verdictEl.style.cssText = 'background:rgba(56,189,248,0.18); color:#38bdf8; border:1px solid rgba(56,189,248,0.45);';
+                    verdictEl.classList.add('sb-verdict-oversold');
                 } else if (isAligned) {
                     verdictEl.textContent = '📈 이평선 지지 양호 (지지선 기준 추세 관찰)';
-                    verdictEl.style.cssText = 'background:rgba(59,130,246,0.18); color:#60a5fa; border:1px solid rgba(59,130,246,0.45);';
+                    verdictEl.classList.add('sb-verdict-trend');
                 } else {
                     verdictEl.textContent = '⏳ 박스권·조정 탐색 구간 (20일선 돌파·지지 여부 관찰)';
-                    verdictEl.style.cssText = 'background:rgba(148,163,184,0.16); color:#cbd5e1; border:1px solid rgba(148,163,184,0.35);';
+                    verdictEl.classList.add('sb-verdict-neutral');
                 }
             }
         }
@@ -7740,7 +7747,9 @@ document.addEventListener('DOMContentLoaded', () => {
             const targetIdx = (hoverIndex >= 0 && hoverIndex < n) ? hoverIndex : (n - 1);
             const hc = candles[targetIdx];
             const prevC = targetIdx > 0 ? candles[targetIdx - 1] : hc;
-            const chgPct = prevC.close > 0 ? (((hc.close - prevC.close) / prevC.close) * 100).toFixed(2) : '0.00';
+            const rawChgNum = prevC.close > 0 ? (((hc.close - prevC.close) / prevC.close) * 100) : 0;
+            const normChgNum = Math.abs(rawChgNum) < 0.005 ? 0 : rawChgNum;
+            const chgPctStr = `${normChgNum > 0 ? '+' : ''}${normChgNum.toFixed(2)}%`;
             const fmtVol = (v) => new Intl.NumberFormat('ko-KR').format(Math.round(v || 0));
 
             if (hoverIndex >= 0 && hoverIndex < n) {
@@ -7761,7 +7770,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 const frnStr = hc.frnRate != null && !isNaN(hc.frnRate) ? ` · 외인 ${hc.frnRate.toFixed(2)}%` : '';
                 const closeSuffix = isUsCanvas ? '' : '원';
                 tooltip.style.display = 'block';
-                tooltip.innerHTML = `<b>${dtStr}</b> &nbsp; 시: ${fmtAxis(hc.open)} &nbsp; 고: <span style="color:#f87171">${fmtAxis(hc.high)}</span> &nbsp; 저: <span style="color:#60a5fa">${fmtAxis(hc.low)}</span> &nbsp; 종: <b>${fmtAxis(hc.close)}${closeSuffix} (${chgPct >= 0 ? '+' : ''}${chgPct}%)</b> &nbsp; 거래량: ${fmtVol(hc.volume)}${frnStr}`;
+                tooltip.innerHTML = `<b>${dtStr}</b> &nbsp; 시: ${fmtAxis(hc.open)} &nbsp; 고: <span style="color:var(--pos)">${fmtAxis(hc.high)}</span> &nbsp; 저: <span style="color:var(--neg)">${fmtAxis(hc.low)}</span> &nbsp; 종: <b>${fmtAxis(hc.close)}${closeSuffix} (${chgPctStr})</b> &nbsp; 거래량: ${fmtVol(hc.volume)}${frnStr}`;
             }
         }
 
@@ -7881,7 +7890,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 const flowBadge = document.getElementById('sb-flow-summary-badge');
                 if (flowBadge) {
                     flowBadge.textContent = '미국주식 일별 시세·거래량 추이';
-                    flowBadge.style.color = '#38bdf8';
+                    flowBadge.style.color = '';
+                    flowBadge.classList.remove('sb-flow-neutral', 'sb-flow-both', 'sb-flow-frn', 'sb-flow-org', 'sb-flow-sell');
+                    flowBadge.classList.add('sb-flow-frn');
                 }
                 tbodyEl.innerHTML = recent.map((c, idx) => {
                     const prev = recent[idx + 1] || c;
@@ -8189,21 +8200,23 @@ document.addEventListener('DOMContentLoaded', () => {
                 activeDaCtx.frnNet = frnSum;
                 activeDaCtx.orgNet = orgSum;
                 if (flowBadge) {
+                    flowBadge.style.color = '';
+                    flowBadge.classList.remove('sb-flow-neutral', 'sb-flow-both', 'sb-flow-frn', 'sb-flow-org', 'sb-flow-sell');
                     if (frnSum === 0 && orgSum === 0) {
                         flowBadge.textContent = '⏸️ 수급 중립 (거래 없음)';
-                        flowBadge.style.color = '#94a3b8';
+                        flowBadge.classList.add('sb-flow-neutral');
                     } else if (frnSum > 0 && orgSum > 0) {
                         flowBadge.textContent = '🔥 최근 외인·기관 동반 쌍끌이 순매수 유입!';
-                        flowBadge.style.color = '#34d399';
+                        flowBadge.classList.add('sb-flow-both');
                     } else if (frnSum > 0) {
                         flowBadge.textContent = '📈 최근 외국인 누적 순매수 우위';
-                        flowBadge.style.color = '#38bdf8';
+                        flowBadge.classList.add('sb-flow-frn');
                     } else if (orgSum > 0) {
                         flowBadge.textContent = '🏛️ 최근 기관 누적 순매수 우위';
-                        flowBadge.style.color = '#a855f7';
+                        flowBadge.classList.add('sb-flow-org');
                     } else {
                         flowBadge.textContent = '⚠️ 최근 외인·기관 차익실현 매도 우위 (수급 확인 필요)';
-                        flowBadge.style.color = '#f87171';
+                        flowBadge.classList.add('sb-flow-sell');
                     }
                 }
             }
@@ -8305,9 +8318,12 @@ document.addEventListener('DOMContentLoaded', () => {
             const heroPriceEl = document.getElementById('sb-price-hero');
             if (heroPriceEl && price > 0) {
                 heroPriceEl.textContent = window.dajavataFormatAssetPrice(price, { code: activeStock && activeStock.code, isUs, isCryptoKrw });
+                heroPriceEl.style.color = '';
                 if (day1 != null) {
-                    const isGl = document.body.classList.contains('global-colors-theme');
-                    heroPriceEl.style.color = Number(day1) >= 0 ? (isGl ? '#10b981' : '#f87171') : (isGl ? '#ef4444' : '#60a5fa');
+                    heroPriceEl.classList.toggle('pos', Number(day1) >= 0);
+                    heroPriceEl.classList.toggle('neg', Number(day1) < 0);
+                } else {
+                    heroPriceEl.classList.remove('pos', 'neg');
                 }
             }
             const chgEl = document.getElementById('sb-change-hero');

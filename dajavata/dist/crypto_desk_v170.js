@@ -1353,8 +1353,9 @@
                 const name = tile.getAttribute('data-tvtm-name') || code;
                 if (code && typeof window.openInDajavataScanner === 'function') {
                     window.openInDajavataScanner(code, name);
-                } else if (code && window.ChartScanner && typeof window.ChartScanner.openStock === 'function') {
-                    window.ChartScanner.openStock(code, name);
+                } else if (code && window.ChartScanner && typeof window.ChartScanner.selectStock === 'function') {
+                    if (typeof window.ChartScanner.show === 'function') window.ChartScanner.show();
+                    window.ChartScanner.selectStock(code, name);
                 }
             });
         });
@@ -1399,6 +1400,12 @@
     // Cleanly tear down WebSocket when navigating away from Quant Hub
     window.addEventListener('dajavata:quant-hidden', deactivateCryptoDesk);
     window.addEventListener('beforeunload', deactivateCryptoDesk);
+    // [v239 F20] Re-render Crypto Heatmap on theme/global-color-flip toggle when visible
+    const _reRenderCryptoTheme = () => {
+        if (state.active && isDeskVisible()) renderCryptoDesk();
+    };
+    window.addEventListener('dajavata:theme-changed', _reRenderCryptoTheme);
+    window.addEventListener('dajavata:candle-colors-changed', _reRenderCryptoTheme);
 
     window.CryptoDeskV170 = {
         refresh: () => loadCryptoDeskData(true),

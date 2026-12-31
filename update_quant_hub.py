@@ -2111,8 +2111,8 @@ def main():
         "ipoMonthsAll": all_obj.get("months", {}),
         "ipoProceeds": comp_obj.get("proceeds", []),
         "ipoProceedsAll": all_obj.get("proceeds", []),
-        "ipoTotal": comp_obj.get("total", 5265),
-        "ipoTotalAll": all_obj.get("total", 6500),
+        "ipoTotal": comp_obj.get("total"),
+        "ipoTotalAll": all_obj.get("total"),
         "ipoLatest": us_ipo_latest_comp,
         "ipoLatestAll": us_ipo_latest_all,
         "mmf": mmf_series,
@@ -2301,12 +2301,11 @@ def main():
         prev_n = len(prev_v) if isinstance(prev_v, (list, dict)) else (1 if prev_v else 0)
         if (not cur_v or _dropped_too_much(cur_n, prev_n, 10)) and prev_v:
             payload["money_flow"][mf_key] = prev_v
-    if not payload["money_flow"].get("ipoYears") or (payload["money_flow"].get("ipoTotal") == 5265 and (prev_mf.get("ipoTotal") or 0) > 5265):
-        if prev_mf.get("ipoTotal"):
-            payload["money_flow"]["ipoTotal"] = prev_mf["ipoTotal"]
-    if not payload["money_flow"].get("ipoYearsAll") or (payload["money_flow"].get("ipoTotalAll") == 5265 and (prev_mf.get("ipoTotalAll") or 0) > 5265):
-        if prev_mf.get("ipoTotalAll"):
-            payload["money_flow"]["ipoTotalAll"] = prev_mf["ipoTotalAll"]
+    # [v239 F11] Preserve previous ipoTotal / ipoTotalAll when live ipo-stats failed (avoid synthetic 6500 overwrite)
+    if payload["money_flow"].get("ipoTotal") is None:
+        payload["money_flow"]["ipoTotal"] = prev_mf.get("ipoTotal") or 5265
+    if payload["money_flow"].get("ipoTotalAll") is None:
+        payload["money_flow"]["ipoTotalAll"] = prev_mf.get("ipoTotalAll") or 6500
     # [v153 P1-19] Recompute krMacroSummary.fedRate after prev_mf restoration
     restored_ff = payload["money_flow"].get("fedRate") or []
     if restored_ff and isinstance(payload["money_flow"].get("krMacroSummary"), dict):

@@ -115,29 +115,29 @@ def main():
                 body = resp.read().decode("utf-8", errors="ignore")
                 cc = ", ".join(resp.headers.get_all("Cache-Control") or [])
             check(
-                "LIVE /sw.js single Cache-Control & dajavata-static-v244",
-                ("max-age=0" in cc) and ("max-age=86400" not in cc) and ("dajavata-static-v244" in body),
+                "LIVE /sw.js single Cache-Control & dajavata-static-v245",
+                ("max-age=0" in cc) and ("max-age=86400" not in cc) and ("dajavata-static-v245" in body),
                 f"cc={cc!r}",
             )
         except Exception as e:
-            check("LIVE /sw.js single Cache-Control & dajavata-static-v244", False, str(e))
+            check("LIVE /sw.js single Cache-Control & dajavata-static-v245", False, str(e))
 
         try:
             req = urllib.request.Request(f"{base}/", headers=hdrs)
             with urllib.request.urlopen(req, timeout=20) as resp:
                 html = resp.read().decode("utf-8", errors="ignore")
             expected_assets = [
-                "app.js?v=146",
-                "community_hub.js?v=106",
-                "chart_scanner.js?v=166",
-                "chart_workspace_pro.js?v=199",
-                "chart_quant_lab.js?v=79",
-                "chart_multichart.js?v=38",
-                "chart_tv_wave2_v193.js?v=26",
-                "dajavata_pro.js?v=75",
-                "trader_room.js?v=86",
-                "quant_hub.js?v=77",
-                "news_wire.js?v=49",
+                "app.js?v=147",
+                "community_hub.js?v=107",
+                "chart_scanner.js?v=167",
+                "chart_workspace_pro.js?v=200",
+                "chart_quant_lab.js?v=80",
+                "chart_multichart.js?v=39",
+                "chart_tv_wave2_v193.js?v=27",
+                "dajavata_pro.js?v=76",
+                "trader_room.js?v=87",
+                "quant_hub.js?v=78",
+                "news_wire.js?v=50",
             ]
             missing = [a for a in expected_assets if a not in html]
             check("LIVE index.html all 11 v237 cache-busters", len(missing) == 0, f"missing={missing}")

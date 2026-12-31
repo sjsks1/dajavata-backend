@@ -2595,6 +2595,7 @@
                             <option value="252" ${xrayState.days === 252 ? 'selected' : ''}>최근 1년</option>
                             <option value="504" ${xrayState.days === 504 ? 'selected' : ''}>최근 2년</option>
                             <option value="756" ${xrayState.days === 756 ? 'selected' : ''}>최근 3년</option>
+                            <option value="1260" ${xrayState.days === 1260 ? 'selected' : ''}>최근 5년</option>
                         </select>
                     </div>
                     <div>
@@ -4209,7 +4210,7 @@
             const rc = Array.isArray(payload.rCurve) && payload.rCurve.length >= 2 ? payload.rCurve : [0, netR];
             const gx = 44, gy = 282, gw = 1112, gh = 240;
             drawRoundRect(ctx, gx, gy, gw, gh, 16);
-            ctx.fillStyle = isLight ? '#ffffff' : 'rgba(15, 23, 42, 0.85)';
+            ctx.fillStyle = isLight ? '#ffffff' : (isOled ? '#0a0a0a' : 'rgba(15, 23, 42, 0.85)');
             ctx.fill();
             ctx.strokeStyle = isLight ? '#cbd5e1' : 'rgba(56, 189, 248, 0.35)';
             ctx.stroke();
@@ -4223,7 +4224,7 @@
             ctx.setLineDash([]);
             ctx.beginPath();
             rc.forEach((v, i) => { const x = xOf(i), y = yOf(v); if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); });
-            ctx.strokeStyle = netR >= 0 ? (isLight ? '#059669' : '#34d399') : (isLight ? '#dc2626' : '#f87171');
+            ctx.strokeStyle = netR >= 0 ? posClr : negClr;
             ctx.lineWidth = 4;
             ctx.stroke();
             ctx.fillStyle = isLight ? '#1e293b' : '#e2e8f0';
@@ -4751,7 +4752,7 @@
 
             const leading = pts.filter(p => p.d3 >= 0 && p.mom >= 0).sort((a, b) => b.mom - a.mom).slice(0, 4);
             const improving = pts.filter(p => p.d3 < 0 && p.mom >= 0).sort((a, b) => b.mom - a.mom).slice(0, 3);
-            ctx.fillStyle = '#10b981'; ctx.font = '800 16px Pretendard, "Malgun Gothic", sans-serif';
+            ctx.fillStyle = isLight ? '#047857' : '#10b981'; ctx.font = '800 16px Pretendard, "Malgun Gothic", sans-serif';
             ctx.fillText('🚀 선도 국면 (Leading TOP 4)', 728, 210);
             const isGlRrg = !!(document.body && document.body.classList.contains('global-colors-theme'));
             const rrgUpClr = isGlRrg ? (isLight ? '#047857' : '#34d399') : (isLight ? '#dc2626' : '#f87171');
@@ -4764,13 +4765,13 @@
                 ctx.fillText(`${fmtPct(p.d1)} (3일 ${fmtPct(p.d3)})`, 1134, y);
                 ctx.textAlign = 'left';
             });
-            ctx.fillStyle = '#38bdf8'; ctx.font = '800 16px Pretendard, "Malgun Gothic", sans-serif';
+            ctx.fillStyle = isLight ? '#0369a1' : '#38bdf8'; ctx.font = '800 16px Pretendard, "Malgun Gothic", sans-serif';
             ctx.fillText('🌱 개선 국면 (Improving TOP 3)', 728, 394);
             improving.forEach((p, i) => {
                 const y = 426 + i * 32;
                 ctx.fillStyle = isLight ? '#0f172a' : '#f8fafc'; ctx.font = '700 15px Pretendard, "Malgun Gothic", sans-serif';
                 ctx.fillText(fitCanvasEllipsis(ctx, `${i + 1}. ${p.name}`, 280), 728, y, 280);
-                ctx.textAlign = 'right'; ctx.fillStyle = '#34d399';
+                ctx.textAlign = 'right'; ctx.fillStyle = p.d1 >= 0 ? rrgUpClr : rrgDnClr;
                 ctx.fillText(`${fmtPct(p.d1)}`, 1134, y);
                 ctx.textAlign = 'left';
             });

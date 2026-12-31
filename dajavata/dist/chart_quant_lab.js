@@ -3819,6 +3819,23 @@
     // =========================================================================
     // Canvas Overlay Drawing (Hooks cleanly into chart_scanner.js redrawDrawings)
     // =========================================================================
+    function isSeriesYInverted(series, candles) {
+        if (!series || !Array.isArray(candles)) return false;
+        for (let i = candles.length - 1; i >= 0; i--) {
+            const c = candles[i];
+            if (c && Number(c.high) > Number(c.low)) {
+                try {
+                    const yH = series.priceToCoordinate(Number(c.high));
+                    const yL = series.priceToCoordinate(Number(c.low));
+                    if (yH != null && yL != null && Number.isFinite(yH) && Number.isFinite(yL) && yH !== yL) {
+                        return yL < yH;
+                    }
+                } catch (e) {}
+            }
+        }
+        return false;
+    }
+
     function safeRoundRect(ctx, x, y, w, h, r) {
         ctx.beginPath();
         if (typeof ctx.roundRect === 'function') {
@@ -4229,24 +4246,26 @@
 
         // 2. William O'Neil Distribution Days (D) & Follow-Through Days (★ FTD)
         if (state.showOneil && state.oneil) {
+            const _onS = isSeriesYInverted(series, state.candles) ? -1 : 1;
             (state.oneil.distDays || []).forEach((d) => {
                 const x = timeScale.timeToCoordinate(d.time);
                 const y = series.priceToCoordinate(d.high);
                 if (x == null || y == null || isNaN(x) || isNaN(y) || x < 42 || x > rightX) return;
                 const bg = d.recent25 ? 'rgba(185, 28, 28, 0.92)' : 'rgba(100, 116, 139, 0.72)';
                 const br = d.recent25 ? '#f87171' : '#94a3b8';
-                drawPill(ctx, 'D', x, Math.max(12, y - 14), bg, br, '#ffffff');
+                drawPill(ctx, 'D', x, Math.max(12, Math.min(H - 12, y - 14 * _onS)), bg, br, '#ffffff');
             });
             (state.oneil.ftdDays || []).forEach((f) => {
                 const x = timeScale.timeToCoordinate(f.time);
                 const y = series.priceToCoordinate(f.low);
                 if (x == null || y == null || isNaN(x) || isNaN(y) || x < 42 || x > rightX) return;
-                drawPill(ctx, `★ FTD`, x, Math.min(H - 12, y + 16), 'rgba(6, 78, 59, 0.94)', '#fbbf24', '#fde047');
+                drawPill(ctx, `★ FTD`, x, Math.max(12, Math.min(H - 12, y + 16 * _onS)), 'rgba(6, 78, 59, 0.94)', '#fbbf24', '#fde047');
             });
         }
 
         // 3. Stockbee Momentum Burst (MB) & Episodic Pivot (EP)
         if (state.showStockbee && state.stockbee) {
+            const _sbS = isSeriesYInverted(series, state.candles) ? -1 : 1;
             const ftdTimes = new Set(
                 (state.showOneil && state.oneil && Array.isArray(state.oneil.ftdDays))
                     ? state.oneil.ftdDays.map((f) => String(f.time))
@@ -4262,7 +4281,7 @@
                     ctx,
                     isEp ? `⚡EP` : `🚀MB`,
                     x,
-                    Math.min(H - 12, y + yOffset),
+                    Math.max(12, Math.min(H - 12, y + yOffset * _sbS)),
                     isEp ? 'rgba(124, 58, 237, 0.92)' : 'rgba(2, 132, 199, 0.92)',
                     isEp ? '#c4b5fd' : '#7dd3fc',
                     '#ffffff'
@@ -5688,7 +5707,8 @@
             const isBull = fl.dir === 1;
             const txt = isBull ? '▲ ST Buy' : '▼ ST Sell';
             const tw = ctx.measureText(txt).width + 12;
-            const ty = isBull ? Math.min(H - 18, fy + 16) : Math.max(18, fy - 16);
+            const _stS = isSeriesYInverted(series, state.candles) ? -1 : 1;
+            const ty = Math.max(18, Math.min(H - 18, isBull ? (fy + 16 * _stS) : (fy - 16 * _stS)));
             ctx.fillStyle = isBull ? (isLight ? '#059669' : '#16a34a') : (isLight ? '#dc2626' : '#dc2626');
             ctx.beginPath();
             safeRoundRect(ctx, fx - tw / 2, ty - 9, tw, 18, 5);
@@ -7762,7 +7782,8 @@
                 ? 'rgba(5, 150, 105, 0.94)'
                 : (sg.alertOnly ? 'rgba(217, 119, 6, 0.94)' : 'rgba(220, 38, 38, 0.94)');
             const br = isLong ? '#6ee7b7' : (sg.alertOnly ? '#fde68a' : '#fca5a5');
-            const yPos = isLong ? Math.min(H - 14, y + 18) : Math.max(14, y - 18);
+            const _klcS = isSeriesYInverted(series, state.candles) ? -1 : 1;
+            const yPos = Math.max(14, Math.min(H - 14, isLong ? (y + 18 * _klcS) : (y - 18 * _klcS)));
             drawPill(ctx, lbl, x, yPos, bg, br, '#ffffff');
         });
 
@@ -8020,7 +8041,8 @@
                 ctx.setLineDash([]);
                 ctx.restore();
 
-                const pillY = isHigh ? Math.max(14, y - 10) : Math.min(H - 14, y + 10);
+                const _smcS = isSeriesYInverted(series, state.candles) ? -1 : 1;
+                const pillY = Math.max(14, Math.min(H - 14, isHigh ? (y - 10 * _smcS) : (y + 10 * _smcS)));
                 const pillX = Math.max(88, rightX - 66);
                 const bg = isStrong
                     ? (isHigh ? 'rgba(127, 29, 29, 0.92)' : 'rgba(6, 78, 59, 0.92)')
@@ -8055,7 +8077,8 @@
                 ctx.restore();
 
                 const midX = (x1 + x2) / 2;
-                const lblY = isEqh ? Math.max(12, y - 10) : Math.min(H - 12, y + 10);
+                const _eqS = isSeriesYInverted(series, state.candles) ? -1 : 1;
+                const lblY = Math.max(12, Math.min(H - 12, isEqh ? (y - 10 * _eqS) : (y + 10 * _eqS)));
                 drawPill(ctx, eq.kind, midX, lblY, isEqh ? 'rgba(154, 52, 18, 0.92)' : 'rgba(21, 94, 117, 0.92)', col, '#ffffff');
             });
         }
@@ -8115,12 +8138,14 @@
                 const x = timeScale.timeToCoordinate(sk.time);
                 const y = safeY(sk.dir === 'long' ? sk.low : sk.high);
                 if (x == null || y == null || x < 42 || x > rightX) return;
-                const yPos = sk.dir === 'long' ? Math.min(H - 12, y + 16) : Math.max(12, y - 16);
+                const _swSkS = isSeriesYInverted(series, state.candles) ? -1 : 1;
+                const yPos = Math.max(12, Math.min(H - 12, sk.dir === 'long' ? (y + 16 * _swSkS) : (y - 16 * _swSkS)));
                 drawPill(ctx, `Skip ${sk.score}%`, x, yPos, 'rgba(51, 65, 85, 0.78)', '#94a3b8', '#cbd5e1');
             });
         }
 
         // 3) Passed Sweep Signals (Buy XX% / Sell XX% / ⚠ 고점스윕 XX%)
+        const _swSgS = isSeriesYInverted(series, state.candles) ? -1 : 1;
         (sel.signals || []).forEach((sg) => {
             const x = timeScale.timeToCoordinate(sg.time);
             const y = safeY(sg.dir === 'long' ? sg.low : sg.high);
@@ -8129,7 +8154,7 @@
             const lbl = sg.alertOnly ? `⚠ 고점스윕 ${sg.score}%` : `${isLong ? '▲ Buy' : '▼ Sell'} ${sg.score}%`;
             const bg = isLong ? 'rgba(5, 150, 105, 0.94)' : (sg.alertOnly ? 'rgba(217, 119, 6, 0.94)' : 'rgba(219, 39, 119, 0.94)');
             const br = isLong ? '#6ee7b7' : (sg.alertOnly ? '#fde68a' : '#f9a8d4');
-            const yPos = isLong ? Math.min(H - 14, y + 18) : Math.max(14, y - 18);
+            const yPos = Math.max(14, Math.min(H - 14, isLong ? (y + 18 * _swSgS) : (y - 18 * _swSgS)));
             drawPill(ctx, lbl, x, yPos, bg, br, '#ffffff');
         });
 
@@ -8317,7 +8342,8 @@
             const y = safeY(dm.price);
             if (x == null || y == null || isNaN(x) || x < 42 || x > rightX) return;
             const isRes = dm.kind === 'res';
-            const dy = isRes ? Math.max(12, y - 12) : Math.min(H - 12, y + 12);
+            const _vsrS = isSeriesYInverted(series, state.candles) ? -1 : 1;
+            const dy = Math.max(12, Math.min(H - 12, isRes ? (y - 12 * _vsrS) : (y + 12 * _vsrS)));
             const r = 5.5;
             ctx.save();
             ctx.beginPath();
@@ -8448,12 +8474,13 @@
             ctx.setLineDash([]);
             ctx.restore();
 
+            const _fibAbS = isSeriesYInverted(series, state.candles) ? -1 : 1;
             if (xA >= 36 && xA <= rightX) {
-                drawPill(ctx, 'A', xA, w.bias === 'bull' ? Math.min(H - 14, yA + 14) : Math.max(14, yA - 14),
+                drawPill(ctx, 'A', xA, Math.max(14, Math.min(H - 14, w.bias === 'bull' ? (yA + 14 * _fibAbS) : (yA - 14 * _fibAbS))),
                     isLight ? '#334155' : '#1e293b', '#94a3b8', '#f8fafc');
             }
             if (xB >= 36 && xB <= rightX) {
-                drawPill(ctx, 'B', xB, w.bias === 'bull' ? Math.max(14, yB - 14) : Math.min(H - 14, yB + 14),
+                drawPill(ctx, 'B', xB, Math.max(14, Math.min(H - 14, w.bias === 'bull' ? (yB - 14 * _fibAbS) : (yB + 14 * _fibAbS))),
                     isLight ? '#0369a1' : '#0f172a', '#38bdf8', '#f8fafc');
             }
         }
@@ -8522,7 +8549,8 @@
                 ? 'rgba(5, 150, 105, 0.94)'
                 : (sg.alertOnly ? 'rgba(217, 119, 6, 0.94)' : 'rgba(220, 38, 38, 0.94)');
             const br = isLong ? '#6ee7b7' : (sg.alertOnly ? '#fde68a' : '#fca5a5');
-            const yPos = isLong ? Math.min(H - 14, y + 18) : Math.max(14, y - 18);
+            const _fibSgS = isSeriesYInverted(series, state.candles) ? -1 : 1;
+            const yPos = Math.max(14, Math.min(H - 14, isLong ? (y + 18 * _fibSgS) : (y - 18 * _fibSgS)));
             drawPill(ctx, `${isLong ? '▲' : (sg.alertOnly ? '⚠' : '▼')} ${sg.label}`, x, yPos, bg, br, '#ffffff');
         });
 
@@ -13978,8 +14006,9 @@
                 btCopyAudit.addEventListener('click', async () => {
                     const panelTxt = (overlay.querySelector('#cql-bt-wfa-mc-panel')?.innerText || '').replace(/📋 검증 로그 복사/g, '').trim();
                     const regTxt = (overlay.querySelector('#cql-bt-regime-strip')?.innerText || '').trim();
+                    const _isBlindLog = !!(document.body && document.body.classList.contains('tv2-replay-blind'));
                     const md = [
-                        `### 🔬 DAJAVATA 백테스트 인과 검증 로그 — ${st.name} (${st.code})`,
+                        `### 🔬 DAJAVATA 백테스트 인과 검증 로그 — ${_isBlindLog ? '🙈 블라인드 종목 (BLIND)' : `${st.name} (${st.code})`}`,
                         `- **전략**: ${cur.name || cur.key || '-'} · 거래 수: ${(cur.trades || []).length}회`,
                         regTxt ? `- **레짐 분리**: ${regTxt.replace(/\n+/g, ' | ')}` : '',
                         panelTxt ? `\n${panelTxt}` : ''
@@ -14004,15 +14033,16 @@
                             if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
                             return `"${s.replace(/"/g, '""')}"`;
                         };
-                        const safeCode = String((state.stock && state.stock.code) || 'chart').replace(/[^A-Za-z0-9._-]/g, '_');
+                        const _isBlindCsv = !!(document.body && document.body.classList.contains('tv2-replay-blind'));
+                        const safeCode = _isBlindCsv ? 'BLIND' : String((state.stock && state.stock.code) || 'chart').replace(/[^A-Za-z0-9._-]/g, '_');
                         const safeId = String(cur.id || 'strategy').replace(/[^A-Za-z0-9._-]/g, '_');
                         const pfTxtCsv = Number.isFinite(cur.pf) ? cur.pf.toFixed(2) : (cur.pf === Infinity ? 'INF' : '0.00');
                         const metaLine = `# SUMMARY,Symbol=${safeCode},TF=${String(state.timeframe || '1D')},Dir=${btDir},Exit=${exitMode},CostPct=${includeCost ? roundTripCostPct : 0},Strategy=${safeId},Trades=${cur.trades.length},WinRate=${Number(cur.winRate10 || 0).toFixed(1)}%,AvgRet=${Number(cur.avg10 || 0).toFixed(2)}%,PF=${pfTxtCsv}`;
                         const hdr = ['No', 'EntryDate', 'ExitDate', 'EntryPx', 'ExitPx', 'ReturnPct', 'MFE_Pct', 'MAE_Pct', 'ExitReason'];
                         const rows = cur.trades.map((t, i) => [
                             i + 1,
-                            csvSafe(t.dateStr || ''),
-                            csvSafe(t.exitDateStr || ''),
+                            csvSafe(_isBlindCsv ? `Bar #${t.idx != null ? t.idx + 1 : i + 1}` : (t.dateStr || '')),
+                            csvSafe(_isBlindCsv ? (t.exitIdx != null ? `Bar #${t.exitIdx + 1}` : '청산봉') : (t.exitDateStr || '')),
                             Number(t.entry || 0),
                             Number(t.exitPrice || 0),
                             Number(t.r10 || 0).toFixed(2),
@@ -14052,7 +14082,8 @@
                         for (let j = 0; j <= pIdx; j++) { if (pts[j].val > peak) peak = pts[j].val; }
                         const cumPct = pt.val - 100;
                         const ddPct = peak > 0 ? ((pt.val - peak) / peak) * 100 : 0;
-                        const rawDt = pt.label || pt.time || '';
+                        const _isBlindEq = !!(document.body && document.body.classList.contains('tv2-replay-blind'));
+                        const rawDt = _isBlindEq ? '' : (pt.label || pt.time || '');
                         const dtLbl = rawDt ? ` (${String(rawDt).slice(0, 16)})` : '';
                         tipEl.textContent = `#${pIdx}${dtLbl} · 누적 ${cumPct >= 0 ? '+' : ''}${cumPct.toFixed(2)}% · DD ${ddPct.toFixed(2)}%`;
                         tipEl.style.display = 'block';

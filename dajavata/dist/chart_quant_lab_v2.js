@@ -1919,6 +1919,16 @@
                 ctx.stroke();
                 ctx.restore();
             }
+            // [v239 F25] Detect inverted Y price scale so Wyckoff/Elliott/TD9/CVD/PP offsets stay outside wicks
+            let _v2InvY = false;
+            for (let _ki = candles.length - 1; _ki >= 0; _ki--) {
+                const _kh = num(candles[_ki].high), _kl = num(candles[_ki].low);
+                if (_kh > _kl) {
+                    const _yh = candleSeries.priceToCoordinate(_kh), _yl = candleSeries.priceToCoordinate(_kl);
+                    if (_yh != null && _yl != null && _yh !== _yl) { _v2InvY = _yl < _yh; break; }
+                }
+            }
+            const _v2YSign = _v2InvY ? -1 : 1;
             ctx.font = 'bold 10.5px Pretendard, sans-serif';
             w.events.forEach(ev => {
                 const x = ts.timeToCoordinate(ev.time);
@@ -1926,11 +1936,20 @@
                 if (x == null || y == null) return;
                 const col = ev.dir > 0 ? '#34d399' : '#fb7185';
                 ctx.fillStyle = col;
-                ctx.fillText(ev.tag, x - 14, ev.dir > 0 ? y + 16 : y - 8);
+                ctx.fillText(ev.tag, x - 14, ev.dir > 0 ? y + 16 * _v2YSign : y - 8 * _v2YSign);
             });
         }
 
         // 10) #11 Auto Elliott Wave (Confirmed = Solid, Forming = Dashed!)
+        let _v2InvY2 = false;
+        for (let _ki2 = candles.length - 1; _ki2 >= 0; _ki2--) {
+            const _kh2 = num(candles[_ki2].high), _kl2 = num(candles[_ki2].low);
+            if (_kh2 > _kl2) {
+                const _yh2 = candleSeries.priceToCoordinate(_kh2), _yl2 = candleSeries.priceToCoordinate(_kl2);
+                if (_yh2 != null && _yl2 != null && _yh2 !== _yl2) { _v2InvY2 = _yl2 < _yh2; break; }
+            }
+        }
+        const _v2S = _v2InvY2 ? -1 : 1;
         if (R.elliott && R.elliott.points && R.elliott.points.length >= 2) {
             const pts = R.elliott.points;
             for (let i = 1; i < pts.length; i++) {
@@ -1951,7 +1970,7 @@
                 const x = ts.timeToCoordinate(pt.time);
                 const y = candleSeries.priceToCoordinate(pt.price);
                 if (x == null || y == null) return;
-                const ty = pt.type === 'H' ? y - 10 : y + 15;
+                const ty = pt.type === 'H' ? y - 10 * _v2S : y + 15 * _v2S;
                 // [v136 P1-08] High-contrast light/dark theme colors for Elliott Wave labels
                 ctx.fillStyle = pt.forming ? (light ? '#b45309' : '#fbbf24') : (light ? '#0369a1' : '#e0f2fe');
                 ctx.fillText(pt.label + (pt.forming ? '?' : ''), x - 8, ty);
@@ -1992,7 +2011,7 @@
                     if (y != null) {
                         ctx.font = bs === 9 ? 'bold 12px Pretendard, sans-serif' : '10px Pretendard, sans-serif';
                         ctx.fillStyle = bs === 9 ? '#10b981' : 'rgba(16,185,129,0.75)';
-                        ctx.fillText(bs === 9 ? 'TD9' : String(bs), x - (bs === 9 ? 10 : 3), y + 15);
+                        ctx.fillText(bs === 9 ? 'TD9' : String(bs), x - (bs === 9 ? 10 : 3), y + 15 * _v2S);
                     }
                 }
                 if (ss >= 7) {
@@ -2000,7 +2019,7 @@
                     if (y != null) {
                         ctx.font = ss === 9 ? 'bold 12px Pretendard, sans-serif' : '10px Pretendard, sans-serif';
                         ctx.fillStyle = ss === 9 ? '#ef4444' : 'rgba(239,68,68,0.75)';
-                        ctx.fillText(ss === 9 ? 'TD9' : String(ss), x - (ss === 9 ? 10 : 3), y - 7);
+                        ctx.fillText(ss === 9 ? 'TD9' : String(ss), x - (ss === 9 ? 10 : 3), y - 7 * _v2S);
                     }
                 }
                 if (bc === 13 || sc === 13) {
@@ -2008,7 +2027,7 @@
                     if (y != null) {
                         ctx.font = 'bold 12px Pretendard, sans-serif';
                         ctx.fillStyle = light ? '#b45309' : '#facc15';
-                        ctx.fillText('★13', x - 11, bc === 13 ? y + 27 : y - 19);
+                        ctx.fillText('★13', x - 11, bc === 13 ? y + 27 * _v2S : y - 19 * _v2S);
                     }
                 }
             }
@@ -2030,7 +2049,7 @@
                 const y = candleSeries.priceToCoordinate(ab.price);
                 if (x == null || y == null) return;
                 ctx.fillStyle = ab.dir > 0 ? '#a855f7' : '#f97316';
-                ctx.beginPath(); ctx.arc(x, ab.dir > 0 ? y + 7 : y - 7, 3.5, 0, Math.PI * 2); ctx.fill();
+                ctx.beginPath(); ctx.arc(x, ab.dir > 0 ? y + 7 * _v2S : y - 7 * _v2S, 3.5, 0, Math.PI * 2); ctx.fill();
             });
         }
         if (R.pocket) {
@@ -2041,7 +2060,7 @@
                 const y = candleSeries.priceToCoordinate(num(candles[pv.idx].low));
                 if (x == null || y == null) return;
                 ctx.fillStyle = '#38bdf8';
-                ctx.fillText('★PP', x - 11, y + 15);
+                ctx.fillText('★PP', x - 11, y + 15 * _v2S);
             });
         }
 

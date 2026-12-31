@@ -2921,7 +2921,8 @@
             box.appendChild(tip);
         }
         const bar = state.candles[idx];
-        const dateStr = fmtAxisDate(bar.time, isIntradayTf(state.tf));
+        const isBlindSig = !!(document.body && document.body.classList.contains('tv2-replay-blind'));
+        const dateStr = isBlindSig ? `Bar #${idx + 1}` : fmtAxisDate(bar.time, isIntradayTf(state.tf));
         const fmtKrwSub = (v) => {
             const abs = Math.abs(v);
             if (abs > 0 && abs < 0.1) return `${v.toFixed(5)}원`;
@@ -4123,7 +4124,7 @@
                 if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return;
                 const mcOv = document.getElementById('cs-multichart-overlay');
                 if (mcOv && mcOv.classList.contains('is-open')) return;
-                if (document.querySelector('.cql-modal-overlay, .cfs-modal-overlay, .tvp-modal-overlay, .dajavata-modal-overlay.active, #cs-shortcut-modal.active, #pro-cmdk-overlay.open, #al-dynamic-modal')) return;
+                if (document.querySelector('.cql-modal-overlay, .cfs-modal-overlay, .tvp-modal-overlay, .dajavata-modal-overlay.active, #cs-shortcut-modal, #cs-shortcuts-modal-overlay, #pro-cmdk-overlay.open, #al-dynamic-modal')) return;
                 const scannerBox = document.getElementById('chart-scanner-container');
                 if (scannerBox && getComputedStyle(scannerBox).display !== 'none') {
                     e.preventDefault();

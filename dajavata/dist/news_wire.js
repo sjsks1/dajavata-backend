@@ -1563,7 +1563,9 @@
             window._nwKeyTriageBound = true;
             window.addEventListener('keydown', (e) => {
                 if (!isContainerVisible()) return;
-                if (document.querySelector('.modal-overlay.open, .tvp-modal-overlay, .dj-modal-open, dialog[open], #dajavata-stock-modal[style*="flex"]')) return;
+                if (document.querySelector('#pro-cmdk-overlay.open, #stock-briefing-modal-overlay.active, .dajavata-modal-overlay.active, #dj-snap-modal-overlay, #dj-sc-popover-backdrop, #al-dynamic-modal, #pro-thesis-modal-overlay, .tvp-modal-overlay, dialog[open]')) return;
+                const _legalNwM = document.getElementById('dajavata-legal-modal');
+                if (_legalNwM && getComputedStyle(_legalNwM).display !== 'none') return;
                 const ae = document.activeElement;
                 const typing = !!(ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || ae.isContentEditable));
                 if (typing || e.ctrlKey || e.metaKey || e.altKey) return;

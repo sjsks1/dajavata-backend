@@ -152,8 +152,13 @@ def calculate_stock_metrics(code, df_krx):
             return None
             
         current_price = df['Close'].iloc[-1]
-        if not current_price or current_price <= 0:
+        try:
+            current_price_f = float(current_price)
+        except Exception:
             return None
+        if not math.isfinite(current_price_f) or current_price_f <= 0:
+            return None
+        current_price = current_price_f
         
         # 1일 등락률
         day1 = ((current_price / df['Close'].iloc[-2]) - 1) * 100 if len(df) >= 2 and df['Close'].iloc[-2] > 0 else 0
@@ -206,7 +211,12 @@ def calculate_stock_metrics(code, df_krx):
                 krx_map = {}
         krx_rec = krx_map.get(str(code))
         if krx_rec is not None:
-            marcap = krx_rec.get('Marcap', 0)
+            raw_mc = krx_rec.get('Marcap', 0)
+            try:
+                _mc_f = float(raw_mc) if raw_mc is not None else 0.0
+                marcap = _mc_f if math.isfinite(_mc_f) and _mc_f >= 0 else 0.0
+            except Exception:
+                marcap = 0.0
             name = krx_rec.get('Name', code)
             raw_m = krx_rec.get('Market')
             if raw_m is not None and pd.notna(raw_m):

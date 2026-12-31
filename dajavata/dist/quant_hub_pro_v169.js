@@ -190,7 +190,10 @@
             const yVal = yAt(bp);
             const topY = Math.min(zeroY, yVal);
             const bh = Math.max(2, Math.abs(yVal - zeroY));
-            const fill = bp >= 0 ? (isLight ? '#dc2626' : '#f87171') : (isLight ? '#2563eb' : '#60a5fa');
+            const isGlYc = !!(document.body && document.body.classList.contains('global-colors-theme'));
+            const fill = bp >= 0
+                ? (isGlYc ? (isLight ? '#059669' : '#10b981') : (isLight ? '#dc2626' : '#f87171'))
+                : (isGlYc ? (isLight ? '#dc2626' : '#ef4444') : (isLight ? '#2563eb' : '#60a5fa'));
             barsSvg += `<rect x="${(cx - barW / 2).toFixed(1)}" y="${topY.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="3" fill="${fill}" opacity="0.86" data-yc-idx="${idx}" style="cursor:pointer;"/>`;
             const lblY = bp >= 0 ? topY - 5 : topY + bh + 12;
             barsSvg += `<text x="${cx.toFixed(1)}" y="${lblY.toFixed(1)}" text-anchor="middle" fill="${fill}" font-size="10.5" font-weight="700">${bp > 0 ? '+' : ''}${bp}</text>`;
@@ -263,9 +266,10 @@
                 const c0 = curV[i], c1 = curV[i + 1], r0 = refV[i], r1 = refV[i + 1];
                 if (![c0, c1, r0, r1].every(v => typeof v === 'number' && Number.isFinite(v))) continue;
                 const avgD = ((c0 - r0) + (c1 - r1)) / 2;
+                const isGlRib = !!(document.body && document.body.classList.contains('global-colors-theme'));
                 const fill = avgD >= 0
-                    ? (isLight ? 'rgba(239, 68, 68, 0.11)' : 'rgba(248, 113, 113, 0.12)')
-                    : (isLight ? 'rgba(37, 99, 235, 0.11)' : 'rgba(56, 189, 248, 0.12)');
+                    ? (isGlRib ? (isLight ? 'rgba(5, 150, 105, 0.12)' : 'rgba(16, 185, 129, 0.14)') : (isLight ? 'rgba(239, 68, 68, 0.11)' : 'rgba(248, 113, 113, 0.12)'))
+                    : (isGlRib ? (isLight ? 'rgba(220, 38, 38, 0.11)' : 'rgba(239, 68, 68, 0.12)') : (isLight ? 'rgba(37, 99, 235, 0.11)' : 'rgba(56, 189, 248, 0.12)'));
                 const poly = `${xAt(i).toFixed(1)},${yAt(c0).toFixed(1)} ${xAt(i + 1).toFixed(1)},${yAt(c1).toFixed(1)} ${xAt(i + 1).toFixed(1)},${yAt(r1).toFixed(1)} ${xAt(i).toFixed(1)},${yAt(r0).toFixed(1)}`;
                 ribbonSvg += `<polygon points="${poly}" fill="${fill}"/>`;
             }
@@ -1615,14 +1619,16 @@
         onQuantRendered(ev && ev.detail);
     });
 
-    window.addEventListener('dajavata:theme-changed', () => {
+    const _onQhpThemeOrColor = () => {
         const ycCard = document.getElementById('qhp-yield-curve-card');
         if (ycCard && state.lastCache && state.lastCache.money_flow && state.lastCache.money_flow.treasuryYieldCurve) {
             renderYieldCurveCard(state.lastCache.money_flow.treasuryYieldCurve);
         }
         const etfCard = document.getElementById('qhp-etf-compare-card');
         if (etfCard) renderEtfCompareCard();
-    });
+    };
+    window.addEventListener('dajavata:theme-changed', _onQhpThemeOrColor);
+    window.addEventListener('dajavata:candle-colors-changed', _onQhpThemeOrColor);
 
     window.QuantHubProV169 = {
         refresh: onQuantRendered,

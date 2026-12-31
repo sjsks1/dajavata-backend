@@ -2494,9 +2494,13 @@
             try { x = ts.timeToCoordinate(ht.time); } catch (e) {}
             if (x == null || !Number.isFinite(x) || x < 16 || x > plotRight) continue;
             const meta = CPAT_META[ht.code];
-            const yRef = meta.dir === 'bull' ? ser.priceToCoordinate(ht.low) : ser.priceToCoordinate(ht.high);
+            const yHiC = ser.priceToCoordinate(ht.high);
+            const yLoC = ser.priceToCoordinate(ht.low);
+            const invC = (yHiC != null && yLoC != null && yLoC !== yHiC) ? (yLoC < yHiC) : false;
+            const yRef = meta.dir === 'bull' ? yLoC : yHiC;
             if (yRef == null || !Number.isFinite(yRef)) continue;
-            const y = meta.dir === 'bull' ? Math.min(plotBottom - 16, yRef + 14) : Math.max(18, yRef - 16);
+            const placeBelow = invC ? (meta.dir !== 'bull') : (meta.dir === 'bull');
+            const y = placeBelow ? Math.min(plotBottom - 16, yRef + 14) : Math.max(18, yRef - 16);
             if (visible.length && Math.abs(x - visible[visible.length - 1].x) < 22) continue;
             visible.push({ ...ht, x, y, meta });
         }

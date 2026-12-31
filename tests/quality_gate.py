@@ -94,6 +94,8 @@ def main():
     if Path(RUFF_EXE).exists():
         py_targets = [
             str(ROOT / "dajavata_backend"),
+            str(ROOT / "posting_bot"),
+            str(ROOT / "article_studio"),
             str(ROOT / "update_quant_hub.py"),
             str(ROOT / "update_market_note.py"),
             str(ROOT / "update_news_wire.py"),

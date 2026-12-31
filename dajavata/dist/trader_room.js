@@ -595,7 +595,7 @@
                 month: '2-digit',
                 day: '2-digit'
             }).formatToParts(dt);
-            const y = parts.find(p => p.type === 'year')?.value || '2026';
+            const y = parts.find(p => p.type === 'year')?.value || String(new Date().getFullYear());
             const m = parts.find(p => p.type === 'month')?.value || '01';
             const d = parts.find(p => p.type === 'day')?.value || '01';
             return `${y}-${m}-${d}`;
@@ -7179,7 +7179,7 @@
                                 <span>또는 CSV/엑셀 복사 텍스트 직접 붙여넣기</span>
                                 <span style="font-size:11px; color:var(--text-muted);">1R 기준: KRW ${formatKRW(krw1R)} · USD ${formatUSD(usd1R, 0)}</span>
                             </label>
-                            <textarea class="tw-note-textarea" id="csv-paste-input" style="min-height:76px; font-family:monospace; font-size:11.5px;" placeholder="일자,종목명,종목코드,시장,매수가,청산가,수량,실현손익&#10;2026-04-10,삼성전자,005930,KOSPI,72000,76500,50,225000&#10;2026-04-12,NVDA,NVDA,US Equity,130.5,142.0,20,230"></textarea>
+                            <textarea class="tw-note-textarea" id="csv-paste-input" style="min-height:76px; font-family:monospace; font-size:11.5px;" placeholder="일자,종목명,종목코드,시장,매수가,청산가,수량,실현손익&#10;${new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 4)}-04-10,삼성전자,005930,KOSPI,72000,76500,50,225000&#10;${new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 4)}-04-12,NVDA,NVDA,US Equity,130.5,142.0,20,230"></textarea>
                         </div>
                         <div id="csv-preview-status" style="font-size:12px; color:var(--text-muted); margin-bottom:8px;">파일을 선택하거나 텍스트를 붙여넣으면 미리보기가 표시됩니다.</div>
                         <div id="csv-preview-wrap" class="tw-csv-preview-wrap"></div>

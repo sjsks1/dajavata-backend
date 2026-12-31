@@ -4017,13 +4017,23 @@
                             ? Number(s._offHigh52)
                             : ((s.offHigh52 != null && Number.isFinite(Number(s.offHigh52))) ? Number(s.offHigh52) : calcOffHigh52(s));
                         const off52 = (rawOff != null && Number.isFinite(rawOff)) ? rawOff : null;
-                        // Map 52w drawdown (-60%..0%) to 0..100% progress position + synthetic 4-point trend sparkline from actual day3 & day1
+                        // [v239 F03] Honest auto-scaled 3-day compound trajectory (zero ceiling clip, zero 0% upward bias, zero sign inversion)
                         const pos52 = off52 == null ? 50 : Math.max(4, Math.min(98, 100 + off52 * 1.45));
-                        const y0 = 26;
-                        const y1 = Math.max(4, Math.min(34, 22 - (d3 - d1) * 1.1));
-                        const y2 = Math.max(4, Math.min(34, 20 - d3 * 0.85));
-                        const y3 = Math.max(4, Math.min(34, 18 - d1 * 1.6));
-                        const strokeCol = d1 >= 0 ? 'var(--tvp-buy, #ef4444)' : 'var(--tvp-sell, #3b82f6)';
+                        const p0 = 100;
+                        const p2 = Math.max(0.01, 100 * (1 + d3 / 100));
+                        const denom1 = 1 + d1 / 100;
+                        const p1 = denom1 > 0.05 ? Math.max(0.01, p2 / denom1) : p0;
+                        const sPts = [p0, p1, p2];
+                        const sMin = Math.min(...sPts);
+                        const sMax = Math.max(...sPts);
+                        const sSpan = sMax - sMin;
+                        const toScrY = (v) => (sSpan > 1e-9 ? (5 + (1 - (v - sMin) / sSpan) * 28) : 19);
+                        const y0 = toScrY(p0);
+                        const y1 = toScrY(p1);
+                        const y2 = toScrY(p2);
+                        const strokeCol = d3 > 0.005
+                            ? 'var(--tvp-buy, #ef4444)'
+                            : (d3 < -0.005 ? 'var(--tvp-sell, #3b82f6)' : '#94a3b8');
                         const d1Cls = d1 > 0 ? 'pro-pos' : (d1 < 0 ? 'pro-neg' : 'pro-muted');
                         const pxTxt = isUsMkt ? fmtScrPx(s.current_price, s) : `${fmtNum(s.current_price)}원`;
                         let cardScoreBadge = '';
@@ -4047,10 +4057,11 @@
                                         <div class="pro-scr-card-chg ${d1Cls}">${d1 > 0 ? '+' : ''}${d1.toFixed(2)}%</div>
                                     </div>
                                 </div>
-                                <svg class="pro-scr-spark" viewBox="0 0 120 38" preserveAspectRatio="none" aria-hidden="true">
+                                <svg class="pro-scr-spark" viewBox="0 0 120 38" preserveAspectRatio="none" aria-hidden="true" data-scr-spark="3d">
+                                    <line x1="4" y1="${y0.toFixed(1)}" x2="116" y2="${y0.toFixed(1)}" stroke="rgba(148,163,184,0.32)" stroke-width="1" stroke-dasharray="2.5 2.5" />
                                     <polyline fill="none" stroke="${strokeCol}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"
-                                        points="4,${y0.toFixed(1)} 42,${y1.toFixed(1)} 80,${y2.toFixed(1)} 116,${y3.toFixed(1)}" />
-                                    <circle cx="116" cy="${y3.toFixed(1)}" r="2.8" fill="${strokeCol}" />
+                                        points="4,${y0.toFixed(1)} 60,${y1.toFixed(1)} 116,${y2.toFixed(1)}" />
+                                    <circle cx="116" cy="${y2.toFixed(1)}" r="2.8" fill="${strokeCol}" />
                                 </svg>
                                 <div class="pro-scr-52w-bar" title="52주 고점 대비 ${off52 != null ? off52.toFixed(1) + '%' : '-'}">
                                     <div class="pro-scr-52w-fill" style="width:${pos52.toFixed(0)}%;"></div>
@@ -6998,6 +7009,27 @@
             const d = ev && ev.detail;
             if (d && d.code) recordRecentStock(d);
         });
+        // [v239 F22] Record stocks switched inside Chart Scanner itself into Ctrl+K Recent Stocks (skip Blind Replay)
+        window.addEventListener('dajavata:chart-rendered', () => {
+            if (document.body && document.body.classList.contains('tv2-replay-blind')) return;
+            try {
+                const cs = window.ChartScanner;
+                const st = cs && typeof cs.getState === 'function' ? cs.getState() : null;
+                const code = (st && (st.loadedStockCode || st.selectedStockCode)) || (cs && typeof cs.getSelectedCode === 'function' ? cs.getSelectedCode() : '');
+                const name = (st && st.currentStock && st.currentStock.name) || '';
+                if (code) recordRecentStock({ code: String(code).trim().toUpperCase(), name });
+            } catch (e) {}
+        });
+        // [v239 F20] Live re-render Screener Heatmap/Cards when Light/Dark or Global-Color-Flip toggles while visible
+        const _reRenderProOnTheme = () => {
+            const box = document.getElementById('pro-workspace-container');
+            if (!box || box.style.display === 'none' || box.offsetParent === null) return;
+            if (proState.activeView === 'custom-screener' && (proState.screenerViewMode === 'heatmap' || proState.screenerViewMode === 'cards')) {
+                renderCustomScreenerView(box);
+            }
+        };
+        window.addEventListener('dajavata:theme-changed', _reRenderProOnTheme);
+        window.addEventListener('dajavata:candle-colors-changed', _reRenderProOnTheme);
         window.addEventListener('dajavata:vault-restored', () => {
             const box = document.getElementById('pro-workspace-container');
             if (box && box.style.display !== 'none') {

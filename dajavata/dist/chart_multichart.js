@@ -2004,7 +2004,8 @@
             try { markerTarget.setMarkers(markers.slice(-45)); } catch (e) {}
         }
 
-        inst.candleByTime = new Map(candles.map(c => [String(c.time), c]));
+        const mcTimeKey = (t) => (t && typeof t === 'object' && t.year ? normalizeMcDayKey(t) : String(t));
+        inst.candleByTime = new Map(candles.map(c => [mcTimeKey(c.time), c]));
 
         if (ind.rsi) {
             const rsiArr = calcWilderRsiArray(candles, 14);
@@ -4488,7 +4489,7 @@
                                 advanceMcHaPrev(last);
                                 last = { time: bTime, open: px, high: px, low: px, close: px, volume: tradeVol };
                                 inst.candles.push(last);
-                                if (inst.candleByTime) inst.candleByTime.set(String(last.time), last);
+                                if (inst.candleByTime) inst.candleByTime.set(last.time && typeof last.time === 'object' && last.time.year ? normalizeMcDayKey(last.time) : String(last.time), last);
                                 rolled = true;
                             }
                         } else if (typeof bTime !== 'number' && typeof last.time !== 'number') {
@@ -4501,7 +4502,7 @@
                                 const nextDayTime = formatMcDayLike(bTime, last.time);
                                 last = { time: nextDayTime, open: px, high: px, low: px, close: px, volume: tradeVol };
                                 inst.candles.push(last);
-                                if (inst.candleByTime) inst.candleByTime.set(String(last.time), last);
+                                if (inst.candleByTime) inst.candleByTime.set(last.time && typeof last.time === 'object' && last.time.year ? normalizeMcDayKey(last.time) : String(last.time), last);
                                 rolled = true;
                             }
                         }
@@ -4615,7 +4616,7 @@
                                 }
                                 last = { time: bucketSec, open: px, high: px, low: px, close: px, volume: tradeVol };
                                 inst.candles.push(last);
-                                if (inst.candleByTime) inst.candleByTime.set(String(last.time), last);
+                                if (inst.candleByTime) inst.candleByTime.set(last.time && typeof last.time === 'object' && last.time.year ? normalizeMcDayKey(last.time) : String(last.time), last);
                                 rolled = true;
                             }
                         } else if (tf === 'dayCandle' || tf === '1D') {
@@ -4630,7 +4631,7 @@
                                 }
                                 last = { time: formatMcDayLike(utcDay, last.time), open: px, high: px, low: px, close: px, volume: tradeVol };
                                 inst.candles.push(last);
-                                if (inst.candleByTime) inst.candleByTime.set(String(last.time), last);
+                                if (inst.candleByTime) inst.candleByTime.set(last.time && typeof last.time === 'object' && last.time.year ? normalizeMcDayKey(last.time) : String(last.time), last);
                                 rolled = true;
                             }
                         }

@@ -788,7 +788,8 @@
                 const vixArr = qh && qh.money_flow && Array.isArray(qh.money_flow.vixSeries) ? qh.money_flow.vixSeries : null;
                 if (vixArr && vixArr.length) {
                     const lastVix = vixArr[vixArr.length - 1];
-                    const vVal = Number(lastVix && (lastVix.value ?? lastVix.close ?? lastVix.vix));
+                    const rawV = Array.isArray(lastVix) ? lastVix[1] : (lastVix && (lastVix.value ?? lastVix.close ?? lastVix.vix));
+                    const vVal = Number(rawV);
                     if (Number.isFinite(vVal) && vVal > 0) _homeXAssetCache.vix = vVal;
                 }
             }

@@ -458,15 +458,18 @@
         }
         const min = Math.min(...arr);
         const max = Math.max(...arr);
-        const span = max - min || 1;
+        const span = max - min;
         const w = 120, h = 28, pad = 2.5;
         const pts = arr.map((v, i) => {
             const x = pad + (i / (arr.length - 1)) * (w - pad * 2);
-            const y = h - pad - ((v - min) / span) * (h - pad * 2);
+            const y = span > 1e-9 ? (h - pad - ((v - min) / span) * (h - pad * 2)) : (h / 2);
             return `${x.toFixed(1)},${y.toFixed(1)}`;
         });
-        const stroke = isUp ? '#10b981' : '#38bdf8';
-        const fill = isUp ? 'rgba(16,185,129,0.14)' : 'rgba(56,189,248,0.14)';
+        const isGlSpark = !!(document.body && document.body.classList.contains('global-colors-theme'));
+        const stroke = isUp ? (isGlSpark ? '#10b981' : '#f43f5e') : (isGlSpark ? '#ef4444' : '#38bdf8');
+        const fill = isUp
+            ? (isGlSpark ? 'rgba(16,185,129,0.14)' : 'rgba(244,63,94,0.14)')
+            : (isGlSpark ? 'rgba(239,68,68,0.14)' : 'rgba(56,189,248,0.14)');
         const area = `${pad},${h - pad} ${pts.join(' ')} ${w - pad},${h - pad}`;
         return `
             <svg width="100%" height="28" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true">
@@ -1229,7 +1232,10 @@
                         <tbody>
                             ${filteredHs.map(h => {
                                 const yoyW = Math.min(100, (Math.abs(Number(h.yoyPct) || 0) / maxYoyAbs) * 100);
-                                const yoyBarCol = Number(h.yoyPct) >= 0 ? '#10b981' : '#38bdf8';
+                                const isGlYoy = !!(document.body && document.body.classList.contains('global-colors-theme'));
+                                const yoyBarCol = Number(h.yoyPct) >= 0
+                                    ? (isGlYoy ? '#10b981' : '#f43f5e')
+                                    : (isGlYoy ? '#ef4444' : '#38bdf8');
                                 return `
                                     <tr>
                                         <td><strong>${esc(h.name)}</strong> <span style="font-size:11px; color:var(--text-muted);">(${esc(h.hs)})</span></td>
@@ -2767,6 +2773,15 @@
         const root = document.getElementById('market-note-container');
         if (root && root.style.display !== 'none' && state.activeDesk === 'exports') renderActiveDeskBody();
     });
+    // [v239 F20] Re-render active Market Note desk when Light/Dark or Global-Color-Flip toggles while visible
+    const _reRenderMnTheme = () => {
+        const root = document.getElementById('market-note-container');
+        if (root && root.style.display !== 'none' && root.offsetParent !== null) {
+            renderActiveDeskBody();
+        }
+    };
+    window.addEventListener('dajavata:theme-changed', _reRenderMnTheme);
+    window.addEventListener('dajavata:candle-colors-changed', _reRenderMnTheme);
 
     const _bootMarketNoteDeepLink = () => {
         try {

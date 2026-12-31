@@ -251,7 +251,7 @@
         return out;
     }
 
-    function drawCurve(ctx, candles, arr, toX, toY, rightX, color, width, dash = []) {
+    function drawCurve(ctx, candles, arr, toX, toY, rightX, color, width, dash = [], breakSet = null) {
         ctx.save();
         ctx.strokeStyle = color;
         ctx.lineWidth = width;
@@ -264,6 +264,7 @@
             const x = toX(candles[i].time);
             const y = toY(v);
             if (x == null || y == null || x < 2 || x > rightX + 4) { started = false; continue; }
+            if (breakSet && breakSet.has(i)) started = false;
             if (!started) { ctx.moveTo(x, y); started = true; }
             else ctx.lineTo(x, y);
         }
@@ -1470,6 +1471,8 @@
         const atr14 = computeAtr(candles, 14);
         const upperLine = new Array(n).fill(null);
         const lowerLine = new Array(n).fill(null);
+        const upperResets = new Set();
+        const lowerResets = new Set();
         const breaks = [];
         let upVal = null, upSlope = 0, upBroken = false;
         let dnVal = null, dnSlope = 0, dnBroken = false;
@@ -1486,17 +1489,23 @@
             const slp = (atr14[i] || closes[i] * 0.02) / tlLen;
             if (isH) {
                 upSlope = slp;
-                upVal = Math.max(0, highs[p] - upSlope * tlLen);
+                const nextUp = highs[p] - upSlope * tlLen;
+                upVal = nextUp > 0 ? nextUp : null;
                 upBroken = false;
+                upperResets.add(i);
             } else if (upVal != null) {
-                upVal = Math.max(0, upVal - upSlope);
+                const nextUp = upVal - upSlope;
+                upVal = nextUp > 0 ? nextUp : null;
             }
             if (isL) {
                 dnSlope = slp;
-                dnVal = Math.max(0, lows[p] + dnSlope * tlLen);
+                const nextDn = lows[p] + dnSlope * tlLen;
+                dnVal = nextDn > 0 ? nextDn : null;
                 dnBroken = false;
+                lowerResets.add(i);
             } else if (dnVal != null) {
-                dnVal = Math.max(0, dnVal + dnSlope);
+                const nextDn = dnVal + dnSlope;
+                dnVal = nextDn > 0 ? nextDn : null;
             }
             upperLine[i] = upVal;
             lowerLine[i] = dnVal;
@@ -1519,7 +1528,7 @@
             : (lastLower && lastClose <= lastLower * 1.01 ? '하단 과매도권' : (lastClose >= lastMid ? '중심 상단' : '중심 하단'));
 
         return {
-            mult, mid, upper, lower, upperLine, lowerLine,
+            mult, mid, upper, lower, upperLine, lowerLine, upperResets, lowerResets,
             signals: signals.slice(-16),
             breaks: breaks.slice(-12),
             allEntrySignals: signals,
@@ -1560,8 +1569,8 @@
 
         // 2) Optional Trendlines with Breaks
         if (opts.showTrendlines !== false) {
-            drawCurve(ctx, candles, nw.upperLine, toX, toY, rightX, 'rgba(244, 63, 94, 0.72)', 1.35, [6, 3]);
-            drawCurve(ctx, candles, nw.lowerLine, toX, toY, rightX, 'rgba(16, 185, 129, 0.72)', 1.35, [6, 3]);
+            drawCurve(ctx, candles, nw.upperLine, toX, toY, rightX, 'rgba(244, 63, 94, 0.72)', 1.35, [6, 3], nw.upperResets);
+            drawCurve(ctx, candles, nw.lowerLine, toX, toY, rightX, 'rgba(16, 185, 129, 0.72)', 1.35, [6, 3], nw.lowerResets);
             (nw.breaks || []).forEach(b => {
                 const c = candles[b.idx];
                 if (!c) return;

@@ -4462,7 +4462,7 @@
                             style="display:inline-flex; align-items:center; gap:5px; background:rgba(15,23,42,0.82); border:1px solid rgba(16,185,129,0.4); border-radius:999px; padding:3px 9px; color:#f1f5f9; font-size:11.5px; font-weight:700; cursor:pointer;">
                             <span>${esc(b.name)}</span>
                             <span style="font-size:10px; color:#38bdf8; font-weight:700;">${esc(b.from)}</span>
-                            <span style="font-family:monospace; color:${b.d1 >= 0 ? '#f43f5e' : '#38bdf8'};">${b.d1 >= 0 ? '+' : ''}${b.d1.toFixed(1)}%</span>
+                            <span class="${b.d1 >= 0 ? 'mh-rrg-ret-up' : 'mh-rrg-ret-dn'}" style="font-family:monospace;">${b.d1 >= 0 ? '+' : ''}${b.d1.toFixed(1)}%</span>
                         </button>
                     `).join('')}
                 </div>

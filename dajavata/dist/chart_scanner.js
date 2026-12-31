@@ -1773,8 +1773,11 @@
                 state.currentStock.tradeAmount = formatKrMarcapLabel(currentLive.marcap);
             }
             if (state.currentStock.price > 0 && !state.currentStock._liveQuoteDate) {
-                state.currentStock.stopPrice = Math.round(state.currentStock.price * 0.965);
-                state.currentStock.targetPrice = Math.round(state.currentStock.price * 1.09);
+                const _rHyd = (v) => (typeof window.dajavataRoundAssetPrice === 'function'
+                    ? window.dajavataRoundAssetPrice(v, state.currentStock.code, state.currentStock.market)
+                    : (isUsStockSafe(state.currentStock) ? Number(v.toFixed(2)) : Math.round(v)));
+                state.currentStock.stopPrice = _rHyd(state.currentStock.price * 0.965);
+                state.currentStock.targetPrice = _rHyd(state.currentStock.price * 1.09);
             }
             renderStockHeader(state.currentStock, { candles: state.currentCandles, isOverseas: isUsStockSafe(state.currentStock) });
             renderBriefingAndTables(state.currentStock);
@@ -2170,6 +2173,20 @@
 
     function formatTimeDisplay(t) {
         if (!t) return '-';
+        if (document.body && document.body.classList.contains('tv2-replay-blind')) {
+            const arr = state.currentCandles || [];
+            const k = (typeof t === 'object' && t.year)
+                ? `${t.year}-${String(t.month).padStart(2, '0')}-${String(t.day).padStart(2, '0')}`
+                : String(t);
+            for (let i = arr.length - 1; i >= 0; i--) {
+                const ct = arr[i] && arr[i].time;
+                const ck = (ct && typeof ct === 'object' && ct.year)
+                    ? `${ct.year}-${String(ct.month).padStart(2, '0')}-${String(ct.day).padStart(2, '0')}`
+                    : String(ct);
+                if (ck === k) return `Bar #${i + 1}`;
+            }
+            return 'Bar (블라인드)';
+        }
         if (typeof t === 'number' && Number.isFinite(t)) {
             try {
                 const d = new Date(t * 1000);
@@ -4377,10 +4394,14 @@
                     if (bBtn) { e.preventDefault(); bBtn.click(); return; }
                 } else if (e.key === 's' || e.key === 'S' || e.code === 'KeyS') {
                     const sBtn = document.getElementById('cs-rp-short');
-                    if (sBtn) { e.preventDefault(); sBtn.click(); return; }
+                    e.preventDefault();
+                    if (sBtn) sBtn.click();
+                    return;
                 } else if (e.key === 'x' || e.key === 'X' || e.code === 'KeyX') {
                     const xBtn = document.getElementById('cs-rp-close-pos');
-                    if (xBtn) { e.preventDefault(); xBtn.click(); return; }
+                    e.preventDefault();
+                    if (xBtn) xBtn.click();
+                    return;
                 }
             }
             if (!isTyping && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'l' || e.key === 'L')) {
@@ -4390,6 +4411,7 @@
                 return;
             }
             if (!isTyping && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 's' || e.key === 'S' || e.code === 'KeyS')) {
+                if (document.body && document.body.classList.contains('tv2-replay-blind')) return;
                 const wlBtn = document.getElementById('btn-scanner-watchlist-toggle');
                 if (wlBtn) {
                     e.preventDefault();
@@ -4979,7 +5001,8 @@
                             const na2 = captureChartAnchor(dragSelectedInfo.origEndX + totalDx, dragSelectedInfo.origEndY + totalDy, true);
                             if ((sh.type === 'long_pos' || sh.type === 'short_pos') && dragSelectedInfo.origStopPrice > 0 && na1.price > 0) {
                                 const origEP = state.candlestickSeries ? state.candlestickSeries.coordinateToPrice(dragSelectedInfo.origStartY) : null;
-                                if (origEP > 0) sh.stopPrice = Math.max(0.01, dragSelectedInfo.origStopPrice + (na1.price - origEP));
+                                const _minDragPx = Math.min(0.01, Math.max(1e-8, na1.price * 0.001));
+                                if (origEP > 0) sh.stopPrice = Math.max(_minDragPx, dragSelectedInfo.origStopPrice + (na1.price - origEP));
                             }
                             sh.startX = na1.x; sh.startY = na1.y; sh.p1 = na1;
                             sh.endX = na2.x; sh.endY = na2.y; sh.p2 = na2;
@@ -5139,14 +5162,15 @@
                     const eP = Number(state.drawStartPoint.price);
                     const tP = Number(endAnchor.price);
                     const dP = Math.abs(tP - eP);
+                    const _minNewPx = Math.min(0.01, Math.max(1e-8, eP * 0.001));
                     if (isS && tP > eP) {
                         newShape.endY = state.drawStartPoint.y - (endY - state.drawStartPoint.y);
-                        newShape.p2 = { ...endAnchor, y: newShape.endY, price: Math.max(0.01, eP - dP) };
+                        newShape.p2 = { ...endAnchor, y: newShape.endY, price: Math.max(_minNewPx, eP - dP) };
                     } else if (!isS && tP < eP) {
                         newShape.endY = state.drawStartPoint.y - (endY - state.drawStartPoint.y);
                         newShape.p2 = { ...endAnchor, y: newShape.endY, price: eP + dP };
                     }
-                    newShape.stopPrice = isS ? (eP + dP * 0.5) : Math.max(0.01, eP - dP * 0.5);
+                    newShape.stopPrice = isS ? (eP + dP * 0.5) : Math.max(_minNewPx, eP - dP * 0.5);
                 }
                 state.userDrawings.push(newShape);
                 persistCurrentDrawings();
@@ -8086,7 +8110,8 @@
             }
         } else if (ePxRaw > 0 && tPxRaw > 0) {
             const distP = Math.abs(tPxRaw - ePxRaw);
-            stopP = isShort ? (ePxRaw + distP * 0.5) : Math.max(0.01, ePxRaw - distP * 0.5);
+            const _minBoxPx = Math.min(0.01, Math.max(1e-8, ePxRaw * 0.001));
+            stopP = isShort ? (ePxRaw + distP * 0.5) : Math.max(_minBoxPx, ePxRaw - distP * 0.5);
         }
         const targetP = (ePxRaw > 0 && tPxRaw > 0)
             ? (isShort ? Math.min(tPxRaw, ePxRaw - Math.abs(tPxRaw - ePxRaw)) : Math.max(tPxRaw, ePxRaw + Math.abs(tPxRaw - ePxRaw)))
@@ -8124,7 +8149,7 @@
             const isShortPos = stopP > entryP;
             const tp1Px = isShortPos ? (entryP - riskDist * 1.5) : (entryP + riskDist * 1.5);
             const tp2Px = isShortPos ? (entryP - riskDist * 3.0) : (entryP + riskDist * 3.0);
-            const fmtS = (v) => isOv ? `$${v.toFixed(2)}` : `${Math.round(v).toLocaleString()}`;
+            const fmtS = (v) => formatPrice(v, isOv);
             if (isOv) return ` · 권장 ${qty}주 ($${Math.round(qty * entryP).toLocaleString()}) · TP1 ${fmtS(tp1Px)} / TP2 ${fmtS(tp2Px)}`;
             return ` · 권장 ${qty.toLocaleString()}주 (${Math.round((qty * entryP) / 10000).toLocaleString()}만) · TP1 ${fmtS(tp1Px)} / TP2 ${fmtS(tp2Px)}`;
         } catch (e) { return ''; }
@@ -8344,6 +8369,10 @@
         const closeMyPosPop = closeMyPosPopover;
         const openMyPosPop = () => {
             if (!myPosPop) return;
+            if (document.body && document.body.classList.contains('tv2-replay-blind')) {
+                showScannerToast('🙈 블라인드 리플레이 중에는 내 포지션 편집이 잠겨 있습니다.');
+                return;
+            }
             const st = state.currentStock;
             if (!st || !st.code) {
                 showScannerToast('먼저 종목을 선택해 주세요.');
@@ -8361,7 +8390,7 @@
             const curPx = (state.currentCandles && state.currentCandles.length && Number(state.currentCandles[state.currentCandles.length - 1].close) > 0)
                 ? Number(state.currentCandles[state.currentCandles.length - 1].close)
                 : (Number(st.price) > 0 ? Number(st.price) : 0);
-            const stepAttr = isOv ? '0.01' : '1';
+            const stepAttr = 'any';
             const wrapRect = myPosWrap ? myPosWrap.getBoundingClientRect() : null;
             myPosPop.classList.toggle('align-right', !!(window.innerWidth > 640 && wrapRect && wrapRect.left + 300 > window.innerWidth));
             myPosPop.innerHTML = `
@@ -8377,7 +8406,7 @@
                     </div>
                     <div class="cs-mp-field">
                         <label for="cs-mp-qty">수량 (주)</label>
-                        <input type="number" id="cs-mp-qty" min="0" step="1" placeholder="10" value="${initQty !== '' ? initQty : ''}">
+                        <input type="number" id="cs-mp-qty" min="0" step="any" placeholder="10" value="${initQty !== '' ? initQty : ''}">
                     </div>
                     <div class="cs-mp-field">
                         <label for="cs-mp-tp">목표가 TP</label>
@@ -9065,6 +9094,10 @@
         const aiPromptBtn = container.querySelector('#cs-btn-copy-ai-prompt');
         if (aiPromptBtn) {
             aiPromptBtn.addEventListener('click', (ev) => {
+                if (document.body && document.body.classList.contains('tv2-replay-blind')) {
+                    showScannerToast('🙈 블라인드 리플레이 중에는 AI 프롬프트 복사가 잠겨 있습니다.');
+                    return;
+                }
                 if (state.isLoadingChart || (state.loadedStockCode && state.loadedStockCode !== state.selectedStockCode)) {
                     showScannerToast('차트 로딩 완료 후 다시 클릭해 주세요.');
                     return;
@@ -13264,15 +13297,15 @@
                     <span>리스크 계산기로 전송 ↗</span>
                 </button>
             </div>
-            <div id="cs-trust-panel-wrap" class="cs-trust-panel-wrap" style="display:${state.showTrustPanel ? 'block' : 'none'}; width:100%;">
+            <div id="cs-trust-panel-wrap" class="cs-trust-panel-wrap" style="display:${(state.showTrustPanel && !(document.body && document.body.classList.contains('tv2-replay-blind'))) ? 'block' : 'none'}; width:100%;">
                 <div style="display:flex; justify-content:space-between; align-items:center;">
                     <strong>🛡️ 차트 데이터 신뢰도 &amp; 기준 명세</strong>
-                    <span style="font-size:11px; opacity:0.8;">${escCsHtml(stock.name)} (${escCsHtml(stock.code)})</span>
+                    <span style="font-size:11px; opacity:0.8;">${(document.body && document.body.classList.contains('tv2-replay-blind')) ? '🙈 블라인드 종목 (BLIND)' : `${escCsHtml(stock.name)} (${escCsHtml(stock.code)})`}</span>
                 </div>
                 <div class="cs-trust-grid">
-                    <div class="cs-trust-cell"><span class="k">실시간/전일 대비 시세</span><span class="v">${stock.price != null ? formatPrice(stock.price, isOverseas) : '조회 대기'} (${stock.dailyChangeRate != null ? `${stock.dailyChangeRate >= 0 ? '+' : ''}${Number(stock.dailyChangeRate).toFixed(2)}%` : '-'})</span></div>
+                    <div class="cs-trust-cell"><span class="k">실시간/전일 대비 시세</span><span class="v">${state.replayMode ? '⏯ 리플레이 중 비공개' : `${stock.price != null ? formatPrice(stock.price, isOverseas) : '조회 대기'} (${stock.dailyChangeRate != null ? `${stock.dailyChangeRate >= 0 ? '+' : ''}${Number(stock.dailyChangeRate).toFixed(2)}%` : '-'})`}</span></div>
                     <div class="cs-trust-cell"><span class="k">선택 봉(${escCsHtml(tfLabel)}) 종가</span><span class="v">${periodBarClose != null ? formatPrice(periodBarClose, isOverseas) : (hasPrice ? formatPrice(displayPrice, isOverseas) : '-')}</span></div>
-                    <div class="cs-trust-cell"><span class="k">데이터 출처 · 기준 시각</span><span class="v">${escCsHtml(dsMeta.provider || (isOverseas ? 'US API' : 'KRX API'))} · ${escCsHtml(dsMeta.lastBarKst || '-')}</span></div>
+                    <div class="cs-trust-cell"><span class="k">데이터 출처 · 기준 시각</span><span class="v">${(document.body && document.body.classList.contains('tv2-replay-blind')) ? '블라인드 훈련 모드' : `${escCsHtml(dsMeta.provider || (isOverseas ? 'US API' : 'KRX API'))} · ${escCsHtml(dsMeta.lastBarKst || '-')}`}</span></div>
                     <div class="cs-trust-cell"><span class="k">주기 · 확정 상태</span><span class="v">${escCsHtml(dsMeta.requestedTf || state.activeTimeframe)} → ${escCsHtml(dsMeta.actualTf || state.activeTimeframe)} (${finalitySt.status === 'confirmed' ? '확정봉' : (finalitySt.status === 'pending_verify' ? '마감 확인 대기' : '진행 중')})</span></div>
                 </div>
             </div>
@@ -13374,6 +13407,10 @@
         const btnWlToggle = headerEl.querySelector('#btn-scanner-watchlist-toggle');
         if (btnWlToggle) {
             btnWlToggle.addEventListener('click', () => {
+                if (document.body && document.body.classList.contains('tv2-replay-blind')) {
+                    showScannerToast('🙈 블라인드 리플레이 중에는 관심종목 등록/해제가 잠겨 있습니다.');
+                    return;
+                }
                 const cleanCode = String(stock.code || '').trim().toUpperCase();
                 if (!cleanCode) return;
                 const currentlyWatched = isCodeInScannerWatchlist(cleanCode);
@@ -13441,6 +13478,10 @@
         const btnShareVault = headerEl.querySelector('#btn-share-alpha-vault');
         if (btnShareVault) {
             btnShareVault.addEventListener('click', () => {
+                if (document.body && document.body.classList.contains('tv2-replay-blind')) {
+                    showScannerToast('🙈 블라인드 리플레이 중에는 알파 볼트 공유가 잠겨 있습니다.');
+                    return;
+                }
                 if (stock.price === null || stock.price === undefined || !Number.isFinite(Number(stock.price)) || Number(stock.price) <= 0) {
                     showScannerToast('실시간 시세 및 차트 로드 완료 후 공유할 수 있습니다.');
                     return;
@@ -13478,6 +13519,10 @@
     }
 
     function transferToRiskCalculator(stock) {
+        if (document.body && document.body.classList.contains('tv2-replay-blind')) {
+            showScannerToast('🙈 블라인드 리플레이 중에는 리스크 계산기 전송이 잠겨 있습니다.');
+            return;
+        }
         if (state.isLoadingChart || (state.loadedStockCode && state.loadedStockCode !== state.selectedStockCode)) {
             showScannerToast('차트 로딩 완료 후 이용해 주세요.');
             return;
@@ -13686,7 +13731,8 @@
         const rsiNow = state.currentRSIInfo && state.currentRSIInfo.latestRSI !== null ? `Wilder RSI(14) ${state.currentRSIInfo.latestRSI}` : null;
         const dynamicReasonHtml = (() => {
             const parts = [];
-            if (stock.signalBasis) parts.push(`분류 근거: <strong>${escCsHtml(stock.signalBasis)}</strong> (스냅샷 ${escCsHtml(stock.signalUpdatedAt || '최신')})`);
+            const _isBlindBr = !!(document.body && document.body.classList.contains('tv2-replay-blind'));
+            if (stock.signalBasis) parts.push(`분류 근거: <strong>${escCsHtml(stock.signalBasis)}</strong> (${_isBlindBr ? '블라인드 훈련' : `스냅샷 ${escCsHtml(stock.signalUpdatedAt || '최신')}`})`);
             const zoneSummaryTxt = (allActiveZones.length !== activeZones.length)
                 ? `전체 활성 ${allActiveZones.length}개(지지 ${totalBullActiveCnt}·저항 ${totalBearActiveCnt}) 중 필터 통과 ${filteredActiveZones.length}개 · 표 표시 ${activeZones.length}개(지지 ${bullZonesCnt}·저항 ${bearZonesCnt})`
                 : `활성 지지/구름대 ${bullZonesCnt}개 · 저항 ${bearZonesCnt}개`;
@@ -15385,7 +15431,8 @@
                     it._fwd.r20 !== null ? it._fwd.r20.toFixed(2) : '',
                     it._fwd.mfe20 !== null ? it._fwd.mfe20.toFixed(2) : ''
                 ]);
-                downloadTableCsvFile(`dajavata_timeline_${stock.code}_${state.activeTimeframe || '1D'}.csv`, headers, rows);
+                const _tlSymCsv = (document.body && document.body.classList.contains('tv2-replay-blind')) ? 'BLIND' : stock.code;
+                downloadTableCsvFile(`dajavata_timeline_${_tlSymCsv}_${state.activeTimeframe || '1D'}.csv`, headers, rows);
                 showScannerToast(`통합 신호 타임라인 ${filtered.length}건 CSV 저장 완료`);
             });
         }
@@ -15587,7 +15634,7 @@
                             const calcIdx = Number.isFinite(Number(s.idx)) ? Number(s.idx) : -1;
                             return `
                                 <tr class="cs-jumpable-row" data-jump-time="${escCsHtml(String(s.time))}" data-jump-price="${s.price}" title="클릭하여 차트에서 해당 타점 캔들로 이동">
-                                    <td style="color: var(--cs-text-muted); font-family: monospace; white-space: nowrap;">${escCsHtml(s.timeText)} <span style="opacity:.55;font-size:10px;">↗</span></td>
+                                    <td style="color: var(--cs-text-muted); font-family: monospace; white-space: nowrap;">${escCsHtml((document.body && document.body.classList.contains('tv2-replay-blind')) ? formatTimeDisplay(s.time) : s.timeText)} <span style="opacity:.55;font-size:10px;">↗</span></td>
                                     <td><span class="cs-ql-sig-badge ${badgeCls}">${escCsHtml(s.engineIcon)} ${escCsHtml(s.badgeText)}</span>${confBadge}</td>
                                     <td style="font-weight: 700; white-space: nowrap;">${escCsHtml(s.priceText)}</td>
                                     <td style="font-size: 11.5px; color: var(--cs-text-muted);">${escCsHtml(s.logic)}</td>
@@ -15713,8 +15760,9 @@
             qlCsvBtn.addEventListener('click', () => {
                 const st = state.currentStock || {};
                 const headers = ['발생봉', '엔진', '신호', '방향', '합의수', '발생가격', '근거', '+5봉(%)', '+10봉(%)', '+20봉(%)'];
+                const _isBlindQlCsv = !!(document.body && document.body.classList.contains('tv2-replay-blind'));
                 const rows = filteredSigs.map(s => [
-                    s.timeText,
+                    _isBlindQlCsv ? formatTimeDisplay(s.time) : s.timeText,
                     s.engineId,
                     s.badgeText,
                     s.dir < 0 ? 'Short' : (s.dir > 0 ? 'Long' : 'Neutral'),
@@ -15725,7 +15773,7 @@
                     s._fwd.r10 !== null ? s._fwd.r10.toFixed(2) : '',
                     s._fwd.r20 !== null ? s._fwd.r20.toFixed(2) : ''
                 ]);
-                downloadTableCsvFile(`dajavata_quant_signals_${st.code || 'stock'}_${state.activeTimeframe || '1D'}.csv`, headers, rows);
+                downloadTableCsvFile(`dajavata_quant_signals_${_isBlindQlCsv ? 'BLIND' : (st.code || 'stock')}_${state.activeTimeframe || '1D'}.csv`, headers, rows);
                 showScannerToast(`활성 보조지표 시그널 ${filteredSigs.length}건 CSV 저장 완료`);
             });
         }
@@ -16540,6 +16588,13 @@
         window._csChartTypeMarkerBound = true;
         window.addEventListener('dajavata:chart-type-changed', () => {
             try { refreshMarkersAndSeries(); } catch (e) {}
+            try { if (state.splitMtfEnabled) { state._splitMtfHorizSig = ''; syncSplitMtfHorizontalLines(); } } catch (e) {}
+        });
+        window.addEventListener('dajavata:split-chart-type-changed', () => {
+            try { if (state.splitMtfEnabled) { state._splitMtfHorizSig = ''; syncSplitMtfHorizontalLines(); } } catch (e) {}
+        });
+        window.addEventListener('dajavata:blind-changed', () => {
+            try { if (state.currentStock) renderBriefingAndTables(state.currentStock); } catch (e) {}
         });
     }
 
@@ -18017,6 +18072,7 @@
             else old.remove();
         }
         const isOv = stock ? isOverseasStock(stock.code, stock.market) : false;
+        const isBlindRep = Boolean((auditSnap && auditSnap.isBlind) || (document.body && document.body.classList.contains('tv2-replay-blind')));
         const winRate = pp.trades > 0 ? ((pp.wins / pp.trades) * 100) : 0;
         const ov = document.createElement('div');
         ov.id = 'cs-replay-report-modal';
@@ -18027,7 +18083,7 @@
             <div class="cql-modal cs-rp-report-modal" style="width:min(94vw, 560px); max-width:100%; padding:18px 20px; box-sizing:border-box;">
                 <div class="cql-modal-head">
                     <div>
-                        <h3 style="margin:0; font-size:15.5px;">🏁 바 리플레이 세션 리포트 — ${escCsHtml(stock ? stock.name : '')}</h3>
+                        <h3 style="margin:0; font-size:15.5px;">🏁 바 리플레이 세션 리포트 — ${isBlindRep ? '🙈 블라인드 종목 (BLIND)' : escCsHtml(stock ? stock.name : '')}</h3>
                         <p style="margin:3px 0 0; font-size:11.5px;">미래참조 0% 실전 드릴 모의 매매 성적표</p>
                     </div>
                     <button type="button" class="cql-close-btn" id="cs-rprep-close">✕</button>
@@ -18074,9 +18130,9 @@
                             <summary style="cursor:pointer; font-weight:700; user-select:none;">🔍 검증 시점 확인창 (주기별 마지막 확정 시각 · 비교 표본 · 인과성)</summary>
                             <table style="min-width:0 !important; width:100% !important; margin-top:8px; border-collapse:collapse; font-size:11px;">
                                 <tbody>
-                                    <tr><td style="padding:4px 6px; opacity:0.82;">기본 차트 시점</td><td style="padding:4px 6px; font-family:monospace; text-align:right;">${escCsHtml(fmtRpTs(lastRpTime))} (${rpSliceLen}/${rpFullLen}봉)</td></tr>
+                                    <tr><td style="padding:4px 6px; opacity:0.82;">기본 차트 시점</td><td style="padding:4px 6px; font-family:monospace; text-align:right;">${isBlindRep ? `Bar #${rpSliceLen}/${rpFullLen} (블라인드)` : `${escCsHtml(fmtRpTs(lastRpTime))} (${rpSliceLen}/${rpFullLen}봉)`}</td></tr>
                                     <tr><td style="padding:4px 6px; opacity:0.82;">2분할 MTF 연동</td><td style="padding:4px 6px; font-family:monospace; text-align:right;">${splitOn ? `활성 (${splitBars}봉 · 미래참조 0건)` : '미사용'}</td></tr>
-                                    <tr><td style="padding:4px 6px; opacity:0.82;">비교 오버레이 표본</td><td style="padding:4px 6px; font-family:monospace; text-align:right;">${cmpName ? `${escCsHtml(cmpName)} (원본 ${cmpRawCnt}봉 · 리플레이 상한 절단)` : '미사용'}</td></tr>
+                                    <tr><td style="padding:4px 6px; opacity:0.82;">비교 오버레이 표본</td><td style="padding:4px 6px; font-family:monospace; text-align:right;">${cmpName ? `${isBlindRep ? '비교 지수(블라인드)' : escCsHtml(cmpName)} (원본 ${cmpRawCnt}봉 · 리플레이 상한 절단)` : '미사용'}</td></tr>
                                     <tr><td style="padding:4px 6px; opacity:0.82;">제외된 미래 봉</td><td style="padding:4px 6px; font-family:monospace; text-align:right;">${Math.max(0, rpFullLen - rpSliceLen)}봉 완전 차단${auditSnap && auditSnap.isBlind ? ' · 블라인드 ON' : ''}</td></tr>
                                     <tr><td style="padding:4px 6px; opacity:0.82;">체결·통계 분리</td><td style="padding:4px 6px; text-align:right;">리플레이 시점 종가 체결 · 실매매 통계 미혼입</td></tr>
                                 </tbody>
@@ -18634,12 +18690,20 @@
             <button type="button" class="cs-dsb-btn danger" id="cs-rp-exit">✕ 종료</button>
         `;
         deck.querySelector('#cs-rp-pick-start').addEventListener('click', () => {
+            if (document.body && document.body.classList.contains('tv2-replay-blind')) {
+                showScannerToast('🙈 블라인드 리플레이 중에는 시작봉 재선택(전체 미래 봉 표시)이 잠겨 있습니다.');
+                return;
+            }
             if (state.replayTimer) { clearInterval(state.replayTimer); state.replayTimer = null; }
             state.replayPickStartMode = !state.replayPickStartMode;
             if (state.replayPickStartMode && state.candlestickSeries) {
                 const cursorBtn = document.querySelector('#cs-drawing-toolbar .cs-draw-btn[data-tool="cursor"]');
                 if (cursorBtn) cursorBtn.click();
+                state.currentCandles = full;
                 state.candlestickSeries.setData(full);
+                try {
+                    window.dispatchEvent(new CustomEvent('dajavata:replay-step', { detail: { active: true, pickStart: true, idx: full.length - 1, total: full.length } }));
+                } catch (e) {}
                 showScannerToast('✂️ 차트에서 리플레이를 시작할 캔들을 클릭하세요 (ESC 취소)');
             } else {
                 applyReplayStep(state.replayIdx);
@@ -19539,12 +19603,16 @@
             const _spUxC = (window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.getCandleColors === 'function')
                 ? window.DajavataWorkspaceUX.getCandleColors()
                 : { up: '#ef4444', down: '#3b82f6', upBorder: '#ef4444', downBorder: '#3b82f6' };
-            const _spKey = `${useHollowSp}|${hasSplitBC}|${_spUxC.up}|${_spUxC.down}`;
-            if (state._splitMtfHollowSeries !== cs || state._splitMtfHollowApplied !== _spKey) {
+            const _cwpSplitType = (window.ChartWorkspacePro && typeof window.ChartWorkspacePro.getChartType === 'function')
+                ? window.ChartWorkspacePro.getChartType()
+                : 'candle';
+            const _skipSplitBC = ['line', 'area', 'baseline', 'bar', 'renko'].includes(_cwpSplitType);
+            const _spKey = `${useHollowSp}|${hasSplitBC}|${_cwpSplitType}|${_spUxC.up}|${_spUxC.down}`;
+            if (!_skipSplitBC && (state._splitMtfHollowSeries !== cs || state._splitMtfHollowApplied !== _spKey)) {
                 try {
                     cs.applyOptions({
                         upColor: useHollowSp ? 'rgba(0,0,0,0)' : _spUxC.up,
-                        downColor: hasSplitBC ? 'rgba(0,0,0,0)' : _spUxC.down,
+                        downColor: useHollowSp ? 'rgba(0,0,0,0)' : _spUxC.down,
                         borderVisible: true,
                         borderUpColor: _spUxC.upBorder || _spUxC.up,
                         borderDownColor: _spUxC.downBorder || _spUxC.down,
@@ -19565,6 +19633,7 @@
             const bodyW = Math.max(2, Math.min(24, Math.round(barSpan * 0.66)));
             actives.forEach(f => {
                 if (f.kind === 'barcolor') {
+                    if (_skipSplitBC) return;
                     const res = cfE.evaluateFormula(f, candles, ufs, dsKey, { isOverseas: isOv });
                     if (!res || !res.ok || !Array.isArray(res.rules)) return;
                     ctx.save();
@@ -19742,37 +19811,44 @@
             }
         }
 
+        const lineHost = state._cwpSplitAltSeries || state.splitMtfSeries;
         const sig = horiz.map(h => `H:${Number(h.price).toFixed(4)}:${h.color || ''}`).join('|')
             + '||' + refItems.map(r => `R:${r.title}:${r.price.toFixed(4)}`).join('|');
-        if (sig === state._splitMtfHorizSig) return;
+        if (sig === state._splitMtfHorizSig && state._splitMtfHorizHost === lineHost) return;
         state._splitMtfHorizSig = sig;
-        (state.splitMtfPriceLines || []).forEach(pl => {
-            try { state.splitMtfSeries.removePriceLine(pl); } catch (e) {}
+        state._splitMtfHorizHost = lineHost;
+        (state.splitMtfPriceLines || []).forEach(item => {
+            try {
+                if (item && item.series && item.line) item.series.removePriceLine(item.line);
+                else if (state.splitMtfSeries) state.splitMtfSeries.removePriceLine(item);
+            } catch (e) {}
         });
         state.splitMtfPriceLines = [];
 
         horiz.forEach(h => {
             try {
-                state.splitMtfPriceLines.push(state.splitMtfSeries.createPriceLine({
+                const pl = lineHost.createPriceLine({
                     price: Number(h.price),
                     color: h.color || '#38bdf8',
                     lineWidth: 1,
                     lineStyle: h.dashed === false ? LightweightCharts.LineStyle.Solid : LightweightCharts.LineStyle.Dashed,
                     axisLabelVisible: true,
                     title: '수평선'
-                }));
+                });
+                state.splitMtfPriceLines.push({ series: lineHost, line: pl });
             } catch (e) {}
         });
         refItems.forEach(r => {
             try {
-                state.splitMtfPriceLines.push(state.splitMtfSeries.createPriceLine({
+                const pl = lineHost.createPriceLine({
                     price: r.price,
                     color: r.color,
                     lineWidth: 1,
                     lineStyle: LightweightCharts.LineStyle.Dotted,
                     axisLabelVisible: true,
                     title: r.title
-                }));
+                });
+                state.splitMtfPriceLines.push({ series: lineHost, line: pl });
             } catch (e) {}
         });
     }
@@ -20677,7 +20753,11 @@
         if (!cmp || !cmp.code || !state.splitMtfChart || !Array.isArray(baseCandles) || baseCandles.length < 4 || !Array.isArray(allRows) || allRows.length < 4) {
             return;
         }
-        const toEpoch = (t) => (typeof t === 'number' ? t : Date.parse(`${String(t).slice(0, 10)}T00:00:00Z`) / 1000);
+        const toEpoch = (t) => {
+            if (typeof t === 'number') return t;
+            if (t && typeof t === 'object' && t.year) return Date.UTC(t.year, (t.month || 1) - 1, t.day || 1) / 1000;
+            return Date.parse(`${String(t).slice(0, 10)}T00:00:00Z`) / 1000;
+        };
         const lastEndTs = toEpoch(baseCandles[baseCandles.length - 1]._endDay || baseCandles[baseCandles.length - 1].time);
         const capTs = Number.isFinite(maxEpochCap) ? maxEpochCap : lastEndTs;
         const cmpRows = allRows.filter(x => x.tk <= capTs);
