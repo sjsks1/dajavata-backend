@@ -1827,9 +1827,11 @@
                         api.add({ code: meta.code, name: meta.name, price: px, dir, note: '우클릭 등록' });
                     }
                 } else if (act === 'hline' && px > 0) {
-                    if (window.ChartScanner && typeof window.ChartScanner.addHorizontalLevel === 'function') {
-                        window.ChartScanner.addHorizontalLevel(px, { color: '#38bdf8', label: '' });
-                        showToast(`➖ 수평선 작도: ${pxStr}`);
+                    if (isRatioNow) {
+                        showToast('⚠️ 비율(Ratio) 비교 모드에서는 원시 수평선을 추가할 수 없습니다.');
+                    } else if (window.ChartScanner && typeof window.ChartScanner.addHorizontalLevel === 'function') {
+                        // [v242 S16] Pass string label + color positional args (never object as label -> "[object Object]")
+                        window.ChartScanner.addHorizontalLevel(px, '', '#38bdf8');
                     } else if (Array.isArray(st.userDrawings)) {
                         st.userDrawings.push({ type: 'horizontal', y: ry, price: px, color: '#38bdf8' });
                         if (window.ChartScanner && window.ChartScanner._workspaceApi && typeof window.ChartScanner._workspaceApi.persistAndRedrawDrawings === 'function') {
@@ -3526,6 +3528,10 @@
             stCalcBtn.addEventListener('click', () => {
                 if (document.body && document.body.classList.contains('tv2-replay-blind')) {
                     showToast('🙈 블라인드 리플레이 중에는 1R 계산기 전송이 비활성화됩니다.');
+                    return;
+                }
+                if (window.ChartWorkspacePro && typeof window.ChartWorkspacePro.isRatioMode === 'function' && window.ChartWorkspacePro.isRatioMode()) {
+                    showToast('⚠️ 비율(Ratio) 비교 모드에서는 1R 계산기 전송이 제한됩니다.');
                     return;
                 }
                 const stNow = getScannerState();

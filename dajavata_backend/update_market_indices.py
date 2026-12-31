@@ -95,6 +95,9 @@ def overlay_naver_kr_index(idx_code, existing=None):
                     "chgPct": round(pct, 2),
                     "marketStatus": d.get("marketStatus") or "",
                 })
+                _lta = str(d.get("localTradedAt") or "").strip()
+                if len(_lta) >= 10:
+                    cur_obj["_naverKstDate"] = _lta[:10]
     except Exception:
         pass
 
@@ -116,7 +119,20 @@ def overlay_naver_kr_index(idx_code, existing=None):
     except Exception:
         pass
 
-    if not cur_obj.get("series") or len(cur_obj.get("series", [])) < 2:
+    # [v242 S13] Force Naver intraday chart when Yahoo still carries prior trading day's closed curve on new KRX open
+    _now_ep_chk = int(datetime.datetime.now(datetime.timezone.utc).timestamp())
+    _s0_chk = int(cur_obj.get("sessionStart") or 0)
+    _s1_chk = int(cur_obj.get("sessionEnd") or 0)
+    _mstat_chk = str(cur_obj.get("marketStatus") or "").upper()
+    _naver_day = str(cur_obj.pop("_naverKstDate", "") or "")
+    _yahoo_day = datetime.datetime.fromtimestamp(_s0_chk, KST).strftime("%Y-%m-%d") if _s0_chk > 0 else ""
+    _prior_session_stale = bool(
+        (_naver_day and _yahoo_day and _naver_day > _yahoo_day)
+        or (_mstat_chk == "OPEN" and _s1_chk > 0 and _now_ep_chk > _s1_chk)
+    )
+    _still_prior_day = _prior_session_stale
+
+    if _prior_session_stale or not cur_obj.get("series") or len(cur_obj.get("series", [])) < 2:
         try:
             rc = requests.get(
                 f"https://api.stock.naver.com/chart/domestic/index/{idx_code}?periodType=day",
@@ -151,11 +167,12 @@ def overlay_naver_kr_index(idx_code, existing=None):
                     cur_obj["seriesTs"] = [p[0] for p in pairs]
                     cur_obj["sessionStart"] = s0
                     cur_obj["sessionEnd"] = s1
+                    _still_prior_day = False
         except Exception:
             pass
 
-    # [v228.1] Sync terminal sparkline tip & timestamp with fresher Naver KR realtime price
-    if cur_obj.get("price", 0) > 0 and isinstance(cur_obj.get("series"), list) and len(cur_obj["series"]) >= 2:
+    # [v228.1 / v242 S13] Sync terminal sparkline tip & timestamp ONLY when curve belongs to the same trading session
+    if (not _still_prior_day) and cur_obj.get("price", 0) > 0 and isinstance(cur_obj.get("series"), list) and len(cur_obj["series"]) >= 2:
         cur_obj["series"][-1] = round(float(cur_obj["price"]), 2)
         if isinstance(cur_obj.get("seriesTs"), list) and len(cur_obj["seriesTs"]) == len(cur_obj["series"]):
             s0 = int(cur_obj.get("sessionStart") or 0)

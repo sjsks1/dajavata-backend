@@ -115,28 +115,28 @@ def main():
                 body = resp.read().decode("utf-8", errors="ignore")
                 cc = ", ".join(resp.headers.get_all("Cache-Control") or [])
             check(
-                "LIVE /sw.js single Cache-Control & dajavata-static-v249",
-                ("max-age=0" in cc) and ("max-age=86400" not in cc) and ("dajavata-static-v249" in body),
+                "LIVE /sw.js single Cache-Control & dajavata-static-v250",
+                ("max-age=0" in cc) and ("max-age=86400" not in cc) and ("dajavata-static-v250" in body),
                 f"cc={cc!r}",
             )
         except Exception as e:
-            check("LIVE /sw.js single Cache-Control & dajavata-static-v249", False, str(e))
+            check("LIVE /sw.js single Cache-Control & dajavata-static-v250", False, str(e))
 
         try:
             req = urllib.request.Request(f"{base}/", headers=hdrs)
             with urllib.request.urlopen(req, timeout=20) as resp:
                 html = resp.read().decode("utf-8", errors="ignore")
             expected_assets = [
-                "app.js?v=148",
-                "community_hub.js?v=109",
-                "chart_scanner.js?v=169",
-                "chart_workspace_pro.js?v=202",
-                "chart_quant_lab.js?v=82",
-                "chart_multichart.js?v=41",
-                "chart_tv_wave2_v193.js?v=29",
-                "dajavata_pro.js?v=78",
-                "trader_room.js?v=89",
-                "quant_hub.js?v=79",
+                "app.js?v=151",
+                "community_hub.js?v=112",
+                "chart_scanner.js?v=170",
+                "chart_workspace_pro.js?v=203",
+                "chart_quant_lab.js?v=83",
+                "chart_multichart.js?v=42",
+                "chart_tv_wave2_v193.js?v=30",
+                "dajavata_pro.js?v=79",
+                "trader_room.js?v=90",
+                "quant_hub.js?v=80",
                 "news_wire.js?v=51",
             ]
             missing = [a for a in expected_assets if a not in html]

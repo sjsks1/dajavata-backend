@@ -435,11 +435,15 @@ def _set_raw_etag_cache(key: str, ts_val: float, etag_val: str, data_val):
             old_m = sorted(_RAW_JSON_ETAG_META.items(), key=lambda kv: float((kv[1] or {}).get("ts", 0.0)))[:len(_RAW_JSON_ETAG_META) - 12]
             for mk, _ in old_m:
                 _RAW_JSON_ETAG_META.pop(mk, None)
-        _RAW_JSON_ETAG_CACHE[key] = {"ts": ts_val, "etag": etag_val or "", "data": data_val}
-        if len(_RAW_JSON_ETAG_CACHE) > cap:
-            oldest = sorted(_RAW_JSON_ETAG_CACHE.items(), key=lambda kv: float((kv[1] or {}).get("ts", 0.0)))[:len(_RAW_JSON_ETAG_CACHE) - cap]
-            for rk, _ in oldest:
-                _RAW_JSON_ETAG_CACHE.pop(rk, None)
+        # [v242 S14] Never store data=None tombstones in the 3-slot Render cache (metadata already lives in _RAW_JSON_ETAG_META)
+        if data_val is None:
+            _RAW_JSON_ETAG_CACHE.pop(key, None)
+        else:
+            _RAW_JSON_ETAG_CACHE[key] = {"ts": ts_val, "etag": etag_val or "", "data": data_val}
+            if len(_RAW_JSON_ETAG_CACHE) > cap:
+                oldest = sorted(_RAW_JSON_ETAG_CACHE.items(), key=lambda kv: float((kv[1] or {}).get("ts", 0.0)))[:len(_RAW_JSON_ETAG_CACHE) - cap]
+                for rk, _ in oldest:
+                    _RAW_JSON_ETAG_CACHE.pop(rk, None)
 
 def fetch_block_children(block_id: str) -> list:
     """블록의 하위 블록(children)을 전부 가져온다 (페이지네이션 포함)."""
@@ -550,11 +554,16 @@ _ADMIN_AUTH_LOCK = threading.Lock()
 
 def get_client_ip(request: Request) -> str:
     """프록시(Cloudflare / Render) 환경을 고려한 스푸핑 불가 클라이언트 실제 IP 추출"""
-    # [v134 P0-4 / v215 B3] Cloudflare edge(RENDER 또는 명시적 TRUST_CLOUDFLARE_PROXY=1) 뒤에서는 CF-Connecting-IP/True-Client-IP 우선
-    if os.getenv("TRUST_CLOUDFLARE_PROXY") == "1" or os.getenv("RENDER"):
+    # [v134 P0-4 / v215 B3 / v242 S08] Trust CF-Connecting-IP ONLY when explicitly behind Cloudflare proxy (TRUST_CLOUDFLARE_PROXY=1); direct Render origin uses verified X-Forwarded-For
+    if os.getenv("TRUST_CLOUDFLARE_PROXY") == "1":
         cf_ip = request.headers.get("cf-connecting-ip") or request.headers.get("true-client-ip")
         if cf_ip:
-            return cf_ip.strip()
+            cf_clean = cf_ip.strip()
+            try:
+                ipaddress.ip_address(cf_clean)
+                return cf_clean
+            except ValueError:
+                pass
     forwarded = request.headers.get("x-forwarded-for")
     if forwarded:
         parts = [p.strip() for p in forwarded.split(",") if p.strip()]
@@ -1691,35 +1700,39 @@ def fetch_live_naver_theme_rankings():
 
 def get_effective_kst_slot(file_kst_dt):
     """
-    평일 08:15 ~ 20:15 매시 15분 정기 업데이트 슬롯과 파일 수정 시각 중 더 최신 시각을 산출
+    [v242 S25] KRX 실거래일(주말 + 공휴일 제외) 기준 08:15 ~ 20:15 매시 15분 정기 슬롯과 파일 수정 시각 중 최신값 산출
     """
     kst_tz = datetime.timezone(datetime.timedelta(hours=9))
     now_kst = datetime.datetime.now(kst_tz)
     slot_dt = file_kst_dt
 
-    # 평일(월~금) 기준 가장 최근의 08:15 ~ 20:15 매시 15분 슬롯 계산
-    if now_kst.weekday() < 5:
+    def _prev_krx_trading_day(d_start: datetime.date) -> datetime.date:
+        d_cur = d_start - datetime.timedelta(days=1)
+        for _ in range(14):
+            if d_cur.weekday() < 5 and d_cur.strftime("%Y-%m-%d") not in _KRX_HOLIDAYS_2026_2027:
+                return d_cur
+            d_cur -= datetime.timedelta(days=1)
+        return d_cur
+
+    today_is_trading = (
+        now_kst.weekday() < 5
+        and now_kst.strftime("%Y-%m-%d") not in _KRX_HOLIDAYS_2026_2027
+    )
+    if today_is_trading:
         if now_kst.hour > 20 or (now_kst.hour == 20 and now_kst.minute >= 15):
             candidate_slot = now_kst.replace(hour=20, minute=15, second=0, microsecond=0)
         elif now_kst.hour > 8 or (now_kst.hour == 8 and now_kst.minute >= 15):
             target_hr = now_kst.hour if now_kst.minute >= 15 else (now_kst.hour - 1)
             candidate_slot = now_kst.replace(hour=target_hr, minute=15, second=0, microsecond=0)
         else:
-            # 평일 00:00 ~ 08:14 사이: 전 영업일 20:15 최종 마감 정산 슬롯 반영
-            days_back = 3 if now_kst.weekday() == 0 else 1
-            prev_date = now_kst - datetime.timedelta(days=days_back)
-            candidate_slot = prev_date.replace(hour=20, minute=15, second=0, microsecond=0)
-
-        if candidate_slot > slot_dt:
-            slot_dt = candidate_slot
+            prev_d = _prev_krx_trading_day(now_kst.date())
+            candidate_slot = datetime.datetime(prev_d.year, prev_d.month, prev_d.day, 20, 15, 0, tzinfo=kst_tz)
     else:
-        # 주말(토, 일): 직전 금요일 20:15 마감 슬롯 적용
-        days_back = 2 if now_kst.weekday() == 6 else 1
-        prev_date = now_kst - datetime.timedelta(days=days_back)
-        candidate_slot = prev_date.replace(hour=20, minute=15, second=0, microsecond=0)
-        if candidate_slot > slot_dt:
-            slot_dt = candidate_slot
+        prev_d = _prev_krx_trading_day(now_kst.date())
+        candidate_slot = datetime.datetime(prev_d.year, prev_d.month, prev_d.day, 20, 15, 0, tzinfo=kst_tz)
 
+    if candidate_slot > slot_dt:
+        slot_dt = candidate_slot
     return slot_dt
 
 _themes_response_cache: Dict[str, Any] = {"ts": 0.0, "data": None, "etag_seed": None}
@@ -2355,12 +2368,10 @@ def _load_stocks_fundamentals_locked(response: Response, now: float):
                 result = {"stocks": sanitize(data), "updated_at": updated_iso}
                 _live_fundamentals_encoded = _encode_cached_json_payload(result)
                 _live_fundamentals_time = now
-                # [v232 UP-10 / v235 S11] Single-copy RAM diet on Render: null out heavy payload but preserve ts/etag so 10-min cooldown works
+                # [v232 UP-10 / v235 S11 / v242 S14] Pop from 3-slot cache so empty tombstone never starves other JSONs (meta preserved in _RAW_JSON_ETAG_META)
                 if os.getenv("RENDER"):
                     with _MEM_CACHE_LOCK:
-                        ent_r = _RAW_JSON_ETAG_CACHE.get("all_stocks.json")
-                        if isinstance(ent_r, dict):
-                            ent_r["data"] = None
+                        _RAW_JSON_ETAG_CACHE.pop("all_stocks.json", None)
                 return result
             else:
                 # Do NOT cache un-overlaid cold-boot disk prices for 60s or stamp a fake future slot
@@ -2875,6 +2886,9 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
                         "chgPct": round(pct, 2),
                         "marketStatus": d.get("marketStatus") or ""
                     })
+                    _lta = str(d.get("localTradedAt") or "").strip()
+                    if len(_lta) >= 10:
+                        cur_obj["_naverKstDate"] = _lta[:10]
         except Exception:
             pass
         try:
@@ -3031,10 +3045,21 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
                     c, obj = fut.result()
                     if obj and float(obj.get("price") or 0) > 0:
                         live_indices_fetched += 1
-                        # Yahoo 최신 스파크라인을 보존하면서 네이버 실시간 시세 필드만 오버레이
+                        # Yahoo 최신 스파크라인을 보존하면서 네이버 실시간 시세 필드만 오버레이 ([v242 S13] 신규 개장일 전일 커브 오염 차단)
                         merged_kr = dict(indices_out.get(c) or {})
                         merged_kr.update({k: v for k, v in obj.items() if k != "series"})
-                        if (c not in yahoo_live_keys) or (not merged_kr.get("series")) or (len(merged_kr.get("series") or []) < 2):
+                        _kr_tz_chk = datetime.timezone(datetime.timedelta(hours=9))
+                        _ks0_chk = int(merged_kr.get("sessionStart") or 0)
+                        _ks1_chk = int(merged_kr.get("sessionEnd") or 0)
+                        _kmstat_chk = str(merged_kr.get("marketStatus") or "").upper()
+                        _n_day = str(merged_kr.pop("_naverKstDate", "") or "")
+                        _y_day = datetime.datetime.fromtimestamp(_ks0_chk, _kr_tz_chk).strftime("%Y-%m-%d") if _ks0_chk > 0 else ""
+                        _kr_prior_stale = bool(
+                            (_n_day and _y_day and _n_day > _y_day)
+                            or (_kmstat_chk == "OPEN" and _ks1_chk > 0 and int(now_ts) > _ks1_chk)
+                        )
+                        _kr_still_prior = _kr_prior_stale
+                        if _kr_prior_stale or (c not in yahoo_live_keys) or (not merged_kr.get("series")) or (len(merged_kr.get("series") or []) < 2):
                             try:
                                 rc = _FAST_HTTP_SESSION.get(f"https://api.stock.naver.com/chart/domestic/index/{c}?periodType=day", headers=headers, timeout=2.8)
                                 if rc.status_code == 200:
@@ -3066,10 +3091,11 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
                                         merged_kr["seriesTs"] = [p[0] for p in pairs]
                                         merged_kr["sessionStart"] = s0
                                         merged_kr["sessionEnd"] = s1
+                                        _kr_still_prior = False
                             except Exception:
                                 pass
-                        # [v228.1] Keep KR sparkline terminal point & timestamp synced with fresher Naver realtime price
-                        if isinstance(merged_kr.get("series"), list) and len(merged_kr["series"]) >= 2:
+                        # [v228.1 / v242 S13] Keep KR sparkline terminal point & timestamp synced ONLY when curve belongs to same session
+                        if (not _kr_still_prior) and isinstance(merged_kr.get("series"), list) and len(merged_kr["series"]) >= 2:
                             merged_kr["series"] = list(merged_kr["series"])
                             merged_kr["series"][-1] = round(float(obj.get("price") or merged_kr["series"][-1]), 2)
                             if isinstance(merged_kr.get("seriesTs"), list) and len(merged_kr["seriesTs"]) == len(merged_kr["series"]):
@@ -5540,13 +5566,17 @@ def _load_freshest_json_with_raw(local_paths: List[str], raw_filename: str, min_
                 parsed = r.json()
                 if isinstance(parsed, dict) and parsed:
                     if _tmp_disk_path:
+                        _tp = f"{_tmp_disk_path}.tmp.{threading.get_ident()}"
                         try:
-                            _tp = _tmp_disk_path + ".tmp"
                             with open(_tp, "wb") as _wf:
                                 _wf.write(r.content)
                             os.replace(_tp, _tmp_disk_path)
                         except Exception:
-                            pass
+                            try:
+                                if os.path.exists(_tp):
+                                    os.remove(_tp)
+                            except Exception:
+                                pass
                     # [v152 P2-11 / v153 P0-07] Render 512MB RAM 보호: 공용 락 보호 하드캡 헬퍼 사용
                     _set_raw_etag_cache(raw_filename, now_t, r.headers.get("ETag") or "", None if _tmp_disk_path else parsed)
                     raw_obj = parsed
@@ -5693,11 +5723,9 @@ def _build_quant_hub_live_payload(candidates: List[str]) -> Optional[dict]:
         _quant_hub_live_cache["data"] = payload
         _quant_hub_live_cache["encoded"] = {}
         _quant_hub_live_cache["ts"] = time.time()
-        # [v240 UP-09] Render 512MB RAM diet: prevent ~28MB duplicate quant_hub_cache dict inside _RAW_JSON_ETAG_CACHE
+        # [v240 UP-09 / v242 S14] Pop from 3-slot Render cache so empty tombstone never starves sibling JSONs
         if os.getenv("RENDER"):
-            _qe = _RAW_JSON_ETAG_CACHE.get("quant_hub_cache.json")
-            if isinstance(_qe, dict):
-                _qe["data"] = None
+            _RAW_JSON_ETAG_CACHE.pop("quant_hub_cache.json", None)
     return payload
 
 

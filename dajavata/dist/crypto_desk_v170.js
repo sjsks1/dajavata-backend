@@ -654,19 +654,24 @@
     }
 
     // ---------- Filtering, Sorting & Non-Destructive Rendering ----------
-    function getEffectiveKimpVal(r) {
+    // [v242 S20] Separate gross kimp (without netFeePct subtraction) so reverse-kimp carry math never inverts sign when netKimpMode is ON
+    function getGrossKimpVal(r) {
         const sym = String((r && r.symbol) || '').toUpperCase();
         const live = state.wsPrices && state.wsPrices[sym];
         const usdtLive = (state.wsPrices && state.wsPrices.USDT && state.wsPrices.USDT.price > 0)
             ? state.wsPrices.USDT.price
             : Number((state.data && state.data.usdt_krw) || 0);
-        // [v216 CD1] Always recalculate against live WS KRW-USDT for ALL 90 coins (not just 5 strip coins)
         const upPx = (live && live.price > 0) ? live.price : Number((r && r.upbit_krw) || 0);
         const gUsdt = Number((r && r.global_usdt) || 0);
         let baseKimp = Number(r && r.kimp_pct);
         if (upPx > 0 && gUsdt > 0 && usdtLive > 0) {
             baseKimp = (upPx / (gUsdt * usdtLive) - 1) * 100;
         }
+        return Number.isFinite(baseKimp) ? baseKimp : NaN;
+    }
+
+    function getEffectiveKimpVal(r) {
+        const baseKimp = getGrossKimpVal(r);
         if (!Number.isFinite(baseKimp)) return NaN;
         return state.netKimpMode ? (baseKimp - state.netFeePct) : baseKimp;
     }
@@ -716,8 +721,8 @@
             const liveChg = (live && Number.isFinite(live.chg)) ? live.chg : r.chg_24h;
             const krwCode = `KRW-${sym}`;
             const coinNm = `${r.name_ko || sym} (${sym})`;
-            const calcBtn = `<button type="button" class="qhp-caut-tag" data-qhp-calc-coin="${esc(krwCode)}" data-qhp-calc-name="${esc(coinNm)}" data-qhp-calc-px="${Number(liveUp) || 0}" style="cursor:pointer;border:1px solid rgba(56,189,248,0.45);background:rgba(56,189,248,0.12);color:#38bdf8;margin-left:3px;" title="이 코인을 업비트 원화 1R 리스크 계산기로 즉시 전송">📐 1R</button>`;
-            const wlBtn = `<button type="button" class="qhp-caut-tag" data-qhp-wl-coin="${esc(krwCode)}" data-qhp-wl-name="${esc(coinNm)}" data-qhp-wl-px="${Number(liveUp) || 0}" style="cursor:pointer;border:1px solid rgba(251,191,36,0.45);background:rgba(251,191,36,0.12);color:#fbbf24;margin-left:2px;" title="관심종목(워치리스트)에 즉시 추가/해제">⭐</button>`;
+            const calcBtn = `<button type="button" class="qhp-caut-tag qhp-coin-act-calc" data-qhp-calc-coin="${esc(krwCode)}" data-qhp-calc-name="${esc(coinNm)}" data-qhp-calc-px="${Number(liveUp) || 0}" title="이 코인을 업비트 원화 1R 리스크 계산기로 즉시 전송">📐 1R</button>`;
+            const wlBtn = `<button type="button" class="qhp-caut-tag qhp-coin-act-wl" data-qhp-wl-coin="${esc(krwCode)}" data-qhp-wl-name="${esc(coinNm)}" data-qhp-wl-px="${Number(liveUp) || 0}" title="관심종목(워치리스트)에 즉시 추가/해제">⭐</button>`;
             return `
                 <tr class="qhp-clickable-row" data-qh-chart-code="${esc(krwCode)}" title="${esc(coinNm)} 실시간 코인 차트 열기" style="cursor:pointer;">
                     <td><strong>${esc(sym)}</strong> <span class="qhp-muted">${esc(r.name_ko || '')}</span></td>
@@ -1022,9 +1027,69 @@
         `;
     }
 
+    // [v218 Track C-4 / v241 UP241-07 / v242 S20] Reusable Top-3 Reverse Kimchi + 7-Day Net Funding Carry Strip builder (uses gross kimp, allows 0% fee, updates on cap/fee changes)
+    function buildRevFundComboHtml(d) {
+        const kRows = Array.isArray(d && d.kimp_rows) ? d.kimp_rows : [];
+        const fRows = Array.isArray(d && d.funding_rows) ? d.funding_rows : [];
+        if (!kRows.length || !fRows.length) return '';
+        const kMap = new Map();
+        kRows.forEach(kr => {
+            if (!kr || !kr.symbol) return;
+            const grossKp = getGrossKimpVal(kr);
+            if (Number.isFinite(grossKp)) kMap.set(String(kr.symbol).toUpperCase(), { kp: grossKp, name_ko: kr.name_ko || kr.symbol, vol: Number(kr.vol_24h_eok || 0) });
+        });
+        const capMan = (state.fundCapMan != null && Number.isFinite(Number(state.fundCapMan)) && Number(state.fundCapMan) >= 10) ? Number(state.fundCapMan) : 1000;
+        const netFeeVal = (state.netFeePct != null && Number.isFinite(Number(state.netFeePct))) ? Math.max(0, Number(state.netFeePct)) : 0.15;
+        const fundFeeVal = (state.fundFeeRtPct != null && Number.isFinite(Number(state.fundFeeRtPct))) ? Math.max(0, Number(state.fundFeeRtPct)) : 0.20;
+        const rtFeePct = netFeeVal + fundFeeVal;
+        const combos = [];
+        fRows.forEach(fr => {
+            const sym = String((fr && fr.symbol) || '').toUpperCase();
+            if (!sym || !fr.in_krw || EQUITY_PERP_DENY_SET.has(sym) || EQUITY_PERP_DENY_RE.test(sym)) return;
+            const km = kMap.get(sym);
+            const sp8 = Number(fr.spread_8h_pct || 0);
+            if (km && km.kp < 0 && sp8 > 0) {
+                const net7dPct = Math.abs(km.kp) + (sp8 * 21) - rtFeePct;
+                const net7dMan = (capMan * net7dPct) / 100;
+                const livePx = Number((state.wsPrices && state.wsPrices[sym] && state.wsPrices[sym].price) || (kRows.find(x => String(x.symbol || '').toUpperCase() === sym)?.upbit_krw) || 0);
+                combos.push({ sym, name_ko: km.name_ko, kp: km.kp, sp8, apr: Number(fr.spread_apr_pct || 0), net7dPct, net7dMan, livePx, score: net7dPct });
+            }
+        });
+        combos.sort((a, b) => b.score - a.score);
+        const top3 = combos.slice(0, 3);
+        if (!top3.length) return '';
+        const capManLbl = Math.round(capMan).toLocaleString('ko-KR');
+        return `
+            <div id="qhp-rev-fund-combo-strip" class="qhp-rev-fund-combo-strip">
+                <span class="qhp-combo-lbl">⚡ 역프+7일 펀딩 합산 캐리 TOP ${top3.length} (${capManLbl}만 기준)</span>
+                ${top3.map(c => `
+                    <span style="display:inline-flex;align-items:center;gap:4px;">
+                        <button type="button" class="qhp-combo-chip" data-qh-chart-code="KRW-${esc(c.sym)}" title="${esc(c.name_ko)} 실시간 차트 열기 (총역프 ${c.kp.toFixed(2)}% + 7일 펀딩 21회 - 왕복수수료 ${rtFeePct.toFixed(2)}%)">
+                            <b>${esc(c.sym)}</b>
+                            <span class="qhp-down">김프 ${c.kp.toFixed(2)}%</span>
+                            <span class="${c.net7dPct >= 0 ? 'qhp-up' : 'qhp-down'}">7일순 ${c.net7dPct >= 0 ? '+' : ''}${c.net7dPct.toFixed(2)}% (${c.net7dMan >= 0 ? '+' : ''}${c.net7dMan.toFixed(1)}만)</span>
+                            <span class="qhp-muted">APR ${c.apr.toFixed(0)}%</span>
+                        </button>
+                        ${c.livePx > 0 ? `<button type="button" class="qhp-combo-chip" style="padding:3px 7px;" data-qhp-calc-coin="KRW-${esc(c.sym)}" data-qhp-calc-name="${esc(c.name_ko)}" data-qhp-calc-px="${c.livePx}" title="1R 포지션 계산기로 전송">📐 1R</button>` : ''}
+                    </span>
+                `).join('')}
+            </div>
+        `;
+    }
+
     function patchSubTabBodyOnly() {
         const d = state.data;
         if (!d) return;
+        const oldStrip = document.getElementById('qhp-rev-fund-combo-strip');
+        if (oldStrip) {
+            const nextStripHtml = buildRevFundComboHtml(d);
+            if (nextStripHtml) {
+                const wrap = document.createElement('div');
+                wrap.innerHTML = nextStripHtml.trim();
+                const nextEl = wrap.firstElementChild;
+                if (nextEl) oldStrip.replaceWith(nextEl);
+            }
+        }
         if (state.subTab === 'kimp') {
             const tb = document.getElementById('qhp-kimp-tbody');
             if (tb) tb.innerHTML = buildKimpTbodyHtml(d);
@@ -1069,54 +1134,8 @@
             `;
         }).join('');
 
-        // [v218 Track C-4] Top-3 Reverse Kimchi + Positive Funding Combo Strip (0-API, joins live WS kimp + funding rows)
-        const revFundComboHtml = (() => {
-            const kRows = Array.isArray(d && d.kimp_rows) ? d.kimp_rows : [];
-            const fRows = Array.isArray(d && d.funding_rows) ? d.funding_rows : [];
-            if (!kRows.length || !fRows.length) return '';
-            const kMap = new Map();
-            kRows.forEach(kr => {
-                if (!kr || !kr.symbol) return;
-                const kp = getEffectiveKimpVal(kr);
-                if (Number.isFinite(kp)) kMap.set(String(kr.symbol).toUpperCase(), { kp, name_ko: kr.name_ko || kr.symbol, vol: Number(kr.vol_24h_eok || 0) });
-            });
-            const combos = [];
-            fRows.forEach(fr => {
-                const sym = String((fr && fr.symbol) || '').toUpperCase();
-                if (!sym || !fr.in_krw || EQUITY_PERP_DENY_SET.has(sym) || EQUITY_PERP_DENY_RE.test(sym)) return;
-                const km = kMap.get(sym);
-                const sp8 = Number(fr.spread_8h_pct || 0);
-                if (km && km.kp < 0 && sp8 > 0) {
-                    // [v241 UP241-07] Combined Reverse-Kimchi + 7-Day Net Funding Carry (21 settlements - round-trip fee)
-                    const capMan = Math.max(10, Number(state.fundCapMan) || 1000);
-                    const rtFeePct = (Number(state.netFeePct) || 0.15) + (Number(state.fundFeeRtPct) || 0.20);
-                    const net7dPct = Math.abs(km.kp) + (sp8 * 21) - rtFeePct;
-                    const net7dMan = (capMan * net7dPct) / 100;
-                    const livePx = Number((state.wsPrices && state.wsPrices[sym] && state.wsPrices[sym].price) || (kRows.find(x => String(x.symbol || '').toUpperCase() === sym)?.upbit_krw) || 0);
-                    combos.push({ sym, name_ko: km.name_ko, kp: km.kp, sp8, apr: Number(fr.spread_apr_pct || 0), net7dPct, net7dMan, livePx, score: net7dPct });
-                }
-            });
-            combos.sort((a, b) => b.score - a.score);
-            const top3 = combos.slice(0, 3);
-            if (!top3.length) return '';
-            const capManLbl = Math.max(10, Number(state.fundCapMan) || 1000).toLocaleString('ko-KR');
-            return `
-                <div id="qhp-rev-fund-combo-strip" class="qhp-rev-fund-combo-strip">
-                    <span class="qhp-combo-lbl">⚡ 역프+7일 펀딩 합산 캐리 TOP ${top3.length} (${capManLbl}만 기준)</span>
-                    ${top3.map(c => `
-                        <span style="display:inline-flex;align-items:center;gap:4px;">
-                            <button type="button" class="qhp-combo-chip" data-qh-chart-code="KRW-${esc(c.sym)}" title="${esc(c.name_ko)} 실시간 차트 열기 (역프 ${c.kp.toFixed(2)}% + 7일 펀딩 21회 - 왕복수수료)">
-                                <b>${esc(c.sym)}</b>
-                                <span class="qhp-down">김프 ${c.kp.toFixed(2)}%</span>
-                                <span class="qhp-up">7일순 ${c.net7dPct >= 0 ? '+' : ''}${c.net7dPct.toFixed(2)}% (${c.net7dMan >= 0 ? '+' : ''}${c.net7dMan.toFixed(1)}만)</span>
-                                <span class="qhp-muted">APR ${c.apr.toFixed(0)}%</span>
-                            </button>
-                            ${c.livePx > 0 ? `<button type="button" class="qhp-combo-chip" style="padding:3px 7px;" data-qhp-calc-coin="KRW-${esc(c.sym)}" data-qhp-calc-name="${esc(c.name_ko)}" data-qhp-calc-px="${c.livePx}" title="1R 포지션 계산기로 전송">📐 1R</button>` : ''}
-                        </span>
-                    `).join('')}
-                </div>
-            `;
-        })();
+        // [v218 Track C-4 / v242 S20] Top-3 Reverse Kimchi + Positive Funding Combo Strip
+        const revFundComboHtml = buildRevFundComboHtml(d);
 
         const bodyHtml = state.subTab === 'funding'
             ? renderFundingSubTab(d)

@@ -425,10 +425,17 @@
         const kAlerts = loadKimpAlerts();
         const isBlind = !!(document.body && document.body.classList.contains('tv2-replay-blind'));
         const cur = isBlind ? null : getCurrentScannerStock();
+        const isRatioAl = !!(window.ChartWorkspacePro && typeof window.ChartWorkspacePro.isRatioMode === 'function' && window.ChartWorkspacePro.isRatioMode());
+        const isNonBlindRep = !!(cur && cur.replayMode);
         const quickAddHtml = isBlind ? `
             <div class="tvd-quick-box">
                 <div class="tvd-quick-title">🙈 블라인드 리플레이 중</div>
                 <div class="tvd-empty" style="padding:6px 0;">종목명·현재가 유출 방지를 위해 빠른 가격 알림이 잠시 숨겨집니다.</div>
+            </div>
+        ` : ((isRatioAl || isNonBlindRep) ? `
+            <div class="tvd-quick-box">
+                <div class="tvd-quick-title">⏸️ ${isRatioAl ? '비율(Ratio) 비교 모드' : '바 리플레이 진행 중'}</div>
+                <div class="tvd-empty" style="padding:6px 0;">과거·비율 가격 오등록 방지를 위해 일반 실시간 차트 복귀 후 빠른 가격 알림을 등록할 수 있습니다.</div>
             </div>
         ` : (cur ? `
             <div class="tvd-quick-box">
@@ -442,7 +449,7 @@
                     <button type="button" class="tvd-btn-pri" id="tvd-al-add">등록</button>
                 </div>
             </div>
-        ` : '');
+        ` : ''));
 
         // [v240 UP-02] Live Proximity Radar: compute distance % from DajavataLiveQuotes & optional imminent-first sort
         const isBlindAl = !!(document.body && document.body.classList.contains('tv2-replay-blind'));
@@ -523,7 +530,7 @@
         const rad = ((deg - 90) * Math.PI) / 180;
         const nx = (100 + 60 * Math.cos(rad)).toFixed(1);
         const ny = (96 + 60 * Math.sin(rad)).toFixed(1);
-        const isBlind = !!(cur.replayMode && document.body && document.body.classList.contains('tv2-replay-blind'));
+        const isBlind = !!(document.body && document.body.classList.contains('tv2-replay-blind'));
         const lastC = cur.candles[cur.candles.length - 1];
         const repDateTxt = (cur.replayMode && lastC)
             ? (typeof lastC.time === 'string' ? lastC.time.slice(0, 10) : (typeof lastC.time === 'number' ? new Date((lastC.time > 1e12 ? lastC.time : lastC.time * 1000) + 9 * 3600000).toISOString().slice(0, 10) : ''))
@@ -571,18 +578,18 @@
                     ? window.dajavataFormatAssetPrice(v, cur.code)
                     : Number(v).toLocaleString('ko-KR');
                 const rowHtml = (cl, isRes) => `
-                    <div class="tvd-pm-row" style="display:flex;align-items:center;justify-content:space-between;gap:5px;padding:3px 6px;border-radius:6px;background:rgba(148,163,184,0.08);font-size:11px;">
-                        <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+                    <div class="tvd-pm-row">
+                        <span class="tvd-pm-lbl">
                             <b style="color:${isRes ? 'var(--tvp-buy,#f43f5e)' : 'var(--tvp-sell,#38bdf8)'};">${isRes ? '▲저항' : '▼지지'}</b>
                             <strong>${esc(fmtP(cl.avgPrice))}</strong>
-                            <span style="opacity:0.8;">(${cl.distPct >= 0 ? '+' : ''}${cl.distPct.toFixed(1)}% · ${cl.count}중)</span>
+                            <span class="tvd-pm-meta">(${cl.distPct >= 0 ? '+' : ''}${cl.distPct.toFixed(1)}% · ${cl.count}중)</span>
                         </span>
                         <button type="button" class="tvd-btn-sec" data-tvd-magnet-hline="${cl.avgPrice}" data-tvd-magnet-lbl="${esc(cl.topLabel || (isRes ? '합류 저항' : '합류 지지'))}" style="padding:1px 6px;font-size:10px;flex-shrink:0;" title="차트에 수평선 추가">➖ 선</button>
                     </div>
                 `;
                 return `
-                    <div id="tvd-price-magnet-ladder" style="margin:10px 0 8px;padding:8px;border-radius:8px;border:1px solid rgba(56,189,248,0.24);background:rgba(15,23,42,0.35);">
-                        <div style="font-size:11.5px;font-weight:800;margin-bottom:6px;color:#38bdf8;">🎯 근접 지지·저항 3단 합류 레이더</div>
+                    <div id="tvd-price-magnet-ladder" class="tvd-price-magnet-ladder">
+                        <div class="tvd-pm-hdr">🎯 근접 지지·저항 3단 합류 레이더</div>
                         <div style="display:flex;flex-direction:column;gap:4px;">
                             ${pm.resistances.slice(0, 3).map(cl => rowHtml(cl, true)).join('')}
                             ${pm.supports.slice(0, 3).map(cl => rowHtml(cl, false)).join('')}
@@ -698,11 +705,12 @@
                     if (!it || !it.date || (!it.code && !it.name)) return;
                     const dt = String(it.date).slice(0, 10);
                     if (dt < todayIso) return;
+                    const _rPct = it.ratioPct != null ? it.ratioPct : it.ratio;
                     lockups.push({
                         date: dt,
                         badge: '🔒',
                         title: `${it.name || it.code} 의무보유 해제(확정)`,
-                        sub: it.ratio ? `해제비율 ${it.ratio}% · SEIBro 확정` : 'SEIBro 의무보유 해제 확정',
+                        sub: _rPct != null && Number.isFinite(Number(_rPct)) ? `해제비율 ${Number(_rPct).toFixed(1)}% · SEIBro 확정` : 'SEIBro 의무보유 해제 확정',
                         code: String(it.code || '').toUpperCase(),
                         isEstimated: false
                     });
@@ -1043,7 +1051,8 @@
                 const pxInp = body.querySelector('#tvd-al-px');
                 const dirSel = body.querySelector('#tvd-al-dir');
                 const px = Number(pxInp && pxInp.value);
-                if (!cur || !(px > 0)) return;
+                const isRatioNow = !!(window.ChartWorkspacePro && typeof window.ChartWorkspacePro.isRatioMode === 'function' && window.ChartWorkspacePro.isRatioMode());
+                if (!cur || cur.replayMode || isRatioNow || !(px > 0)) return;
                 if (window.ChartScanner && window.ChartScanner._alertsApi && typeof window.ChartScanner._alertsApi.add === 'function') {
                     window.ChartScanner._alertsApi.add({
                         code: cur.code,
@@ -1502,6 +1511,8 @@
         window.addEventListener('dajavata:scanner-chart-rendered', onScannerChartSync);
         window.addEventListener('dajavata:replay-step', () => refreshIfOpen(['gauge']));
         window.addEventListener('dajavata:blind-changed', () => refreshIfOpen(['watch', 'gauge', 'alerts', 'notes']));
+        window.addEventListener('dajavata:compare-updated', () => refreshIfOpen(['gauge', 'alerts']));
+        window.addEventListener('dajavata:ql-updated', () => refreshIfOpen(['gauge']));
         // [v234 B14] Vault v3 복원 즉시 우측 독 숨김 상태·배지·열린 패널 재동기화
         window.addEventListener('dajavata:vault-restored', () => {
             try { dockState.railHidden = localStorage.getItem(DOCK_HIDDEN_KEY) === '1'; } catch (e) {}

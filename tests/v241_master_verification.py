@@ -105,7 +105,7 @@ def main() -> int:
         try:
             with urllib.request.urlopen(urllib.request.Request(f"{base}/sw.js", headers=hdrs), timeout=20) as r:
                 body = r.read().decode("utf-8", errors="ignore")
-            check("LIVE /sw.js serves dajavata-static-v249", "dajavata-static-v249" in body)
+            check("LIVE /sw.js serves dajavata-static-v250", "dajavata-static-v250" in body)
         except Exception as e:
             check("LIVE /sw.js check", False, str(e))
 
@@ -117,9 +117,9 @@ def main() -> int:
                 "LIVE CSP drops allorigins/codetabs & HTML serves v241 assets",
                 ("allorigins.win" not in csp)
                 and ("codetabs.com" not in csp)
-                and ("app.js?v=150" in html_body)
-                and ("chart_scanner.js?v=169" in html_body)
-                and ("chart_workspace_pro.css?v=206" in html_body),
+                and ("app.js?v=151" in html_body)
+                and ("chart_scanner.js?v=170" in html_body)
+                and ("chart_workspace_pro.css?v=207" in html_body),
                 f"csp_len={len(csp)}",
             )
         except Exception as e:

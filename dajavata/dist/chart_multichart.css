@@ -106,6 +106,55 @@ body.light-theme .cs-mc-bulk-list {
     border-color: #0284c7;
     box-shadow: 0 14px 32px rgba(15, 23, 42, 0.16);
 }
+/* [v242 S24] Multi-Chart Recent-Signal Radar Strip WCAG AA Light/Dark/OLED styles */
+.cs-mc-sig-radar {
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    padding: 5px 10px;
+    margin: 6px 0 2px;
+    border-radius: 8px;
+    border: 1px solid rgba(56, 189, 248, 0.28);
+    background: rgba(15, 23, 42, 0.55);
+    font-size: 11.5px;
+}
+.cs-mc-radar-title {
+    font-weight: 800;
+    color: #38bdf8;
+    white-space: nowrap;
+}
+.cs-mc-radar-chip {
+    padding: 2px 8px;
+    font-size: 11px;
+}
+.cs-mc-radar-chip.is-buy {
+    border-color: rgba(16, 185, 129, 0.45);
+    color: #34d399;
+}
+.cs-mc-radar-chip.is-sell {
+    border-color: rgba(239, 68, 68, 0.45);
+    color: #f87171;
+}
+body.light-theme .cs-mc-sig-radar {
+    background: #f0f9ff;
+    border-color: #bae6fd;
+    color: #0f172a;
+}
+body.light-theme .cs-mc-radar-title { color: #0369a1; }
+body.light-theme .cs-mc-radar-chip.is-buy {
+    background: #ecfdf5;
+    border-color: #059669;
+    color: #047857;
+}
+body.light-theme .cs-mc-radar-chip.is-sell {
+    background: #fef2f2;
+    border-color: #dc2626;
+    color: #b91c1c;
+}
+body.oled-black-theme:not(.light-theme) .cs-mc-sig-radar {
+    background: #000000;
+    border-color: rgba(56, 189, 248, 0.35);
+}
 .cs-mc-bulk-hint {
     font-size: 10.5px;
     font-weight: 700;

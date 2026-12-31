@@ -4048,7 +4048,8 @@
         // 5. quant_hub_cache.json 통합 싱글톤 로더 (동일 출처 Fresh-First + 구버전/장애 시에만 GitHub Raw 폴백)
         if (!window.dajavataLoadQuantHubCache) {
             window.dajavataLoadQuantHubCache = function () {
-                if (window._dajavataQuantHubCache) return Promise.resolve(window._dajavataQuantHubCache);
+                const _curQh = window._dajavataQuantHubCache;
+                if (_curQh && _curQh.rising && _curQh.rising.kr && _curQh.rising.us) return Promise.resolve(_curQh);
                 if (window._dajavataQuantHubPromise) return window._dajavataQuantHubPromise;
                 const cb = Math.floor(Date.now() / 180000);
                 const isFreshKst = (ts) => {
@@ -4073,6 +4074,41 @@
                         .catch(() => null)
                         .finally(() => clearTimeout(tid));
                 };
+                // [v241 V03] Shared deep-merge helper for split Quant Hub JSONs (preserves peer.kr/etf_finder.kr/guru.kr/money_flow/calendar/live_synced)
+                if (typeof window.dajavataMergeQuantSlices !== 'function') {
+                    window.dajavataMergeQuantSlices = (base, incoming) => {
+                        if (!base && !incoming) return null;
+                        if (!base) return incoming;
+                        if (!incoming) return base;
+                        const out = Object.assign({}, base, incoming);
+                        const bUpd = String(base.updated_at || '');
+                        const iUpd = String(incoming.updated_at || '');
+                        out.updated_at = (iUpd && (!bUpd || iUpd >= bUpd)) ? iUpd : (bUpd || iUpd);
+                        if (base.live_synced || incoming.live_synced) out.live_synced = true;
+                        ['market_view', 'rising', 'promising', 'ranking', 'peer', 'etf_finder', 'guru'].forEach((sec) => {
+                            if (base[sec] || incoming[sec]) {
+                                out[sec] = Object.assign({}, base[sec] || {}, incoming[sec] || {});
+                            }
+                        });
+                        if (base.money_flow || incoming.money_flow) {
+                            const bMf = base.money_flow || {};
+                            const iMf = incoming.money_flow || {};
+                            const mergedMf = Object.assign({}, bMf, iMf);
+                            Object.keys(bMf).forEach((k) => {
+                                if (k.startsWith('kr') && (mergedMf[k] === undefined || mergedMf[k] === null)) {
+                                    mergedMf[k] = bMf[k];
+                                }
+                            });
+                            out.money_flow = mergedMf;
+                        }
+                        if (base.calendar && (!incoming.calendar || !Object.keys(incoming.calendar).length)) {
+                            out.calendar = base.calendar;
+                        } else if (base.calendar && incoming.calendar) {
+                            out.calendar = Object.assign({}, base.calendar, incoming.calendar);
+                        }
+                        return out;
+                    };
+                }
                 window._dajavataQuantHubPromise = (async () => {
                     // [v217 Payload Diet / v241 V03] 분할 경량 JSON(kr + us)을 딥머지로 병렬 로드 (peer.kr/etf_finder.kr/guru.kr 완전 보존)
                     const mergeSplit = (kr, us) => {
@@ -4102,17 +4138,21 @@
                     const valid = [rawD, localD].filter(Boolean);
                     if (!valid.length) return null;
                     valid.sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
-                    window._dajavataQuantHubCache = valid[0];
-                    return valid[0];
+                    window._dajavataQuantHubCache = window.dajavataMergeQuantSlices(window._dajavataQuantHubCache, valid[0]);
+                    return window._dajavataQuantHubCache;
                 })().catch(() => null);
                 return window._dajavataQuantHubPromise;
             };
         }
 
-        if (!homeState.quantCache) {
+        if (!homeState.quantCache || (homeState.heatmapTab === 'US' && !(homeState.quantCache.market_view && homeState.quantCache.market_view.us && homeState.quantCache.market_view.us.length))) {
             const applyQuantCache = (d) => {
                 if (!d) return;
-                homeState.quantCache = d;
+                const mergedHomeQh = (typeof window.dajavataMergeQuantSlices === 'function')
+                    ? window.dajavataMergeQuantSlices(window._dajavataQuantHubCache, d)
+                    : d;
+                window._dajavataQuantHubCache = mergedHomeQh;
+                homeState.quantCache = mergedHomeQh;
                 syncMainHomeLivePrices(false);
                 const box = document.getElementById('main-home-dashboard');
                 if (isMainHomeVisible(box) && homeState.heatmapTab === 'US') {
@@ -4127,8 +4167,10 @@
                     .then(d => d && d.market_view ? applyQuantCache(d) : window.dajavataLoadQuantHubCache().then(applyQuantCache))
                     .catch(() => window.dajavataLoadQuantHubCache().then(applyQuantCache).catch(() => {}));
             };
-            if (window._dajavataQuantHubCache) {
-                applyQuantCache(window._dajavataQuantHubCache);
+            const _gQhHome = window._dajavataQuantHubCache;
+            const _hasUsHome = !!(_gQhHome && _gQhHome.market_view && _gQhHome.market_view.us && _gQhHome.market_view.us.length);
+            if (_gQhHome && (homeState.heatmapTab !== 'US' || _hasUsHome)) {
+                applyQuantCache(_gQhHome);
             } else if (homeState.heatmapTab === 'US') {
                 triggerQuantUsLoad();
             }
@@ -6157,7 +6199,12 @@
                 } catch (e) {}
                 return 1380;
             })();
-                const capKrw = (Number(prof.accountBalance) || 10000000) + (Number(prof.usdAccountBalance) || 0) * fx;
+                const _parseCapHome = (val, defVal) => {
+                    if (val === undefined || val === null || val === '') return defVal;
+                    const n = Number(val);
+                    return Number.isFinite(n) && n >= 0 ? n : defVal;
+                };
+                const capKrw = _parseCapHome(prof.accountBalance, 10000000) + _parseCapHome(prof.usdAccountBalance, 10000) * fx;
                 const maxHeatPct = Number(prof.maxHeatPct) || 5.0;
                 let openRiskKrw = 0, heldCnt = 0;
                 const chips = [];

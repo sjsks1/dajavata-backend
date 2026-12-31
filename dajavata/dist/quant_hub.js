@@ -502,7 +502,9 @@
                 const r1 = await fetch(`${API_BASE}/api/market/heatmap-live`, { cache: 'no-cache' });
                 if (r1.ok) d1 = await r1.json();
             }
-            if (d1) {
+            // [v242 S21 / E01] Never accept Render cold-boot warming:true stale seed as live KR quotes
+            const d1Warming = !!(d1 && d1.warming === true);
+            if (d1 && !d1Warming) {
                 const stObj = (d1 && d1.stocks) || {};
                 Object.keys(stObj).forEach(code => {
                     const it = stObj[code];
@@ -560,7 +562,7 @@
                 }
             }
 
-            if (Object.keys(pmap).length > 0) {
+            if (Object.keys(pmap).length > 0 && !d1Warming) {
                 liveQuantSyncDone = true;
                 if (state.cache) {
                     state.cache.live_synced = true;
@@ -753,8 +755,12 @@
         };
 
         const finalizeCache = (parsed) => {
-            state.cache = parsed;
-            window._dajavataQuantHubCache = parsed;
+            // [v242 S05 / E16] Always deep-merge with existing global _dajavataQuantHubCache so KR/US/Calendar slices never wipe each other
+            const nextCache = (typeof window.dajavataMergeQuantSlices === 'function' && window._dajavataQuantHubCache && window._dajavataQuantHubCache !== parsed)
+                ? window.dajavataMergeQuantSlices(window._dajavataQuantHubCache, parsed)
+                : parsed;
+            state.cache = nextCache;
+            window._dajavataQuantHubCache = nextCache;
             syncKrQuantWithLatestStocks(state.cache);
             state.loading = false;
             syncQuantHubLiveKrQuotes(false);
@@ -815,9 +821,11 @@
         if (state.currentTab === 'quant-calendar') needSlices.push('calendar');
 
         // 통합 싱글톤 캐시가 이미 준비/진행 중이면 재사용 (중복 다운로드 방지)
-        if (window._dajavataQuantHubCache && window._dajavataQuantHubCache.rising && window._dajavataQuantHubCache.rising.kr && window._dajavataQuantHubCache.rising.us && window._dajavataQuantHubCache.calendar) {
+        const _gQh = window._dajavataQuantHubCache;
+        const _gQhHasCal = !!(_gQh && _gQh.calendar && _gQh.calendar.months && Object.keys(_gQh.calendar.months).length > 0);
+        if (_gQh && _gQh.rising && _gQh.rising.kr && _gQh.rising.us && _gQhHasCal) {
             _loadedSlices.add('kr'); _loadedSlices.add('us'); _loadedSlices.add('calendar');
-            return finalizeCache(window._dajavataQuantHubCache);
+            return finalizeCache(_gQh);
         }
 
         state.loading = true;
@@ -826,7 +834,9 @@
                 const reqMktKey = state.market === 'US' ? 'us' : 'kr';
                 const reqNeedCal = state.currentTab === 'quant-calendar' && state.market === 'US';
                 const splitResults = await Promise.all(needSlices.map(sk => fetchSplitSlice(sk)));
-                let merged = state.cache ? { ...state.cache } : {};
+                // [v242 S05] Seed merged from existing state.cache OR global _dajavataQuantHubCache so sibling slices persist
+                const seedBase = state.cache || window._dajavataQuantHubCache;
+                let merged = seedBase ? { ...seedBase } : {};
                 const okSlices = [];
                 needSlices.forEach((sk, i) => {
                     if (splitResults[i]) {
@@ -840,7 +850,7 @@
                     finalizeCache(merged);
                     okSlices.forEach(sk => _loadedSlices.add(sk));
                     const hasReqSlice = !!(merged.rising && merged.rising[reqMktKey])
-                        && (!reqNeedCal || !!(merged.calendar && Object.keys(merged.calendar).length > 0));
+                        && (!reqNeedCal || !!(merged.calendar && merged.calendar.months && Object.keys(merged.calendar.months).length > 0));
                     if (hasReqSlice) {
                         return state.cache;
                     }
@@ -851,9 +861,10 @@
                 try {
                     const shared = await window.dajavataLoadQuantHubCache();
                     if (shared && shared.rising) {
-                        _loadedSlices.add('kr'); _loadedSlices.add('us');
-                        // [v241 V03] Only mark calendar loaded if shared cache actually contains calendar data
-                        if (shared.calendar && Object.keys(shared.calendar).length > 0) _loadedSlices.add('calendar');
+                        if (shared.rising.kr) _loadedSlices.add('kr');
+                        if (shared.rising.us) _loadedSlices.add('us');
+                        // [v241 V03 / v242 S29] Only mark calendar loaded if shared cache actually contains calendar.months data
+                        if (shared.calendar && shared.calendar.months && Object.keys(shared.calendar.months).length > 0) _loadedSlices.add('calendar');
                         return finalizeCache(shared);
                     }
                 } catch (e) {}
@@ -2220,9 +2231,20 @@
                 const prev = lockupByKey.get(key);
                 const qty = Number(lk.releaseQty) || 0;
                 const pct = Number(lk.ratioPct) || 0;
+                const isEst = !!lk.isEstimated;
                 if (prev) {
-                    prev.releaseQty += qty;
-                    prev.ratioPct = Math.round((prev.ratioPct + pct) * 100) / 100;
+                    // [v242 S21] Prefer confirmed SEIBro row over estimated milestone for same date+code
+                    if (prev.isEstimated && !isEst) {
+                        lockupByKey.set(key, {
+                            date: dt, code: cd, name: String(lk.name || cd).trim(),
+                            market: lk.market || 'KRX', releaseQty: qty, ratioPct: pct,
+                            reason: lk.reason || '의무보유', isEstimated: false,
+                            milestone: '', listedDate: '', note: ''
+                        });
+                    } else if (!prev.isEstimated && !isEst) {
+                        prev.releaseQty += qty;
+                        prev.ratioPct = Math.round((prev.ratioPct + pct) * 100) / 100;
+                    }
                 } else {
                     lockupByKey.set(key, {
                         date: dt,
@@ -2231,24 +2253,42 @@
                         market: lk.market || 'KRX',
                         releaseQty: qty,
                         ratioPct: pct,
-                        reason: lk.reason || '의무보유'
+                        reason: lk.reason || '의무보유',
+                        isEstimated: isEst,
+                        milestone: String(lk.milestone || '').trim(),
+                        listedDate: String(lk.listedDate || '').trim(),
+                        note: String(lk.note || '').trim()
                     });
                 }
             });
             Array.from(lockupByKey.values())
                 .sort((a, b) => a.date.localeCompare(b.date) || b.ratioPct - a.ratioPct)
                 .forEach(lk => {
-                    splits.push(enrichKrEvent({
-                        date: lk.date,
-                        code: lk.code,
-                        name: lk.name,
-                        title: `${lk.name} (${lk.code}) SEIBro 의무보유 ${lk.ratioPct.toFixed(1)}% 해제`,
-                        sub: `${lk.market} · 해제물량 ${Math.round(lk.releaseQty).toLocaleString()}주 (${lk.reason}) · 한국예탁결제원 공식 일정`,
-                        badge: lk.ratioPct >= 10 ? '보호예수 주의' : '보호예수 해제',
-                        key: lk.ratioPct >= 3.0,
-                        isEstimated: false,
-                        scheduleSource: 'seibro_api'
-                    }));
+                    if (lk.isEstimated) {
+                        splits.push(enrichKrEvent({
+                            date: lk.date,
+                            code: lk.code,
+                            name: lk.name,
+                            title: `${lk.name} (${lk.code}) IPO 보호예수 도래 예상 (${lk.milestone || '주기 추정'})`,
+                            sub: `${lk.market} · 상장일 ${lk.listedDate || '-'} · ${lk.note || '신규상장 주기 추정 · DART 공시 확인 권장'}`,
+                            badge: '보호예수 예상',
+                            key: true,
+                            isEstimated: true,
+                            scheduleSource: 'ipo_milestone_estimate'
+                        }));
+                    } else {
+                        splits.push(enrichKrEvent({
+                            date: lk.date,
+                            code: lk.code,
+                            name: lk.name,
+                            title: `${lk.name} (${lk.code}) SEIBro 의무보유 ${lk.ratioPct.toFixed(1)}% 해제`,
+                            sub: `${lk.market} · 해제물량 ${Math.round(lk.releaseQty).toLocaleString()}주 (${lk.reason}) · 한국예탁결제원 공식 일정`,
+                            badge: lk.ratioPct >= 10 ? '보호예수 주의' : '보호예수 해제',
+                            key: lk.ratioPct >= 3.0,
+                            isEstimated: false,
+                            scheduleSource: 'seibro_api'
+                        }));
+                    }
                 });
             splits.sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
         }

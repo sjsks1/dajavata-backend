@@ -1310,11 +1310,16 @@
         const bar = state.candles[idx];
         if (!bar) { el.innerHTML = ''; return; }
 
-        const dateStr = fmtAxisDate(bar.time, isIntradayTf(state.tf));
+        const isBlindLeg = !!(document.body && document.body.classList.contains('tv2-replay-blind'));
+        const isLightLeg = !!(document.body && document.body.classList.contains('light-theme'));
+        const isFlipLeg = !!(document.body && document.body.classList.contains('global-colors-theme'));
+        const dateStr = isBlindLeg ? `Bar #${idx + 1}` : fmtAxisDate(bar.time, isIntradayTf(state.tf));
         const isUp = bar.close >= bar.open;
+        const upColLeg = isFlipLeg ? (isLightLeg ? '#047857' : '#34d399') : (isLightLeg ? '#dc2626' : '#f87171');
+        const dnColLeg = isFlipLeg ? (isLightLeg ? '#dc2626' : '#f87171') : (isLightLeg ? '#1d4ed8' : '#60a5fa');
         const dirBadge = isUp
-            ? '<span style="color:#f87171;font-weight:800;">🔴 양봉</span>'
-            : '<span style="color:#60a5fa;font-weight:800;">🔵 음봉</span>';
+            ? `<span style="color:${upColLeg};font-weight:800;">${isFlipLeg ? '🟢' : '🔴'} 양봉</span>`
+            : `<span style="color:${dnColLeg};font-weight:800;">${isFlipLeg ? '🔴' : '🔵'} 음봉</span>`;
 
         const visibleBC = V.getActiveFormulas().filter(f => !V.isHidden(f.id) && f.kind === 'barcolor');
         const visibleSH = V.getActiveFormulas().filter(f => !V.isHidden(f.id) && f.kind === 'shading');
@@ -2585,7 +2590,18 @@
         state.activeModal = overlay;
 
         const cv = overlay.querySelector('#cfs-oz-canvas');
+        const clampOzBounds = () => {
+            const curTotal = Math.max(1, state.candles.length);
+            if (zEnd >= curTotal) zEnd = curTotal - 1;
+            if (zStart > zEnd) zStart = Math.max(0, zEnd - 19);
+            if (zStart < 0) zStart = 0;
+            if (zHover >= curTotal) zHover = -1;
+            const allBtn = overlay.querySelector('#cfs-oz-all');
+            if (allBtn) allBtn.textContent = `🗺️ 전체(${curTotal}봉)`;
+            return curTotal;
+        };
         const redraw = () => {
+            clampOzBounds();
             const curF = (window.ChartFormulaVault && window.ChartFormulaVault.getById(formula.id)) || formula;
             const curEf = getEffectiveFormula(curF);
             const curRes = state.results.get(formula.id) || res;
@@ -2599,17 +2615,18 @@
             drawOscCanvasRange(cv, { formula: curF, res: curRes }, zStart, zEnd, zHover);
         };
         const zoomBy = (factor) => {
+            const curTotal = clampOzBounds();
             const len = Math.max(20, zEnd - zStart + 1);
-            const nextLen = Math.max(20, Math.min(total, Math.round(len * factor)));
+            const nextLen = Math.max(20, Math.min(curTotal, Math.round(len * factor)));
             const center = zHover >= zStart && zHover <= zEnd ? zHover : Math.round((zStart + zEnd) / 2);
-            zStart = Math.max(0, Math.min(total - nextLen, Math.round(center - nextLen / 2)));
-            zEnd = Math.min(total - 1, zStart + nextLen - 1);
+            zStart = Math.max(0, Math.min(curTotal - nextLen, Math.round(center - nextLen / 2)));
+            zEnd = Math.min(curTotal - 1, zStart + nextLen - 1);
             redraw();
         };
 
         overlay.querySelector('#cfs-oz-in').addEventListener('click', () => zoomBy(0.7));
         overlay.querySelector('#cfs-oz-out').addEventListener('click', () => zoomBy(1.4));
-        overlay.querySelector('#cfs-oz-all').addEventListener('click', () => { zStart = 0; zEnd = total - 1; redraw(); });
+        overlay.querySelector('#cfs-oz-all').addEventListener('click', () => { const curTotal = clampOzBounds(); zStart = 0; zEnd = Math.max(0, curTotal - 1); redraw(); });
         overlay.querySelector('#cfs-oz-cfg').addEventListener('click', (e) => {
             e.stopPropagation();
             const curF = (window.ChartFormulaVault && window.ChartFormulaVault.getById(formula.id)) || formula;
@@ -2636,11 +2653,12 @@
             const padL = 8, padR = 58;
             const plotW = Math.max(20, r.width - padL - padR);
             if (dragging) {
+                const curTotal = clampOzBounds();
                 const span = Math.max(1, dragEnd - dragStart + 1);
                 const deltaBars = Math.round(((dragX - e.clientX) / plotW) * span);
-                const nextS = Math.max(0, Math.min(total - span, dragStart + deltaBars));
+                const nextS = Math.max(0, Math.min(Math.max(0, curTotal - span), dragStart + deltaBars));
                 zStart = nextS;
-                zEnd = Math.min(total - 1, nextS + span - 1);
+                zEnd = Math.min(curTotal - 1, nextS + span - 1);
                 redraw();
                 return;
             }
@@ -2655,8 +2673,9 @@
         cv.addEventListener('pointercancel', stopDrag);
         cv.addEventListener('mouseleave', () => { dragging = false; zHover = -1; redraw(); });
 
-        const onRecomp = () => { if (overlay.isConnected) redraw(); else window.removeEventListener('dajavata:formula-recomputed', onRecomp); };
+        const onRecomp = () => { if (overlay.isConnected) redraw(); else { window.removeEventListener('dajavata:formula-recomputed', onRecomp); window.removeEventListener('dajavata:blind-changed', onRecomp); } };
         window.addEventListener('dajavata:formula-recomputed', onRecomp);
+        window.addEventListener('dajavata:blind-changed', onRecomp);
         requestAnimationFrame(redraw);
     }
 
@@ -4152,6 +4171,10 @@
             if (document.getElementById('cfs-osc-wrap')?.classList.contains('is-visible')) {
                 requestAnimationFrame(() => redrawOscCanvasesOnly());
             }
+            requestAnimationFrame(() => {
+                updateLegendLiveReadout(state.hoverTime);
+                if (typeof renderSignalHoverTip === 'function') renderSignalHoverTip(state.hoverTime);
+            });
         });
         window.addEventListener('dajavata:vault-restored', (e) => {
             const V = window.ChartFormulaVault;
@@ -4793,7 +4816,8 @@
                 statusText = sigCnt > 0 ? `${dir > 0 ? '매수' : '매도'} ${sigCnt}회 포착` : '포착 대기';
                 const lastHitIdx = sigCnt > 0 ? res.indices[sigCnt - 1] : -1;
                 const hitBar = lastHitIdx >= 0 ? state.candles[lastHitIdx] : null;
-                keyLevelsText = hitBar ? `최근 ${fmtDateStr(hitBar.time)} · ${fmtPxLocal(hitBar.close)}` : '최근 포착 없음';
+                const isBlindBt = !!(document.body && document.body.classList.contains('tv2-replay-blind'));
+                keyLevelsText = hitBar ? `최근 ${isBlindBt ? `Bar #${lastHitIdx + 1}` : fmtDateStr(hitBar.time)} · ${fmtPxLocal(hitBar.close)}` : '최근 포착 없음';
                 res.indices.forEach(idx => {
                     const bar = state.candles[idx];
                     if (!bar) return;
@@ -5007,6 +5031,7 @@
 
     window.addEventListener('dajavata:candle-colors-changed', () => {
         if (state.seriesRef) applyHollowCandleMode(state.seriesRef);
+        updateLegendLiveReadout(state.hoverTime);
     });
 
     window.ChartFormulaStudio = {

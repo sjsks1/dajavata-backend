@@ -10971,7 +10971,8 @@
         ctx.scale(dpr, dpr);
 
         const isLight = document.body.classList.contains('light-theme');
-        ctx.fillStyle = isLight ? '#f8fafc' : '#0b1220';
+        const isOledFan = !isLight && document.body.classList.contains('oled-black-theme');
+        ctx.fillStyle = isLight ? '#f8fafc' : (isOledFan ? '#000000' : '#0b1220');
         ctx.fillRect(0, 0, cssW, cssH);
 
         const padL = 48, padR = 14, padT = 14, padB = 22;
@@ -11756,9 +11757,10 @@
         window.addEventListener('dajavata:candle-colors-changed', _cqlV1Repaint);
     }
     if (typeof MutationObserver !== 'undefined' && document.body) {
-        let lastLightState = document.body.classList.contains('light-theme');
+        const getThemeSig = () => `${document.body.classList.contains('light-theme') ? 'L' : 'D'}|${document.body.classList.contains('oled-black-theme') ? 'O' : 'N'}`;
+        let lastLightState = getThemeSig();
         new MutationObserver(() => {
-            const curLight = document.body.classList.contains('light-theme');
+            const curLight = getThemeSig();
             if (curLight === lastLightState) return;
             lastLightState = curLight;
             if (state.showMtf && !state.mtfDrawerCollapsed && state.mtf && !state.mtf.insufficient) {
@@ -11838,33 +11840,60 @@
             addCand(s120 / 120, 'SMA120', 1.2);
         }
 
-        // (b) Reuse active Quant Lab V1 computed levels when loaded
-        if (state.avwap) {
-            if (Number.isFinite(state.avwap.lastLowVwap)) addCand(state.avwap.lastLowVwap, '저점 AVWAP', 1.6);
-            if (Number.isFinite(state.avwap.lastHighVwap)) addCand(state.avwap.lastHighVwap, '고점 AVWAP', 1.6);
-        }
-        if (state.klc && Array.isArray(state.klc.zones)) {
-            state.klc.zones.forEach(z => {
-                if (z && Number.isFinite(z.mid)) addCand(z.mid, `KLC(${(z.labels || []).slice(0, 2).join('+')})`, 1.8);
-            });
-        }
-        if (state.volSr && Array.isArray(state.volSr.zones)) {
-            state.volSr.zones.slice(0, 12).forEach(z => {
-                if (z && Number.isFinite(z.mid)) addCand(z.mid, z.role === 'res' ? '볼륨 저항' : '볼륨 지지', 1.5);
-            });
-        }
-        if (state.autoFib && Array.isArray(state.autoFib.levels)) {
-            state.autoFib.levels.forEach(lv => {
-                if (lv && Number.isFinite(lv.price)) addCand(lv.price, `Fib ${lv.label || ''}`, 1.3);
-            });
-        }
-        if (state.smc) {
-            ['pdh', 'pdl', 'pwh', 'pwl', 'pmh', 'pml'].forEach(k => {
-                if (Number.isFinite(state.smc[k])) addCand(state.smc[k], k.toUpperCase(), 1.4);
-            });
+        // (b) [v242 S15] Reuse active Quant Lab V1 computed levels ONLY when synced to same candles & read exact return schemas
+        const sameCandles = (
+            !candlesArg
+            || candlesArg === state.candles
+            || (Array.isArray(state.candles) && state.candles.length === n && state.candles[n - 1] && last && state.candles[n - 1].time === last.time)
+        );
+        if (sameCandles) {
+            if (state.showAvwap && state.avwap) {
+                if (Number.isFinite(state.avwap.lastLowAvwap)) addCand(state.avwap.lastLowAvwap, '저점 AVWAP', 1.6);
+                if (Number.isFinite(state.avwap.lastHighAvwap)) addCand(state.avwap.lastHighAvwap, '고점 AVWAP', 1.6);
+            }
+            if (state.showKlc && state.klc && Array.isArray(state.klc.zones)) {
+                state.klc.zones.forEach(z => {
+                    if (z && Number.isFinite(z.mid)) addCand(z.mid, `KLC(${(z.labels || []).slice(0, 2).join('+')})`, 1.8);
+                });
+            }
+            if (state.showVolSr && state.volSr) {
+                if (state.volSr.activeRes && Number.isFinite(state.volSr.activeRes.mid)) addCand(state.volSr.activeRes.mid, '볼륨 저항', 1.6);
+                if (state.volSr.activeSup && Number.isFinite(state.volSr.activeSup.mid)) addCand(state.volSr.activeSup.mid, '볼륨 지지', 1.6);
+                if (state.volSr.brokenFlip && Number.isFinite(state.volSr.brokenFlip.mid)) addCand(state.volSr.brokenFlip.mid, '볼륨 플립', 1.5);
+            }
+            if (state.showAutoFib && state.autoFib && state.autoFib.wave) {
+                const fw = state.autoFib.wave;
+                if (Number.isFinite(fw.line0)) addCand(fw.line0, 'Fib 0%', 1.2);
+                if (Number.isFinite(fw.line1)) addCand(fw.line1, 'Fib 100%', 1.2);
+                if (Number.isFinite(fw.line2618)) addCand(fw.line2618, 'Fib 261.8%', 1.3);
+                if (fw.pullback && Number.isFinite(fw.pullback.lo) && Number.isFinite(fw.pullback.hi)) {
+                    addCand((fw.pullback.lo + fw.pullback.hi) / 2, 'Fib 되돌림', 1.4);
+                }
+                if (fw.rev1 && Number.isFinite(fw.rev1.lo) && Number.isFinite(fw.rev1.hi)) {
+                    addCand((fw.rev1.lo + fw.rev1.hi) / 2, 'Fib 반전1', 1.4);
+                }
+                if (fw.rev2 && Number.isFinite(fw.rev2.lo) && Number.isFinite(fw.rev2.hi)) {
+                    addCand((fw.rev2.lo + fw.rev2.hi) / 2, 'Fib 반전2', 1.3);
+                }
+            }
+            if (state.showSmc && state.smc && state.smc.htf) {
+                const htf = state.smc.htf;
+                if (htf.prevDay) {
+                    if (Number.isFinite(htf.prevDay.hi)) addCand(htf.prevDay.hi, 'PDH', 1.4);
+                    if (Number.isFinite(htf.prevDay.lo)) addCand(htf.prevDay.lo, 'PDL', 1.4);
+                }
+                if (htf.prevWeek) {
+                    if (Number.isFinite(htf.prevWeek.hi)) addCand(htf.prevWeek.hi, 'PWH', 1.5);
+                    if (Number.isFinite(htf.prevWeek.lo)) addCand(htf.prevWeek.lo, 'PWL', 1.5);
+                }
+                if (htf.prevMonth) {
+                    if (Number.isFinite(htf.prevMonth.hi)) addCand(htf.prevMonth.hi, 'PMH', 1.5);
+                    if (Number.isFinite(htf.prevMonth.lo)) addCand(htf.prevMonth.lo, 'PML', 1.5);
+                }
+            }
         }
         // (c) Reuse KLC dual-nature clusters from latest bar if KLC wasn't toggled ON yet
-        if (!state.klc && n >= 35) {
+        if (!(sameCandles && state.showKlc && state.klc) && n >= 35) {
             const pA = { hi: hi20, lo: lo20, cl: Number(candles[Math.max(0, n - 2)].close) || refPrice };
             const pB = { hi: hi60, lo: lo60, cl: refPrice };
             const autoKlc = buildKlcZones(refPrice, atrVal, pA, pB, [hi20, hi60], [lo20, lo60], false, !!state.isOverseas);

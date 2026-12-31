@@ -780,7 +780,8 @@
             wtCv.height = Math.round(ch * dpr);
             const ctx = wtCv.getContext('2d');
             ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-            ctx.fillStyle = isLight ? '#f8fafc' : '#090f1d';
+            const isOledTvL = !isLight && document.body.classList.contains('oled-black-theme');
+            ctx.fillStyle = isLight ? '#f8fafc' : (isOledTvL ? '#000000' : '#090f1d');
             ctx.fillRect(0, 0, cw, ch);
 
             const padL = 8, padR = 54, padT = 10, padB = 22;
@@ -875,7 +876,8 @@
             qqeCv.height = Math.round(ch * dpr);
             const ctx = qqeCv.getContext('2d');
             ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-            ctx.fillStyle = isLight ? '#f8fafc' : '#090f1d';
+            const isOledTvQ = !isLight && document.body.classList.contains('oled-black-theme');
+            ctx.fillStyle = isLight ? '#f8fafc' : (isOledTvQ ? '#000000' : '#090f1d');
             ctx.fillRect(0, 0, cw, ch);
 
             const padL = 8, padR = 54, padT = 10, padB = 22;

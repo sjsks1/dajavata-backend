@@ -946,6 +946,10 @@
         ws.ratioActive = true;
         ws.ratioLabel = `${(st.currentStock && st.currentStock.name) || st.selectedStockCode} ÷ ${cmpLbl}`;
         st._cwpRatioCandles = ratioBars;
+        // [v242 S36] Dismiss floating drawing selection bar when entering Ratio Mode
+        st.selectedDrawingIdx = -1;
+        const _dsbRatio = document.getElementById('cs-draw-sel-bar');
+        if (_dsbRatio) { _dsbRatio.style.display = 'none'; _dsbRatio.innerHTML = ''; }
 
         // Hide raw-price overlay lines (compare / AI support / stoploss) while viewing pure A/B ratio candles so Y-axis never squashes
         if (st.compareSeries) {
@@ -1342,7 +1346,7 @@
                 }
             }
 
-            // [v241 UP241-04] Zero-cost Data Window volatility & relative-volume rows (<0.5ms from loaded candles)
+            // [v241 UP241-04 / v242 S17] Zero-cost Data Window volatility & relative-volume rows (include flat/0-vol bars & guard atrPct null)
             const dwVolRows = (() => {
                 if (!Array.isArray(candles) || ind.barIdx < 1 || ind.barIdx >= candles.length) return '';
                 const bIdx = ind.barIdx;
@@ -1351,7 +1355,7 @@
                 for (let k = atrStart; k <= bIdx; k++) {
                     const hi = Number(candles[k].high || 0), lo = Number(candles[k].low || 0), pc = Number(candles[k - 1].close || 0);
                     const tr = Math.max(hi - lo, Math.abs(hi - pc), Math.abs(lo - pc));
-                    if (Number.isFinite(tr) && tr > 0) { trSum += tr; trCnt++; }
+                    if (Number.isFinite(tr) && tr >= 0) { trSum += tr; trCnt++; }
                 }
                 const atr14 = trCnt > 0 ? (trSum / trCnt) : 0;
                 const atrPct = (atr14 > 0 && Number(bar.close) > 0) ? (atr14 / Number(bar.close)) * 100 : null;
@@ -1359,7 +1363,7 @@
                 let vSum = 0, vCnt = 0;
                 for (let k = vStart; k < bIdx; k++) {
                     const vv = Number(candles[k].volume || 0);
-                    if (Number.isFinite(vv) && vv > 0) { vSum += vv; vCnt++; }
+                    if (Number.isFinite(vv) && vv >= 0) { vSum += vv; vCnt++; }
                 }
                 const avgV20 = vCnt > 0 ? (vSum / vCnt) : 0;
                 const rvol = (avgV20 > 0 && Number(bar.volume) >= 0) ? (Number(bar.volume) / avgV20) : null;
@@ -1371,7 +1375,7 @@
                 const offHi = (hiPeak > 0 && Number(bar.close) > 0) ? ((Number(bar.close) - hiPeak) / hiPeak) * 100 : null;
                 return `
                     <div class="cwp-obj-sec-title">변동성 · 거래량 스냅샷</div>
-                    <div class="cwp-dw-row"><span class="cwp-dw-k">ATR(14) / %</span><span class="cwp-dw-v">${atr14 > 0 ? `${esc(fmtPrice(atr14, isUs))} (${atrPct.toFixed(2)}%)` : '-'}</span></div>
+                    <div class="cwp-dw-row"><span class="cwp-dw-k">ATR(14) / %</span><span class="cwp-dw-v">${(atr14 > 0 && atrPct != null) ? `${esc(fmtPrice(atr14, isUs))} (${atrPct.toFixed(2)}%)` : (atr14 > 0 ? esc(fmtPrice(atr14, isUs)) : '-')}</span></div>
                     <div class="cwp-dw-row"><span class="cwp-dw-k">20봉 RVOL</span><span class="cwp-dw-v">${rvol != null ? `${rvol.toFixed(2)}x` : '-'}</span></div>
                     <div class="cwp-dw-row"><span class="cwp-dw-k">구간 고점 대비</span><span class="cwp-dw-v">${offHi != null ? `${offHi >= 0 ? '+' : ''}${offHi.toFixed(1)}%` : '-'}</span></div>
                 `;

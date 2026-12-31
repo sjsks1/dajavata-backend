@@ -1772,11 +1772,15 @@ body.light-theme .cs-mob-fs-title {
         box-shadow: 0 6px 20px rgba(15, 23, 42, 0.16);
     }
 
-    /* [v212 P2-2 & P3-1 / v229 P2-4] Lift PWA/lazy/global toasts above mobile bottom nav & clear 360px calc sticky bar */
+    /* [v212 P2-2 & P3-1 / v229 P2-4 / v242 S34] Lift ALL floating toasts above mobile bottom nav & constrain to 360px/390px viewport */
     #dj-sw-update-toast,
     #dajavata-lazy-err-toast,
-    #dajavata-toast {
+    #dajavata-toast,
+    #dajavata-pro-toast,
+    #tw-trader-toast {
         bottom: calc(70px + env(safe-area-inset-bottom, 0px)) !important;
+        left: 12px !important;
+        right: 12px !important;
         max-width: calc(100vw - 24px) !important;
         flex-wrap: wrap !important;
         justify-content: center !important;
@@ -1903,13 +1907,6 @@ body.light-theme .cs-mob-fs-title {
         background: #0284c7;
         border-color: #0284c7;
         color: #ffffff;
-    }
-
-    /* [v241 V27] Lift global SW & lazy-load toasts above fixed mobile bottom nav bar */
-    #dajavata-lazy-err-toast,
-    #dj-sw-update-toast {
-        bottom: calc(68px + env(safe-area-inset-bottom, 0px)) !important;
-        max-width: calc(100vw - 24px) !important;
     }
 }
 

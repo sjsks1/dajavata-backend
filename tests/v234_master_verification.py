@@ -288,7 +288,7 @@ def run_tests(base_url: str, is_live: bool = False):
                 cc_hdrs = resp.headers.get_all("Cache-Control") or []
                 cc_joined = ", ".join(cc_hdrs)
                 body = resp.read().decode("utf-8", errors="ignore")
-            sw_ok = ("max-age=0" in cc_joined) and ("max-age=86400" not in cc_joined) and ("dajavata-static-v249" in body)
+            sw_ok = ("max-age=0" in cc_joined) and ("max-age=86400" not in cc_joined) and ("dajavata-static-v250" in body)
             check("T12 Live /sw.js single Cache-Control (no max-age=86400) & v241 (B05)", sw_ok, f"Cache-Control={cc_joined!r}")
 
         browser.close()

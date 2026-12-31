@@ -252,7 +252,7 @@
         try {
             const usSyms = 'NQ=F,ES=F,EWY,^KS200,SOXX,NVDA,MU,AMD,AVGO,INTC,TSM';
             const hmPromise = (window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.fetchOrReuse === 'function')
-                ? window.DajavataLiveQuotes.fetchOrReuse(false, 60000)
+                ? window.DajavataLiveQuotes.fetchOrReuse(!!force, 60000)
                 : fetchJsonTimeout(`${API_BASE}/api/market/heatmap-live`, 28000);
             const [hmRes, usRes] = await Promise.all([
                 hmPromise,
@@ -327,7 +327,8 @@
                 }).format(new Date());
                 const baseTs = String(state.data.updated_at || '').replace(/\s*·\s*LIVE.*$/i, '').trim();
                 state.data.updated_at = `${baseTs} · LIVE (${kstTime} KST)`;
-                state.liveSyncDone = true;
+                // [v242 S30] Only lock liveSyncDone when heatmap-live was non-warming (so KR/FX still refresh after cold boot)
+                state.liveSyncDone = !hmIsWarming;
                 window._dajavataMarketNoteCache = state.data;
 
                 const root = document.getElementById('market-note-container');

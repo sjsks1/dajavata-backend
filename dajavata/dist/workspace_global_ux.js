@@ -899,13 +899,14 @@
             const batch = _lqPendingBatch;
             _lqPendingBatch = null;
             if (batch && window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.upsertQuotes === 'function') {
-                window.DajavataLiveQuotes.upsertQuotes(batch);
+                // [v242 S04] Tag Upbit WS source so Watchlist REST poll never overwrites fresher sub-second ticks
+                window.DajavataLiveQuotes.upsertQuotes(batch, { source: 'upbit-ws', market: 'CRYPTO' });
             }
         }
 
         function queueLiveQuoteUpsert(code, price, chgPct) {
             if (!_lqPendingBatch) _lqPendingBatch = {};
-            _lqPendingBatch[code] = { price, chg: chgPct };
+            _lqPendingBatch[code] = { price, chg: chgPct, source: 'upbit-ws' };
             if (!_lqFlushTimer) {
                 _lqFlushTimer = setTimeout(flushLiveQuotesBatch, 400);
             }

@@ -7,7 +7,7 @@ window.dajavataIsUsStock = function (stockOrCode, marketHint) {
     const market = String(isObj ? (stockOrCode.market || stockOrCode.exchange || marketHint || '') : (marketHint || '')).trim().toUpperCase();
     const currency = String(isObj ? (stockOrCode.currency || '') : '').trim().toUpperCase();
     if (code.startsWith('KRW-') || ['KOSPI', 'KOSDAQ', 'KONEX', 'KRX', 'KR', 'UPBIT', 'CRYPTO'].includes(market) || currency === 'KRW') return false;
-    if (/^\^(?:KS11|KQ11|KS200)$/.test(code)) return false;
+    if (/^(?:\^(?:KS11|KQ11|KS200)|KOSPI|KOSDAQ|KOSPI200)$/.test(code)) return false;
     if (['NASDAQ', 'NYSE', 'AMEX', 'US', 'US MARKET', 'US ETF', 'NYSE/NASDAQ', 'NMS', 'NYQ', 'PCX', 'BTS', 'ARCA'].includes(market) || currency === 'USD') return true;
     if (/^\d{6}$/.test(code) || /^Q\d{6}$/.test(code) || /^[0-9][0-9A-Z]{5}$/.test(code)) return false;
     if (/^\^[A-Z0-9._-]+$/.test(code) || /^[A-Z0-9]{1,6}=F$/.test(code)) return true;
@@ -98,7 +98,7 @@ function dajavataIsValidHigh52Candidate(s) {
     let _quotesBc = null;
     const _extraQuotesByCode = Object.create(null);
 
-    function normalizeSingleQuote(raw, fallbackTs) {
+    function normalizeSingleQuote(raw, fallbackTs, fallbackSource) {
         if (!raw || typeof raw !== 'object') return null;
         const px = Number(raw.price ?? raw.current_price);
         if (!Number.isFinite(px) || px <= 0) return null;
@@ -106,15 +106,17 @@ function dajavataIsValidHigh52Candidate(s) {
         const chg = (chgRaw !== undefined && chgRaw !== null && Number.isFinite(Number(chgRaw))) ? Number(chgRaw) : null;
         const mcRaw = raw.marcap_eok ?? raw.marcapEok ?? (Number(raw.marcap) > 0 ? Number(raw.marcap) / 1e8 : null);
         const marcap_eok = (mcRaw !== null && mcRaw !== undefined && Number.isFinite(Number(mcRaw)) && Number(mcRaw) > 0) ? Number(mcRaw) : null;
+        const srcVal = raw.source || fallbackSource || null;
         return {
             price: px,
             chg,
             marcap_eok,
-            ts: Number(raw.ts || fallbackTs || Date.now())
+            ts: Number(raw.ts || fallbackTs || Date.now()),
+            source: srcVal ? String(srcVal) : null
         };
     }
 
-    function mergeIntoStore(quoteMap, ts) {
+    function mergeIntoStore(quoteMap, ts, fallbackSource) {
         if (!quoteMap || typeof quoteMap !== 'object') return {};
         const nowTs = Number(ts || Date.now());
         const normalized = {};
@@ -124,7 +126,7 @@ function dajavataIsValidHigh52Candidate(s) {
         for (const [rawCode, rawInfo] of Object.entries(quoteMap)) {
             const up = String(rawCode || '').trim().toUpperCase();
             if (!up) continue;
-            const norm = normalizeSingleQuote(rawInfo, nowTs);
+            const norm = normalizeSingleQuote(rawInfo, nowTs, fallbackSource);
             if (!norm) continue;
             const prev = _extraQuotesByCode[up];
             if (prev && Number(prev.ts || 0) > norm.ts) continue;
@@ -274,7 +276,8 @@ function dajavataIsValidHigh52Candidate(s) {
                 price: best.price,
                 chg: best.chg !== null ? best.chg : (extra.chg !== null ? extra.chg : hmNorm.chg),
                 marcap_eok: best.marcap_eok !== null ? best.marcap_eok : (extra.marcap_eok || hmNorm.marcap_eok || null),
-                ts: best.ts
+                ts: best.ts,
+                source: best.source || extra.source || hmNorm.source || null
             };
         }
         return extra || hmNorm || null;
@@ -306,7 +309,7 @@ function dajavataIsValidHigh52Candidate(s) {
 
     function upsertQuotes(quoteMap, opts = {}) {
         const nowTs = Number(opts.ts || Date.now());
-        const normalized = mergeIntoStore(quoteMap, nowTs);
+        const normalized = mergeIntoStore(quoteMap, nowTs, opts.source || null);
         const keys = Object.keys(normalized);
         if (keys.length === 0) return 0;
         applyToGlobalPools({ stocks: normalized });

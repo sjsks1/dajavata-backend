@@ -508,8 +508,9 @@
                 if (isIntra && rawDt.length >= 12) {
                     const y = Number(rawDt.slice(0, 4)), mo = Number(rawDt.slice(4, 6)) - 1, d = Number(rawDt.slice(6, 8));
                     const hh = Number(rawDt.slice(8, 10)), mm = Number(rawDt.slice(10, 12));
-                    // [v150 P1-05] Store true UTC epoch seconds (KR localDateTime is KST=UTC+9, US is UTC)
-                    const utcOffsetSec = isUsStock ? 0 : (9 * 3600);
+                    // [v150 P1-05 / v242 S10] Respect authoritative backend localDateTimeTz === 'KST' before falling back to isUsStock
+                    const isKstPayload = !!(raw && String(raw.localDateTimeTz || '').toUpperCase() === 'KST');
+                    const utcOffsetSec = isKstPayload ? (9 * 3600) : (isUsStock ? 0 : (9 * 3600));
                     tVal = Math.floor(Date.UTC(y, mo, d, hh, mm) / 1000) - utcOffsetSec;
                 } else if (rawDt.length >= 8) {
                     tVal = `${rawDt.slice(0, 4)}-${rawDt.slice(4, 6)}-${rawDt.slice(6, 8)}`;
@@ -1618,9 +1619,9 @@
                     }
                 }
             }
-            // [v241 UP241-03] O(1) Historical Relative-Return Delta badge (cursor bar -> current close) on every tile header
+            // [v241 UP241-03 / v242 S07] O(1) Historical Relative-Return Delta badge (cursor bar -> current close) on every tile header
             try {
-                const tileEl = inst.tileEl || document.querySelector(`.cs-mc-tile[data-slot="${inst.slotIdx}"]`);
+                const tileEl = inst.tileEl || (inst.slotIdx != null ? document.querySelector(`.cs-mc-tile[data-mc-slot="${inst.slotIdx}"]`) : null);
                 const headMeta = tileEl && tileEl.querySelector('.cs-mc-tile-head');
                 if (headMeta) {
                     let deltaEl = headMeta.querySelector('.cs-mc-xhair-delta');
@@ -2240,6 +2241,7 @@
                                     }
                                     if (best && typeof sib.chart.setCrosshairPosition === 'function') {
                                         sib.chart.setCrosshairPosition(best.close, best.time, targetSeries);
+                                        syncTileCrosshair(sib, best.time, sib.chart);
                                     } else {
                                         if (typeof sib.chart.clearCrosshairPosition === 'function') sib.chart.clearCrosshairPosition();
                                         syncTileCrosshair(sib, null, sib.chart);
@@ -2339,10 +2341,10 @@
         }
         hits.sort((a, b) => a.ago - b.ago || a.slotIdx - b.slotIdx);
         bar.style.display = 'flex';
-        bar.innerHTML = `<span style="font-weight:800;color:#38bdf8;white-space:nowrap;">🎯 최근 3봉 시그널 레이더 (${hits.length})</span>` + hits.map(h => {
+        bar.innerHTML = `<span class="cs-mc-radar-title">🎯 최근 3봉 시그널 레이더 (${hits.length})</span>` + hits.map(h => {
             const isBuy = h.type === 'Buy';
             const agoTxt = h.ago === 0 ? '현재봉' : `${h.ago}봉전`;
-            return `<button type="button" class="cs-mc-mini-btn" data-mc-radar-slot="${h.slotIdx}" title="${esc(h.reason)} (클릭 시 타점 분석 열기)" style="border-color:${isBuy ? 'rgba(16,185,129,0.45)' : 'rgba(239,68,68,0.45)'};color:${isBuy ? '#34d399' : '#f87171'};padding:2px 8px;font-size:11px;">${isBuy ? '🟢' : '🔴'} ${esc(h.name)} · ${esc(TF_LABEL_MAP[h.tf] || h.tf)} · ${agoTxt}</button>`;
+            return `<button type="button" class="cs-mc-mini-btn cs-mc-radar-chip ${isBuy ? 'is-buy' : 'is-sell'}" data-mc-radar-slot="${h.slotIdx}" title="${esc(h.reason)} (클릭 시 타점 분석 열기)">${isBuy ? '🟢' : '🔴'} ${esc(h.name)} · ${esc(TF_LABEL_MAP[h.tf] || h.tf)} · ${agoTxt}</button>`;
         }).join('');
         bar.querySelectorAll('[data-mc-radar-slot]').forEach(btn => {
             btn.addEventListener('click', () => {
@@ -3720,6 +3722,7 @@
         const tileSeq = Date.now() + Math.random();
         const rec = {
             code: item.code,
+            slotIdx, tileEl,
             chart: null, cSeries: null, extraSeries: [], priceLines: [],
             subCharts: [], subStack, ovCanvas: null, overlayData: null, ovRaf: 0,
             ro: null, abort, box, tileTf, candles: null, tileSeq
@@ -3996,7 +3999,7 @@
                     <button type="button" class="cs-mc-close-btn" id="cs-mc-btn-close">✕ 단일 차트 복귀</button>
                 </div>
             </div>
-            <div class="cs-mc-sig-radar" id="cs-mc-sig-radar" style="display:none;align-items:center;gap:6px;flex-wrap:wrap;padding:5px 10px;margin:6px 0 2px;border-radius:8px;border:1px solid rgba(56,189,248,0.25);background:rgba(15,23,42,0.55);font-size:11.5px;"></div>
+            <div class="cs-mc-sig-radar" id="cs-mc-sig-radar" style="display:none;"></div>
             <div class="cs-mc-grid layout-${state.layout}" id="cs-mc-grid">
                 ${activeTickers.map((it, idx) => {
                     const tf = normalizeTf(it.tf, state.timeframe);
@@ -4307,7 +4310,8 @@
                             const r = Math.floor(idx / cols), c = idx % cols;
                             x = pad + c * (cellW + pad); y = hdrH + pad + r * (cellH + pad);
                         }
-                        ctx.fillStyle = isLight ? '#ffffff' : '#0f172a';
+                        const isOledMc = !isLight && document.body.classList.contains('oled-black-theme');
+                        ctx.fillStyle = isLight ? '#ffffff' : (isOledMc ? '#000000' : '#0f172a');
                         ctx.fillRect(x, y, tw, th);
                         ctx.strokeStyle = isLight ? '#cbd5e1' : 'rgba(148,163,184,0.28)';
                         ctx.lineWidth = 1.5;

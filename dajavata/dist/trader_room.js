@@ -4256,8 +4256,8 @@
                 const isKrwAsset = (a) => a === 'krx' || a === 'custom' || a === 'crypto_krw';
                 const isUsdAsset = (a) => a === 'us' || a === 'futures' || a === 'crypto';
                 const profNow = (Storage.load().profile || {});
-                const profKrwVal = Number(profNow.accountBalance || 10000000);
-                const profUsdVal = Number(profNow.usdAccountBalance || 10000);
+                const profKrwVal = parseRiskCapVal(profNow.accountBalance, 10000000, 0);
+                const profUsdVal = parseRiskCapVal(profNow.usdAccountBalance, 10000, 0);
                 // 자산군별 숏 버튼 지원 여부 및 가이드 제어
                 if (asset === 'krx') {
                     // 1. 국내 주식: 숏 버튼 완전 제거, 현물 매수(롱) 전용 시장 락 배지만 단독 표시
@@ -5319,17 +5319,19 @@
                                 </div>
                             `);
                         }
-                        // [v241 UP241-05] 4-Light Pre-Trade Guardrail Gate (0 API, reuses ht + cached lockup/earnings)
-                        const curSymUp = String(selectedStockCode || (initialParams && initialParams.code) || '').trim().toUpperCase();
+                        // [v241 UP241-05 / v242 S02+S27] 4-Light Pre-Trade Guardrail Gate (reads actual lockup_schedule schema & clears after reset)
+                        const curSymUp = String(selectedStockCode || (isHandoffActive && initialParams && initialParams.code) || '').trim().toUpperCase();
                         let catHit = null;
                         if (curSymUp) {
                             const todayIso = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
                             const tMs = Date.parse(todayIso + 'T00:00:00Z');
                             const mn = window._dajavataMarketNoteCache;
-                            if (mn && mn.lockup) {
+                            const lkNode = mn && (mn.lockup_schedule || mn.lockup);
+                            if (lkNode) {
                                 const lkAll = []
-                                    .concat(Array.isArray(mn.lockup.upcoming) ? mn.lockup.upcoming : [])
-                                    .concat(Array.isArray(mn.lockup.upcomingEstimated) ? mn.lockup.upcomingEstimated : []);
+                                    .concat(Array.isArray(lkNode.items) ? lkNode.items : [])
+                                    .concat(Array.isArray(lkNode.upcoming) ? lkNode.upcoming : [])
+                                    .concat(Array.isArray(lkNode.upcomingEstimated) ? lkNode.upcomingEstimated : []);
                                 for (const it of lkAll) {
                                     if (!it || String(it.code || '').toUpperCase() !== curSymUp) continue;
                                     const dt = String(it.releaseDate || it.date || '').slice(0, 10);
@@ -6174,6 +6176,10 @@
             if (resetBtn) {
                 resetBtn.addEventListener('click', () => {
                     selectedStockCode = '';
+                    isHandoffActive = false;
+                    passedName = '';
+                    passedMarket = '';
+                    initialParams = {};
                     const itemName = container.querySelector('#calc-item-name');
                     if (itemName) itemName.value = "";
                     entryInput.value = "";

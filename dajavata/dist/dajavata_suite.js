@@ -3861,12 +3861,12 @@
                     const topHeld = held.sort((a, b) => b.valKrw - a.valKrw).slice(0, 10);
                     const totalKrw = topHeld.reduce((s, x) => s + x.valKrw, 0);
                     if (!(totalKrw > 0)) return;
-                    let remPct = 100;
-                    const newHoldings = topHeld.map((x, idx) => {
-                        const w = idx === topHeld.length - 1 ? Math.max(1, remPct) : Math.max(1, Math.round((x.valKrw / totalKrw) * 100));
-                        remPct -= w;
-                        return { code: x.code, name: x.name, weight: w };
-                    });
+                    // [v242 S34] Reuse largest-remainder normalizeWeightsTo100 so weights strictly sum to 100%
+                    const newHoldings = normalizeWeightsTo100(topHeld.map(x => ({
+                        code: x.code,
+                        name: x.name,
+                        weight: (x.valKrw / totalKrw) * 100
+                    })));
                     xrayState.holdings = newHoldings;
                     xrayState.initialMan = Math.max(10, Math.round(totalKrw / 10000));
                     saveXRayState(true);

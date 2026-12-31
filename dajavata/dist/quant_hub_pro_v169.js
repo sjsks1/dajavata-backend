@@ -1568,8 +1568,9 @@
             } else {
                 fetchMacroReactionsFallback().then(loaded => {
                     if (loaded) {
-                        if (state.lastCache && typeof state.lastCache === 'object') {
-                            state.lastCache.calendar = state.lastCache.calendar || {};
+                        // [v242 S29] Never create a skeleton cache.calendar={macroEventReactions} that tricks quant_hub.js slice checks
+                        state.mrFallbackCache = loaded;
+                        if (state.lastCache && typeof state.lastCache === 'object' && state.lastCache.calendar && state.lastCache.calendar.months) {
                             if (!state.lastCache.calendar.macroEventReactions) {
                                 state.lastCache.calendar.macroEventReactions = loaded;
                             }

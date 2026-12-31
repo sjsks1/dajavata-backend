@@ -410,10 +410,89 @@ body.light-theme.global-colors-theme {
     --cs-up: #047857;
     --cs-down: #dc2626;
 }
-body.global-colors-theme .pro-cmdk-wl-pill.pos { color: #10b981 !important; border-color: rgba(16, 185, 129, 0.42) !important; }
-body.global-colors-theme .pro-cmdk-wl-pill.neg { color: #ef4444 !important; border-color: rgba(239, 68, 68, 0.42) !important; }
-body.light-theme.global-colors-theme .pro-cmdk-wl-pill.pos { color: #047857 !important; }
-body.light-theme.global-colors-theme .pro-cmdk-wl-pill.neg { color: #b91c1c !important; }
+body.global-colors-theme .pro-cmdk-wl-pill.pos { background: rgba(16, 185, 129, 0.16) !important; color: #10b981 !important; border-color: rgba(16, 185, 129, 0.42) !important; }
+body.global-colors-theme .pro-cmdk-wl-pill.neg { background: rgba(239, 68, 68, 0.16) !important; color: #ef4444 !important; border-color: rgba(239, 68, 68, 0.42) !important; }
+body.light-theme.global-colors-theme .pro-cmdk-wl-pill.pos { background: #ecfdf5 !important; color: #047857 !important; }
+body.light-theme.global-colors-theme .pro-cmdk-wl-pill.neg { background: #fef2f2 !important; color: #b91c1c !important; }
+
+/* [v242 S24] Semantic WCAG AA Light/Dark/OLED styles for v241 magnet ladder, catalyst radar & crypto quick action buttons */
+.tvd-price-magnet-ladder {
+    margin: 10px 0 8px;
+    padding: 8px;
+    border-radius: 8px;
+    border: 1px solid rgba(56, 189, 248, 0.24);
+    background: rgba(15, 23, 42, 0.35);
+}
+.tvd-pm-hdr {
+    font-size: 11.5px;
+    font-weight: 800;
+    margin-bottom: 6px;
+    color: #38bdf8;
+}
+.tvd-pm-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 5px;
+    padding: 3px 6px;
+    border-radius: 6px;
+    background: rgba(148, 163, 184, 0.08);
+    font-size: 11px;
+}
+.tvd-pm-lbl {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.tvd-pm-meta { opacity: 0.82; }
+body.light-theme .tvd-price-magnet-ladder {
+    background: #f8fafc;
+    border-color: #bae6fd;
+    color: #0f172a;
+}
+body.light-theme .tvd-pm-hdr { color: #0369a1; }
+body.light-theme .tvd-pm-row {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    color: #0f172a;
+}
+body.oled-black-theme:not(.light-theme) .tvd-price-magnet-ladder {
+    background: #000000;
+    border-color: rgba(56, 189, 248, 0.32);
+}
+.pro-wl-catalyst-radar {
+    font-size: 11px;
+    color: #fbbf24;
+    font-weight: 700;
+}
+body.light-theme .pro-wl-catalyst-radar {
+    color: #b45309;
+}
+.qhp-coin-act-calc {
+    cursor: pointer;
+    border: 1px solid rgba(56, 189, 248, 0.45);
+    background: rgba(56, 189, 248, 0.12);
+    color: #38bdf8;
+    margin-left: 3px;
+}
+.qhp-coin-act-wl {
+    cursor: pointer;
+    border: 1px solid rgba(251, 191, 36, 0.45);
+    background: rgba(251, 191, 36, 0.12);
+    color: #fbbf24;
+    margin-left: 2px;
+}
+body.light-theme .qhp-coin-act-calc {
+    background: #e0f2fe !important;
+    border-color: #0284c7 !important;
+    color: #0369a1 !important;
+}
+body.light-theme .qhp-coin-act-wl {
+    background: #fef3c7 !important;
+    border-color: #d97706 !important;
+    color: #b45309 !important;
+}
 
 body.light-theme.global-colors-theme .text-up,
 body.light-theme.global-colors-theme .qhp-up,

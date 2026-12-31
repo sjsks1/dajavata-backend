@@ -757,18 +757,32 @@
                 }
                 if (calRes && calRes.calendar) {
                     const c = calRes.calendar;
-                    (c.us_earnings || []).forEach(it => {
+                    // [v242 S19] Merge all calendar.months[ym] buckets alongside us_earnings/us_economic so 2027-01+ & historical markers never vanish
+                    const seenEarnKey = new Set();
+                    const pushEarnItem = (it) => {
                         if (!it || !it.date || !it.symbol) return;
+                        const dt = String(it.date).slice(0, 10);
+                        const sym = String(it.symbol).trim().toUpperCase();
+                        const ek = `${dt}|${sym}`;
+                        if (seenEarnKey.has(ek)) return;
+                        seenEarnKey.add(ek);
                         const est = it.epsEst != null ? `예상 EPS ${Number(it.epsEst).toFixed(2)}` : '';
                         const act = it.epsAct != null ? `실제 ${Number(it.epsAct).toFixed(2)}` : '발표 예정';
-                        pushCodeEvent(it.symbol, {
-                            date: String(it.date).slice(0, 10),
+                        pushCodeEvent(sym, {
+                            date: dt,
                             kind: 'earnings',
                             badge: 'E',
                             title: `실적 발표 (${it.when === 'pre' ? '장전' : (it.when === 'post' ? '장후' : '예정')})`,
                             detail: [est, act].filter(Boolean).join(' · '),
                         });
-                    });
+                    };
+                    (c.us_earnings || []).forEach(pushEarnItem);
+                    if (c.months && typeof c.months === 'object') {
+                        Object.keys(c.months).sort().forEach(ym => {
+                            const mObj = c.months[ym];
+                            if (mObj && Array.isArray(mObj.earnings)) mObj.earnings.forEach(pushEarnItem);
+                        });
+                    }
                     (c.us_splits || []).forEach(it => {
                         if (!it || !it.date || !it.symbol) return;
                         pushCodeEvent(it.symbol, {
@@ -782,11 +796,13 @@
                     const highMacroRe = /(FOMC|Fed Interest Rate|Federal Funds|CPI\b|Core CPI|PCE Price|Nonfarm Payroll|Non-Farm|GDP\b|Unemployment Rate)/i;
                     const noisySubMacroRe = /(\bn\.s\.a\b|\bs\.a\b|Cleveland\s+CPI|Index\b|Median\s+CPI|Trimmed\s+Mean|Atlanta\s+Fed|GDPNow)/i;
                     const seenMacroDate = new Set();
-                    (c.us_economic || []).forEach(it => {
-                        if (!it || !it.t || !it.event) return;
+                    const pushMacroItem = (it) => {
+                        if (!it || !it.event) return;
+                        const rawT = it.t || it.date || '';
+                        if (!rawT) return;
                         const evName = String(it.event);
                         if (!highMacroRe.test(evName) || noisySubMacroRe.test(evName)) return;
-                        const d = String(it.t).slice(0, 10);
+                        const d = String(rawT).slice(0, 10);
                         const dedupeKey = `${d}|${evName.slice(0, 18)}`;
                         if (seenMacroDate.has(dedupeKey)) return;
                         seenMacroDate.add(dedupeKey);
@@ -799,7 +815,14 @@
                             title: evName,
                             detail: [estStr, actStr].filter(Boolean).join(' · '),
                         });
-                    });
+                    };
+                    (c.us_economic || []).forEach(pushMacroItem);
+                    if (c.months && typeof c.months === 'object') {
+                        Object.keys(c.months).sort().forEach(ym => {
+                            const mObj = c.months[ym];
+                            if (mObj && Array.isArray(mObj.economic)) mObj.economic.forEach(pushMacroItem);
+                        });
+                    }
                 }
             } catch (e) {}
             state.eventsCache = { byCode, macro };

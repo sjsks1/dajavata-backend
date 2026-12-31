@@ -72,7 +72,7 @@ def fmt_marcap(v) -> str:
     return f"{int(round(eok)):,}억"
 
 
-def load_json(path: Path, default):
+def load_json(path: Path, default=None):
     if not path.is_file():
         return default
     try:
@@ -254,23 +254,45 @@ def generate_theme_pages(today_ymd: str, themes_raw: list, details_map: dict) ->
         return []
 
     flagship_ids = select_flagship_theme_ids(selected, SITEMAP_THEME_LIMIT)
-    # [v241 UP241-10] Preload 5-day RRG trajectory history for compact zero-JS SVG badges on flagship theme pages
-    rrg_hist_raw = load_json(DATA_DIR / "rrg_history.json") or {}
+    # [v241 UP241-10 / v242 S01+S09] Preload 5-day RRG trajectory history (actual schema: days[].themes{name:{rawX,rawY}} -> 100-centered vs per-day cross-sectional median)
+    rrg_hist_raw = load_json(DATA_DIR / "rrg_history.json", {}) or {}
     rrg_by_theme: dict = {}
     if isinstance(rrg_hist_raw, dict):
-        _snaps = rrg_hist_raw.get("snapshots") if isinstance(rrg_hist_raw.get("snapshots"), list) else []
-        for _sn in _snaps[-5:]:
-            if not isinstance(_sn, dict):
-                continue
-            for _row in (_sn.get("themes") or _sn.get("items") or []):
-                if not isinstance(_row, dict):
+        _days = rrg_hist_raw.get("days") if isinstance(rrg_hist_raw.get("days"), list) else []
+        if _days:
+            for _day in _days[-5:]:
+                if not isinstance(_day, dict) or not isinstance(_day.get("themes"), dict):
                     continue
-                _tnm = str(_row.get("name") or "").strip()
-                if not _tnm:
+                _th_map = _day["themes"]
+                _xs = sorted(safe_float(_m.get("rawX", 0.0)) for _m in _th_map.values() if isinstance(_m, dict))
+                _ys = sorted(safe_float(_m.get("rawY", 0.0)) for _m in _th_map.values() if isinstance(_m, dict))
+                if not _xs or not _ys:
                     continue
-                _x = safe_float(_row.get("rsRatio", _row.get("x", 100.0)), 100.0)
-                _y = safe_float(_row.get("rsMomentum", _row.get("y", 100.0)), 100.0)
-                rrg_by_theme.setdefault(_tnm, []).append((_x, _y))
+                _med_x = _xs[len(_xs) // 2]
+                _med_y = _ys[len(_ys) // 2]
+                for _tnm, _m in _th_map.items():
+                    if not isinstance(_m, dict):
+                        continue
+                    _k = str(_tnm or "").strip()
+                    if not _k:
+                        continue
+                    _rx = 100.0 + (safe_float(_m.get("rawX", _med_x), _med_x) - _med_x)
+                    _ry = 100.0 + (safe_float(_m.get("rawY", _med_y), _med_y) - _med_y)
+                    rrg_by_theme.setdefault(_k, []).append((_rx, _ry))
+        else:
+            _snaps = rrg_hist_raw.get("snapshots") if isinstance(rrg_hist_raw.get("snapshots"), list) else []
+            for _sn in _snaps[-5:]:
+                if not isinstance(_sn, dict):
+                    continue
+                for _row in (_sn.get("themes") or _sn.get("items") or []):
+                    if not isinstance(_row, dict):
+                        continue
+                    _tnm = str(_row.get("name") or "").strip()
+                    if not _tnm:
+                        continue
+                    _x = safe_float(_row.get("rsRatio", _row.get("x", 100.0)), 100.0)
+                    _y = safe_float(_row.get("rsMomentum", _row.get("y", 100.0)), 100.0)
+                    rrg_by_theme.setdefault(_tnm, []).append((_x, _y))
 
     def _inline_rrg_mini_svg(pts: list) -> str:
         if not isinstance(pts, list) or len(pts) < 2:

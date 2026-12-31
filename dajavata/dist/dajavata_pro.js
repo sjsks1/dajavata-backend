@@ -222,7 +222,8 @@
             jobs.push(_intelCacheInFlight.marketNote);
         }
 
-        if (needList.includes('quantHub') && !window._dajavataQuantHubCache) {
+        const _hasFullQh = !!(window._dajavataQuantHubCache && window._dajavataQuantHubCache.rising && window._dajavataQuantHubCache.rising.kr && window._dajavataQuantHubCache.rising.us);
+        if (needList.includes('quantHub') && !_hasFullQh) {
             if (!_intelCacheInFlight.quantHub) {
                 _intelCacheInFlight.quantHub = (async () => {
                     let qh = null;
@@ -1976,12 +1977,17 @@
 
         if (!proState.quantCache || proState.usScreenerPool.length === 0) {
             try {
-                let qh = window._dajavataQuantHubCache || null;
+                // [v242 S05] Never skip US slice fetch when _dajavataQuantHubCache only holds KR slice
+                let qh = (window._dajavataQuantHubCache && window._dajavataQuantHubCache.rising && window._dajavataQuantHubCache.rising.us)
+                    ? window._dajavataQuantHubCache
+                    : null;
                 if (!qh && window._dajavataQuantHubPromise) {
-                    qh = await window._dajavataQuantHubPromise;
+                    const pQh = await window._dajavataQuantHubPromise;
+                    if (pQh && pQh.rising && pQh.rising.us) qh = pQh;
                 }
                 if (!qh && typeof window.dajavataLoadQuantHubCache === 'function') {
-                    qh = await window.dajavataLoadQuantHubCache();
+                    const sQh = await window.dajavataLoadQuantHubCache();
+                    if (sQh && sQh.rising && sQh.rising.us) qh = sQh;
                 }
                 if (!qh) {
                     const cb = Math.floor(Date.now() / 180000);
@@ -3533,7 +3539,7 @@
         const num = (v) => (v !== '' && v !== null && v !== undefined && !isNaN(Number(v))) ? Number(v) : null;
         const drawnSet = proState.screenerOnlyDrawn ? getDrawnCodeSet() : null;
         const watchSet = proState.screenerOnlyWatch ? getWatchCodeSet() : null;
-        // [v241 UP241-08] 0ms multi-factor cross-signal filter sets from already-loaded memory caches
+        // [v241 UP241-08 / v242 S06] 0ms multi-factor cross-signal filter sets (strict finite day1 + US guru object holdingsSample)
         const leaderSet = (() => {
             if (!proState.screenerOnlyThemeLeader || isUsMkt) return null;
             const s = new Set();
@@ -3542,9 +3548,11 @@
                 Object.values(store).forEach(arr => {
                     if (!Array.isArray(arr) || !arr.length) return;
                     let best = null;
+                    let bestD1 = -Infinity;
                     arr.forEach(st => {
                         if (!st || !st.code) return;
-                        if (!best || (Number(st.day1) || -999) > (Number(best.day1) || -999)) best = st;
+                        const d1 = (st.day1 !== '' && st.day1 !== null && st.day1 !== undefined && Number.isFinite(Number(st.day1))) ? Number(st.day1) : -999;
+                        if (!best || d1 > bestD1) { best = st; bestD1 = d1; }
                     });
                     if (best && best.code) s.add(String(best.code).trim().toUpperCase());
                 });
@@ -3558,12 +3566,28 @@
             if (qh) {
                 const mk = isUsMkt ? 'us' : 'kr';
                 const riseTop = (qh.rising && qh.rising[mk] && Array.isArray(qh.rising[mk].top)) ? qh.rising[mk].top : [];
-                const guruList = (qh.guru && Array.isArray(qh.guru[mk])) ? qh.guru[mk] : [];
+                const guruRaw = qh.guru ? qh.guru[mk] : null;
                 const guruSet = new Set();
-                guruList.forEach(g => (g.holdings || []).forEach(h => { if (h && h.symbol) guruSet.add(String(h.symbol).trim().toUpperCase()); }));
+                if (Array.isArray(guruRaw)) {
+                    guruRaw.forEach(g => (g.holdings || []).forEach(h => { if (h && h.symbol) guruSet.add(String(h.symbol).trim().toUpperCase()); }));
+                } else if (guruRaw && typeof guruRaw === 'object') {
+                    Object.values(guruRaw.holdingsSample || {}).forEach(arr => {
+                        if (Array.isArray(arr)) arr.forEach(h => {
+                            const sym = String((h && (h.symbol || h.ticker || h.code)) || '').trim().toUpperCase();
+                            if (sym) guruSet.add(sym);
+                        });
+                    });
+                    (Array.isArray(guruRaw.items) ? guruRaw.items : []).forEach(g => {
+                        (g.holdings || g.topHoldings || []).forEach(h => {
+                            const sym = String((typeof h === 'string' ? h : (h && (h.symbol || h.ticker || h.code))) || '').trim().toUpperCase();
+                            if (sym) guruSet.add(sym);
+                        });
+                    });
+                }
                 riseTop.forEach(r => {
                     const c = String(r.s || r.code || r.ticker || '').trim().toUpperCase();
-                    if (c && (!guruSet.size || guruSet.has(c))) s.add(c);
+                    const hasGuruHit = Array.isArray(r.hits) && r.hits.includes('guru');
+                    if (c && (hasGuruHit || !guruSet.size || guruSet.has(c))) s.add(c);
                 });
                 if (!s.size) {
                     riseTop.forEach(r => { const c = String(r.s || r.code || r.ticker || '').trim().toUpperCase(); if (c) s.add(c); });
@@ -3712,6 +3736,20 @@
             stocks = proState.usScreenerPool || [];
         } else {
             stocks = await ensureStocksLoaded();
+        }
+        // [v242 S06] On cold Screener load, ensure themeDetails / quantHub caches are hydrated whenever multi-factor chips are ON
+        const _needScrIntel = [];
+        if (proState.screenerOnlyThemeLeader && !isUsMkt && !(window.globalThemeDetailsStore && Object.keys(window.globalThemeDetailsStore).length)) {
+            _needScrIntel.push('themeDetails');
+        }
+        if (proState.screenerOnlyCrossSignal) {
+            const _qhNow = proState.quantCache || window._dajavataQuantHubCache;
+            const _mkNow = isUsMkt ? 'us' : 'kr';
+            if (!(_qhNow && _qhNow.rising && _qhNow.rising[_mkNow])) _needScrIntel.push('quantHub');
+        }
+        if (_needScrIntel.length && typeof ensureIntelCaches === 'function') {
+            await ensureIntelCaches({ need: _needScrIntel });
+            if (!proState.quantCache && window._dajavataQuantHubCache) proState.quantCache = window._dajavataQuantHubCache;
         }
         if (myRenderSeq !== proState._renderSeq || proState.activeView !== 'custom-screener' || !container || container.style.display === 'none') return;
         const filtered = filterScreenerStocks(stocks, proState.screenerMarket);
@@ -4193,7 +4231,7 @@
         const getScrFilterSig = () => {
             const sf = proState.screenerFilters || {};
             const norm = Object.keys(sf).sort().map(k => `${k}=${String(sf[k] || '').trim()}`).join('&');
-            return `${proState.screenerMarket}|${proState.screenerOnlyDrawn ? '1' : '0'}|${proState.screenerOnlyWatch ? '1' : '0'}|${norm}`;
+            return `${proState.screenerMarket}|${proState.screenerOnlyDrawn ? '1' : '0'}|${proState.screenerOnlyWatch ? '1' : '0'}|${proState.screenerOnlyThemeLeader ? '1' : '0'}|${proState.screenerOnlyCrossSignal ? '1' : '0'}|${norm}`;
         };
         const loadDeltaStore = () => {
             try {
@@ -4361,7 +4399,11 @@
                 const nextV = btn.getAttribute('data-scr-view') || 'table';
                 if (proState.screenerViewMode === nextV) return;
                 proState.screenerViewMode = nextV;
-                container.querySelectorAll('[data-scr-view]').forEach(b => b.classList.toggle('active', b.getAttribute('data-scr-view') === nextV));
+                container.querySelectorAll('[data-scr-view]').forEach(b => {
+                    const isAct = b.getAttribute('data-scr-view') === nextV;
+                    b.classList.toggle('active', isAct);
+                    b.setAttribute('aria-selected', isAct ? 'true' : 'false');
+                });
                 renderDeltaBarAndList(currentFilteredRef);
             });
         });
@@ -5826,6 +5868,38 @@
                 }
             });
         }
+        // [v242 S03] Also populate upcoming[] with D-60 lockup entries (SEIBro confirmed + IPO upcomingEstimated) so #pro-wl-catalyst-radar D-14 counter is accurate
+        try {
+            const lkEntries = (typeof getCombinedLockupEntries === 'function')
+                ? getCombinedLockupEntries(window._dajavataMarketNoteCache)
+                : [];
+            const watchNameLowerSet = new Set(list.map(x => String(x.name || '').trim().toLowerCase()).filter(Boolean));
+            const nameToSym = new Map(list.map(x => [String(x.name || '').trim().toLowerCase(), String(x.code || '').toUpperCase()]));
+            lkEntries.forEach(lk => {
+                if (!lk) return;
+                const cdUp = String(lk.code || '').trim().toUpperCase();
+                const nmLo = String(lk.name || '').trim().toLowerCase();
+                const matchedSym = (cdUp && watchSet.has(cdUp)) ? cdUp : ((nmLo && watchNameLowerSet.has(nmLo)) ? nameToSym.get(nmLo) : '');
+                if (!matchedSym) return;
+                const dtStr = String(lk.date || lk.releaseDate || '').slice(0, 10);
+                if (!/^\d{4}-\d{2}-\d{2}$/.test(dtStr)) return;
+                const dtObjMs = new Date(`${dtStr}T00:00:00+09:00`).getTime();
+                const diffDays = Math.round((dtObjMs - todayMs) / 86400000);
+                if (diffDays < 0 || diffDays > 60) return;
+                const kindLabel = lk.isEstimated ? '의무보유(추정)' : '의무보유 해제';
+                const key = `${matchedSym}_lockup_${dtStr}`;
+                if (seenEv.has(key)) return;
+                seenEv.add(key);
+                upcoming.push({
+                    sym: matchedSym,
+                    name: watchNameMap.get(matchedSym) || lk.name || matchedSym,
+                    kind: kindLabel,
+                    date: dtStr,
+                    diffDays,
+                    color: '#f59e0b'
+                });
+            });
+        } catch (e) {}
         upcoming.sort((a, b) => a.diffDays - b.diffDays);
 
         // 1.5 총 계좌 오픈 리스크 (Portfolio Heat) 계산 (KRW + USD*FX 합산 총자본 및 Long/Short 방향 반영)
@@ -6008,7 +6082,7 @@
                                 const wlCodes = new Set(list.map(x => String(x.code || '').toUpperCase()));
                                 nwCnt = nwItems.filter(it => Array.isArray(it.tickers) && it.tickers.some(t => t && wlCodes.has(String(t.code || '').toUpperCase()))).length;
                             } catch (e) {}
-                            return `<span id="pro-wl-catalyst-radar" style="font-size:11px; color:#fbbf24; font-weight:700;">🔓 D-14 보호예수 ${lk14} · 📅 실적 ${ernCnt} · ⚡ 속보 ${nwCnt}</span>`;
+                            return `<span id="pro-wl-catalyst-radar" class="pro-wl-catalyst-radar">🔓 D-14 보호예수 ${lk14} · 📅 실적 ${ernCnt} · ⚡ 속보 ${nwCnt}</span>`;
                         })()}
                     </div>
                     ${upcoming.length > 0 ? `
@@ -6298,8 +6372,10 @@
         bar.querySelector('#pro-basket-tv2-cmp').addEventListener('click', () => {
             removeProCompareBasketBar();
             const navSeqStart = typeof window._dajavataBumpNavSeq === 'function' ? window._dajavataBumpNavSeq() : Number(window._dajavataNavSeq || 0);
-            openStockInScanner(first.code, first.name || first.code);
+            // [v242 S22] Await ensureChartScannerLoaded BEFORE openStockInScanner so stub doesn't double-bump _dajavataNavSeq & self-abort
             const launchCmp = () => {
+                if (Number(window._dajavataNavSeq || 0) !== navSeqStart) return;
+                openStockInScanner(first.code, first.name || first.code);
                 let tries = 0;
                 const iv = setInterval(() => {
                     tries++;

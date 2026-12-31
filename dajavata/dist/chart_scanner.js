@@ -1946,7 +1946,8 @@
                         actualGranularity: (earlyData && earlyData.actualGranularity) ? String(earlyData.actualGranularity) : '',
                         provider: (earlyData && earlyData.provider) ? earlyData.provider : (isOverseas ? 'Yahoo/Naver US API' : 'Naver/KRX 실시간 API'),
                         partial: !!(earlyData && earlyData.partial),
-                        partialReason: (earlyData && earlyData.partialReason) ? String(earlyData.partialReason) : ''
+                        partialReason: (earlyData && earlyData.partialReason) ? String(earlyData.partialReason) : '',
+                        localDateTimeTz: (earlyData && earlyData.localDateTimeTz) ? String(earlyData.localDateTimeTz) : ''
                     }));
                 }
             }
@@ -1978,7 +1979,8 @@
                                 actualGranularity: (data && data.actualGranularity) ? String(data.actualGranularity) : '',
                                 provider: (data && data.provider) ? data.provider : (isOverseas ? 'Yahoo/Naver US API' : 'Naver/KRX 실시간 API'),
                                 partial: !!(data && data.partial),
-                                partialReason: (data && data.partialReason) ? String(data.partialReason) : ''
+                                partialReason: (data && data.partialReason) ? String(data.partialReason) : '',
+                                localDateTimeTz: (data && data.localDateTimeTz) ? String(data.localDateTimeTz) : ''
                             }));
                         }
                     }
@@ -2422,7 +2424,8 @@
                 // KR intraday localDateTime is KST(UTC+9); US intraday localDateTime from Yahoo is UTC.
                 // Store true UTC Unix epoch seconds deterministically regardless of browser timezone.
                 const utcMs = Date.UTC(yr, mo, dy, hr, mi);
-                timeVal = Math.floor(utcMs / 1000) - (isOverseas ? 0 : 9 * 3600);
+                const _isKstBar = String((metaExtra && metaExtra.localDateTimeTz) || '').toUpperCase() === 'KST';
+                timeVal = Math.floor(utcMs / 1000) - (_isKstBar ? 9 * 3600 : (isOverseas ? 0 : 9 * 3600));
             }
 
             const openP = p.openPrice || p.currentPrice;
@@ -4799,6 +4802,10 @@
             const snapAtrBtn = bar.querySelector('#cs-dsb-snap-atr');
             if (snapAtrBtn && isRR) {
                 snapAtrBtn.addEventListener('click', () => {
+                    if (window.ChartWorkspacePro && typeof window.ChartWorkspacePro.isRatioMode === 'function' && window.ChartWorkspacePro.isRatioMode()) {
+                        showScannerToast('⚠️ 비율(Ratio) 비교 모드에서는 ATR 손절 스냅을 사용할 수 없습니다.');
+                        return;
+                    }
                     const candles = Array.isArray(state.currentCandles) ? state.currentCandles : [];
                     if (candles.length < 15) {
                         showScannerToast('ATR 계산을 위해 최소 15봉 이상이 필요합니다.');
@@ -4817,8 +4824,11 @@
                     const g = getPosBoxGeometry(s);
                     if (!(g.entryP > 0) || !(atr14 > 0)) return;
                     const minPx = Math.min(0.01, Math.max(1e-8, g.entryP * 0.001));
-                    const nextStop = snapRoundPx(g.isShort ? (g.entryP + atr14 * 1.5) : Math.max(minPx, g.entryP - atr14 * 1.5));
-                    if (!(nextStop > 0)) return;
+                    let nextStop = snapRoundPx(g.isShort ? (g.entryP + atr14 * 1.5) : Math.max(minPx, g.entryP - atr14 * 1.5));
+                    if (!(nextStop > 0) || (g.isShort ? nextStop <= g.entryP : nextStop >= g.entryP)) {
+                        nextStop = g.isShort ? (g.entryP + Math.max(minPx, atr14 * 1.5)) : Math.max(minPx, g.entryP - Math.max(minPx, atr14 * 1.5));
+                    }
+                    if (!(nextStop > 0) || (g.isShort ? nextStop <= g.entryP : nextStop >= g.entryP)) return;
                     pushDrawingHistory();
                     raw.stopPrice = nextStop;
                     persistCurrentDrawings();
@@ -4831,6 +4841,10 @@
                 const btn = bar.querySelector(btnId);
                 if (!btn || !isRR) return;
                 btn.addEventListener('click', () => {
+                    if (window.ChartWorkspacePro && typeof window.ChartWorkspacePro.isRatioMode === 'function' && window.ChartWorkspacePro.isRatioMode()) {
+                        showScannerToast('⚠️ 비율(Ratio) 비교 모드에서는 R 배수 스냅을 사용할 수 없습니다.');
+                        return;
+                    }
                     const s = projectShapeToPixels(raw);
                     const g = getPosBoxGeometry(s);
                     const risk = (g.entryP > 0 && g.stopP > 0) ? Math.abs(g.entryP - g.stopP) : 0;
@@ -4839,6 +4853,13 @@
                     const nextTgt = snapRoundPx(g.isShort ? Math.max(minPx, g.entryP - risk * mult) : (g.entryP + risk * mult));
                     if (!(nextTgt > 0)) return;
                     pushDrawingHistory();
+                    // [v242 S18] Persist derived stopPrice alongside target so R:R never drifts back to 2.0R on redraw
+                    const persistedStop = snapRoundPx(g.stopP);
+                    if (persistedStop > 0 && (g.isShort ? persistedStop > g.entryP : persistedStop < g.entryP)) {
+                        raw.stopPrice = persistedStop;
+                    } else {
+                        raw.stopPrice = g.stopP;
+                    }
                     raw.p2 = Object.assign({}, raw.p2 || {}, { price: nextTgt });
                     if (state.candlestickSeries && typeof state.candlestickSeries.priceToCoordinate === 'function') {
                         const ty = state.candlestickSeries.priceToCoordinate(nextTgt);
@@ -10451,7 +10472,8 @@
                     if (isIntraTf && rawDt.length >= 12) {
                         const hh = Number(rawDt.slice(8, 10));
                         const mm = Number(rawDt.slice(10, 12));
-                        const tsSec = Math.floor(Date.UTC(y, mo, d, hh, mm) / 1000) - (isCompareOverseas ? 0 : 9 * 3600);
+                        const _cmpIsKst = String((data && data.localDateTimeTz) || '').toUpperCase() === 'KST';
+                        const tsSec = Math.floor(Date.UTC(y, mo, d, hh, mm) / 1000) - (_cmpIsKst ? 9 * 3600 : (isCompareOverseas ? 0 : 9 * 3600));
                         compPointsTs.push({ ts: tsSec, close: closeVal });
                         compByExactTs.set(tsSec, closeVal);
                         compByDate.set(`${rawDt.slice(0, 4)}-${rawDt.slice(4, 6)}-${rawDt.slice(6, 8)} ${rawDt.slice(8, 10)}:${rawDt.slice(10, 12)}`, closeVal);
@@ -11520,7 +11542,7 @@
                                     state.currentStock.kimpUpdatedAt = hitC.kimpUpdatedAt;
                                     if (state.currentStock.dailyChangeRate == null) state.currentStock.dailyChangeRate = hitC.dailyChangeRate;
                                     const nmEl = document.querySelector('#cs-stock-header .cs-sh-name');
-                                    if (nmEl) nmEl.textContent = hitC.name;
+                                    if (nmEl && !(document.body && document.body.classList.contains('tv2-replay-blind'))) nmEl.textContent = hitC.name;
                                 }
                             }
                             if (state.marketFilter === 'crypto') updateStockList({ skipAutoSelect: false });
@@ -16172,6 +16194,9 @@
                         scheduleSplitMtfOverlayRedraw();
                     }
                     try { redrawDrawings(); } catch (e) {}
+                    if (state.replayMode && typeof renderReplayDeck === 'function') {
+                        try { renderReplayDeck(); } catch (e) {}
+                    }
                     if (window.ChartQuantLab && typeof window.ChartQuantLab.refreshTheme === 'function') {
                         try { window.ChartQuantLab.refreshTheme(); } catch (e) {}
                     }
@@ -17617,6 +17642,15 @@
             state._pendingAutoIndicators = Array.isArray(list) ? list.slice() : null;
         },
         addHorizontalLevel(price, label = '', color = '#38bdf8') {
+            // [v242 S16+S23] Block raw price lines in Ratio Mode & defensively unwrap legacy object 2nd arg
+            if (window.ChartWorkspacePro && typeof window.ChartWorkspacePro.isRatioMode === 'function' && window.ChartWorkspacePro.isRatioMode()) {
+                showScannerToast('⚠️ 비율(Ratio) 비교 모드에서는 원시 수평선을 추가할 수 없습니다.');
+                return false;
+            }
+            if (label && typeof label === 'object') {
+                color = label.color || color;
+                label = label.label || '';
+            }
             const px = Number(price);
             if (!(px > 0)) return false;
             try {
@@ -18306,11 +18340,16 @@
                             return a + (mf > 0 ? Math.min(100, (h.pct / mf) * 100) : 100);
                         }, 0) / winners.length)
                         : 0;
+                    const _mfeLight = !!(document.body && document.body.classList.contains('light-theme'));
+                    const _cOk = _mfeLight ? '#047857' : '#34d399';
+                    const _cBad = _mfeLight ? '#dc2626' : '#f87171';
+                    const _cWarn = _mfeLight ? '#b45309' : '#fbbf24';
+                    const _cInfo = _mfeLight ? '#0369a1' : '#38bdf8';
                     return `
-                        <div id="cs-rprep-mfe-strip" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:0 0 10px;padding:8px 10px;border-radius:8px;border:1px solid rgba(56,189,248,0.24);background:rgba(56,189,248,0.06);font-size:11px;">
-                            <div><span style="opacity:0.78;">평균 MFE / MAE</span><br><strong style="font-family:monospace;color:#34d399;">+${avgMfe.toFixed(2)}%</strong> / <strong style="font-family:monospace;color:#f87171;">-${avgMae.toFixed(2)}%</strong></div>
-                            <div><span style="opacity:0.78;">엣지 비율 (MFE÷MAE)</span><br><strong style="font-family:monospace;color:${edgeRatio >= 1.5 ? '#34d399' : (edgeRatio >= 1.0 ? '#fbbf24' : '#f87171')};">${edgeRatio.toFixed(2)}x</strong></div>
-                            <div><span style="opacity:0.78;">익절 포착률</span><br><strong style="font-family:monospace;color:#38bdf8;">${capturePct.toFixed(0)}%</strong></div>
+                        <div id="cs-rprep-mfe-strip" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:0 0 10px;padding:8px 10px;border-radius:8px;border:1px solid ${_mfeLight ? '#bae6fd' : 'rgba(56,189,248,0.24)'};background:${_mfeLight ? '#f0f9ff' : 'rgba(56,189,248,0.06)'};font-size:11px;">
+                            <div><span style="opacity:0.82;">평균 MFE / MAE</span><br><strong style="font-family:monospace;color:${_cOk};">+${avgMfe.toFixed(2)}%</strong> / <strong style="font-family:monospace;color:${_cBad};">-${avgMae.toFixed(2)}%</strong></div>
+                            <div><span style="opacity:0.82;">엣지 비율 (MFE÷MAE)</span><br><strong style="font-family:monospace;color:${edgeRatio >= 1.5 ? _cOk : (edgeRatio >= 1.0 ? _cWarn : _cBad)};">${edgeRatio.toFixed(2)}x</strong></div>
+                            <div><span style="opacity:0.82;">익절 포착률</span><br><strong style="font-family:monospace;color:${_cInfo};">${capturePct.toFixed(0)}%</strong></div>
                         </div>
                         <div style="max-height:200px; overflow-y:auto; display:flex; flex-direction:column; gap:5px;">
                             ${hist.slice(0, 20).map(h => `
@@ -18357,7 +18396,7 @@
                             </table>
                             <div id="cs-rprep-debrief-card" style="margin-top:8px; padding:7px 9px; border-radius:7px; background:rgba(56,189,248,0.08); border:1px solid rgba(56,189,248,0.22); font-size:11px; line-height:1.5;">
                                 <strong>🧠 당시 가용 정보 복기 요약 (U09)</strong><br>
-                                기준 시각 <code>${escCsHtml(fmtRpTs(lastRpTime))}</code> (${escCsHtml((auditSnap && auditSnap.tf) || state.activeTimeframe || '1D')}) · 미래 <b>${Math.max(0, rpFullLen - rpSliceLen)}봉</b> 제외${cmpName ? ` · 비교 ${escCsHtml(cmpName)}${auditSnap && auditSnap.cmpDate ? ` (${escCsHtml(auditSnap.cmpDate)} 확정)` : ''}` : ''} · 실매매 통계와 완전 분리 보관
+                                기준 시각 <code>${isBlindRep ? `Bar #${rpSliceLen}/${rpFullLen} (블라인드)` : escCsHtml(fmtRpTs(lastRpTime))}</code> (${escCsHtml((auditSnap && auditSnap.tf) || state.activeTimeframe || '1D')}) · 미래 <b>${Math.max(0, rpFullLen - rpSliceLen)}봉</b> 제외${cmpName ? ` · 비교 ${isBlindRep ? '비교 지수(블라인드)' : `${escCsHtml(cmpName)}${auditSnap && auditSnap.cmpDate ? ` (${escCsHtml(auditSnap.cmpDate)} 확정)` : ''}`}` : ''} · 실매매 통계와 완전 분리 보관
                             </div>
                             <div style="display:flex; justify-content:flex-end; gap:6px; margin-top:6px; flex-wrap:wrap;">
                                 <button type="button" class="cs-dsb-btn" id="cs-rprep-save-debrief" style="padding:3px 9px; font-size:11px;" title="원시 시계열·수식 복제 없이 당시 시점 요약 복기 카드만 로컬 저장 (Vault v3 연동)">🗂️ 복기 카드 로컬 저장</button>
@@ -20022,8 +20061,8 @@
                 refItems.push({ price: Number(acc.major.avgPrice), color: '#f59e0b', title: '메이저평단' });
             }
             const st = state.currentStock;
-            // [v136 P2-02] Use actual getSavedPositionLevels() helper instead of non-existent readMyPositionForCode
-            if (st && st.code && typeof getSavedPositionLevels === 'function') {
+            // [v136 P2-02 / v242 S35] Hide saved real entry price during Replay / Blind Replay
+            if (!isRep && !(document.body && document.body.classList.contains('tv2-replay-blind')) && st && st.code && typeof getSavedPositionLevels === 'function') {
                 const pos = getSavedPositionLevels(st.code);
                 if (pos && Number(pos.entry) > 0) {
                     refItems.push({ price: Number(pos.entry), color: '#10b981', title: '내 평단' });
@@ -21259,6 +21298,15 @@
     }
 
     function saveCurrentTradeToJournal(opts = {}) {
+        // [v242 S23] Block real-journal writes during Blind Replay, Bar Replay, or Ratio Mode
+        if (document.body && document.body.classList.contains('tv2-replay-blind')) {
+            showScannerToast('🙈 블라인드 리플레이 중에는 매매일지 저장이 잠겨 있습니다.');
+            return false;
+        }
+        if (state.replayMode || (window.ChartWorkspacePro && typeof window.ChartWorkspacePro.isRatioMode === 'function' && window.ChartWorkspacePro.isRatioMode())) {
+            showScannerToast('⚠️ 바 리플레이 또는 비율(Ratio) 비교 모드에서는 일반 매매일지 저장이 제한됩니다.');
+            return false;
+        }
         const st = state.currentStock;
         if (!st) {
             showScannerToast('먼저 차트에 종목을 불러온 뒤 매매일지에 저장해 주세요.');

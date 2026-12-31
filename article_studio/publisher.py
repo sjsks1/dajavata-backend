@@ -798,6 +798,8 @@ def rebuild_rss_xml(base_dir: Path, max_items: int = 20, max_briefings: int = 5)
             })
 
     # Include static /guide/*.html feature guide pages (Pretty URLs, excluding index.html)
+    # [v242 S26] Never use volatile filesystem st_mtime; parse JSON-LD dateModified/datePublished & keep guides behind recent editorial posts
+    guide_items: List[Dict[str, Any]] = []
     guide_dir = dist_dir / "guide"
     if guide_dir.is_dir():
         for gp in sorted(guide_dir.glob("*.html")):
@@ -809,8 +811,9 @@ def rebuild_rss_xml(base_dir: Path, max_items: int = 20, max_briefings: int = 5)
                 dm = re.search(r'<meta[^>]+name=["\']description["\'][^>]+content=["\']([^"\']*)["\']', gtxt, re.I)
                 g_title = html.unescape(tm.group(1).strip()) if tm else gp.stem
                 g_desc = html.unescape(dm.group(1).strip()) if dm else g_title
-                g_dt = datetime.fromtimestamp(gp.stat().st_mtime, tz=KST)
-                editorial_items.append({
+                jd_m = re.search(r'"(?:dateModified|datePublished)"\s*:\s*"(\d{4}-\d{2}-\d{2})', gtxt)
+                g_dt = _parse_pub_dt_kst(f"{jd_m.group(1)} 09:00:00") if jd_m else _parse_pub_dt_kst("2026-01-01 09:00:00")
+                guide_items.append({
                     "title": g_title,
                     "link": f"https://dajavata.com/guide/{gp.stem}",
                     "category": "기능가이드",
@@ -841,8 +844,11 @@ def rebuild_rss_xml(base_dir: Path, max_items: int = 20, max_briefings: int = 5)
             })
 
     editorial_items.sort(key=lambda x: x["dt"], reverse=True)
+    guide_items.sort(key=lambda x: x["dt"], reverse=True)
     max_editorial = max(1, max_items - len(briefing_items))
-    merged = editorial_items[:max_editorial] + briefing_items
+    picked_editorial = editorial_items[:max_editorial]
+    rem_slots = max(0, max_editorial - len(picked_editorial))
+    merged = picked_editorial + guide_items[:rem_slots] + briefing_items
     seen_links = set()
     items: List[Dict[str, Any]] = []
     for it in sorted(merged, key=lambda x: x["dt"], reverse=True):
@@ -1045,7 +1051,15 @@ def publish_post(category: str, post: Dict[str, Any], push_to_github: bool = Tru
                 except RuntimeError:
                     if attempt == 2:
                         raise
-                    _run_deploy_git(["pull", "--rebase", "--autostash", "origin", "main"], token, net=True)
+                    # [v242 S12] Always abort failed rebase so deploy repo never wedges in rebase-merge/
+                    try:
+                        _run_deploy_git(["pull", "--rebase", "--autostash", "origin", "main"], token, net=True)
+                    except RuntimeError:
+                        try:
+                            _run_deploy_git(["rebase", "--abort"], token, net=False)
+                        except Exception:
+                            pass
+                        raise
             commit_sha = _run_deploy_git(["rev-parse", "--short", "HEAD"], token)
             try:
                 ping_naver_indexnow([
@@ -1137,7 +1151,15 @@ def delete_post(category: str, post_id: str, push_to_github: bool = True) -> Dic
                 except RuntimeError:
                     if attempt == 2:
                         raise
-                    _run_deploy_git(["pull", "--rebase", "--autostash", "origin", "main"], token, net=True)
+                    # [v242 S12] Always abort failed rebase so deploy repo never wedges in rebase-merge/
+                    try:
+                        _run_deploy_git(["pull", "--rebase", "--autostash", "origin", "main"], token, net=True)
+                    except RuntimeError:
+                        try:
+                            _run_deploy_git(["rebase", "--abort"], token, net=False)
+                        except Exception:
+                            pass
+                        raise
             commit_sha = _run_deploy_git(["rev-parse", "--short", "HEAD"], token)
             try:
                 ping_naver_indexnow([
