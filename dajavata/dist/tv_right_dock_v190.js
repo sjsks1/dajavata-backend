@@ -1471,11 +1471,162 @@
     }
 
     // =========================================================================
-    // [v192] TV-10: Symbol Hover 0.3s Mini Sparkline & Quick Preview Card (0-API)
+    // [v192 / v238] TV-10: Symbol Hover 0.3s Quick Preview Card (Honest 3D Fallback + Async 60-Day Real Daily Sparkline)
     // =========================================================================
     let _hoverAllStocksMap = null;
     let _hoverLoadingStocks = false;
     let _hoverOnStocksReady = null;
+    const _hoverSparkCache = new Map();
+    const HOVER_SPARK_BARS = 60;
+    const HOVER_SPARK_TTL_MS = 10 * 60 * 1000;
+    const HOVER_SPARK_NEG_TTL_MS = 90 * 1000;
+    const HOVER_SPARK_MAX_CACHE = 120;
+    let _hoverSparkAbort = null;
+    let _hoverSparkFetchTimer = null;
+
+    function getHoverApiBase() {
+        const isLocal = (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+        const raw = window.DAJAVATA_API_BASE || (isLocal ? 'http://localhost:8001' : 'https://dajavata-backend.onrender.com');
+        return String(raw).replace(/\/+$/, '');
+    }
+
+    function extractValidCloses(rawPayload, maxBars) {
+        const arr = Array.isArray(rawPayload)
+            ? rawPayload
+            : (rawPayload && (rawPayload.candles || rawPayload.data || rawPayload.priceInfos || rawPayload.items));
+        if (!Array.isArray(arr) || !arr.length) return [];
+        const out = [];
+        for (let i = 0; i < arr.length; i++) {
+            const item = arr[i];
+            const v = (item && typeof item === 'object')
+                ? Number(item.close != null ? item.close : (item.closePrice != null ? item.closePrice : item.c))
+                : Number(item);
+            if (Number.isFinite(v) && v > 0) out.push(v);
+        }
+        return out.length > maxBars ? out.slice(-maxBars) : out;
+    }
+
+    function getScannerCachedDailyCloses(code) {
+        try {
+            const cs = window.ChartScanner;
+            if (!cs || typeof cs.getSelectedCode !== 'function') return null;
+            const curCode = String(cs.getSelectedCode() || '').trim().toUpperCase();
+            if (!curCode || curCode !== code) return null;
+            const st = cs._debugState || (typeof cs.getState === 'function' ? cs.getState() : null);
+            if (!st || (st.timeframe && st.timeframe !== '1D' && st.timeframe !== 'dayCandle')) return null;
+            const closes = extractValidCloses(st.currentCandles || st.candles, HOVER_SPARK_BARS);
+            return closes.length >= 5 ? closes : null;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function setHoverSparkCache(code, entry) {
+        if (_hoverSparkCache.has(code)) _hoverSparkCache.delete(code);
+        _hoverSparkCache.set(code, entry);
+        while (_hoverSparkCache.size > HOVER_SPARK_MAX_CACHE) {
+            const oldestKey = _hoverSparkCache.keys().next().value;
+            if (oldestKey === undefined) break;
+            _hoverSparkCache.delete(oldestKey);
+        }
+    }
+
+    function getFreshHoverSpark(code) {
+        const scCloses = getScannerCachedDailyCloses(code);
+        if (scCloses) return { closes: scCloses, unavailable: false, ts: Date.now() };
+        const hit = _hoverSparkCache.get(code);
+        if (!hit) return null;
+        const ttl = hit.unavailable ? HOVER_SPARK_NEG_TTL_MS : HOVER_SPARK_TTL_MS;
+        if (Date.now() - hit.ts > ttl) {
+            _hoverSparkCache.delete(code);
+            return null;
+        }
+        return hit;
+    }
+
+    function buildHonestFallbackSeries(d1Val, d3Val, isCrypto) {
+        const d1 = Number.isFinite(d1Val) ? d1Val : 0;
+        const d3 = Number.isFinite(d3Val) ? d3Val : d1;
+        const p0 = 100;
+        if (isCrypto && Math.abs(d3 - d1) < 1e-6) {
+            const pEnd = Math.max(0.01, 100 * (1 + d1 / 100));
+            return { series: [p0, pEnd], pct: d1, baseLabel: '24H 추세' };
+        }
+        const p2 = Math.max(0.01, 100 * (1 + d3 / 100));
+        const denom = 1 + d1 / 100;
+        const p1 = denom > 0.05 ? Math.max(0.01, p2 / denom) : p0;
+        return { series: [p0, p1, p2], pct: d3, baseLabel: '3일 추세' };
+    }
+
+    function renderSparkBoxHtml(series, pct, labelText, isReal60d) {
+        const pts = (Array.isArray(series) && series.length >= 2) ? series : [100, 100];
+        const safePct = Number.isFinite(pct) ? pct : 0;
+        const pctCls = safePct > 0.005 ? 'is-up' : (safePct < -0.005 ? 'is-down' : '');
+        const pctStr = `${safePct > 0 ? '+' : ''}${safePct.toFixed(1)}%`;
+        const strokeCol = safePct > 0.005
+            ? 'var(--tvp-buy, #ef4444)'
+            : (safePct < -0.005 ? 'var(--tvp-sell, #3b82f6)' : '#94a3b8');
+
+        const W = 180;
+        const H = 44;
+        const padL = 4;
+        const padR = 5;
+        const padT = 5;
+        const padB = 5;
+        const plotW = W - padL - padR;
+        const plotH = H - padT - padB;
+
+        let minV = Infinity;
+        let maxV = -Infinity;
+        for (let i = 0; i < pts.length; i++) {
+            if (pts[i] < minV) minV = pts[i];
+            if (pts[i] > maxV) maxV = pts[i];
+        }
+        const span = maxV - minV;
+        const toX = (i) => padL + (i / (pts.length - 1)) * plotW;
+        const toY = (v) => (span > 1e-9 ? (padT + (1 - (v - minV) / span) * plotH) : (padT + plotH / 2));
+
+        const coords = [];
+        for (let i = 0; i < pts.length; i++) {
+            coords.push(`${toX(i).toFixed(1)},${toY(pts[i]).toFixed(1)}`);
+        }
+        const polyPts = coords.join(' ');
+        const baseY = toY(pts[0]).toFixed(1);
+        const lastX = toX(pts.length - 1).toFixed(1);
+        const lastY = toY(pts[pts.length - 1]).toFixed(1);
+        const botY = (padT + plotH).toFixed(1);
+        const areaPts = `${padL.toFixed(1)},${botY} ${polyPts} ${lastX},${botY}`;
+
+        return `
+            <div class="tvp-hp-spark-meta">
+                <span class="tvp-hp-spark-lbl ${isReal60d ? 'is-real' : ''}">${esc(labelText)}</span>
+                <span class="tvp-hp-spark-pct ${pctCls}">${esc(pctStr)}</span>
+            </div>
+            <svg class="tvp-hp-spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true" data-spark-mode="${isReal60d ? '60d' : '3d'}" data-spark-pts="${pts.length}">
+                <defs>
+                    <linearGradient id="tvp-hp-grad" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stop-color="${strokeCol}" stop-opacity="0.24" />
+                        <stop offset="100%" stop-color="${strokeCol}" stop-opacity="0.01" />
+                    </linearGradient>
+                </defs>
+                <line x1="${padL}" y1="${baseY}" x2="${W - padR}" y2="${baseY}" stroke="rgba(148,163,184,0.34)" stroke-width="1" stroke-dasharray="2.5 2.5" />
+                <polygon fill="url(#tvp-hp-grad)" points="${areaPts}" />
+                <polyline fill="none" stroke="${strokeCol}" stroke-width="${isReal60d ? '1.85' : '2.1'}" stroke-linecap="round" stroke-linejoin="round" points="${polyPts}" />
+                <circle cx="${lastX}" cy="${lastY}" r="2.8" fill="${strokeCol}" />
+            </svg>
+        `;
+    }
+
+    function cancelHoverSparkFetch() {
+        if (_hoverSparkFetchTimer) {
+            clearTimeout(_hoverSparkFetchTimer);
+            _hoverSparkFetchTimer = null;
+        }
+        if (_hoverSparkAbort) {
+            try { _hoverSparkAbort.abort(); } catch (e) {}
+            _hoverSparkAbort = null;
+        }
+    }
     function ensureHoverStockLookup() {
         if (_hoverAllStocksMap || _hoverLoadingStocks) return;
         _hoverLoadingStocks = true;
@@ -1530,6 +1681,7 @@
         const hidePreview = () => {
             clearTimeout(showTimer);
             clearTimeout(hideTimer);
+            cancelHoverSparkFetch();
             activeAnchor = null;
             activeMeta = null;
             card.style.display = 'none';
@@ -1570,6 +1722,7 @@
 
         const showForAnchor = (anchorEl, code, fallbackName) => {
             if (!anchorEl || !code) return;
+            if (document.body && document.body.classList.contains('tv2-replay-blind')) return;
             activeMeta = { anchorEl, code, fallbackName };
             _hoverOnStocksReady = () => {
                 if (activeMeta && card.style.display !== 'none' && activeMeta.anchorEl && activeMeta.anchorEl.isConnected) {
@@ -1588,7 +1741,7 @@
             const d1 = (liveChg != null && Number.isFinite(Number(liveChg)))
                 ? Number(liveChg)
                 : (meta && meta.day1 != null && Number.isFinite(Number(meta.day1)) ? Number(meta.day1) : null);
-            const d3 = (meta && meta.day3 != null && Number.isFinite(Number(meta.day3))) ? Number(meta.day3) : (d1 != null ? d1 * 1.4 : 0);
+            const d3 = (meta && meta.day3 != null && Number.isFinite(Number(meta.day3))) ? Number(meta.day3) : (d1 != null ? d1 : 0);
             // [v206 P1-7] Derive 52W drawdown properly: all_stocks.json stores high52 as upside % to 52W high (not KRW price)
             const off52 = (() => {
                 if (meta && meta.offHigh52 != null && Number.isFinite(Number(meta.offHigh52))) return Number(meta.offHigh52);
@@ -1608,12 +1761,21 @@
             const d1Num = d1 != null ? d1 : 0;
             const d1Cls = d1 == null ? '' : (d1 > 0 ? 'is-up' : (d1 < 0 ? 'is-down' : ''));
             const d1Str = d1 == null ? '-' : `${d1 > 0 ? '+' : ''}${d1.toFixed(2)}%`;
-            const strokeCol = d1Num >= 0 ? 'var(--tvp-buy, #ef4444)' : 'var(--tvp-sell, #3b82f6)';
-            const y0 = 24;
-            const y1 = Math.max(4, Math.min(32, 20 - (d3 - d1Num) * 1.05));
-            const y2 = Math.max(4, Math.min(32, 18 - d3 * 0.8));
-            const y3 = Math.max(4, Math.min(32, 16 - d1Num * 1.5));
             const pos52 = off52 == null ? 50 : Math.max(4, Math.min(98, 100 + off52 * 1.45));
+            const pos52Title = off52 == null ? '' : `52주 고점 대비 ${off52.toFixed(1)}%`;
+
+            // [v238] Honest auto-scaled 3-day fallback + async 60-trading-day real closing price sparkline
+            const cachedSpark = getFreshHoverSpark(code);
+            const fb = buildHonestFallbackSeries(d1Num, d3, isCrypto);
+            let sparkHtml = '';
+            if (cachedSpark && !cachedSpark.unavailable && cachedSpark.closes.length >= 5) {
+                const cl = cachedSpark.closes;
+                const pct60 = cl[0] > 0 ? ((cl[cl.length - 1] - cl[0]) / cl[0]) * 100 : 0;
+                sparkHtml = renderSparkBoxHtml(cl, pct60, `최근 ${cl.length}거래일 종가`, true);
+            } else {
+                const initLbl = cachedSpark ? fb.baseLabel : `${fb.baseLabel} · 60일 로딩…`;
+                sparkHtml = renderSparkBoxHtml(fb.series, fb.pct, initLbl, false);
+            }
 
             const wl = loadWatchlist();
             const isWatched = wl.some(w => String(w.code || '').toUpperCase() === code);
@@ -1634,12 +1796,8 @@
                         <div class="tvp-hp-chg ${d1Cls}">${esc(d1Str)}</div>
                     </div>
                 </div>
-                <svg class="tvp-hp-spark" viewBox="0 0 180 36" preserveAspectRatio="none" aria-hidden="true">
-                    <polyline fill="none" stroke="${strokeCol}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"
-                        points="4,${y0.toFixed(1)} 62,${y1.toFixed(1)} 120,${y2.toFixed(1)} 174,${y3.toFixed(1)}" />
-                    <circle cx="174" cy="${y3.toFixed(1)}" r="3" fill="${strokeCol}" />
-                </svg>
-                ${off52 != null ? `<div class="tvp-hp-52w"><div class="tvp-hp-52w-fill" style="width:${pos52.toFixed(0)}%;"></div></div>` : ''}
+                <div id="tvp-hp-spark-box" class="tvp-hp-spark-box">${sparkHtml}</div>
+                ${off52 != null ? `<div class="tvp-hp-52w" title="${esc(pos52Title)}"><div class="tvp-hp-52w-fill" style="width:${pos52.toFixed(0)}%;"></div></div>` : ''}
                 <div class="tvp-hp-metrics">
                     <span>${isCrypto ? '김프' : '시총'} <b>${esc(mcStr)}</b></span>
                     <span>PER <b>${esc(perStr)}</b></span>
@@ -1650,6 +1808,51 @@
                     <button type="button" class="tvp-hp-btn" id="tvp-hp-toggle-watch">${isWatched ? '★ 관심 해제' : '⭐ 관심 추가'}</button>
                 </div>
             `;
+
+            // Trigger 60-day real candle upgrade only if not yet cached and user dwells >=120ms beyond reveal (420ms total)
+            cancelHoverSparkFetch();
+            if (!cachedSpark) {
+                _hoverSparkFetchTimer = setTimeout(() => {
+                    _hoverSparkFetchTimer = null;
+                    if (!activeMeta || activeMeta.code !== code || card.style.display === 'none') return;
+                    const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
+                    _hoverSparkAbort = ac;
+                    const toId = ac ? setTimeout(() => { try { ac.abort(); } catch (e) {} }, 12000) : null;
+                    fetch(`${getHoverApiBase()}/api/chart/${encodeURIComponent(code)}?periodType=dayCandle`, ac ? { signal: ac.signal } : {})
+                        .then(r => (r && r.ok ? r.json() : null))
+                        .then(payload => {
+                            const closes = extractValidCloses(payload, HOVER_SPARK_BARS);
+                            if (closes.length >= 5) {
+                                setHoverSparkCache(code, { closes, unavailable: false, ts: Date.now() });
+                                if (activeMeta && activeMeta.code === code && card.style.display !== 'none') {
+                                    const box = card.querySelector('#tvp-hp-spark-box');
+                                    if (box) {
+                                        const pct60 = closes[0] > 0 ? ((closes[closes.length - 1] - closes[0]) / closes[0]) * 100 : 0;
+                                        box.innerHTML = renderSparkBoxHtml(closes, pct60, `최근 ${closes.length}거래일 종가`, true);
+                                    }
+                                }
+                            } else {
+                                setHoverSparkCache(code, { closes: [], unavailable: true, ts: Date.now() });
+                                if (activeMeta && activeMeta.code === code && card.style.display !== 'none') {
+                                    const lbl = card.querySelector('.tvp-hp-spark-lbl');
+                                    if (lbl) lbl.textContent = fb.baseLabel;
+                                }
+                            }
+                        })
+                        .catch((err) => {
+                            if (err && err.name === 'AbortError') return;
+                            setHoverSparkCache(code, { closes: [], unavailable: true, ts: Date.now() });
+                            if (activeMeta && activeMeta.code === code && card.style.display !== 'none') {
+                                const lbl = card.querySelector('.tvp-hp-spark-lbl');
+                                if (lbl) lbl.textContent = fb.baseLabel;
+                            }
+                        })
+                        .finally(() => {
+                            if (toId) clearTimeout(toId);
+                            if (_hoverSparkAbort === ac) _hoverSparkAbort = null;
+                        });
+                }, 120);
+            }
 
             card.querySelector('#tvp-hp-open-chart').addEventListener('click', (ev) => {
                 ev.stopPropagation();
@@ -1700,6 +1903,7 @@
 
         document.addEventListener('mouseover', (e) => {
             if (window.innerWidth < 1024) return;
+            if (document.body && document.body.classList.contains('tv2-replay-blind')) return;
             const trig = resolveTrigger(e.target);
             if (!trig) return;
             if (activeAnchor === trig.el) {
@@ -1747,6 +1951,9 @@
             showForElement: (el, code, name) => showForAnchor(el, code, name),
             hide: hidePreview,
             isOpen: () => card.style.display !== 'none',
+            buildFallbackSeries: buildHonestFallbackSeries,
+            renderSparkHtml: renderSparkBoxHtml,
+            getCacheSize: () => _hoverSparkCache.size,
         };
     }
 
