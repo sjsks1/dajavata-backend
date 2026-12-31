@@ -514,6 +514,36 @@ def parse_ymd_from_briefing(briefing: dict, fallback_ymd: str) -> str:
     return fallback_ymd
 
 
+def _inline_spark_svg(series_vals: list, chg_pct: float) -> str:
+    """[v240 UP-10] Pure zero-JS inline SVG sparkline (<550B) for static SEO briefing index cards."""
+    pts = []
+    for it in (series_vals or []):
+        v = it[1] if isinstance(it, (list, tuple)) and len(it) >= 2 else (it.get("v") if isinstance(it, dict) else it)
+        fv = safe_float(v, float("nan"))
+        if fv == fv and fv != 0.0:
+            pts.append(fv)
+    if len(pts) < 2:
+        return ""
+    if len(pts) > 24:
+        step = (len(pts) - 1) / 23.0
+        pts = [pts[int(round(i * step))] for i in range(24)]
+    mn, mx = min(pts), max(pts)
+    span = mx - mn
+    coords = []
+    n_p = len(pts)
+    for i, v in enumerate(pts):
+        x = 2.0 + (i / (n_p - 1)) * 96.0
+        y = (13.0 if span <= 1e-12 else (3.0 + (1.0 - (v - mn) / span) * 20.0))
+        coords.append(f"{x:.1f},{y:.1f}")
+    col = "#f43f5e" if chg_pct > 0 else ("#38bdf8" if chg_pct < 0 else "#94a3b8")
+    return (
+        f'<svg viewBox="0 0 100 26" width="100" height="26" aria-hidden="true" '
+        f'style="display:block;margin:6px auto 0;width:100%;max-width:110px;height:26px;">'
+        f'<polyline fill="none" stroke="{col}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" '
+        f'points="{" ".join(coords)}"/></svg>'
+    )
+
+
 def generate_briefing_pages(today_ymd: str, themes_raw: list, details_map: dict, indices_raw: dict, daily_brief: dict) -> list:
     BRIEFING_OUT.mkdir(parents=True, exist_ok=True)
     archive = load_json(ARCHIVE_PATH, [])
@@ -649,10 +679,12 @@ def generate_briefing_pages(today_ymd: str, themes_raw: list, details_map: dict,
         hl = str(item.get("headline") or f"{ymd} 데일리 증시 시황")
         sm = str(item.get("summary") or "")
         upd = str(item.get("updated_at") or "")
+        _live_idx_map = (indices_raw or {}).get("indices") if isinstance((indices_raw or {}).get("indices"), dict) else {}
         idx_cards = "".join(
             f'<div class="kpi"><div class="kpi-lbl">{esc(ix.get("label") or ix.get("name"))}</div>'
             f'<div class="kpi-val">{esc(ix.get("value"))}</div>'
-            f'<div class="{"pos" if safe_float(ix.get("changePct")) > 0 else ("neg" if safe_float(ix.get("changePct")) < 0 else "")}" style="font-size:13px;font-weight:800;font-family:monospace;">{esc(fmt_pct(ix.get("changePct")))}</div></div>'
+            f'<div class="{"pos" if safe_float(ix.get("changePct")) > 0 else ("neg" if safe_float(ix.get("changePct")) < 0 else "")}" style="font-size:13px;font-weight:800;font-family:monospace;">{esc(fmt_pct(ix.get("changePct")))}</div>'
+            f'{_inline_spark_svg((_live_idx_map.get(str(ix.get("key") or ix.get("id") or "")) or {}).get("series") if ymd == snap_ymd else [], safe_float(ix.get("changePct")))}</div>'
             for ix in (item.get("indices") or [])
         )
         th_rows_list = []

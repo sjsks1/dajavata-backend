@@ -387,6 +387,10 @@
         const meta = getActiveStockMeta(st);
         const candles = getActiveCausalCandles();
         if (!st || !st.chartInstance || !st.candlestickSeries || !meta || !candles.length) return 0;
+        // [v240 D07] Ratio mode (A/B) uses dimensionless ratio Y-axis; skip raw-price Wave2 overlays to avoid top-edge clamp
+        if (window.ChartWorkspacePro && typeof window.ChartWorkspacePro.isRatioMode === 'function' && window.ChartWorkspacePro.isRatioMode()) {
+            return 0;
+        }
 
         const ts = st.chartInstance.timeScale();
         const ser = st.candlestickSeries;
@@ -1768,6 +1772,7 @@
         const dispDate = isBlindNow ? 'BLIND' : barYmd;
         const canAlertHere = px > 0 && !isRatioNow && !st.replayMode;
         const canHlineHere = px > 0 && !isRatioNow;
+        const canCalcHere = px > 0 && curClose > 0 && !isRatioNow && !isBlindNow;
 
         menu.innerHTML = `
             <div class="tv2-ctx-hdr">
@@ -1776,9 +1781,10 @@
             </div>
             ${canAlertHere ? `<button type="button" class="tv2-ctx-item" data-tv2-act="alert">🔔 이 가격에 알림 추가 <b>${esc(pxStr)}</b></button>` : ''}
             ${canHlineHere ? `<button type="button" class="tv2-ctx-item" data-tv2-act="hline">➖ 이 가격에 수평선 작도</button>` : ''}
+            ${canCalcHere ? `<button type="button" class="tv2-ctx-item" data-tv2-act="calc1r">📐 이 가격으로 1R 계산기 열기</button>` : ''}
             <div class="tv2-ctx-sep"></div>
-            <button type="button" class="tv2-ctx-item" data-tv2-act="avp">⚓ 이 봉(${esc(dispDate)})부터 앵커드 매물대 (AVP)</button>
-            <button type="button" class="tv2-ctx-item" data-tv2-act="frvp">📊 고정 구간 매물대 (FRVP 2점 지정)</button>
+            ${isRatioNow ? '' : `<button type="button" class="tv2-ctx-item" data-tv2-act="avp">⚓ 이 봉(${esc(dispDate)})부터 앵커드 매물대 (AVP)</button>
+            <button type="button" class="tv2-ctx-item" data-tv2-act="frvp">📊 고정 구간 매물대 (FRVP 2점 지정)</button>`}
             ${hasVps ? '<button type="button" class="tv2-ctx-item is-danger" data-tv2-act="clear-vp">🗑️ 구간·앵커드 매물대 모두 삭제</button>' : ''}
             <div class="tv2-ctx-sep"></div>
             <button type="button" class="tv2-ctx-item" data-tv2-act="replay">⏪ 이 시점(${esc(dispDate)})부터 바 리플레이</button>
@@ -1830,6 +1836,27 @@
                             window.ChartScanner._workspaceApi.persistAndRedrawDrawings();
                         }
                         showToast(`➖ 수평선 작도: ${pxStr}`);
+                    }
+                } else if (act === 'calc1r' && px > 0 && curClose > 0 && !isBlindNow && !isRatioNow) {
+                    // [v240 UP-01] Context-to-Plan 1-click bridge to 1R Risk Calculator
+                    const isCr = String(meta.code || '').toUpperCase().startsWith('KRW-');
+                    const isUs = !isCr && (typeof window.dajavataIsUsStock === 'function' ? window.dajavataIsUsStock(meta.code) : false);
+                    const entryP = px < curClose ? roundPx(curClose, meta.code) : roundPx(px, meta.code);
+                    const stopP = px < curClose ? roundPx(px, meta.code) : roundPx(entryP * 0.95, meta.code);
+                    const riskAmt = Math.max(entryP * 0.002, Math.abs(entryP - stopP));
+                    const targetP = roundPx(entryP + riskAmt * 2, meta.code);
+                    if (window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
+                        window.TraderRoom.navigate('trader-calc', {
+                            isExternalHandoff: true,
+                            assetType: isCr ? 'crypto_krw' : (isUs ? 'us' : 'krx'),
+                            code: meta.code,
+                            symbol: meta.code,
+                            stockName: meta.name,
+                            entryPrice: entryP,
+                            stopPrice: stopP,
+                            targetPrice: targetP
+                        });
+                        showToast(`📐 ${meta.name} → 1R 계산기 전송 (${px < curClose ? '손절가 기준' : '돌파 진입가 기준'})`);
                     }
                 } else if (act === 'avp') {
                     addVolumeProfile(meta.code, { mode: 'avp', startTime: bar.time, endTime: null });
@@ -2338,8 +2365,8 @@
                         market: isCrypto ? 'CRYPTO' : (isUs ? 'US' : 'KR'),
                         direction: 'Long',
                         setup: '블라인드 드릴 복기',
-                        entryPrice: Number(firstC.toFixed(isUs ? 2 : 0)),
-                        exitPrice: Number(lastC.toFixed(isUs ? 2 : 0)),
+                        entryPrice: roundPx(firstC, meta.code),
+                        exitPrice: roundPx(lastC, meta.code),
                         shares: 0,
                         pnlAmount: 0,
                         realizedR: null,
@@ -2478,6 +2505,9 @@
         const st = getScannerState();
         const candles = getActiveCausalCandles();
         if (!st || !st.chartInstance || !st.candlestickSeries || candles.length < 12) return 0;
+        if (window.ChartWorkspacePro && typeof window.ChartWorkspacePro.isRatioMode === 'function' && window.ChartWorkspacePro.isRatioMode()) {
+            return 0;
+        }
 
         const { hits, stats } = detectCandlestickPatterns14(candles);
         const ts = st.chartInstance.timeScale();
@@ -3315,6 +3345,7 @@
                 <button type="button" class="tvd-btn-sec${state.strategyOverlayOn ? ' active' : ''}" id="tv2-st-overlay-btn" style="align-self:end;" title="전략 진입(▲)·청산(▼)과 손익 연결선을 메인 차트 위에 직접 투영">${state.strategyOverlayOn ? '📍 차트 표시 ON' : '📍 차트에 매매 표시'}</button>
                 <button type="button" class="tvd-btn-sec${state.strategyGridOpen ? ' active' : ''}" id="tv2-st-grid-btn" style="align-self:end;" title="인과적 70/30 OOS 분할 기준 3×3 SL/TP 안정성 매트릭스">⚡ 3×3 OOS 매트릭스</button>
                 <button type="button" class="tvd-btn-sec${state.strategyBoardOpen ? ' active' : ''}" id="tv2-st-board-btn" style="align-self:end;" title="6대 인과 전략을 OOS(후반 30%) 기준으로 일괄 비교하고 클릭 즉시 차트에 투영">🏆 6대 전략 비교</button>
+                <button type="button" class="tvd-btn-sec" id="tv2-st-calc-btn" style="align-self:end;" title="현재 전략의 SL/TP 비율을 현재가 기준으로 1R 리스크 계산기에 즉시 전송합니다">📐 1R 계산기</button>
             </div>
             ${(() => {
                 if (!state.strategyBoardOpen || candles.length < 40) return '';
@@ -3488,6 +3519,39 @@
         const runBtn = body.querySelector('#tv2-st-run');
         if (runBtn) runBtn.addEventListener('click', rerun);
         const ovBtn = body.querySelector('#tv2-st-overlay-btn');
+        const stCalcBtn = body.querySelector('#tv2-st-calc-btn');
+        if (stCalcBtn) {
+            stCalcBtn.addEventListener('click', () => {
+                if (document.body && document.body.classList.contains('tv2-replay-blind')) {
+                    showToast('🙈 블라인드 리플레이 중에는 1R 계산기 전송이 비활성화됩니다.');
+                    return;
+                }
+                const stNow = getScannerState();
+                const mNow = getActiveStockMeta(stNow);
+                const cNow = getActiveCausalCandles();
+                if (!mNow || !cNow.length) return;
+                const lastC = Number(cNow[cNow.length - 1].close || 0);
+                if (!(lastC > 0)) return;
+                const slPct = Math.max(0.5, Number(state.strategySlPct) || 5);
+                const tpPct = Math.max(1, Number(state.strategyTpPct) || 12);
+                const isCr = String(mNow.code || '').toUpperCase().startsWith('KRW-');
+                const isUs = !isCr && (typeof window.dajavataIsUsStock === 'function' ? window.dajavataIsUsStock(mNow.code) : false);
+                if (window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
+                    closeStrategyModal();
+                    window.TraderRoom.navigate('trader-calc', {
+                        isExternalHandoff: true,
+                        assetType: isCr ? 'crypto_krw' : (isUs ? 'us' : 'krx'),
+                        code: mNow.code,
+                        symbol: mNow.code,
+                        stockName: mNow.name,
+                        entryPrice: roundPx(lastC, mNow.code),
+                        stopPrice: roundPx(lastC * (1 - slPct / 100), mNow.code),
+                        targetPrice: roundPx(lastC * (1 + tpPct / 100), mNow.code)
+                    });
+                    showToast(`📐 ${mNow.name} SL -${slPct}% / TP +${tpPct}% → 1R 계산기 전송`);
+                }
+            });
+        }
         if (ovBtn) {
             ovBtn.addEventListener('click', () => {
                 state.strategyOverlayOn = !state.strategyOverlayOn;
@@ -4055,6 +4119,14 @@
         });
         window.addEventListener('dajavata:theme-changed', () => { scheduleVpRender(); renderMtfConfluenceMatrix(); });
         window.addEventListener('dajavata:candle-colors-changed', () => { scheduleVpRender(); renderMtfConfluenceMatrix(); });
+        window.addEventListener('dajavata:price-scale-changed', () => {
+            scheduleVpRender();
+            if (state.cpatEnabled) renderCandlestickPatterns();
+        });
+        window.addEventListener('dajavata:compare-updated', () => {
+            scheduleVpRender();
+            if (state.cpatEnabled) renderCandlestickPatterns();
+        });
         window.addEventListener('dajavata:scanner-chart-rendered', () => renderMtfConfluenceMatrix());
         window.addEventListener('resize', () => {
             hideContextMenu();

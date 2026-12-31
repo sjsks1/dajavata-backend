@@ -4148,6 +4148,11 @@
                 closeParamPop(true);
             }
         });
+        window.addEventListener('dajavata:blind-changed', () => {
+            if (document.getElementById('cfs-osc-wrap')?.classList.contains('is-visible')) {
+                requestAnimationFrame(() => redrawOscCanvasesOnly());
+            }
+        });
         window.addEventListener('dajavata:vault-restored', (e) => {
             const V = window.ChartFormulaVault;
             if (!V) return;

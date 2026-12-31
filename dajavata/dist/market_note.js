@@ -1230,15 +1230,22 @@
                     <table class="mn-table">
                         <thead><tr><th>품목 (HS)</th><th>기준월</th><th>당월 수출(백만$)</th><th>전월비(MoM)</th><th>전년동월비(YoY)</th><th>무역수지(백만$)</th><th>관련 대표주</th></tr></thead>
                         <tbody>
-                            ${filteredHs.map(h => {
+                            ${(() => {
+                                const _uExpSet = getUserPortfolioLockupSet();
+                                return filteredHs.map(h => {
                                 const yoyW = Math.min(100, (Math.abs(Number(h.yoyPct) || 0) / maxYoyAbs) * 100);
                                 const isGlYoy = !!(document.body && document.body.classList.contains('global-colors-theme'));
                                 const yoyBarCol = Number(h.yoyPct) >= 0
                                     ? (isGlYoy ? '#10b981' : '#f43f5e')
                                     : (isGlYoy ? '#ef4444' : '#38bdf8');
+                                const relArr = Array.isArray(h.related) ? h.related : [];
+                                const hasMyMatch = relArr.some(r => r && r.code && _uExpSet.has(String(r.code).trim().toUpperCase()));
+                                const myBadge = hasMyMatch ? ' <span class="mn-badge-risk mn-badge-mid" style="font-size:10px;padding:1px 5px;">⭐ 내 종목</span>' : '';
+                                const xrPayload = relArr.slice(0, 4).filter(r => r && r.code).map(r => `${String(r.code).trim()}:${String(r.name || r.code).replace(/[,:|]/g, '')}`).join(',');
+                                const xrBtn = xrPayload ? `<button type="button" class="mn-pill-btn" data-mn-export-xray="${esc(xrPayload)}" data-mn-export-lbl="${esc(h.name)}" style="font-size:10.5px;padding:2px 6px;margin-left:4px;" title="이 수출 품목 대표주로 포트폴리오 X-Ray 즉시 백테스트">🧬 X-Ray</button>` : '';
                                 return `
                                     <tr>
-                                        <td><strong>${esc(h.name)}</strong> <span style="font-size:11px; color:var(--text-muted);">(${esc(h.hs)})</span></td>
+                                        <td><strong>${esc(h.name)}</strong> <span style="font-size:11px; color:var(--text-muted);">(${esc(h.hs)})</span>${myBadge}</td>
                                         <td>${esc(h.latestYm)}</td>
                                         <td><strong>$${fmtNum(h.latestMusd, 1)}M</strong></td>
                                         <td class="${chgClass(h.momPct)}">${h.momPct != null ? fmtChg(h.momPct, 1) : '-'}</td>
@@ -1249,10 +1256,11 @@
                                             </div>
                                         </td>
                                         <td class="${chgClass(h.latestBalMusd)}">${h.latestBalMusd != null ? `${h.latestBalMusd > 0 ? '+' : ''}$${fmtNum(h.latestBalMusd, 1)}M` : '-'}</td>
-                                        <td><div class="mn-stock-chips">${renderRelatedChips(h.related)}</div></td>
+                                        <td><div class="mn-stock-chips">${renderRelatedChips(h.related)}${xrBtn}</div></td>
                                     </tr>
                                 `;
-                            }).join('')}
+                                }).join('');
+                            })()}
                         </tbody>
                     </table>
                 </div>
@@ -2525,6 +2533,22 @@
                 if (hsSort) {
                     state.hsSort = hsSort.getAttribute('data-hs-sort') || 'yoy';
                     renderActiveDeskBody();
+                    return;
+                }
+                const expXrBtn = ev.target.closest('[data-mn-export-xray]');
+                if (expXrBtn) {
+                    const raw = expXrBtn.getAttribute('data-mn-export-xray') || '';
+                    const lbl = expXrBtn.getAttribute('data-mn-export-lbl') || '관세청 수출 주도주';
+                    const pairs = raw.split(',').map(p => p.split(':')).filter(x => x[0]);
+                    if (pairs.length && window.DajavataSuite && typeof window.DajavataSuite.openXrayWithHoldings === 'function') {
+                        const w = Number((100 / pairs.length).toFixed(1));
+                        const holdings = pairs.map((pair, idx) => ({
+                            code: pair[0].toUpperCase(),
+                            name: pair[1] || pair[0],
+                            weight: idx === pairs.length - 1 ? Number((100 - w * (pairs.length - 1)).toFixed(1)) : w
+                        }));
+                        window.DajavataSuite.openXrayWithHoldings(holdings, `수출 호조 · ${lbl}`);
+                    }
                     return;
                 }
                 const evSubBtn = ev.target.closest('[data-events-sub]');

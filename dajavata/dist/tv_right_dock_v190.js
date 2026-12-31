@@ -444,19 +444,44 @@
             </div>
         ` : '');
 
-        const pHtml = pAlerts.length
-            ? pAlerts.slice(0, 20).map(a => `
+        // [v240 UP-02] Live Proximity Radar: compute distance % from DajavataLiveQuotes & optional imminent-first sort
+        const isBlindAl = !!(document.body && document.body.classList.contains('tv2-replay-blind'));
+        const getAlertDistPct = (a) => {
+            if (isBlindAl || !a || a.triggered) return null;
+            const tPx = Number(a.price || 0);
+            if (!(tPx > 0)) return null;
+            const lq = (window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.getStockQuote === 'function')
+                ? window.DajavataLiveQuotes.getStockQuote(a.code) : null;
+            const curP = Number((lq && lq.price > 0) ? lq.price : 0);
+            if (!(curP > 0)) return null;
+            return ((tPx - curP) / curP) * 100;
+        };
+        const enrichedAlerts = pAlerts.map(a => ({ a, dist: getAlertDistPct(a) }));
+        if (dockState.alertSortByProx) {
+            enrichedAlerts.sort((x, y) => {
+                const ax = x.dist != null ? Math.abs(x.dist) : Infinity;
+                const ay = y.dist != null ? Math.abs(y.dist) : Infinity;
+                return ax - ay;
+            });
+        }
+        const pHtml = enrichedAlerts.length
+            ? enrichedAlerts.slice(0, 20).map(({ a, dist }) => {
+                const isImminent = dist != null && Math.abs(dist) <= 2.5;
+                const distHtml = dist != null
+                    ? `<span class="tvd-badge ${isImminent ? 'is-hit' : 'is-wait'}" style="margin-left:4px;${isImminent ? 'background:rgba(245,158,11,0.22);color:#f59e0b;' : ''}">${isImminent ? '🔥 ' : ''}${dist >= 0 ? '+' : ''}${dist.toFixed(1)}%${isImminent ? ' 임박' : ''}</span>`
+                    : '';
+                return `
                 <div class="tvd-alert-row ${a.triggered ? 'is-hit' : ''}">
                     <div class="tvd-alert-main" data-tvd-open="${esc(a.code)}" data-tvd-name="${esc(a.name || a.code)}">
                         <div class="tvd-alert-top">
                             <strong>${esc(a.name || a.code)}</strong>
-                            <span class="tvd-badge ${a.triggered ? 'is-hit' : 'is-wait'}">${a.triggered ? '도달 완료' : (a.dir === 'below' ? '≤ 이하' : '≥ 이상')}</span>
+                            <span><span class="tvd-badge ${a.triggered ? 'is-hit' : 'is-wait'}">${a.triggered ? '도달 완료' : (a.dir === 'below' ? '≤ 이하' : '≥ 이상')}</span>${distHtml}</span>
                         </div>
                         <div class="tvd-alert-sub">${esc(fmtAssetPx(a.price, a.code))} · ${esc(a.note || '가격 도달')}</div>
                     </div>
                     <button type="button" class="tvd-mini-x" data-tvd-del-al="${esc(a.id)}" aria-label="알림 삭제">✕</button>
-                </div>
-            `).join('')
+                </div>`;
+            }).join('')
             : '<div class="tvd-empty">등록된 가격 알림이 없습니다.<br/>차트 우측 가격축(Y축)의 <b>+</b> 버튼으로도 즉시 등록할 수 있습니다.</div>';
 
         const kHtml = kAlerts.length
@@ -470,7 +495,10 @@
             `).join('')
             : '';
 
-        return `${quickAddHtml}<div class="tvd-sub-hdr">📈 종목·코인 가격 알림 (${pAlerts.length})</div><div class="tvd-list">${pHtml}</div>${kHtml}`;
+        const sortProxBtn = pAlerts.length > 1
+            ? `<button type="button" id="tvd-al-sort-prox" class="tvd-badge ${dockState.alertSortByProx ? 'is-hit' : 'is-wait'}" style="cursor:pointer;border:none;float:right;" title="현재가와 목표가 차이가 가장 가까운 순으로 정렬">${dockState.alertSortByProx ? '🔥 임박순 ON' : '🔥 임박순'}</button>`
+            : '';
+        return `${quickAddHtml}<div class="tvd-sub-hdr">📈 종목·코인 가격 알림 (${pAlerts.length})${sortProxBtn}</div><div class="tvd-list">${pHtml}</div>${kHtml}`;
     }
 
     function renderGaugeTab() {
@@ -1029,6 +1057,13 @@
                 renderDrawerBody();
             });
         });
+        const sortProxEl = body.querySelector('#tvd-al-sort-prox');
+        if (sortProxEl) {
+            sortProxEl.addEventListener('click', () => {
+                dockState.alertSortByProx = !dockState.alertSortByProx;
+                renderDrawerBody();
+            });
+        }
         body.querySelectorAll('[data-tvd-del-kal]').forEach(btn => {
             btn.addEventListener('click', (e) => {
                 e.stopPropagation();
@@ -1036,6 +1071,8 @@
                 const list = loadKimpAlerts();
                 list.splice(idx, 1);
                 try { localStorage.setItem(KIMP_ALERTS_KEY, JSON.stringify(list)); } catch (err) {}
+                // [v240 D17] Sync Home Portfolio Pill badge count immediately
+                try { window.dispatchEvent(new CustomEvent('dajavata:alerts-changed')); } catch (err) {}
                 updateRailAlertBadge();
                 renderDrawerBody();
             });

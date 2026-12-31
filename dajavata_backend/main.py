@@ -1847,10 +1847,13 @@ def get_themes(request: Request, response: Response):
         cached_th = _themes_response_cache["data"]
         tag_seed = _themes_response_cache.get("etag_seed") or _themes_payload_etag_seed(cached_th)
         _themes_response_cache["etag_seed"] = tag_seed
-        not_mod = _match_etag_304(request, response, tag_seed)
-        if not_mod is not None:
-            return not_mod
-        return cached_th
+        # [v240 UP-09] Pre-encoded UTF-8 bytes + Weak ETag on warm /api/themes hits (saves 0.1-CPU json.dumps)
+        enc_th = _themes_response_cache.get("encoded")
+        if not enc_th or enc_th.get("seed") != tag_seed:
+            enc_th = _encode_cached_json_payload(cached_th)
+            enc_th["seed"] = tag_seed
+            _themes_response_cache["encoded"] = enc_th
+        return _serve_preencoded_json(request, enc_th["bytes"], enc_th["etag"], cache_control="public, max-age=30, stale-while-revalidate=60")
     cache_candidates = [
         'data/theme_cache.json',
         '../data/theme_cache.json',
@@ -2740,10 +2743,13 @@ def get_market_heatmap_live(request: Request, response: Response, refresh: bool 
             response.headers["Cache-Control"] = "no-store"
             return hm_data
         tag_seed = f"heatmap:{hm_data.get('updated_at', '')}:{len(hm_data.get('indices') or {})}:{len(hm_data.get('stocks') or {})}"
-        not_mod = _match_etag_304(request, response, tag_seed)
-        if not_mod is not None:
-            return not_mod
-        return hm_data
+        # [v240 UP-09] Pre-encoded UTF-8 bytes + Weak ETag on warm /api/market/heatmap-live hits
+        enc_hm = _heatmap_live_cache.get("encoded")
+        if not enc_hm or enc_hm.get("seed") != tag_seed:
+            enc_hm = _encode_cached_json_payload(hm_data)
+            enc_hm["seed"] = tag_seed
+            _heatmap_live_cache["encoded"] = enc_hm
+        return _serve_preencoded_json(request, enc_hm["bytes"], enc_hm["etag"], cache_control="public, max-age=30, stale-while-revalidate=60")
 
     if refresh:
         _check_rate_limit("heatmap_refresh", get_client_ip(request), max_req=4, window_sec=60.0)
@@ -4358,13 +4364,19 @@ def _normalize_yahoo_intraday_tail(bars: list, interval_min: int, vol_key: str =
     return deduped
 
 
-def _resample_yahoo_intraday(raw_bars: list, bucket_min: int, tz_mode: str = "KR", vol_key: str = "accumulatedTradingVolume", price_digits: int = 2) -> list:
-    """Yahoo 원시 분/시봉 리스트[(ts_unix, o, h, l, c, v)]를 장 개장 기준 세션 정렬(KR 09:00 KST / US 09:30 ET)으로 리샘플링"""
+def _resample_yahoo_intraday(raw_bars: list, bucket_min: int, tz_mode: str = "KR", vol_key: str = "accumulatedTradingVolume", price_digits: int = 2, tz_meta: Optional[dict] = None) -> list:
+    """Yahoo 원시 분/시봉 리스트[(ts_unix, o, h, l, c, v)]를 거래소 현지 세션 정렬(KR 09:00 KST / US 09:30 ET / 비미국 현지 TZ)로 리샘플링"""
     if not raw_bars:
         return []
     kst_tz = datetime.timezone(datetime.timedelta(hours=9))
+    ex_tz_name = str((tz_meta or {}).get("exchangeTimezoneName") or "").strip()
+    eff_mode = tz_mode
+    if tz_meta and ex_tz_name == "Asia/Seoul":
+        eff_mode = "KR"
+    elif tz_meta and ex_tz_name and not ex_tz_name.startswith("America/") and eff_mode == "US":
+        eff_mode = "LOCAL"
     ny_tz = None
-    if tz_mode == "US":
+    if eff_mode == "US":
         try:
             from zoneinfo import ZoneInfo
             ny_tz = ZoneInfo("America/New_York")
@@ -4375,7 +4387,7 @@ def _resample_yahoo_intraday(raw_bars: list, bucket_min: int, tz_mode: str = "KR
     order_keys = []
     for ts, o_val, h_val, l_val, c_val, v_val in raw_bars:
         o_val, h_val, l_val, c_val = _sanitize_ohlc_bar(o_val, h_val, l_val, c_val)
-        if tz_mode == "KR":
+        if eff_mode == "KR":
             dt_loc = datetime.datetime.fromtimestamp(ts, tz=kst_tz)
             total_min = dt_loc.hour * 60 + dt_loc.minute
             anchor = 540  # 09:00 KST
@@ -4385,6 +4397,14 @@ def _resample_yahoo_intraday(raw_bars: list, bucket_min: int, tz_mode: str = "KR
                 aligned = (total_min // bucket_min) * bucket_min
             bh, bm = divmod(aligned, 60)
             b_key = f"{dt_loc.strftime('%Y%m%d')}{bh:02d}{bm:02d}"
+        elif eff_mode == "LOCAL":
+            loc_tz = _resolve_yahoo_bar_tz(tz_meta, ts)
+            dt_loc = datetime.datetime.fromtimestamp(ts, tz=loc_tz)
+            total_min = dt_loc.hour * 60 + dt_loc.minute
+            aligned = (total_min // bucket_min) * bucket_min
+            bh, bm = divmod(aligned, 60)
+            b_dt_loc = dt_loc.replace(hour=bh, minute=bm, second=0, microsecond=0)
+            b_key = b_dt_loc.astimezone(datetime.timezone.utc).strftime("%Y%m%d%H%M")
         else:
             eff_ny_tz = ny_tz if ny_tz is not None else _us_eastern_tz_for_ts(ts)
             dt_ny = datetime.datetime.fromtimestamp(ts, tz=eff_ny_tz)
@@ -4953,7 +4973,7 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle", chart_
                                         last_period_key = cur_period_key
                                         priceInfos.append(bar_obj)
                                 if is_intra and us_needs_resample and us_bucket_min and raw_intra_bars:
-                                    priceInfos = _resample_yahoo_intraday(raw_intra_bars, us_bucket_min, tz_mode="US", vol_key="volume", price_digits=4)
+                                    priceInfos = _resample_yahoo_intraday(raw_intra_bars, us_bucket_min, tz_mode="US", vol_key="volume", price_digits=4, tz_meta=meta0)
                                 elif periodType in ("yearCandle", "year") and priceInfos:
                                     priceInfos = _aggregate_annual_candles(priceInfos, vol_key="volume", price_digits=4)
                                 if is_intra and priceInfos:
@@ -5617,6 +5637,16 @@ def _build_quant_hub_live_payload(candidates: List[str]) -> Optional[dict]:
             print(f"[QuantHub Live Overlay Warning]: {oe}")
     _quant_hub_live_cache["ts"] = time.time()
     _quant_hub_live_cache["data"] = payload
+    _quant_hub_live_cache["encoded"] = {}
+    # [v240 UP-09] Render 512MB RAM diet: prevent ~28MB duplicate quant_hub_cache dict inside _RAW_JSON_ETAG_CACHE
+    if os.getenv("RENDER"):
+        try:
+            with _MEM_CACHE_LOCK:
+                _qe = _RAW_JSON_ETAG_CACHE.get("quant_hub_cache.json")
+                if isinstance(_qe, dict):
+                    _qe["data"] = None
+        except Exception:
+            pass
     return payload
 
 
@@ -5684,11 +5714,19 @@ def get_quant_hub(request: Request, response: Response, market: Optional[str] = 
     _qh_ttl = 300 if os.getenv("RENDER") else 60
     if _quant_hub_live_cache["data"] and (now_ts - _quant_hub_live_cache["ts"] < _qh_ttl):
         qh_data = _quant_hub_live_cache["data"]
-        tag_seed = f"quanthub:{market or 'all'}:{qh_data.get('updated_at', '')}"
-        not_mod = _match_etag_304(request, response, tag_seed)
-        if not_mod is not None:
-            return not_mod
-        return _slice_quant_hub_payload(qh_data, market)
+        mkt_key = str(market or "all").strip().lower() or "all"
+        tag_seed = f"quanthub:{mkt_key}:{qh_data.get('updated_at', '')}"
+        # [v240 UP-09] Pre-encoded split slice cache eliminates repeat ~1MB json.dumps on Render 0.1-CPU
+        enc_map = _quant_hub_live_cache.setdefault("encoded", {})
+        enc_entry = enc_map.get(mkt_key)
+        if not enc_entry or enc_entry.get("seed") != tag_seed:
+            sliced = _slice_quant_hub_payload(qh_data, market)
+            enc_entry = _encode_cached_json_payload(sliced)
+            enc_entry["seed"] = tag_seed
+            if len(enc_map) >= 4:
+                enc_map.clear()
+            enc_map[mkt_key] = enc_entry
+        return _serve_preencoded_json(request, enc_entry["bytes"], enc_entry["etag"], cache_control="public, max-age=30, stale-while-revalidate=60")
 
     _bd = os.path.dirname(os.path.abspath(__file__))
     candidates = [
@@ -7308,6 +7346,7 @@ def _admin_analytics_summary_sync(body: dict) -> dict:
         if body.get("reset") is True:
             empty_adb = _default_analytics_db()
             _ANALYTICS_MEM_CACHE = empty_adb
+            _ANALYTICS_UV_SETS.clear()
             _save_json_all(ANALYTICS_DB_PATHS, empty_adb)
             _ANALYTICS_LAST_FLUSH_TS = time.time()
             adb = empty_adb

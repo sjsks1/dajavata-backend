@@ -485,11 +485,21 @@ def render_static_post_html(category: str, post: Dict[str, Any]) -> str:
         except Exception:
             pass
     else:
+        # [v240 D13] Resolve primary article image (first uploaded WebP/PNG block -> fallback og-image.png)
+        _art_img_url = "https://dajavata.com/og-image.png"
+        _art_img_w, _art_img_h = 1200, 630
+        for _blk in (post.get("blocks") or []):
+            if isinstance(_blk, dict) and _blk.get("type") == "image":
+                _raw_src = str(_blk.get("src") or _blk.get("url") or "").strip()
+                if _raw_src:
+                    _art_img_url = _raw_src if _raw_src.startswith("http") else f"https://dajavata.com/{_raw_src.lstrip('/')}"
+                    break
         ld_obj = {
             "@context": "https://schema.org",
             "@type": "Article",
             "headline": title,
             "description": summary_desc,
+            "image": {"@type": "ImageObject", "url": _art_img_url, "width": _art_img_w, "height": _art_img_h},
             "datePublished": date_str,
             "dateModified": date_str,
             "inLanguage": "ko-KR",
@@ -499,9 +509,16 @@ def render_static_post_html(category: str, post: Dict[str, Any]) -> str:
             "publisher": {
                 "@type": "Organization",
                 "name": "DAJAVATA",
-                "logo": {"@type": "ImageObject", "url": "https://dajavata.com/icon-512.png"},
+                "logo": {"@type": "ImageObject", "url": "https://dajavata.com/icon-512.png", "width": 512, "height": 512},
             },
         }
+    _og_img_url = "https://dajavata.com/og-image.png"
+    for _blk_og in (post.get("blocks") or []):
+        if isinstance(_blk_og, dict) and _blk_og.get("type") == "image":
+            _raw_og = str(_blk_og.get("src") or _blk_og.get("url") or "").strip()
+            if _raw_og:
+                _og_img_url = _raw_og if _raw_og.startswith("http") else f"https://dajavata.com/{_raw_og.lstrip('/')}"
+                break
     ld_json = json.dumps(ld_obj, ensure_ascii=False).replace("</", "<\\/")
 
     has_tex = (category == "math") or bool(re.search(r"\$\$[\s\S]+?\$\$|\$[^$\n]+\$|\\\([\s\S]+?\\\)|\\\[[\s\S]+?\\\]", body_html + quick_scan_html))
@@ -529,7 +546,7 @@ def render_static_post_html(category: str, post: Dict[str, Any]) -> str:
 <meta property="og:title" content="{html.escape(title)}">
 <meta property="og:description" content="{html.escape(summary_desc[:155])}">
 <meta property="og:url" content="{canonical}">
-<meta property="og:image" content="https://dajavata.com/og-image.png">
+<meta property="og:image" content="{html.escape(_og_img_url)}">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
 {_ADSENSE_HEAD}{katex_head}<script type="application/ld+json">{ld_json}</script>
@@ -648,13 +665,21 @@ def _update_sitemap_xml(sitemap_path: Path, add_urls: List[Tuple[str, str]], rem
     ns = "{http://www.sitemaps.org/schemas/sitemap/0.9}"
 
     remove_set = set(remove_urls or [])
+    dist_root = sitemap_path.parent
     existing_map: Dict[str, ET.Element] = {}
     for url_el in list(root.findall(f"{ns}url")):
         loc_el = url_el.find(f"{ns}loc")
         if loc_el is None or not loc_el.text:
             continue
         loc = loc_el.text.strip()
-        if loc in remove_set:
+        # [v240 D13] Prune dead local HTML URLs so deleted briefings/posts never linger in sitemap.xml
+        is_dead_local = False
+        if loc.startswith("https://dajavata.com/"):
+            rel_p = loc[len("https://dajavata.com/"):].strip("/")
+            if rel_p:
+                if not ((dist_root / f"{rel_p}.html").is_file() or (dist_root / rel_p / "index.html").is_file() or (dist_root / rel_p).is_file()):
+                    is_dead_local = True
+        if loc in remove_set or is_dead_local:
             root.remove(url_el)
         else:
             existing_map[loc] = url_el

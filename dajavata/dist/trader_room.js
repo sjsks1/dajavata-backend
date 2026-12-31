@@ -1318,6 +1318,9 @@
                         document.body.classList.toggle('global-colors-theme', !!(wp && wp.globalColors));
                     }
                     window.dispatchEvent(new CustomEvent('dajavata:theme-changed', { detail: { theme: isLight ? 'light' : 'dark', source: 'vault-restore' } }));
+                    if (applied.includes('dajavata_workspace_prefs_v1')) {
+                        window.dispatchEvent(new CustomEvent('dajavata:candle-colors-changed', { detail: { source: 'vault-restore' } }));
+                    }
                 } catch (e) {}
             }
             if (window.DajavataSuite && typeof window.DajavataSuite.reloadFromStorage === 'function') {
@@ -3106,6 +3109,7 @@
         let wsSyncedCount = 0;
         let heldCount = 0;
         let noStopCount = 0;
+        const heatBreakdown = [];
         const liveBus = (window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.getAllQuotes === 'function')
             ? window.DajavataLiveQuotes.getAllQuotes()
             : null;
@@ -3120,6 +3124,7 @@
                     if (qty > 0 && avg > 0) {
                         heldCount++;
                         const isUs = isUsStockSafe(it);
+                        const isCrKrw = cd.startsWith('KRW-');
                         const isShort = it.direction === 'Short';
                         const mult = isUs ? fx : 1;
                         const liveQ = liveBus && cd ? (liveBus[cd] || liveBus[cd.toLowerCase()]) : null;
@@ -3128,23 +3133,41 @@
                         if (curPx > 0) {
                             liveUnrealizedKrw += (isShort ? (avg - curPx) : (curPx - avg)) * qty * mult;
                         }
+                        let posRiskKrw = 0;
+                        let unprotected = false;
                         if (isShort) {
                             if (sl > avg) {
-                                openRiskKrw += (sl - avg) * qty * mult;
+                                posRiskKrw = (sl - avg) * qty * mult;
+                                openRiskKrw += posRiskKrw;
                             } else if (!(sl > 0)) {
                                 noStopCount++;
+                                unprotected = true;
                             }
                         } else {
                             if (sl > 0 && sl < avg) {
-                                openRiskKrw += (avg - sl) * qty * mult;
+                                posRiskKrw = (avg - sl) * qty * mult;
+                                openRiskKrw += posRiskKrw;
                             } else if (!(sl > 0)) {
                                 noStopCount++;
+                                unprotected = true;
                             }
                         }
+                        heatBreakdown.push({
+                            code: cd,
+                            name: String(it.name || cd),
+                            riskKrw: posRiskKrw,
+                            heatPct: capKrw > 0 ? (posRiskKrw / capKrw) * 100 : 0,
+                            unprotected,
+                            avg,
+                            curPx: curPx || avg,
+                            isUs,
+                            isCryptoKrw: isCrKrw
+                        });
                     }
                 });
             }
         } catch (e) {}
+        heatBreakdown.sort((a, b) => (Number(b.unprotected) - Number(a.unprotected)) || (b.riskKrw - a.riskKrw));
         const openHeatPct = capKrw > 0 ? (openRiskKrw / capKrw) * 100 : 0;
         const residualHeatPct = Math.max(0, maxHeatPct - openHeatPct);
         const residualRiskKrw = capKrw > 0 ? Math.max(0, (capKrw * (maxHeatPct / 100)) - openRiskKrw) : 0;
@@ -3175,7 +3198,8 @@
             todayNetR,
             heldCount,
             noStopCount,
-            curLossStreak
+            curLossStreak,
+            heatBreakdown
         };
     }
 
@@ -3992,9 +4016,10 @@
             let riskMode = 'percent';
             let currentDirection = (currentAsset !== 'krx' && initialParams.direction === 'Short') ? 'Short' : 'Long';
 
-            // 전달받은 종목명, 종목코드 및 시장 정규화
-            const passedName = initialParams.stockName || initialParams.symbol || '';
-            const passedMarket = (initialParams.market || '').toUpperCase();
+            // [v240 D08] Mutable handoff state cleared cleanly on asset tab switch
+            let passedName = initialParams.stockName || initialParams.symbol || '';
+            let passedMarket = (initialParams.market || '').toUpperCase();
+            let isHandoffActive = !!initialParams.isExternalHandoff;
             let selectedStockCode = String(initialParams.code || '').trim().toUpperCase();
 
             // 계좌 리스크 가드레일 프로필 바 저장 바인딩
@@ -4547,10 +4572,15 @@
                     entryInput.placeholder = "예: 67500000 또는 6.71";
                     stopInput.placeholder = "예: 64800000 또는 6.44";
                     targetInput.placeholder = "예: 72900000 또는 7.25";
-                    if (!initialParams.isExternalHandoff && (forceResetPrices || !entryInput.value)) {
+                    if (!isHandoffActive && (forceResetPrices || !entryInput.value)) {
                         entryInput.value = "100000000";
-                        stopInput.value = "96000000";
-                        targetInput.value = "108000000";
+                        if (currentDirection === 'Short') {
+                            stopInput.value = "104000000";
+                            targetInput.value = "92000000";
+                        } else {
+                            stopInput.value = "96000000";
+                            targetInput.value = "108000000";
+                        }
                     }
                 } else if (asset === 'crypto') {
                     dynamicFields.innerHTML = `
@@ -4974,7 +5004,13 @@
                     btn.classList.add('active');
                     const oldAsset = currentAsset;
                     currentAsset = btn.getAttribute('data-asset');
-                    if (oldAsset !== currentAsset) selectedStockCode = '';
+                    if (oldAsset !== currentAsset) {
+                        selectedStockCode = '';
+                        isHandoffActive = false;
+                        passedName = '';
+                        passedMarket = '';
+                        initialParams = {};
+                    }
                     renderDynamicFields(currentAsset, oldAsset !== currentAsset, oldAsset);
                 });
             });
@@ -5100,8 +5136,8 @@
 
                 const params = {
                     assetType: currentAsset,
-                    symbol: selectedStockCode || initialParams.symbol || '',
-                    code: selectedStockCode || initialParams.code || '',
+                    symbol: selectedStockCode || (isHandoffActive ? (initialParams.symbol || '') : ''),
+                    code: selectedStockCode || (isHandoffActive ? (initialParams.code || '') : ''),
                     capital: _effCapitalVal,
                     riskMode: riskMode,
                     riskValue: riskValInput.value,
@@ -5243,6 +5279,19 @@
                                         <small class="tw-heat-residual-note">신규 잔여 한도: <b>${ht.residualHeatPct.toFixed(1)}%</b> (약 ${formatKRW(ht.residualRiskKrw)})</small>
                                         ${ht.heldCount > 0 ? `<small class="tw-heat-residual-note">실시간 미실현 손익: <b class="${ht.liveUnrealizedKrw >= 0 ? 'pos' : 'neg'}">${ht.liveUnrealizedKrw >= 0 ? '+' : ''}${formatKRW(ht.liveUnrealizedKrw)}</b>${ht.wsSyncedCount > 0 ? ` (실시간 ${ht.wsSyncedCount}종목)` : ''}${_useLiveEq ? ' · 동적 1R 적용 중' : ''}</small>` : ''}
                                         ${ht.noStopCount > 0 ? `<small class="tw-heat-nostop-note">(손절가 미설정 보유 ${ht.noStopCount}종목)</small>` : ''}
+                                        ${Array.isArray(ht.heatBreakdown) && ht.heatBreakdown.length > 0 ? `
+                                            <details class="tw-heat-breakdown" style="margin-top:6px;text-align:left;font-size:11.5px;">
+                                                <summary style="cursor:pointer;color:var(--accent-blue,#38bdf8);font-weight:700;">📋 종목별 오픈 리스크 분해 (${ht.heatBreakdown.length}종목)</summary>
+                                                <div style="display:flex;flex-direction:column;gap:4px;margin-top:5px;">
+                                                    ${ht.heatBreakdown.slice(0, 8).map(hb => `
+                                                        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:3px 6px;border-radius:6px;background:rgba(148,163,184,0.08);">
+                                                            <span><strong>${escHtml(hb.name)}</strong> ${hb.unprotected ? '<span style="color:#f59e0b;font-weight:700;">⚠️ 손절 미설정</span>' : `<span>${hb.heatPct.toFixed(2)}% (${formatKRW(hb.riskKrw)})</span>`}</span>
+                                                            <button type="button" class="tw-mini-btn" data-tw-heat-calc="${escHtml(hb.code)}" data-tw-heat-name="${escHtml(hb.name)}" data-tw-heat-px="${Number(hb.curPx) || 0}" data-tw-heat-asset="${hb.isCryptoKrw ? 'crypto_krw' : (hb.isUs ? 'us' : 'krx')}" style="padding:2px 6px;font-size:10.5px;cursor:pointer;">📐 손절 설정</button>
+                                                        </div>
+                                                    `).join('')}
+                                                </div>
+                                            </details>
+                                        ` : ''}
                                     </span>
                                 </div>
                             `);
@@ -5684,7 +5733,7 @@
                         ? entryPx * (1 + (sigPct * mult) / 100)
                         : entryPx * (1 - (sigPct * mult) / 100);
                     let finalStop;
-                    if (currentAsset === 'crypto_krw' || String(selectedStockCode || initialParams.symbol || '').toUpperCase().startsWith('KRW-')) {
+                    if (currentAsset === 'crypto_krw' || (isHandoffActive && String(selectedStockCode || initialParams.symbol || '').toUpperCase().startsWith('KRW-'))) {
                         // [v176 D-02] Official Upbit KRW tick grid with boundary re-check
                         finalStop = snapUpbitKrwPrice(rawStop, isShortDir ? 'ceil' : 'floor');
                     } else if (currentAsset === 'krx') {
@@ -5856,6 +5905,26 @@
                         }
                     });
                 }
+                resultBox.querySelectorAll('[data-tw-heat-calc]').forEach(hbBtn => {
+                    hbBtn.addEventListener('click', () => {
+                        const cd = hbBtn.getAttribute('data-tw-heat-calc') || '';
+                        const nm = hbBtn.getAttribute('data-tw-heat-name') || cd;
+                        const px = Number(hbBtn.getAttribute('data-tw-heat-px') || 0);
+                        const at = hbBtn.getAttribute('data-tw-heat-asset') || 'krx';
+                        const rnd = (v) => (typeof window.dajavataRoundAssetPrice === 'function'
+                            ? window.dajavataRoundAssetPrice(v, { code: cd, isUs: at === 'us', isCryptoKrw: at === 'crypto_krw' }) : v);
+                        window.TraderRoom.navigate('trader-calc', {
+                            isExternalHandoff: true,
+                            assetType: at,
+                            code: cd,
+                            symbol: cd,
+                            stockName: nm,
+                            entryPrice: px > 0 ? rnd(px) : undefined,
+                            stopPrice: px > 0 ? rnd(px * 0.95) : undefined,
+                            targetPrice: px > 0 ? rnd(px * 1.10) : undefined
+                        });
+                    });
+                });
                 const applyBtn = resultBox.querySelector('#btn-apply-to-plan');
                 if (applyBtn) {
                     applyBtn.addEventListener('click', () => {
@@ -5869,6 +5938,15 @@
                             const fSym = container.querySelector('#calc-futures-symbol')?.value || 'NQ';
                             cleanCode = fSym;
                             cleanName = FUTURES_SPECS[fSym]?.name || fSym;
+                        } else if (currentAsset === 'crypto_krw') {
+                            const pickC = container.querySelector('#calc-crypto-krw-pick')?.value || '';
+                            if (!cleanCode && pickC) cleanCode = String(pickC).trim().toUpperCase();
+                            if (!cleanCode && rawItemName) {
+                                const mSym = rawItemName.toUpperCase().match(/(?:KRW-)?([A-Z0-9]{2,10})/);
+                                if (mSym) cleanCode = `KRW-${mSym[1]}`;
+                            }
+                            if (!cleanCode) cleanCode = 'KRW-BTC';
+                            if (!cleanName) cleanName = cleanCode;
                         } else if (currentAsset === 'crypto') {
                             const cSym = container.querySelector('#calc-crypto-symbol')?.value || 'BTCUSDT';
                             cleanCode = cSym;
@@ -7340,6 +7418,7 @@
                 const idxR = findCol([/실현r|realizedr|^r$/i]);
                 const idxSetup = findCol([/매매기법|셋업|전략|setup/i]);
                 const idxNotes = findCol([/복기노트|메모|비고|notes|memo/i]);
+                const idxCompliance = findCol([/원칙준수|준수여부|compliance|rule/i]);
 
                 const existingSet = new Set(getRealJournal(Storage.load()).map(makeTradeFingerprint));
                 const seenBatchSet = new Set();
@@ -7423,10 +7502,19 @@
                             : Math.max(0.01, entryPrice + (pnlAmount / shares));
                     }
                     const cur = detectTradeCurrency({ market, stockCode });
+                    const isCsvCrKrw = market === 'UPBIT KRW' || stockCode.startsWith('KRW-');
+                    const roundCsvPx = (v) => {
+                        if (typeof window.dajavataRoundAssetPrice === 'function') {
+                            return window.dajavataRoundAssetPrice(v, { code: stockCode, isUs: cur !== 'KRW', isCryptoKrw: isCsvCrKrw });
+                        }
+                        return cur === 'KRW' && !isCsvCrKrw ? Math.round(v) : Number(Number(v).toFixed(4));
+                    };
                     const base1R = cur === 'KRW' ? krw1R : usd1R;
                     if (!Number.isFinite(stopLoss) || stopLoss <= 0) {
                         const stopMult = direction === 'Short' ? 1.04 : 0.96;
-                        stopLoss = Number(Math.max(0.01, entryPrice * stopMult).toFixed(cur === 'KRW' ? 0 : 2));
+                        stopLoss = roundCsvPx(Math.max(isCsvCrKrw ? 1e-6 : 0.01, entryPrice * stopMult));
+                    } else if (isCsvCrKrw) {
+                        stopLoss = roundCsvPx(stopLoss);
                     }
                     let realizedR = idxR >= 0 ? parseNum(cols[idxR]) : NaN;
                     if (!Number.isFinite(realizedR)) {
@@ -7453,13 +7541,18 @@
                         currency: cur,
                         pointValue: 1,
                         setup: (idxSetup >= 0 && cols[idxSetup]) ? cols[idxSetup] : `CSV 가져오기 (${effectivePreset.toUpperCase()})`,
-                        entryPrice: cur === 'KRW' ? Math.round(entryPrice) : Number(entryPrice.toFixed(4)),
-                        exitPrice: cur === 'KRW' ? Math.round(exitPrice) : Number(exitPrice.toFixed(4)),
+                        entryPrice: roundCsvPx(entryPrice),
+                        exitPrice: roundCsvPx(exitPrice),
                         stopLoss,
                         shares,
                         pnlAmount: cur === 'KRW' ? Math.round(pnlAmount) : Number(pnlAmount.toFixed(2)),
                         realizedR: Number(realizedR.toFixed(2)),
-                        ruleCompliance: 'Yes',
+                        ruleCompliance: (() => {
+                            const rawC = idxCompliance >= 0 ? String(cols[idxCompliance] || '').trim().toLowerCase() : '';
+                            if (/^(no|n|false|0|위반|미준수|x)$/.test(rawC)) return 'No';
+                            if (/^(partial|part|부분|일부)$/.test(rawC)) return 'Partial';
+                            return 'Yes';
+                        })(),
                         mistakes: [],
                         notes: (idxNotes >= 0 && cols[idxNotes]) ? cols[idxNotes] : '증권사 CSV 일괄 가져오기',
                         reviewed: false
@@ -7666,7 +7759,7 @@
                                 const liveQ = getLiveBusQuote(w.code);
                                 const curPx = (liveQ && liveQ.price) || Number(w.lastPrice || w.avgPrice || 0);
                                 const unit = isUsStockSafe(w) ? '$' : '원';
-                                const pxStr = curPx > 0 ? (unit === '$' ? `$${curPx.toFixed(2)}` : `${Math.round(curPx).toLocaleString()}원`) : '-';
+                                const pxStr = curPx > 0 ? (typeof window.dajavataFormatAssetPrice === 'function' ? window.dajavataFormatAssetPrice(curPx, { code: w.code, isUs: unit === '$', isCryptoKrw: String(w.code || '').toUpperCase().startsWith('KRW-') }) : (unit === '$' ? `$${curPx.toFixed(2)}` : `${Math.round(curPx).toLocaleString()}원`)) : '-';
                                 return `<option value="${idx}">${escHtml(w.name || w.code)} (${escHtml(w.code)}) · 보유 ${Number(w.qty).toLocaleString()}주 · 현재가 ${pxStr}</option>`;
                             }).join('')}
                         </select>

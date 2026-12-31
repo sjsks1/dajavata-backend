@@ -561,13 +561,16 @@ def save_snapshot(payload):
         print("[MarketIndices] Payload failed quality guard, skipping overwrite.")
         return False
 
-    # [v221 Lossless Speed / v237 R11] Preserve compact macro_next_events, macro_snapshot & krx_bizdate on stale snapshots
+    # [v221 Lossless Speed / v240 D01] Copy only macro overlays before build_daily_briefing();
+    # NEVER pre-fill krx_bizdate before fresh Naver bizdate lookup (prevents 2027-01-04 permanent freeze!)
     if isinstance(prev_payload, dict):
-        for _mk in ("macro_next_events", "macro_snapshot", "krx_bizdate"):
+        for _mk in ("macro_next_events", "macro_snapshot"):
             if _mk not in safe_payload and prev_payload.get(_mk):
                 safe_payload[_mk] = prev_payload[_mk]
 
     briefing_payload = None if safe_payload.get("stale") else build_daily_briefing(safe_payload, base_dir)
+    if isinstance(prev_payload, dict) and not safe_payload.get("krx_bizdate") and prev_payload.get("krx_bizdate"):
+        safe_payload["krx_bizdate"] = prev_payload["krx_bizdate"]
     for t_dir in target_dirs:
         os.makedirs(t_dir, exist_ok=True)
         write_pairs = [("market_indices_cache.json", safe_payload)]

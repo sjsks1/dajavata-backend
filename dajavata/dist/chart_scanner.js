@@ -6652,12 +6652,32 @@
             ctx.lineTo(xMin + w, yEntry);
             ctx.stroke();
 
+            const getCausalAtr14 = () => {
+                const cs = state.currentCandles;
+                if (!Array.isArray(cs) || cs.length < 15) return 0;
+                const sig = `${cs.length}:${cs[cs.length - 1].time}:${cs[cs.length - 1].close}`;
+                if (state._cachedAtrSig === sig && Number.isFinite(state._cachedAtr14)) return state._cachedAtr14;
+                let atr = 0;
+                const p = 14;
+                for (let i = 1; i < cs.length; i++) {
+                    const hi = Number(cs[i].high || 0), lo = Number(cs[i].low || 0), pc = Number(cs[i - 1].close || 0);
+                    const tr = Math.max(hi - lo, Math.abs(hi - pc), Math.abs(lo - pc));
+                    if (i < p) atr += tr;
+                    else if (i === p) atr = (atr + tr) / p;
+                    else atr = (atr * (p - 1) + tr) / p;
+                }
+                state._cachedAtrSig = sig;
+                state._cachedAtr14 = Number.isFinite(atr) && atr > 0 ? atr : 0;
+                return state._cachedAtr14;
+            };
             let rrText = `${isShort ? 'SHORT' : 'LONG'} 1:${rrRatio.toFixed(1)}`;
             if (entryP > 0 && targetP > 0 && stopP > 0) {
                 const tpPct = Math.abs((targetP - entryP) / entryP) * 100;
                 const slPct = Math.abs((stopP - entryP) / entryP) * 100;
+                const atr14 = getCausalAtr14();
+                const slAtrTxt = atr14 > 0 ? ` · ${(Math.abs(entryP - stopP) / atr14).toFixed(1)}×ATR` : '';
                 const sizing = computeLivePosSizing(entryP, stopP);
-                rrText = `${isShort ? 'SHORT' : 'LONG'} 1:${rrRatio.toFixed(1)} (+${tpPct.toFixed(1)}% / -${slPct.toFixed(1)}%)${sizing}`;
+                rrText = `${isShort ? 'SHORT' : 'LONG'} 1:${rrRatio.toFixed(1)} (+${tpPct.toFixed(1)}% / -${slPct.toFixed(1)}%${slAtrTxt})${sizing}`;
             }
             drawRatioBadge(ctx, rrText, xMin + w / 2, yEntry - 12, isShort ? '#f87171' : '#10b981');
         }
@@ -6718,7 +6738,25 @@
             const line1 = hasPrices
                 ? `${pctVal >= 0 ? '+' : ''}${pctVal.toFixed(2)}% (${diffVal >= 0 ? '+' : '-'}${formatPrice(Math.abs(diffVal), isOverseas)})`
                 : `폭: ${Math.round(w)}px / 높이: ${Math.round(h)}px`;
-            const line2 = barsCnt !== null ? `${barsCnt}봉 구간` : '';
+            const _rAtr = (() => {
+                const cs = state.currentCandles;
+                if (!Array.isArray(cs) || cs.length < 15) return 0;
+                const sig = `${cs.length}:${cs[cs.length - 1].time}:${cs[cs.length - 1].close}`;
+                if (state._cachedAtrSig === sig && Number.isFinite(state._cachedAtr14)) return state._cachedAtr14;
+                let atr = 0;
+                for (let i = 1; i < cs.length; i++) {
+                    const hi = Number(cs[i].high || 0), lo = Number(cs[i].low || 0), pc = Number(cs[i - 1].close || 0);
+                    const tr = Math.max(hi - lo, Math.abs(hi - pc), Math.abs(lo - pc));
+                    if (i < 14) atr += tr;
+                    else if (i === 14) atr = (atr + tr) / 14;
+                    else atr = (atr * 13 + tr) / 14;
+                }
+                state._cachedAtrSig = sig;
+                state._cachedAtr14 = Number.isFinite(atr) && atr > 0 ? atr : 0;
+                return state._cachedAtr14;
+            })();
+            const _atrPart = (hasPrices && _rAtr > 0) ? `${(Math.abs(diffVal) / _rAtr).toFixed(1)}×ATR` : '';
+            const line2 = [barsCnt !== null ? `${barsCnt}봉 구간` : '', _atrPart].filter(Boolean).join(' · ');
 
             ctx.font = 'bold 11.5px Pretendard, monospace';
             const cardW = Math.max(ctx.measureText(line1).width, line2 ? ctx.measureText(line2).width : 0) + 20;
@@ -8315,6 +8353,7 @@
                     } catch (e) {}
                 }
                 requestAnimationFrame(() => redrawDrawings());
+                try { window.dispatchEvent(new CustomEvent('dajavata:price-scale-changed', { detail: { invert: state.invertPriceScale, source: 'scanner-invert' } })); } catch (e) {}
             });
         }
 
@@ -8335,6 +8374,7 @@
                     } catch (e) {}
                 }
                 requestAnimationFrame(() => redrawDrawings());
+                try { window.dispatchEvent(new CustomEvent('dajavata:price-scale-changed', { detail: { mode: state.logScale ? 1 : 0, source: 'scanner-log' } })); } catch (e) {}
             });
         }
 
@@ -17186,6 +17226,7 @@
                 } catch (e) {}
             }
             requestAnimationFrame(() => redrawDrawings());
+            try { window.dispatchEvent(new CustomEvent('dajavata:price-scale-changed', { detail: { invert: state.invertPriceScale, source: 'scanner-set-invert' } })); } catch (e) {}
         },
 
         setTimeframe(tf, shouldReload = true) {
@@ -18220,7 +18261,7 @@
                     return tds.length >= 2 ? `- **${tds[0].textContent.trim()}**: ${tds[1].textContent.trim()}` : '';
                 }).filter(Boolean);
                 const md = [
-                    `### 🔍 DAJAVATA 바 리플레이 검증 로그 — ${stock ? `${stock.name} (${stock.code})` : ''}`,
+                    `### 🔍 DAJAVATA 바 리플레이 검증 로그 — ${isBlindRep ? '🙈 블라인드 종목 (BLIND)' : (stock ? `${stock.name} (${stock.code})` : '')}`,
                     `- **성과 요약**: 총 ${pp.trades}회 (승률 ${winRate.toFixed(1)}%) · 누적 ${pp.realizedPct >= 0 ? '+' : ''}${pp.realizedPct.toFixed(2)}% · MDD -${(pp.maxDd || 0).toFixed(2)}%`,
                     ...rows
                 ].join('\n');

@@ -613,6 +613,14 @@
         }
         const sel = document.getElementById('cwp-scale-mode-sel');
         if (sel && String(sel.value) !== String(m)) sel.value = String(m);
+        // [v240 D02] Notify all chart overlay canvases (drawings, visible H/L, FRVP/Pro, patterns, alert handles)
+        scheduleVisibleHLDraw();
+        if (window.ChartScanner && typeof window.ChartScanner.redrawDrawings === 'function') {
+            requestAnimationFrame(() => window.ChartScanner.redrawDrawings());
+        }
+        try {
+            window.dispatchEvent(new CustomEvent('dajavata:price-scale-changed', { detail: { mode: m, source: 'workspace-pro' } }));
+        } catch (err) {}
     }
 
     function applyChartTypeToSplitMtf() {
@@ -1898,15 +1906,17 @@
             } catch (e) {}
         }
 
-        // [v202 P1-10] Safe live tick updates for OHLC Bar, ATR Renko, Heikin-Ashi, and Prev-Close bar coloring
+        // [v202 P1-10 / v240 D15] Safe live tick updates for OHLC Bar, ATR Renko, Heikin-Ashi, and Prev-Close bar coloring
         const decorateLiveBar = (barObj, prevCloseVal) => {
             if (!ws.prevCloseColor) return barObj;
             const colors = getCandleColors();
             const isHollow = !!(window.ChartFormulaVault && typeof window.ChartFormulaVault.getUiPrefs === 'function' && window.ChartFormulaVault.getUiPrefs().hollowCandles);
+            const useHollow = isHollow && ws.chartType !== 'bar';
             const isUp = Number(barObj.close) >= (Number.isFinite(prevCloseVal) ? prevCloseVal : Number(barObj.open));
             const col = isUp ? colors.up : colors.down;
             const brd = isUp ? (colors.upBorder || colors.up) : (colors.downBorder || colors.down);
-            return { ...barObj, color: isHollow ? 'rgba(0,0,0,0)' : col, borderColor: brd, wickColor: col };
+            if (ws.chartType === 'bar') return { ...barObj, color: col };
+            return { ...barObj, color: useHollow ? 'rgba(0,0,0,0)' : col, borderColor: brd, wickColor: col };
         };
         const prevRawClose = candles.length >= 2 ? Number(candles[candles.length - 2].close) : Number(last.open);
 
@@ -2892,6 +2902,15 @@
         });
         window.addEventListener('dajavata:theme-changed', () => {
             applyOledChartBg();
+            if (typeof scheduleVisibleHLDraw === 'function') scheduleVisibleHLDraw();
+        });
+        window.addEventListener('dajavata:price-scale-changed', (ev) => {
+            const det = (ev && ev.detail) || {};
+            if (det.source !== 'workspace-pro' && Number.isFinite(Number(det.mode))) {
+                ws.priceScaleMode = Number(det.mode);
+                const sel = document.getElementById('cwp-scale-mode-sel');
+                if (sel && String(sel.value) !== String(ws.priceScaleMode)) sel.value = String(ws.priceScaleMode);
+            }
             if (typeof scheduleVisibleHLDraw === 'function') scheduleVisibleHLDraw();
         });
 

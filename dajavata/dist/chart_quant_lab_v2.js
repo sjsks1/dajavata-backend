@@ -3193,6 +3193,18 @@
         return markers;
     }
 
+    if (!window.__cqlV2BlindBound) {
+        window.__cqlV2BlindBound = true;
+        window.addEventListener('dajavata:blind-changed', () => {
+            if (state.candles && state.candles.length && !state.oscHidden) {
+                requestAnimationFrame(() => {
+                    if (typeof renderOscDrawer === 'function') renderOscDrawer();
+                    else if (typeof redrawOscCanvasesOnly === 'function') redrawOscCanvasesOnly();
+                });
+            }
+        });
+    }
+
     function onCandlesLoaded(candles, stock, isOverseas, tf, meta, opts) {
         const isReplayTick = !!(opts && opts.isReplayTick);
         state.candles = Array.isArray(candles) ? candles : [];

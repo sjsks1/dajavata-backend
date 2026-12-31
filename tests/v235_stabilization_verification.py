@@ -222,7 +222,7 @@ def run_suite(base_url: str, is_live: bool = False):
             with urllib.request.urlopen(urllib.request.Request(f"{base_url}/sw.js", headers=ua), timeout=15) as r:
                 cc = ", ".join(r.headers.get_all("Cache-Control") or [])
                 body = r.read().decode("utf-8", errors="ignore")
-            check("S-LIVE /sw.js single Cache-Control & dajavata-static-v246", ("max-age=0" in cc) and ("max-age=86400" not in cc) and ("dajavata-static-v246" in body), f"cc={cc!r}")
+            check("S-LIVE /sw.js single Cache-Control & dajavata-static-v247", ("max-age=0" in cc) and ("max-age=86400" not in cc) and ("dajavata-static-v247" in body), f"cc={cc!r}")
 
         browser.close()
 

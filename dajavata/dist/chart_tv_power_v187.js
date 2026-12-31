@@ -2048,6 +2048,12 @@
         window.addEventListener('dajavata:alerts-changed', () => {
             scheduleAlertHandlesRender();
         });
+        window.addEventListener('dajavata:price-scale-changed', () => {
+            scheduleAlertHandlesRender();
+        });
+        window.addEventListener('dajavata:compare-updated', () => {
+            scheduleAlertHandlesRender();
+        });
         window.addEventListener('dajavata:replay-step', () => {
             if (state.eventsEnabled) scheduleEventRender();
             scheduleAlertHandlesRender();

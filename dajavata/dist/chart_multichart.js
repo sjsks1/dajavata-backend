@@ -3903,6 +3903,7 @@
                         <label class="cs-mc-sync-chk" title="동일 종목 타일 간 수평 작도선 동기화 표시"><input type="checkbox" data-mc-sync="syncDrawings"${state.syncDrawings ? ' checked' : ''}>그림</label>
                     </div>
                     <button type="button" class="cs-mc-ind-btn" id="cs-mc-btn-sig-sort" title="최근 3봉 내 매수/매도 신호가 발생한 종목을 좌상단으로 자동 우선 정렬합니다">🔥 신호 우선정렬</button>
+                    <button type="button" class="cs-mc-ind-btn${state.chgSortOn ? ' active' : ''}" id="cs-mc-btn-chg-sort" title="차트 재생성·추가 요청 없이 최신 등락률 순으로 타일을 즉시 정렬하고 1위 종목에 🥇 배지를 표시합니다">🏆 등락순 정렬</button>
                     <button type="button" class="cs-mc-ind-btn" id="cs-mc-btn-board-png" title="현재 4·6분할 워치보드 전체를 1장의 고해상도 PNG 브리핑 이미지로 저장합니다">📸 보드 PNG</button>
                     <div class="cs-mc-seg" role="group" aria-label="차트 높이 프리셋">
                         <span class="cs-mc-seg-label">높이</span>
@@ -4115,6 +4116,49 @@
                 }
             });
         });
+        // [v240 UP-04] Zero-refetch CSS order Strength Leader Sort + 🥇 Leader Crown badge
+        const chgSortBtn = ov.querySelector('#cs-mc-btn-chg-sort');
+        if (chgSortBtn) {
+            chgSortBtn.addEventListener('click', () => {
+                state.chgSortOn = !state.chgSortOn;
+                chgSortBtn.classList.toggle('active', !!state.chgSortOn);
+                const tiles = Array.from(ov.querySelectorAll('.cs-mc-tile[data-mc-slot]'));
+                tiles.forEach(el => {
+                    const oldCrown = el.querySelector('.cs-mc-leader-crown');
+                    if (oldCrown) oldCrown.remove();
+                });
+                if (!state.chgSortOn) {
+                    tiles.forEach(el => { el.style.order = ''; });
+                    if (typeof showToast === 'function') showToast('멀티차트 기본 순서로 복원했습니다.');
+                    return;
+                }
+                const ranked = tiles.map(el => {
+                    const slotIdx = Number(el.getAttribute('data-mc-slot'));
+                    const inst = state.instances[slotIdx];
+                    let pct = -Infinity;
+                    if (inst && Array.isArray(inst.candles) && inst.candles.length >= 2) {
+                        const c1 = Number(inst.candles[inst.candles.length - 1].close || 0);
+                        const c0 = Number(inst.candles[inst.candles.length - 2].close || 0);
+                        if (c0 > 0 && c1 > 0) pct = ((c1 - c0) / c0) * 100;
+                    }
+                    return { el, slotIdx, pct };
+                }).sort((a, b) => b.pct - a.pct);
+                ranked.forEach((item, rankIdx) => {
+                    item.el.style.order = String(rankIdx);
+                    if (rankIdx === 0 && Number.isFinite(item.pct)) {
+                        const idWrap = item.el.querySelector('.cs-mc-tile-id');
+                        if (idWrap) {
+                            const badge = document.createElement('span');
+                            badge.className = 'cs-mc-leader-crown';
+                            badge.style.cssText = 'font-size:10.5px;font-weight:800;padding:1px 5px;border-radius:999px;background:rgba(245,158,11,0.22);color:#f59e0b;margin-left:3px;';
+                            badge.textContent = '🥇 주도';
+                            idWrap.appendChild(badge);
+                        }
+                    }
+                });
+                if (typeof showToast === 'function') showToast('🏆 최신 등락률 순으로 멀티차트 타일을 즉시 정렬했습니다.');
+            });
+        }
         // [v150 U-04] Signal-Priority Sort (bubble tiles with recent 3-bar signals to top-left)
         const sigSortBtn = ov.querySelector('#cs-mc-btn-sig-sort');
         if (sigSortBtn) {

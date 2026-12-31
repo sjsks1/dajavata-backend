@@ -4687,7 +4687,7 @@ document.addEventListener('DOMContentLoaded', () => {
                             db.focusList.unshift({ id: Date.now(), text: entryTxt, done: false });
                         }
                         localStorage.setItem(dbKey, JSON.stringify(db));
-                        try { window.dispatchEvent(new CustomEvent('dajavata:watchlist-updated')); } catch (e) {}
+                        try { window.dispatchEvent(new CustomEvent('dajavata:trader-db-updated', { detail: { source: 'book-checklist' } })); } catch (e) {}
                         showToast('📌 트레이더 룸 오늘의 매매 체크리스트에 고정되었습니다!');
                     } catch (e) {
                         showToast('체크리스트 저장 중 오류가 발생했습니다.');
@@ -6868,6 +6868,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     all[key] = { memo: cleanMemo, tags: cleanTags, updatedAt: Date.now() };
                 }
                 localStorage.setItem(STOCK_NOTES_KEY, JSON.stringify(all));
+                try { window.dispatchEvent(new CustomEvent('dajavata:stock-notes-updated', { detail: { code: key, source: 'briefing' } })); } catch (e) {}
                 const savedEl = document.getElementById('sb-memo-saved');
                 if (savedEl) {
                     savedEl.textContent = '✓ 로컬 저장됨';

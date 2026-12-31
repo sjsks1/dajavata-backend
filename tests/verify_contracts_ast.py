@@ -354,6 +354,27 @@ def check_domain_antipatterns(cleaned_js: dict[str, str], css_texts: dict[str, s
         issues.append("dajavata_backend/main.py: missing _to_yahoo_symbol() helper (F10)")
     if "def _resolve_yahoo_bar_tz(" not in main_py:
         issues.append("dajavata_backend/main.py: missing _resolve_yahoo_bar_tz() helper (F01)")
+    # [v240 UP-10] SEO & Rollover Integrity Guards:
+    # 1. update_market_indices.py must NOT copy krx_bizdate before build_daily_briefing() (D01 2027 freeze guard)
+    umi_py = py_texts.get("update_market_indices.py", "")
+    if 'for _mk in ("macro_next_events", "macro_snapshot", "krx_bizdate"):' in umi_py:
+        issues.append("dajavata_backend/update_market_indices.py: pre-filling krx_bizdate before build_daily_briefing() freezes rollover (D01)")
+    # 2. posting_bot/static_page_gen.py build_llms_txt() must only reference existing /guide/*.html files (D12)
+    spg_path = ROOT / "posting_bot" / "static_page_gen.py"
+    if spg_path.is_file():
+        spg_txt = spg_path.read_text(encoding="utf-8", errors="ignore")
+        for m in re.finditer(r"\{base\}/guide/([a-z0-9-]+)", spg_txt):
+            slug = m.group(1)
+            if not (DIST / "guide" / f"{slug}.html").is_file():
+                issues.append(f"posting_bot/static_page_gen.py: dead /guide/{slug} link in build_llms_txt() (D12)")
+    # 3. Local sitemap.xml must contain 0 dead local HTML URLs (D14)
+    sm_path = DIST / "sitemap.xml"
+    if sm_path.is_file():
+        sm_txt = sm_path.read_text(encoding="utf-8", errors="ignore")
+        for m in re.finditer(r"<loc>https://dajavata\.com/([^<]+)</loc>", sm_txt):
+            rel = m.group(1).strip("/")
+            if rel and not ((DIST / f"{rel}.html").is_file() or (DIST / rel / "index.html").is_file() or (DIST / rel).is_file()):
+                issues.append(f"dajavata/dist/sitemap.xml: dead local URL /{rel} (D14)")
     return issues
 
 

@@ -1583,11 +1583,14 @@
             modal.querySelectorAll('[data-th-quick]').forEach(btn => {
                 btn.addEventListener('click', () => {
                     const q = btn.getAttribute('data-th-quick');
+                    const rThesisPx = (raw) => (typeof window.dajavataRoundAssetPrice === 'function'
+                        ? window.dajavataRoundAssetPrice(raw, { code: up, isUs: snap.isUs, isCryptoKrw: up.startsWith('KRW-') })
+                        : (snap.isUs ? Number(raw.toFixed(raw < 1 ? 4 : 2)) : Math.round(raw)));
                     if (q === 'sl7' && snap.price > 0) {
-                        const v = snap.isUs ? Number((snap.price * 0.93).toFixed(2)) : Math.round(snap.price * 0.93);
+                        const v = rThesisPx(snap.price * 0.93);
                         draftChecks.push({ id: `tc_${Date.now().toString(36)}_sl`, metric: 'price_lte', value: v, label: formatThesisCheckDefaultLabel('price_lte', v, up) });
                     } else if (q === 'tp15' && snap.price > 0) {
-                        const v = snap.isUs ? Number((snap.price * 1.15).toFixed(2)) : Math.round(snap.price * 1.15);
+                        const v = rThesisPx(snap.price * 1.15);
                         draftChecks.push({ id: `tc_${Date.now().toString(36)}_tp`, metric: 'price_gte', value: v, label: formatThesisCheckDefaultLabel('price_gte', v, up) });
                     } else if (q === 'lockup') {
                         if (!draftChecks.some(c => c.metric === 'lockup_d14')) {
@@ -3623,6 +3626,19 @@
     async function renderCustomScreenerView(container) {
         const myRenderSeq = (proState._renderSeq = (proState._renderSeq || 0) + 1);
         document.title = '나만의 조건검색식 (PRO) | DAJAVATA(다자바타)';
+        // [v240 UP-08] Hydrate shared screener filter query params (scr_mkt, scr_q, scr_*) once per page load
+        if (!proState._scrUrlHydrated) {
+            proState._scrUrlHydrated = true;
+            try {
+                const sp = new URLSearchParams(window.location.search);
+                const mktP = (sp.get('scr_mkt') || '').toUpperCase();
+                if (mktP === 'US' || mktP === 'KR') proState.screenerMarket = mktP;
+                Object.keys(proState.screenerFilters).forEach(k => {
+                    const v = sp.get('scr_' + k);
+                    if (v !== null && v !== '') proState.screenerFilters[k] = v;
+                });
+            } catch (err) {}
+        }
         const isUsMkt = proState.screenerMarket === 'US';
         let stocks = [];
         if (isUsMkt) {
@@ -3701,6 +3717,8 @@
                         <button type="button" class="pro-mkt-btn ${isUsMkt ? 'active' : ''}" data-scr-mkt="US">🇺🇸 미국 (US)</button>
                     </div>
                     <button type="button" class="pro-btn" id="pro-scr-save-preset"><i class="ph ph-floppy-disk"></i> 현재 조건식 저장</button>
+                    <button type="button" class="pro-btn" id="pro-scr-share-url" title="현재 조건검색식 필터를 공유/북마크 가능한 URL로 복사합니다"><i class="ph ph-link"></i> 조건 URL 복사</button>
+                    <button type="button" class="pro-btn" id="pro-scr-top3-xray" title="현재 검색 결과 상위 3종목을 포트폴리오 X-Ray로 즉시 백테스트합니다"><i class="ph ph-dna"></i> TOP3 X-Ray</button>
                     <button type="button" class="pro-btn success" id="pro-scr-csv"><i class="ph ph-download-simple"></i> CSV 내보내기</button>
                     <button type="button" class="pro-btn danger" id="pro-scr-reset"><i class="ph ph-arrow-counter-clockwise"></i> 조건 초기화</button>
                 </div>
@@ -4392,6 +4410,42 @@
                 proState.screenerShowScore = !proState.screenerShowScore;
                 scrScoreBtn.classList.toggle('active', proState.screenerShowScore);
                 renderDeltaBarAndList(currentFilteredRef);
+            });
+        }
+        const shareUrlBtn = container.querySelector('#pro-scr-share-url');
+        if (shareUrlBtn) {
+            shareUrlBtn.addEventListener('click', () => {
+                const sp = new URLSearchParams();
+                sp.set('view', 'screener');
+                if (proState.screenerMarket === 'US') sp.set('scr_mkt', 'US');
+                Object.entries(proState.screenerFilters).forEach(([k, v]) => {
+                    if (v !== '' && v !== null && v !== undefined) sp.set('scr_' + k, String(v));
+                });
+                const fullUrl = `${window.location.origin}/?${sp.toString()}`;
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                    navigator.clipboard.writeText(fullUrl).then(() => showProToast('🔗 조건검색식 공유 URL을 클립보드에 복사했습니다.')).catch(() => showProToast('🔗 공유 URL: ' + fullUrl));
+                } else {
+                    showProToast('🔗 공유 URL: ' + fullUrl);
+                }
+            });
+        }
+        const top3XrBtn = container.querySelector('#pro-scr-top3-xray');
+        if (top3XrBtn) {
+            top3XrBtn.addEventListener('click', () => {
+                const top3 = (Array.isArray(currentViewListRef) ? currentViewListRef : []).slice(0, 3);
+                if (!top3.length) {
+                    showProToast('X-Ray로 보낼 검색 결과가 없습니다.');
+                    return;
+                }
+                const w = Number((100 / top3.length).toFixed(1));
+                const holdings = top3.map((s, idx) => ({
+                    code: String(s.code || '').toUpperCase(),
+                    name: s.name || s.code,
+                    weight: idx === top3.length - 1 ? Number((100 - w * (top3.length - 1)).toFixed(1)) : w
+                }));
+                if (window.DajavataSuite && typeof window.DajavataSuite.openXrayWithHoldings === 'function') {
+                    window.DajavataSuite.openXrayWithHoldings(holdings, `스크리너 TOP${top3.length} (${proState.screenerMarket})`);
+                }
             });
         }
         container.querySelector('#pro-scr-csv').addEventListener('click', () => exportScreenerCsv(currentViewListRef));

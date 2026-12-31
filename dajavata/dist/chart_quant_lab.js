@@ -5141,17 +5141,17 @@
     function fmtMiniAxisDate(t, compact = true) {
         const isIntraday = typeof state.timeframe === 'string' && /^(?:\d+[mh]|minute)/.test(state.timeframe);
         if (typeof t === 'number' && Number.isFinite(t)) {
-            const ms = t > 1e12 ? t : t * 1000;
+            const ms = (t > 1e12 ? t : t * 1000) + 9 * 3600000;
             const d = new Date(ms);
-            const yy = String(d.getFullYear()).slice(-2);
-            const mm = String(d.getMonth() + 1).padStart(2, '0');
-            const dd = String(d.getDate()).padStart(2, '0');
+            const yy = String(d.getUTCFullYear()).slice(-2);
+            const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+            const dd = String(d.getUTCDate()).padStart(2, '0');
             if (isIntraday) {
-                const hh = String(d.getHours()).padStart(2, '0');
-                const mi = String(d.getMinutes()).padStart(2, '0');
-                return compact ? `${mm}.${dd} ${hh}:${mi}` : `${d.getFullYear()}-${mm}-${dd} ${hh}:${mi}`;
+                const hh = String(d.getUTCHours()).padStart(2, '0');
+                const mi = String(d.getUTCMinutes()).padStart(2, '0');
+                return compact ? `${mm}.${dd} ${hh}:${mi}` : `${d.getUTCFullYear()}-${mm}-${dd} ${hh}:${mi}`;
             }
-            return compact ? `${yy}.${mm}.${dd}` : `${d.getFullYear()}-${mm}-${dd}`;
+            return compact ? `${yy}.${mm}.${dd}` : `${d.getUTCFullYear()}-${mm}-${dd}`;
         }
         if (t && typeof t === 'object' && t.year && t.month && t.day) {
             const mm = String(t.month).padStart(2, '0');
@@ -5179,6 +5179,9 @@
         if (!Array.isArray(candles) || candles.length < 2) return '';
         const total = candles.length;
         const win = Math.min(total, Math.max(20, Number(winBars) || 90));
+        if (document.body && document.body.classList.contains('tv2-replay-blind')) {
+            return `🙈 블라인드 구간 · ${win}봉`;
+        }
         const start = total - win;
         const t0 = fmtMiniAxisDate(candles[start].time, false);
         const t1 = fmtMiniAxisDate(candles[total - 1].time, false);
@@ -5215,7 +5218,7 @@
                 ctx.lineWidth = 0.8;
                 ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, h - padB); ctx.stroke();
 
-                const lbl = fmtMiniAxisDate(bar.time, true);
+                const lbl = (document.body && document.body.classList.contains('tv2-replay-blind')) ? `#${idx + 1}` : fmtMiniAxisDate(bar.time, true);
                 const cx = Math.max(padL + 24, Math.min(w - padR - 24, x));
                 ctx.fillStyle = isLight ? '#475569' : '#94a3b8';
                 ctx.fillText(lbl, cx, h - padB + 4);
@@ -9857,13 +9860,18 @@
                 avCalcBtn.addEventListener('click', () => {
                     const av = state.avwap;
                     if (!av || !(av.lastClose > 0)) return;
-                    const rPx = (v) => state.isOverseas ? Number(Number(v).toFixed(2)) : Math.round(Number(v));
+                    const _cdA = String((state.stock && state.stock.code) || '').toUpperCase();
+                    const _isCrA = _cdA.startsWith('KRW-');
+                    const _epsA = _isCrA ? 1e-6 : (state.isOverseas ? 0.0001 : 1);
+                    const rPx = (v) => (typeof window.dajavataRoundAssetPrice === 'function'
+                        ? window.dajavataRoundAssetPrice(v, { code: _cdA, isUs: state.isOverseas && !_isCrA, isCryptoKrw: _isCrA })
+                        : (state.isOverseas ? Number(Number(v).toFixed(2)) : Math.round(Number(v))));
                     const entry = rPx(av.lastClose);
                     const rawStop = av.lastLowAvwap > 0 && av.lastLowAvwap < av.lastClose
                         ? av.lastLowAvwap * 0.992
                         : av.lastClose * 0.95;
-                    const stop = rPx(Math.max(state.isOverseas ? 0.01 : 1, rawStop));
-                    const risk = Math.max(state.isOverseas ? 0.01 : 1, entry - stop);
+                    const stop = rPx(Math.max(_epsA, rawStop));
+                    const risk = Math.max(_epsA, entry - stop);
                     const target = rPx((av.lastHighAvwap > entry + risk) ? av.lastHighAvwap : (entry + risk * 2.2));
                     sendToRiskCalculator(entry, stop, target, '브라이언 섀넌 앵커드 VWAP');
                 });
@@ -9921,12 +9929,17 @@
                 atCalcBtn.addEventListener('click', () => {
                     const ap = state.atrend;
                     if (!ap || !(ap.lastClose > 0)) return;
-                    const rPx = (v) => state.isOverseas ? Number(Number(v).toFixed(2)) : Math.round(Number(v));
+                    const _cdT = String((state.stock && state.stock.code) || '').toUpperCase();
+                    const _isCrT = _cdT.startsWith('KRW-');
+                    const _epsT = _isCrT ? 1e-6 : (state.isOverseas ? 0.0001 : 1);
+                    const rPx = (v) => (typeof window.dajavataRoundAssetPrice === 'function'
+                        ? window.dajavataRoundAssetPrice(v, { code: _cdT, isUs: state.isOverseas && !_isCrT, isCryptoKrw: _isCrT })
+                        : (state.isOverseas ? Number(Number(v).toFixed(2)) : Math.round(Number(v))));
                     const entry = rPx(ap.lastClose);
                     const cands = [ap.lastAlpha, ap.lastChand].filter(v => v > 0 && v < ap.lastClose);
                     const rawStop = cands.length ? Math.max(...cands) * 0.994 : ap.lastClose * 0.95;
-                    const stop = rPx(Math.max(state.isOverseas ? 0.01 : 1, rawStop));
-                    const risk = Math.max(state.isOverseas ? 0.01 : 1, entry - stop);
+                    const stop = rPx(Math.max(_epsT, rawStop));
+                    const risk = Math.max(_epsT, entry - stop);
                     const target = rPx(entry + risk * 2.2);
                     sendToRiskCalculator(entry, stop, target, 'AlphaTrend·샹들리에 추세팩');
                 });
@@ -11718,6 +11731,17 @@
             if (state.showCipher && state.cipher) renderTvOscPanel();
         }, 140);
     });
+    if (!window.__cqlV1BlindBound) {
+        window.__cqlV1BlindBound = true;
+        window.addEventListener('dajavata:blind-changed', () => {
+            requestAnimationFrame(() => {
+                if (state.showMtf && !state.mtfDrawerCollapsed && state.mtf && !state.mtf.insufficient) renderMtfMatrixPanel();
+                if (state.showTop5 && !state.top5DrawerCollapsed && state.top5 && (state.top5ShowSqz || state.top5ShowWvf)) renderTop5OscPanel();
+                if (state.showClassic && !state.clsDrawerCollapsed && state.classic && (state.clsShowStoch || state.clsShowAdx)) renderClassicOscPanel();
+                if (state.showCipher && state.cipher) renderTvOscPanel();
+            });
+        });
+    }
     if (typeof MutationObserver !== 'undefined' && document.body) {
         let lastLightState = document.body.classList.contains('light-theme');
         new MutationObserver(() => {

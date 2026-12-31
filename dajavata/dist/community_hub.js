@@ -6230,6 +6230,33 @@
             });
             const ksCnt = ksDetails.reduce((a, b) => a + b.cnt, 0);
             const lockupCnt = lockupDetails.length;
+            // [v240 UP-07] D-7 Earnings Catalyst Radar for tracked holdings (0 initial fetch — uses cached calendar if present)
+            const earnD7Details = [];
+            try {
+                const calRoot = (window._dajavataQuantHubCache && window._dajavataQuantHubCache.calendar)
+                    || (window._dajavataCalCache && window._dajavataCalCache.calendar) || null;
+                if (calRoot && codeNameMap.size) {
+                    const todayMs = Date.now() + 9 * 3600000;
+                    const todayIso = new Date(todayMs).toISOString().slice(0, 10);
+                    const limIso = new Date(todayMs + 7 * 86400000).toISOString().slice(0, 10);
+                    const eSeen = new Set();
+                    const pushE = (it) => {
+                        if (!it || !it.symbol || !it.date) return;
+                        const sym = String(it.symbol).trim().toUpperCase();
+                        const dt = String(it.date).slice(0, 10);
+                        if (!codeNameMap.has(sym) || dt < todayIso || dt > limIso || eSeen.has(sym)) return;
+                        eSeen.add(sym);
+                        const dDiff = Math.max(0, Math.round((Date.parse(dt + 'T00:00:00Z') - Date.parse(todayIso + 'T00:00:00Z')) / 86400000));
+                        earnD7Details.push({ code: sym, name: codeNameMap.get(sym) || sym, dDiff, date: dt });
+                    };
+                    (calRoot.us_earnings || []).forEach(pushE);
+                    if (calRoot.months && typeof calRoot.months === 'object') {
+                        Object.values(calRoot.months).forEach(mo => { if (mo && Array.isArray(mo.earnings)) mo.earnings.forEach(pushE); });
+                    }
+                    earnD7Details.sort((a, b) => a.dDiff - b.dDiff);
+                }
+            } catch (e) {}
+            const earnD7Cnt = earnD7Details.length;
             const triageItems = (typeof window.dajavataBuildMorningTriageItems === 'function')
                 ? (window.dajavataBuildMorningTriageItems() || []) : [];
             const hasAlert = ksCnt > 0 || slHits.length > 0;
@@ -6244,7 +6271,8 @@
                             ${slHits.length > 0 ? `<span class="mh-cmd-chip is-danger">⚠️ 손절가 터치 ${slHits.length}종목</span>` : ''}
                             ${tpHits.length > 0 ? `<span class="mh-cmd-chip is-ok">🎯 목표가 도달 ${tpHits.length}종목</span>` : ''}
                             ${lockupCnt > 0 ? `<button type="button" class="mh-cmd-chip is-warn" data-mh-triage-act="lockup" title="클릭해 의무보유 해제 레이더 열기">🔓 D-${lockupDetails[0].dDiff} 의무보유 ${lockupCnt}건 (${esc(lockupDetails[0].name)})</button>` : (!lockupLoaded ? `<span class="mh-cmd-chip is-muted">⏳ 의무보유 일정 확인중</span>` : '')}
-                            ${!ksCnt && !slHits.length && !tpHits.length && !lockupCnt && lockupLoaded ? `<span class="mh-cmd-chip is-ok">🟢 특이 경보 없음 · 정상 관측 중</span>` : ''}
+                            ${earnD7Cnt > 0 ? `<button type="button" class="mh-cmd-chip is-warn" data-mh-triage-act="wl" title="7일 내 실적 발표 예정 보유·관심종목: ${esc(earnD7Details.map(x => x.name + '(D-' + x.dDiff + ')').join(', '))}">📅 D-${earnD7Details[0].dDiff} 실적 ${earnD7Cnt}건 (${esc(earnD7Details[0].name)})</button>` : ''}
+                            ${!ksCnt && !slHits.length && !tpHits.length && !lockupCnt && !earnD7Cnt && lockupLoaded ? `<span class="mh-cmd-chip is-ok">🟢 특이 경보 없음 · 정상 관측 중</span>` : ''}
                         </div>
                         <div class="mh-cmd-strip-actions">
                             ${triageItems.length > 0 ? `<button type="button" class="al-pill-btn" id="mh-cmd-toggle-queue" style="padding:3px 9px; font-size:11px;">🎯 점검 큐 (${triageItems.length}) ${mhTriageCollapsed ? '▼' : '▲'}</button>` : ''}

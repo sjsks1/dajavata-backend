@@ -660,13 +660,21 @@
         });
         const k = state.kimpSortKey || 'vol_24h_eok';
         const mul = state.kimpSortDir === 'asc' ? 1 : -1;
+        const getRowMetric = (row, key) => {
+            if (!row) return -Infinity;
+            const sym = String(row.symbol || '').toUpperCase();
+            const live = state.wsPrices && state.wsPrices[sym];
+            if (key === 'kimp_pct') {
+                const kp = getEffectiveKimpVal(row);
+                return Number.isFinite(kp) ? kp : -Infinity;
+            }
+            if (key === 'upbit_krw' && live && live.price > 0) return live.price;
+            if (key === 'chg_24h' && live && Number.isFinite(live.chg)) return live.chg;
+            return (row[key] != null && Number.isFinite(Number(row[key]))) ? Number(row[key]) : -Infinity;
+        };
         return [...filtered].sort((a, b) => {
-            const va = k === 'kimp_pct'
-                ? (Number.isFinite(getEffectiveKimpVal(a)) ? getEffectiveKimpVal(a) : -Infinity)
-                : (a && a[k] != null && Number.isFinite(Number(a[k])) ? Number(a[k]) : -Infinity);
-            const vb = k === 'kimp_pct'
-                ? (Number.isFinite(getEffectiveKimpVal(b)) ? getEffectiveKimpVal(b) : -Infinity)
-                : (b && b[k] != null && Number.isFinite(Number(b[k])) ? Number(b[k]) : -Infinity);
+            const va = getRowMetric(a, k);
+            const vb = getRowMetric(b, k);
             if (va === vb) return 0;
             return (va - vb) * mul;
         });
@@ -679,16 +687,24 @@
             const gapVal = hasGap ? Number(r.bithumb_gap_pct) : 0;
             const sym = String(r.symbol || '').toUpperCase();
             const effKp = getEffectiveKimpVal(r);
+            // [v240 D11] Keep Upbit price & 24h change synced to live WS ticks during table filter/sort re-renders
+            const live = state.wsPrices && state.wsPrices[sym];
+            const liveUp = (live && live.price > 0) ? live.price : r.upbit_krw;
+            const liveChg = (live && Number.isFinite(live.chg)) ? live.chg : r.chg_24h;
+            const krwCode = `KRW-${sym}`;
+            const coinNm = `${r.name_ko || sym} (${sym})`;
+            const calcBtn = `<button type="button" class="qhp-caut-tag" data-qhp-calc-coin="${esc(krwCode)}" data-qhp-calc-name="${esc(coinNm)}" data-qhp-calc-px="${Number(liveUp) || 0}" style="cursor:pointer;border:1px solid rgba(56,189,248,0.45);background:rgba(56,189,248,0.12);color:#38bdf8;margin-left:3px;" title="이 코인을 업비트 원화 1R 리스크 계산기로 즉시 전송">📐 1R</button>`;
+            const wlBtn = `<button type="button" class="qhp-caut-tag" data-qhp-wl-coin="${esc(krwCode)}" data-qhp-wl-name="${esc(coinNm)}" data-qhp-wl-px="${Number(liveUp) || 0}" style="cursor:pointer;border:1px solid rgba(251,191,36,0.45);background:rgba(251,191,36,0.12);color:#fbbf24;margin-left:2px;" title="관심종목(워치리스트)에 즉시 추가/해제">⭐</button>`;
             return `
-                <tr class="qhp-clickable-row" data-qh-chart-code="KRW-${esc(sym)}" title="${esc(r.name_ko || sym)} (${esc(sym)}) 실시간 코인 차트 열기" style="cursor:pointer;">
+                <tr class="qhp-clickable-row" data-qh-chart-code="${esc(krwCode)}" title="${esc(coinNm)} 실시간 코인 차트 열기" style="cursor:pointer;">
                     <td><strong>${esc(sym)}</strong> <span class="qhp-muted">${esc(r.name_ko || '')}</span></td>
-                    <td><strong data-qhp-td="upbit">${fmtKrw(r.upbit_krw)}</strong></td>
+                    <td><strong data-qhp-td="upbit">${fmtKrw(liveUp)}</strong></td>
                     <td>${r.bithumb_krw ? `${fmtKrw(r.bithumb_krw)}${hasGap ? ` <span class="qhp-muted">(${gapVal >= 0 ? '+' : ''}${gapVal.toFixed(2)}%)</span>` : ''}` : '<span class="qhp-muted">-</span>'}</td>
                     <td>${fmtUsdt(r.global_usdt)}</td>
                     <td><strong data-qhp-td="kimp">${fmtSignedPct(Number.isFinite(effKp) ? effKp : r.kimp_pct, 2)}</strong></td>
-                    <td data-qhp-td="chg">${fmtSignedPct(r.chg_24h, 2)}</td>
+                    <td data-qhp-td="chg">${fmtSignedPct(liveChg, 2)}</td>
                     <td>${Number(r.vol_24h_eok || 0).toLocaleString('ko-KR')}억</td>
-                    <td>${(r.cautions || []).map(c => `<span class="qhp-caut-tag">${esc(c)}</span>`).join(' ') || '<span class="qhp-muted">-</span>'}</td>
+                    <td>${(r.cautions || []).map(c => `<span class="qhp-caut-tag">${esc(c)}</span>`).join(' ')}${calcBtn}${wlBtn}</td>
                 </tr>
             `;
         }).join('') || '<tr><td colspan="8" style="text-align:center; padding:18px;" class="qhp-muted">조건에 맞는 코인이 없습니다.</td></tr>';
@@ -1359,6 +1375,43 @@
                 }
             });
         });
+        // [v240 UP-06] 1-click Crypto Desk -> 1R Calculator & Watchlist buttons (delegated on root)
+        if (!root.dataset.qhpCoinActBound) {
+            root.dataset.qhpCoinActBound = '1';
+            root.addEventListener('click', (ev) => {
+                const calcEl = ev.target && ev.target.closest ? ev.target.closest('[data-qhp-calc-coin]') : null;
+                if (calcEl) {
+                    ev.stopPropagation();
+                    const code = calcEl.getAttribute('data-qhp-calc-coin') || '';
+                    const name = calcEl.getAttribute('data-qhp-calc-name') || code;
+                    const px = Number(calcEl.getAttribute('data-qhp-calc-px') || 0);
+                    const rnd = (v) => (typeof window.dajavataRoundAssetPrice === 'function' ? window.dajavataRoundAssetPrice(v, { code, isCryptoKrw: true }) : v);
+                    if (code && window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
+                        window.TraderRoom.navigate('trader-calc', {
+                            isExternalHandoff: true,
+                            assetType: 'crypto_krw',
+                            code,
+                            symbol: code,
+                            stockName: name,
+                            entryPrice: px > 0 ? rnd(px) : undefined,
+                            stopPrice: px > 0 ? rnd(px * 0.96) : undefined,
+                            targetPrice: px > 0 ? rnd(px * 1.08) : undefined
+                        });
+                    }
+                    return;
+                }
+                const wlEl = ev.target && ev.target.closest ? ev.target.closest('[data-qhp-wl-coin]') : null;
+                if (wlEl) {
+                    ev.stopPropagation();
+                    const code = wlEl.getAttribute('data-qhp-wl-coin') || '';
+                    const name = wlEl.getAttribute('data-qhp-wl-name') || code;
+                    const px = Number(wlEl.getAttribute('data-qhp-wl-px') || 0);
+                    if (code && window.DajavataPro && typeof window.DajavataPro.toggleWatchlist === 'function') {
+                        window.DajavataPro.toggleWatchlist({ code, name, current_price: px, market: 'UPBIT' });
+                    }
+                }
+            });
+        }
         root.querySelectorAll('[data-fund-sort]').forEach(th => {
             th.addEventListener('click', () => {
                 const k = th.getAttribute('data-fund-sort');
