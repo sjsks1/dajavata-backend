@@ -1598,7 +1598,14 @@
         if (!inst || inst._syncingXhair) return;
         inst._syncingXhair = true;
         try {
-            const tKey = time != null ? String(time) : null;
+            const normKey = (t) => {
+                if (t == null) return null;
+                if (typeof t === 'object' && t.year && t.month && t.day) {
+                    return `${t.year}-${String(t.month).padStart(2, '0')}-${String(t.day).padStart(2, '0')}`;
+                }
+                return String(t);
+            };
+            const tKey = normKey(time);
             const timeTxt = time != null ? formatBarTime(time) : '';
 
             if (sourceChart !== inst.chart && inst.chart && inst.cSeries) {
@@ -2196,6 +2203,7 @@
                                     const sibMax = toNum(sib.candles[sib.candles.length - 1].time, sibIsIntra ? false : true);
                                     if (!Number.isFinite(targetNum) || targetNum < sibMin || targetNum > sibMax) {
                                         if (typeof sib.chart.clearCrosshairPosition === 'function') sib.chart.clearCrosshairPosition();
+                                        syncTileCrosshair(sib, null, sib.chart);
                                         return;
                                     }
                                     let best = null;
@@ -2204,9 +2212,13 @@
                                     }
                                     if (best && typeof sib.chart.setCrosshairPosition === 'function') {
                                         sib.chart.setCrosshairPosition(best.close, best.time, targetSeries);
+                                    } else {
+                                        if (typeof sib.chart.clearCrosshairPosition === 'function') sib.chart.clearCrosshairPosition();
+                                        syncTileCrosshair(sib, null, sib.chart);
                                     }
-                                } else if (typeof sib.chart.clearCrosshairPosition === 'function') {
-                                    sib.chart.clearCrosshairPosition();
+                                } else {
+                                    if (typeof sib.chart.clearCrosshairPosition === 'function') sib.chart.clearCrosshairPosition();
+                                    syncTileCrosshair(sib, null, sib.chart);
                                 }
                             } catch (e) {}
                         });

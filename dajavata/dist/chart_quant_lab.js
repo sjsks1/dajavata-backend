@@ -11462,6 +11462,7 @@
     function ensureComputed(key) {
         if (!state.candles || !state.candles.length) return;
         const tfMeta = getTfMeta(state.timeframe);
+        try {
         if (key === 'showVcp' && !state.vcp) {
             state.vcp = computeVcp(state.candles);
         } else if (key === 'showOneil' && !state.oneil) {
@@ -11503,6 +11504,7 @@
         } else if (key === 'showMtf' && !state.mtf) {
             recomputeMtfAsyncIfNeeded();
         }
+        } catch (err) {}
     }
 
     const TOOLBAR_BINDINGS = [
@@ -12138,8 +12140,9 @@
                 }
                 return -1;
             };
+            const isBlindNow = typeof document !== 'undefined' && document.body && document.body.classList.contains('tv2-replay-blind');
             const getCardReadout = (cvId, idx, bar) => {
-                const dStr = bar ? fmtMiniAxisDate(bar.time, true) : '';
+                const dStr = isBlindNow ? `Bar #${idx + 1}` : (bar ? fmtMiniAxisDate(bar.time, true) : '');
                 if (!dStr) return '';
                 if (cvId === 'cql-top5-cv-sqz' && state.top5 && state.top5.sqz) {
                     const v = state.top5.sqz.val[idx];
@@ -14640,9 +14643,12 @@
             if (!cv) {
                 if (_lastHoverCv) {
                     _lastHoverCv = null;
-                    if (window.ChartQuantLab && typeof window.ChartQuantLab.syncCrosshairTime === 'function') window.ChartQuantLab.syncCrosshairTime(null);
-                    if (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.syncCrosshairTime === 'function') window.ChartQuantLabV2.syncCrosshairTime(null);
-                    if (window.ChartFormulaStudio && typeof window.ChartFormulaStudio.syncCrosshairTime === 'function') window.ChartFormulaStudio.syncCrosshairTime(null);
+                    const onOtherOsc = e.target && e.target.closest && e.target.closest('canvas.cql-v2-osc-cv, canvas.cfs-osc-cv, #cs-chart-canvas-box');
+                    if (!onOtherOsc) {
+                        if (window.ChartQuantLab && typeof window.ChartQuantLab.syncCrosshairTime === 'function') window.ChartQuantLab.syncCrosshairTime(null);
+                        if (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.syncCrosshairTime === 'function') window.ChartQuantLabV2.syncCrosshairTime(null);
+                        if (window.ChartFormulaStudio && typeof window.ChartFormulaStudio.syncCrosshairTime === 'function') window.ChartFormulaStudio.syncCrosshairTime(null);
+                    }
                 }
                 return;
             }
@@ -14665,8 +14671,7 @@
             const rect = cv.getBoundingClientRect();
             const padL = 8, padR = 54;
             const plotW = Math.max(20, rect.width - padL - padR);
-            const relX = e.clientX - rect.left - padL;
-            if (relX < 0 || relX > plotW) return;
+            const relX = Math.max(0, Math.min(plotW - 0.001, e.clientX - rect.left - padL));
             const total = arr.length;
             const win = Math.min(total, Math.max(25, winBars));
             const start = total - win;

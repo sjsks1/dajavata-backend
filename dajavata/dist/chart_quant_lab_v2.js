@@ -818,16 +818,17 @@
         // [v226 U9 / v230 P2-11] 60-bar Rolling Beta (β) & Annualized Jensen Alpha (α) vs active benchmark (holiday-dup safe)
         let beta60 = null, alphaAnnPct = null;
         if (benchEntry && benchEntry.size >= minBenchSize && !isIntradayTf && !isBtcSelf && n >= 25) {
+            const benchMap = benchEntry instanceof Map ? benchEntry : benchEntry.map;
             const winBA = Math.min(60, n - 1);
             const rS = [], rB = [];
-            // [v232 P1-10] Exact date-matched pairs with bounded calendar gap (no 1d stock vs 2d benchmark holiday regression mismatch)
+            // [v232 P1-10 / v236 C01] Exact date-matched pairs with bounded calendar gap using benchEntry.map
             const maxGapDays = isYearlyTf ? 400 : (isMonthlyTf ? 45 : (isWeeklyTf ? 14 : 5));
             const dayMs = (dk) => Date.parse(`${dk}T00:00:00Z`);
             let prevExactC = null, prevExactB = null, prevExactMs = NaN;
             for (let i = Math.max(0, n - winBA - 1); i < n; i++) {
                 const c1 = closes[i];
                 const d1 = dateKey(candles[i].time, isOverseas);
-                const exactB = d1 ? benchEntry.get(d1) : null;
+                const exactB = (d1 && benchMap) ? benchMap.get(d1) : null;
                 if (c1 > 0 && exactB != null && exactB > 0) {
                     const curMs = dayMs(d1);
                     if (prevExactC > 0 && prevExactB > 0 && Number.isFinite(prevExactMs) && Number.isFinite(curMs)) {
@@ -1558,21 +1559,24 @@
             return;
         }
         const e = state.enabled;
-        if (e.cvd) state.results.cvd = computeCVD(c);
-        if (e.pocket) state.results.pocket = computePocketPivot(c);
-        if (e.wyckoff) state.results.wyckoff = computeWyckoffVSA(c);
-        if (e.regime) state.results.regime = computeRegime(c);
-        if (e.weinstein) state.results.weinstein = computeWeinsteinMansfield(c, state.isOverseas);
-        if (e.tdseq) state.results.tdseq = computeTDSequential(c);
-        if (e.elliott) state.results.elliott = computeAutoElliott(c);
-        if (e.tpo) state.results.tpo = computeTPO(c);
-        if (e.kalman) state.results.kalman = computeKalman(c);
-        if (e.gaussian) state.results.gaussian = computeGaussianChannel(c);
-        if (e.kama) state.results.kama = computeKAMA(c);
-        if (e.ehlers) state.results.ehlers = computeEhlersLaguerre(c);
-        if (e.zscore) state.results.zscore = computeZScore(c);
-        if (e.turtle) state.results.turtle = computeDonchianTurtle(c);
-        if (e.polyvp) state.results.polyvp = computePolyRegVP(c);
+        const safeCalc = (key, fn) => {
+            try { state.results[key] = fn(); } catch (err) { state.results[key] = null; }
+        };
+        if (e.cvd) safeCalc('cvd', () => computeCVD(c));
+        if (e.pocket) safeCalc('pocket', () => computePocketPivot(c));
+        if (e.wyckoff) safeCalc('wyckoff', () => computeWyckoffVSA(c));
+        if (e.regime) safeCalc('regime', () => computeRegime(c));
+        if (e.weinstein) safeCalc('weinstein', () => computeWeinsteinMansfield(c, state.isOverseas));
+        if (e.tdseq) safeCalc('tdseq', () => computeTDSequential(c));
+        if (e.elliott) safeCalc('elliott', () => computeAutoElliott(c));
+        if (e.tpo) safeCalc('tpo', () => computeTPO(c));
+        if (e.kalman) safeCalc('kalman', () => computeKalman(c));
+        if (e.gaussian) safeCalc('gaussian', () => computeGaussianChannel(c));
+        if (e.kama) safeCalc('kama', () => computeKAMA(c));
+        if (e.ehlers) safeCalc('ehlers', () => computeEhlersLaguerre(c));
+        if (e.zscore) safeCalc('zscore', () => computeZScore(c));
+        if (e.turtle) safeCalc('turtle', () => computeDonchianTurtle(c));
+        if (e.polyvp) safeCalc('polyvp', () => computePolyRegVP(c));
 
         renderOscDrawer();
     }
@@ -2412,7 +2416,8 @@
             ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + plotH); ctx.stroke();
             ctx.restore();
 
-            const lbl = formatCandleTime(cBar.time, true);
+            const isBlindAxis = typeof document !== 'undefined' && document.body && document.body.classList.contains('tv2-replay-blind');
+            const lbl = isBlindAxis ? `#${startIdx + rel + 1}` : formatCandleTime(cBar.time, true);
             const clampedX = Math.max(padL + 26, Math.min(padL + plotW - 26, x));
             ctx.fillStyle = light ? '#475569' : '#94a3b8';
             ctx.fillText(lbl, clampedX, padT + plotH + 5);
@@ -2544,43 +2549,69 @@
     }
 
     let _xhairSyncRaf = 0;
-    function applySyncedCrosshairToOscs() {
+    function isBlindReplayActive() {
+        return typeof document !== 'undefined' && document.body && document.body.classList.contains('tv2-replay-blind');
+    }
+
+    function positionAndShowOscTip(tip, cv, meta, oId, relIdx, overrideMx = null) {
+        if (!tip || !meta) return;
+        if (relIdx < 0 || relIdx >= meta.slice.length) {
+            tip.style.display = 'none';
+            return;
+        }
+        const bar = meta.cSlice[relIdx];
+        const val = meta.slice[relIdx];
+        const tStr = isBlindReplayActive()
+            ? `Bar #${meta.startIdx + relIdx + 1}`
+            : (bar ? formatCandleTime(bar.time, false) : '');
+        const pxStr = bar ? fmtPx(num(bar.close)) : '';
+        tip.textContent = `${tStr} · ${fmtOscVal(oId, val)}${pxStr ? ` · 종가 ${pxStr}` : ''}`;
+        tip.style.display = 'block';
+        const hx = overrideMx != null
+            ? overrideMx
+            : (meta.padL + (meta.slice.length > 1 ? (relIdx / (meta.slice.length - 1)) * meta.plotW : meta.plotW * 0.5));
+        const tipW = tip.offsetWidth || 180;
+        const boxW = meta.cssW || (cv && cv.clientWidth) || 360;
+        const maxLeft = Math.max(6, boxW - tipW - 68);
+        const wantLeft = (hx > boxW * 0.55)
+            ? Math.max(6, hx - tipW - 10)
+            : Math.min(maxLeft, hx + 10);
+        tip.style.left = `${wantLeft.toFixed(1)}px`;
+    }
+
+    function applySyncedCrosshairToOscs(directHoverId = null, directRelIdx = -1, directMx = null) {
         const wrap = document.getElementById('cql-v2-osc-wrap');
         if (!wrap || wrap.style.display === 'none') return;
         const tVal = state.crosshairTime;
         const activeOsc = buildActiveOscList();
-        state._v2SyncDrawing = (tVal != null);
         activeOsc.forEach(o => {
-            const cv = wrap.querySelector(`canvas[data-osc-id="${o.id}"]`);
-            const tip = wrap.querySelector(`[data-osc-tip="${o.id}"]`);
-            const meta = state.oscMetaMap[o.id];
-            if (!cv || !meta) return;
-            if (tVal == null) {
-                drawOscCanvas(cv, meta.o, -1);
-                if (tip) tip.style.display = 'none';
-                return;
-            }
-            const relIdx = findRelIdxInSlice(meta.cSlice, tVal);
-            drawOscCanvas(cv, meta.o, relIdx);
-            if (tip) {
-                if (relIdx >= 0 && relIdx < meta.slice.length) {
-                    const bar = meta.cSlice[relIdx];
-                    const val = meta.slice[relIdx];
-                    const tStr = bar ? formatCandleTime(bar.time, false) : '';
-                    const pxStr = bar ? fmtPx(num(bar.close)) : '';
-                    tip.textContent = `${tStr} · ${fmtOscVal(o.id, val)}${pxStr ? ` · 종가 ${pxStr}` : ''}`;
-                    tip.style.display = 'block';
-                    const hx = meta.padL + (meta.slice.length > 1 ? (relIdx / (meta.slice.length - 1)) * meta.plotW : meta.plotW * 0.5);
-                    const tipW = tip.offsetWidth || 180;
-                    const maxLeft = Math.max(6, (meta.cssW || cv.clientWidth || 360) - tipW - 68);
-                    const wantLeft = (hx > (meta.cssW || 360) * 0.55)
-                        ? Math.max(6, hx - tipW - 10)
-                        : Math.min(maxLeft, hx + 10);
-                    tip.style.left = `${wantLeft.toFixed(1)}px`;
-                } else {
-                    tip.style.display = 'none';
+            try {
+                const cv = wrap.querySelector(`canvas[data-osc-id="${o.id}"]`);
+                const tip = wrap.querySelector(`[data-osc-tip="${o.id}"]`);
+                if (!cv) return;
+                let meta = state.oscMetaMap[o.id];
+                if (!meta || !meta.cSlice || !meta.cSlice.length) {
+                    drawOscCanvas(cv, o, -1);
+                    meta = state.oscMetaMap[o.id];
                 }
-            }
+                if (!meta) return;
+                if (directHoverId === o.id && directRelIdx >= 0) {
+                    state._v2SyncDrawing = false;
+                    drawOscCanvas(cv, o, directRelIdx);
+                    positionAndShowOscTip(tip, cv, state.oscMetaMap[o.id] || meta, o.id, directRelIdx, directMx);
+                    return;
+                }
+                if (tVal == null) {
+                    state._v2SyncDrawing = false;
+                    drawOscCanvas(cv, o, -1);
+                    if (tip) tip.style.display = 'none';
+                    return;
+                }
+                state._v2SyncDrawing = true;
+                const relIdx = findRelIdxInSlice(meta.cSlice, tVal);
+                drawOscCanvas(cv, o, relIdx);
+                positionAndShowOscTip(tip, cv, state.oscMetaMap[o.id] || meta, o.id, relIdx);
+            } catch (e) {}
         });
         state._v2SyncDrawing = false;
     }
@@ -2602,7 +2633,9 @@
         const startTxt = state.candles[startIdx] ? formatCandleTime(state.candles[startIdx].time, false) : '';
         const endTxt = state.candles[endIdx] ? formatCandleTime(state.candles[endIdx].time, false) : '';
         const barCnt = Math.max(0, endIdx - startIdx + 1);
-        const rangeLabel = startTxt && endTxt ? `${startTxt} ~ ${endTxt} · ${barCnt}봉` : `${barCnt}봉`;
+        const rangeLabel = isBlindReplayActive()
+            ? `🙈 블라인드 구간 · ${barCnt}봉`
+            : (startTxt && endTxt ? `${startTxt} ~ ${endTxt} · ${barCnt}봉` : `${barCnt}봉`);
 
         const hdrRange = wrap.querySelector('#cql-v2-osc-global-range');
         if (hdrRange) hdrRange.textContent = rangeLabel;
@@ -2614,9 +2647,12 @@
             const pill = wrap.querySelector(`[data-osc-range="${o.id}"]`);
             if (pill) pill.textContent = rangeLabel;
             const tip = wrap.querySelector(`[data-osc-tip="${o.id}"]`);
-            if (tip) tip.style.display = 'none';
+            if (tip && state.crosshairTime == null) tip.style.display = 'none';
             drawOscCanvas(cv, o, -1);
         });
+        if (state.crosshairTime != null) {
+            applySyncedCrosshairToOscs();
+        }
     }
 
     function scheduleOscRedraw() {
@@ -2668,7 +2704,9 @@
         const startTxt = state.candles[startIdx] ? formatCandleTime(state.candles[startIdx].time, false) : '';
         const endTxt = state.candles[endIdx] ? formatCandleTime(state.candles[endIdx].time, false) : '';
         const barCnt = Math.max(0, endIdx - startIdx + 1);
-        const rangeLabel = startTxt && endTxt ? `${startTxt} ~ ${endTxt} · ${barCnt}봉` : `${barCnt}봉`;
+        const rangeLabel = isBlindReplayActive()
+            ? `🙈 블라인드 구간 · ${barCnt}봉`
+            : (startTxt && endTxt ? `${startTxt} ~ ${endTxt} · ${barCnt}봉` : `${barCnt}봉`);
         const hCur = state.oscHeight;
 
         wrap.innerHTML = `
@@ -2781,42 +2819,39 @@
             });
         }
 
-        // Draw each oscillator canvas & bind interactive hover crosshair + tooltip
+        // Draw each oscillator canvas & bind interactive hover crosshair + sibling/main sync
         activeOsc.forEach(o => {
             const cv = wrap.querySelector(`canvas[data-osc-id="${o.id}"]`);
-            const tip = wrap.querySelector(`[data-osc-tip="${o.id}"]`);
             if (!cv) return;
             drawOscCanvas(cv, o, -1);
 
             cv.addEventListener('mousemove', (ev) => {
                 const meta = state.oscMetaMap[o.id];
                 if (!meta || !meta.slice.length) return;
+                if (_xhairSyncRaf) {
+                    cancelAnimationFrame(_xhairSyncRaf);
+                    _xhairSyncRaf = 0;
+                }
                 const rect = cv.getBoundingClientRect();
                 const mx = ev.clientX - rect.left;
                 const frac = Math.max(0, Math.min(1, (mx - meta.padL) / Math.max(1, meta.plotW)));
                 const relIdx = Math.round(frac * (meta.slice.length - 1));
-                drawOscCanvas(cv, meta.o, relIdx);
                 const bar = meta.cSlice[relIdx];
+                state.crosshairTime = bar ? bar.time : null;
+                applySyncedCrosshairToOscs(o.id, relIdx, mx);
                 try {
                     window.dispatchEvent(new CustomEvent('dajavata:osc-hover-time', {
                         detail: { time: bar ? bar.time : null, source: 'v2' }
                     }));
                 } catch (e) {}
-                if (tip) {
-                    const val = meta.slice[relIdx];
-                    const tStr = bar ? formatCandleTime(bar.time, false) : '';
-                    const pxStr = bar ? fmtPx(num(bar.close)) : '';
-                    tip.textContent = `${tStr} · ${fmtOscVal(o.id, val)}${pxStr ? ` · 종가 ${pxStr}` : ''}`;
-                    tip.style.display = 'block';
-                    const tipW = tip.offsetWidth || 180;
-                    const leftPos = Math.max(6, Math.min(rect.width - tipW - 64, mx + 12));
-                    tip.style.left = `${leftPos}px`;
-                }
             });
             cv.addEventListener('mouseleave', () => {
-                const meta = state.oscMetaMap[o.id];
-                if (meta) drawOscCanvas(cv, meta.o, -1);
-                if (tip) tip.style.display = 'none';
+                if (_xhairSyncRaf) {
+                    cancelAnimationFrame(_xhairSyncRaf);
+                    _xhairSyncRaf = 0;
+                }
+                state.crosshairTime = null;
+                applySyncedCrosshairToOscs();
                 try {
                     window.dispatchEvent(new CustomEvent('dajavata:osc-hover-time', {
                         detail: { time: null, source: 'v2' }
@@ -2824,6 +2859,9 @@
                 } catch (e) {}
             });
         });
+        if (state.crosshairTime != null) {
+            applySyncedCrosshairToOscs();
+        }
 
         if (!_oscResizeBound) {
             _oscResizeBound = true;
@@ -3150,7 +3188,7 @@
             state.visibleRange = null;
         }
         const prevOscIds = isReplayTick
-            ? Array.from(document.querySelectorAll('#cql-v2-osc-wrap canvas[data-v2-osc]')).map(el => el.getAttribute('data-v2-osc')).join(',')
+            ? Array.from(document.querySelectorAll('#cql-v2-osc-wrap canvas[data-osc-id]')).map(el => el.getAttribute('data-osc-id')).join(',')
             : '';
         recomputeAll();
         if (isReplayTick && prevOscIds && !state.oscHidden) {

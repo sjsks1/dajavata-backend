@@ -1228,7 +1228,8 @@
     // =========================================================================
     function computeQuickIndicatorsAt(candles, barTime) {
         if (!Array.isArray(candles) || !candles.length) return {};
-        const idx = candles.findIndex(c => String(c.time) === String(barTime));
+        const targetK = normLegendTimeKey(barTime);
+        const idx = candles.findIndex(c => normLegendTimeKey(c.time) === targetK);
         const end = idx >= 0 ? idx : candles.length - 1;
         const calcSma = (n) => {
             if (end + 1 < n) return null;

@@ -2662,12 +2662,31 @@
 
     function findIndexByTime(timeVal) {
         if (timeVal == null || !state.candles.length) return -1;
-        const norm = (t) => (t && typeof t === 'object' && t.year)
-            ? `${t.year}-${String(t.month).padStart(2, '0')}-${String(t.day).padStart(2, '0')}`
-            : String(t);
+        const norm = (t) => {
+            if (typeof t === 'number' && Number.isFinite(t)) return t > 1e12 ? Math.floor(t / 1000) : Math.floor(t);
+            if (t && typeof t === 'object' && t.year) {
+                return `${t.year}-${String(t.month).padStart(2, '0')}-${String(t.day).padStart(2, '0')}`;
+            }
+            return String(t || '').slice(0, 10);
+        };
         const target = norm(timeVal);
         for (let i = state.candles.length - 1; i >= 0; i--) {
             if (norm(state.candles[i].time) === target) return i;
+        }
+        // [v236 C03] Causal <= fallback for higher-TF MTF / cross-market hover sync
+        if (typeof target === 'number') {
+            for (let i = state.candles.length - 1; i >= 0; i--) {
+                const k = norm(state.candles[i].time);
+                if (typeof k === 'number' && k <= target) return i;
+            }
+        } else if (typeof target === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(target)) {
+            for (let i = state.candles.length - 1; i >= 0; i--) {
+                const bt = state.candles[i].time;
+                const bk = typeof bt === 'number'
+                    ? new Date((bt > 1e12 ? bt : bt * 1000) + 9 * 3600 * 1000).toISOString().slice(0, 10)
+                    : String(norm(bt)).slice(0, 10);
+                if (bk && bk <= target) return i;
+            }
         }
         return -1;
     }
@@ -2824,17 +2843,6 @@
             try { updateLegendLiveReadout(tVal); } catch (e) {}
             try { renderSignalHoverTip(tVal); } catch (e) {}
             try {
-                if (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.syncCrosshairTime === 'function') {
-                    window.ChartQuantLabV2.syncCrosshairTime(tVal);
-                }
-            } catch (e) {}
-            try {
-                if (state.chartRef && state.seriesRef && typeof state.chartRef.setCrosshairPosition === 'function') {
-                    if (bar) state.chartRef.setCrosshairPosition(bar.close, bar.time, state.seriesRef);
-                    else if (typeof state.chartRef.clearCrosshairPosition === 'function') state.chartRef.clearCrosshairPosition();
-                }
-            } catch (e) {}
-            try {
                 window.dispatchEvent(new CustomEvent('dajavata:osc-hover-time', { detail: { time: tVal, price: bar ? bar.close : null, source: 'cfs' } }));
             } catch (e) {}
         };
@@ -2843,8 +2851,7 @@
                 const r = cv.getBoundingClientRect();
                 const padL = 8, padR = 58;
                 const plotW = Math.max(20, r.width - padL - padR);
-                const relX = e.clientX - r.left - padL;
-                if (relX < 0 || relX > plotW) return;
+                const relX = Math.max(0, Math.min(plotW - 0.001, e.clientX - r.left - padL));
                 const { start, end } = getOscSliceBounds();
                 const cnt = Math.max(1, end - start + 1);
                 const idx = Math.max(start, Math.min(end, start + Math.floor((relX / plotW) * cnt)));

@@ -12806,30 +12806,36 @@
             } catch (sce) {}
         }
         if (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.onCandlesLoaded === 'function') {
-            window.ChartQuantLabV2.onCandlesLoaded(
-                dataset.candles,
-                stock,
-                dataset.isOverseas,
-                actualTfLoaded,
-                state.currentDatasetMeta
-            );
+            try {
+                window.ChartQuantLabV2.onCandlesLoaded(
+                    dataset.candles,
+                    stock,
+                    dataset.isOverseas,
+                    actualTfLoaded,
+                    state.currentDatasetMeta
+                );
+            } catch (e) {}
         }
         if (window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.onCandlesLoaded === 'function') {
-            window.ChartQuantLabV3.onCandlesLoaded(
-                dataset.candles,
-                stock,
-                dataset.isOverseas,
-                actualTfLoaded,
-                state.currentDatasetMeta
-            );
+            try {
+                window.ChartQuantLabV3.onCandlesLoaded(
+                    dataset.candles,
+                    stock,
+                    dataset.isOverseas,
+                    actualTfLoaded,
+                    state.currentDatasetMeta
+                );
+            } catch (e) {}
         }
         if (window.ChartFormulaStudio && typeof window.ChartFormulaStudio.onCandlesLoaded === 'function') {
-            window.ChartFormulaStudio.onCandlesLoaded(
-                dataset.candles,
-                stock,
-                dataset.isOverseas,
-                actualTfLoaded
-            );
+            try {
+                window.ChartFormulaStudio.onCandlesLoaded(
+                    dataset.candles,
+                    stock,
+                    dataset.isOverseas,
+                    actualTfLoaded
+                );
+            } catch (e) {}
         }
 
         // [C-01, H-04, U-02] 실제 캔들 분석 완료 후 후보/대기 상태를 '✓ 실측 검증'으로 업그레이드 & 고정 대표 문구 제거
@@ -18346,16 +18352,16 @@
                 }
             }
             if (window.ChartQuantLab && typeof window.ChartQuantLab.onCandlesLoaded === 'function' && state.currentStock) {
-                window.ChartQuantLab.onCandlesLoaded(full, state.currentStock, isOverseasStock(state.currentStock.code, state.currentStock.market), state.activeTimeframe, state.currentDatasetMeta);
+                try { window.ChartQuantLab.onCandlesLoaded(full, state.currentStock, isOverseasStock(state.currentStock.code, state.currentStock.market), state.activeTimeframe, state.currentDatasetMeta); } catch (e) {}
             }
             if (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.onCandlesLoaded === 'function' && state.currentStock) {
-                window.ChartQuantLabV2.onCandlesLoaded(full, state.currentStock, isOverseasStock(state.currentStock.code, state.currentStock.market), state.activeTimeframe, state.currentDatasetMeta);
+                try { window.ChartQuantLabV2.onCandlesLoaded(full, state.currentStock, isOverseasStock(state.currentStock.code, state.currentStock.market), state.activeTimeframe, state.currentDatasetMeta); } catch (e) {}
             }
             if (window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.onCandlesLoaded === 'function' && state.currentStock) {
-                window.ChartQuantLabV3.onCandlesLoaded(full, state.currentStock, isOverseasStock(state.currentStock.code, state.currentStock.market), state.activeTimeframe, state.currentDatasetMeta);
+                try { window.ChartQuantLabV3.onCandlesLoaded(full, state.currentStock, isOverseasStock(state.currentStock.code, state.currentStock.market), state.activeTimeframe, state.currentDatasetMeta); } catch (e) {}
             }
             if (window.ChartFormulaStudio && typeof window.ChartFormulaStudio.onCandlesLoaded === 'function' && state.currentStock) {
-                window.ChartFormulaStudio.onCandlesLoaded(full, state.currentStock, isOverseasStock(state.currentStock.code, state.currentStock.market), state.activeTimeframe);
+                try { window.ChartFormulaStudio.onCandlesLoaded(full, state.currentStock, isOverseasStock(state.currentStock.code, state.currentStock.market), state.activeTimeframe); } catch (e) {}
             }
             if (state.splitMtfEnabled) {
                 renderSplitMtfChart();
@@ -18487,16 +18493,16 @@
             try { state.stoplossLineSeries.setData([]); } catch (e) {}
         }
         if (window.ChartQuantLab && typeof window.ChartQuantLab.onCandlesLoaded === 'function' && state.currentStock) {
-            window.ChartQuantLab.onCandlesLoaded(slice, state.currentStock, isOverseasStock(state.currentStock.code, state.currentStock.market), state.activeTimeframe, state.currentDatasetMeta);
+            try { window.ChartQuantLab.onCandlesLoaded(slice, state.currentStock, isOverseasStock(state.currentStock.code, state.currentStock.market), state.activeTimeframe, state.currentDatasetMeta); } catch (e) {}
         }
         if (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.onCandlesLoaded === 'function' && state.currentStock) {
-            window.ChartQuantLabV2.onCandlesLoaded(slice, state.currentStock, isOverseasStock(state.currentStock.code, state.currentStock.market), state.activeTimeframe, state.currentDatasetMeta, { isReplayTick: true });
+            try { window.ChartQuantLabV2.onCandlesLoaded(slice, state.currentStock, isOverseasStock(state.currentStock.code, state.currentStock.market), state.activeTimeframe, state.currentDatasetMeta, { isReplayTick: true }); } catch (e) {}
         }
         if (window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.onCandlesLoaded === 'function' && state.currentStock) {
-            window.ChartQuantLabV3.onCandlesLoaded(slice, state.currentStock, isOverseasStock(state.currentStock.code, state.currentStock.market), state.activeTimeframe, state.currentDatasetMeta, { isReplayTick: true });
+            try { window.ChartQuantLabV3.onCandlesLoaded(slice, state.currentStock, isOverseasStock(state.currentStock.code, state.currentStock.market), state.activeTimeframe, state.currentDatasetMeta, { isReplayTick: true }); } catch (e) {}
         }
         if (window.ChartFormulaStudio && typeof window.ChartFormulaStudio.onCandlesLoaded === 'function' && state.currentStock) {
-            window.ChartFormulaStudio.onCandlesLoaded(slice, state.currentStock, isOverseasStock(state.currentStock.code, state.currentStock.market), state.activeTimeframe, { isReplayTick: true });
+            try { window.ChartFormulaStudio.onCandlesLoaded(slice, state.currentStock, isOverseasStock(state.currentStock.code, state.currentStock.market), state.activeTimeframe, { isReplayTick: true }); } catch (e) {}
         }
         if (state.currentStock) {
             renderStockHeader(state.currentStock, { candles: slice, lastCandleClose: lastC ? lastC.close : null, isOverseas: isUsStockSafe(state.currentStock) });
@@ -21271,20 +21277,51 @@
                 const det = _oscPendingDetail || { time: null, source: '' };
                 const tVal = det.time != null ? det.time : null;
                 const src = String(det.source || '');
+                let matchedMainTime = tVal;
                 try {
                     if (state.chartInstance && state.candlestickSeries) {
                         state._syncingOscXhair = true;
                         try {
                             if (tVal != null && typeof state.chartInstance.setCrosshairPosition === 'function') {
                                 const ds = state.currentCandles;
-                                const hit = Array.isArray(ds) ? ds.find(c => String(c.time) === String(tVal)) : null;
-                                if (hit) state.chartInstance.setCrosshairPosition(Number(hit.close) || 0, hit.time, state.candlestickSeries);
+                                const normT = (t) => {
+                                    if (typeof t === 'number' && Number.isFinite(t)) return t > 1e12 ? Math.floor(t / 1000) : Math.floor(t);
+                                    if (t && typeof t === 'object' && t.year) return `${t.year}-${String(t.month).padStart(2, '0')}-${String(t.day).padStart(2, '0')}`;
+                                    return String(t || '').slice(0, 10);
+                                };
+                                const targetK = normT(tVal);
+                                let hit = null;
+                                if (Array.isArray(ds) && ds.length) {
+                                    for (let i = ds.length - 1; i >= 0; i--) {
+                                        if (normT(ds[i].time) === targetK) { hit = ds[i]; break; }
+                                    }
+                                    if (!hit) {
+                                        if (typeof targetK === 'number') {
+                                            for (let i = ds.length - 1; i >= 0; i--) {
+                                                const k = normT(ds[i].time);
+                                                if (typeof k === 'number' && k <= targetK) { hit = ds[i]; break; }
+                                            }
+                                        } else if (typeof targetK === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(targetK)) {
+                                            for (let i = ds.length - 1; i >= 0; i--) {
+                                                const dk = typeof timeToDayStr === 'function' ? timeToDayStr(ds[i].time) : String(normT(ds[i].time)).slice(0, 10);
+                                                if (dk && dk <= targetK) { hit = ds[i]; break; }
+                                            }
+                                        }
+                                    }
+                                }
+                                if (hit) {
+                                    matchedMainTime = hit.time;
+                                    state.chartInstance.setCrosshairPosition(Number(hit.close) || 0, hit.time, state.candlestickSeries);
+                                }
                             } else if (tVal == null && typeof state.chartInstance.clearCrosshairPosition === 'function') {
                                 state.chartInstance.clearCrosshairPosition();
                             }
                         } finally {
                             state._syncingOscXhair = false;
                         }
+                    }
+                    if (state.splitMtfEnabled && state.splitMtfChart && state.splitMtfSeries && !state._syncingSplitXhair) {
+                        syncCrosshairToSplitMtf(tVal != null ? matchedMainTime : null);
                     }
                 } catch (e) {}
                 if (src !== 'v1' && window.ChartQuantLab && typeof window.ChartQuantLab.syncCrosshairTime === 'function') {

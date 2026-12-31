@@ -752,10 +752,13 @@
         state.results = Object.create(null);
         const c = state.candles;
         if (!c || c.length < 20) return;
-        if (state.enabled.st_ai) state.results.st_ai = computeSuperTrendAI(c);
-        if (state.enabled.tl_breaks) state.results.tl_breaks = computeTrendlinesWithBreaks(c);
-        if (state.enabled.ssl_hybrid) state.results.ssl_hybrid = computeSSLHybrid(c);
-        if (state.enabled.brk_prob) state.results.brk_prob = computeBreakoutProbability(c);
+        const safeV3 = (key, fn) => {
+            try { state.results[key] = fn(); } catch (err) { state.results[key] = null; }
+        };
+        if (state.enabled.st_ai) safeV3('st_ai', () => computeSuperTrendAI(c));
+        if (state.enabled.tl_breaks) safeV3('tl_breaks', () => computeTrendlinesWithBreaks(c));
+        if (state.enabled.ssl_hybrid) safeV3('ssl_hybrid', () => computeSSLHybrid(c));
+        if (state.enabled.brk_prob) safeV3('brk_prob', () => computeBreakoutProbability(c));
     }
 
     function triggerRedraw() {
