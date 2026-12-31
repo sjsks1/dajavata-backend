@@ -3006,7 +3006,7 @@
         };
 
         setInterval(() => {
-            if (!isScannerVisible()) return;
+            if (document.hidden || !isScannerVisible()) return;
             observeList();
             if (!document.getElementById('cwp-inline-ctrl')) mountWorkspaceInlineControls();
             if (!document.getElementById('cwp-flag-bar')) mountFlagFilterBar();

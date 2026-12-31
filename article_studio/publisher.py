@@ -1068,8 +1068,9 @@ def delete_post(category: str, post_id: str, push_to_github: bool = True) -> Dic
     static_idx_rel = f"dajavata/dist/{meta['static_dir']}/index.html"
     idx_html = render_static_index_html(category, new_posts)
     for base in target_bases:
-        p_file = base / static_post_rel
-        if p_file.is_file():
+        static_root = (base / "dajavata/dist" / meta["static_dir"]).resolve()
+        p_file = (base / static_post_rel).resolve()
+        if p_file.is_relative_to(static_root) and p_file.is_file():
             p_file.unlink()
         _atomic_write_text(base / static_idx_rel, idx_html)
         remove_urls = [f"https://dajavata.com/{meta['static_dir']}/{post_id}"]

@@ -3732,7 +3732,7 @@
             let currentAsset = initialParams.assetType || 'krx'; // 'krx', 'us', 'futures', 'crypto', 'custom'
 
             const fmtHandoffPx = (v) => {
-                if (v === '' || !Number.isFinite(Number(v))) return '-';
+                if (v == null || v === '' || !Number.isFinite(Number(v))) return '-';
                 const n = Number(v);
                 if (initialParams.currency === 'USD') {
                     return `$${n.toLocaleString(undefined, { minimumFractionDigits: n < 1 ? 4 : 2, maximumFractionDigits: n < 1 ? 4 : 2 })}`;
@@ -6888,6 +6888,100 @@
                     </div>
                 </div>
             `;
+
+            // [v234 B13 + UP-04] 블라인드 리플레이 복기 아카이브 (실전 매매일지 통계와 100% 분리)
+            try {
+                const allTabEl = container.querySelector('#tab-all-journal');
+                if (allTabEl && !allTabEl.querySelector('#tw-debrief-archive')) {
+                    const renderDebriefArchive = (blindOnly = false) => {
+                        let rawList = [];
+                        try {
+                            const parsed = JSON.parse(localStorage.getItem('dajavata_replay_debrief_v1') || '[]');
+                            if (Array.isArray(parsed)) rawList = parsed;
+                        } catch (e) {}
+                        const shown = blindOnly ? rawList.filter(x => x && x.isBlind) : rawList;
+                        let panel = allTabEl.querySelector('#tw-debrief-archive');
+                        if (!panel) {
+                            panel = document.createElement('details');
+                            panel.id = 'tw-debrief-archive';
+                            panel.className = 'tw-debrief-panel';
+                            if (rawList.length > 0) panel.open = true;
+                            allTabEl.appendChild(panel);
+                        }
+                        const escD = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+                        panel.innerHTML = `
+                            <summary style="cursor:pointer; font-weight:800; font-size:13px; display:flex; align-items:center; justify-content:space-between; gap:8px; list-style:none;">
+                                <span>🧠 블라인드·리플레이 복기 아카이브 <strong style="color:#38bdf8;">(${rawList.length}건)</strong> <span style="font-size:11px; font-weight:600; opacity:0.78;">· 실전 매매 통계 완전 분리</span></span>
+                                <span style="font-size:11px; opacity:0.72;">펼치기/접기 ▾</span>
+                            </summary>
+                            <div style="margin-top:10px;">
+                                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:6px;">
+                                    <span style="font-size:11.5px; opacity:0.82;">차트 스캐너 바 리플레이 종료 리포트에서 <b>[🗂️ 복기 카드 로컬 저장]</b>한 연습 기록입니다.</span>
+                                    <button type="button" class="tw-btn-sm ${blindOnly ? 'primary' : ''}" id="tw-debrief-blind-filter">${blindOnly ? '🙈 블라인드만 보기 ON' : '🙈 블라인드만 보기'}</button>
+                                </div>
+                                ${shown.length === 0 ? `<div style="padding:14px; text-align:center; font-size:12px; opacity:0.72;">${rawList.length ? '블라인드 모드로 저장된 복기 카드가 없습니다.' : '저장된 리플레이 복기 카드가 없습니다. 차트 스캐너에서 바 리플레이를 마친 뒤 [복기 카드 로컬 저장]을 눌러보세요.'}</div>` : shown.slice(0, 20).map(item => `
+                                    <div class="tw-debrief-card" data-debrief-id="${escD(item.id)}">
+                                        <div style="min-width:200px; flex:1;">
+                                            <div style="font-weight:800; font-size:12.5px;">
+                                                ${escD(item.name || item.code || '리플레이 종목')} <span style="font-family:monospace; font-size:11px; opacity:0.75;">${escD(item.code)}</span>
+                                                <span style="font-size:10.5px; padding:1px 6px; border-radius:999px; border:1px solid rgba(56,189,248,0.4); margin-left:4px;">${escD(item.tf || '1D')}</span>
+                                                ${item.isBlind ? '<span style="font-size:10.5px; padding:1px 6px; border-radius:999px; background:rgba(139,92,246,0.2); color:#a78bfa; margin-left:4px;">🙈 블라인드</span>' : ''}
+                                            </div>
+                                            <div style="font-size:11px; opacity:0.8; margin-top:3px;">
+                                                커서 <code>${escD(item.cursorTime || '-')}</code> · 미래 <b>${Number(item.excludedFutureBars || 0)}봉</b> 차단${item.cmpName ? ` · 비교 ${escD(item.cmpName)}${item.cmpDate ? `(${escD(item.cmpDate)})` : ''}` : ''} · 저장 ${escD(item.savedAt || '')}
+                                            </div>
+                                            <div style="font-size:11.5px; margin-top:3px; font-weight:700;">
+                                                ${Number(item.trades || 0)}회 · 승률 ${Number(item.winRate || 0).toFixed(1)}% · 누적 <span class="${Number(item.realizedPct || 0) >= 0 ? 'tw-pos' : 'tw-neg'}">${Number(item.realizedPct || 0) >= 0 ? '+' : ''}${Number(item.realizedPct || 0).toFixed(2)}%</span> · MDD -${Number(item.maxDd || 0).toFixed(2)}%
+                                            </div>
+                                        </div>
+                                        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                                            ${item.code ? `<button type="button" class="tw-btn-sm" data-debrief-chart="${escD(item.code)}" data-debrief-name="${escD(item.name || item.code)}" data-debrief-tf="${escD(item.tf || '1D')}">📈 차트</button>` : ''}
+                                            <button type="button" class="tw-btn-sm" data-debrief-copy="${escD(item.id)}">📋 복사</button>
+                                            <button type="button" class="tw-btn-sm" data-debrief-del="${escD(item.id)}" aria-label="복기 카드 삭제">✕</button>
+                                        </div>
+                                    </div>
+                                `).join('')}
+                            </div>
+                        `;
+                        const fBtn = panel.querySelector('#tw-debrief-blind-filter');
+                        if (fBtn) fBtn.addEventListener('click', () => renderDebriefArchive(!blindOnly));
+                        panel.querySelectorAll('[data-debrief-chart]').forEach(btn => {
+                            btn.addEventListener('click', () => {
+                                const cd = btn.getAttribute('data-debrief-chart');
+                                const nm = btn.getAttribute('data-debrief-name') || cd;
+                                const tf = btn.getAttribute('data-debrief-tf') || '1D';
+                                if (typeof window.openInDajavataScanner === 'function') {
+                                    window.openInDajavataScanner(cd, nm, { timeframe: tf });
+                                }
+                            });
+                        });
+                        panel.querySelectorAll('[data-debrief-copy]').forEach(btn => {
+                            btn.addEventListener('click', async () => {
+                                const id = btn.getAttribute('data-debrief-copy');
+                                const hit = rawList.find(x => String(x && x.id) === String(id));
+                                if (!hit) return;
+                                const md = `### 🧠 DAJAVATA 리플레이 복기 — ${hit.name} (${hit.code})
+- 기준 시각: ${hit.cursorTime} (${hit.tf}) · 미래 ${hit.excludedFutureBars}봉 차단${hit.isBlind ? ' · 블라인드 ON' : ''}
+- 성과: ${hit.trades}회 · 승률 ${hit.winRate}% · 누적 ${hit.realizedPct >= 0 ? '+' : ''}${hit.realizedPct}% · MDD -${hit.maxDd}%`;
+                                try {
+                                    await navigator.clipboard.writeText(md);
+                                    btn.textContent = '✓ 복사됨';
+                                    setTimeout(() => { btn.textContent = '📋 복사'; }, 1200);
+                                } catch (e) {}
+                            });
+                        });
+                        panel.querySelectorAll('[data-debrief-del]').forEach(btn => {
+                            btn.addEventListener('click', () => {
+                                const id = btn.getAttribute('data-debrief-del');
+                                const next = rawList.filter(x => String(x && x.id) !== String(id));
+                                try { localStorage.setItem('dajavata_replay_debrief_v1', JSON.stringify(next)); } catch (e) {}
+                                renderDebriefArchive(blindOnly);
+                            });
+                        });
+                    };
+                    renderDebriefArchive(false);
+                }
+            } catch (e) {}
 
             // 탭 상태 동기화 및 탭 이벤트
             const activeTabId = options.activeTab || this.currentJournalTab || 'tab-all-journal';

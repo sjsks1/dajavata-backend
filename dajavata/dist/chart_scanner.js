@@ -18,6 +18,94 @@
 (function () {
     'use strict';
 
+    // [v234 B01 + B02 + UP-01] 공용 시장별·주기별(1D/1W/1M/1Y) 봉 마감 확정 시각 엔진 (스캐너·멀티차트·리플레이 즉시 공용)
+    const DajavataCausalClock = window.DajavataCausalClock || (window.DajavataCausalClock = (() => {
+        const getUsCloseUtcHour = (yr, mo1, day) => {
+            if (mo1 < 3 || mo1 > 11) return 21;
+            if (mo1 > 3 && mo1 < 11) return 20;
+            const firstDow = new Date(Date.UTC(yr, mo1 - 1, 1)).getUTCDay();
+            if (mo1 === 3) {
+                const secondSun = 1 + ((7 - firstDow) % 7) + 7;
+                return day >= secondSun ? 20 : 21;
+            }
+            const firstSun = 1 + ((7 - firstDow) % 7);
+            return day < firstSun ? 20 : 21;
+        };
+        const detectMarketKind = (code, isOvHint) => {
+            const sym = String(code || '').trim().toUpperCase();
+            if (sym.startsWith('KRW-')) return 'CRYPTO';
+            if (typeof isOvHint === 'boolean') return isOvHint ? 'US' : 'KR';
+            if (/^[0-9][0-9A-Z]{5}$/.test(sym)) return 'KR';
+            if (typeof window.dajavataIsUsStock === 'function') return window.dajavataIsUsStock(sym) ? 'US' : 'KR';
+            return 'US';
+        };
+        const toDayStr = (t) => {
+            if (t == null) return '';
+            if (typeof t === 'string') return t.slice(0, 10);
+            if (typeof t === 'number' && Number.isFinite(t)) {
+                const ms = t > 1e11 ? t : t * 1000;
+                return new Date(ms).toISOString().slice(0, 10);
+            }
+            if (typeof t === 'object' && t.year) {
+                return `${t.year}-${String(t.month).padStart(2, '0')}-${String(t.day).padStart(2, '0')}`;
+            }
+            return String(t).slice(0, 10);
+        };
+        const toEpochSec = (t) => {
+            if (t == null) return NaN;
+            if (typeof t === 'number') return t > 1e11 ? Math.floor(t / 1000) : t;
+            const ds = toDayStr(t);
+            if (ds.length >= 10) {
+                const parsed = Date.parse(`${ds}T00:00:00Z`);
+                if (Number.isFinite(parsed)) return Math.floor(parsed / 1000);
+            }
+            const parsed2 = Date.parse(String(t));
+            return Number.isFinite(parsed2) ? Math.floor(parsed2 / 1000) : NaN;
+        };
+        const getMarketBarSettleTs = (dayOrTime, mkt, barTf) => {
+            const s = toDayStr(dayOrTime);
+            if (s.length < 10) return 0;
+            const yr = Number(s.slice(0, 4));
+            const mo1 = Number(s.slice(5, 7));
+            const dy = Number(s.slice(8, 10));
+            if (!Number.isFinite(yr) || !Number.isFinite(mo1) || !Number.isFinite(dy)) return 0;
+            const tfNorm = String(barTf || '1D').trim();
+            if (tfNorm === '1W') {
+                const baseMs = Date.UTC(yr, mo1 - 1, dy);
+                const dow = new Date(baseMs).getUTCDay();
+                const isoDow = dow === 0 ? 7 : dow;
+                const friDate = new Date(baseMs + (5 - isoDow) * 86400 * 1000);
+                const fY = friDate.getUTCFullYear();
+                const fM = friDate.getUTCMonth() + 1;
+                const fD = friDate.getUTCDate();
+                if (mkt === 'US') return Math.floor(Date.UTC(fY, fM - 1, fD, getUsCloseUtcHour(fY, fM, fD), 0, 0) / 1000);
+                if (mkt === 'CRYPTO') return Math.floor(Date.UTC(fY, fM - 1, fD, 0, 0, 0) / 1000) + 3 * 86400;
+                return Math.floor(Date.UTC(fY, fM - 1, fD, 6, 30, 0) / 1000);
+            }
+            if (tfNorm === '1M') {
+                const lastDay = new Date(Date.UTC(yr, mo1, 0)).getUTCDate();
+                if (mkt === 'US') return Math.floor(Date.UTC(yr, mo1 - 1, lastDay, getUsCloseUtcHour(yr, mo1, lastDay), 0, 0) / 1000);
+                if (mkt === 'CRYPTO') return Math.floor(Date.UTC(yr, mo1, 1, 0, 0, 0) / 1000);
+                return Math.floor(Date.UTC(yr, mo1 - 1, lastDay, 6, 30, 0) / 1000);
+            }
+            if (tfNorm === '1Y') {
+                if (mkt === 'US') return Math.floor(Date.UTC(yr, 11, 31, 21, 0, 0) / 1000);
+                if (mkt === 'CRYPTO') return Math.floor(Date.UTC(yr + 1, 0, 1, 0, 0, 0) / 1000);
+                return Math.floor(Date.UTC(yr, 11, 31, 6, 30, 0) / 1000);
+            }
+            if (mkt === 'US') return Math.floor(Date.UTC(yr, mo1 - 1, dy, getUsCloseUtcHour(yr, mo1, dy), 0, 0) / 1000);
+            if (mkt === 'CRYPTO') return Math.floor(Date.UTC(yr, mo1 - 1, dy, 0, 0, 0) / 1000) + 86400;
+            return Math.floor(Date.UTC(yr, mo1 - 1, dy, 6, 30, 0) / 1000);
+        };
+        const getCrossDailyTolSec = (barTf) => {
+            if (barTf === '1W') return 86400 * 10;
+            if (barTf === '1M') return 86400 * 35;
+            if (barTf === '1Y') return 86400 * 370;
+            return 86400 * 5;
+        };
+        return { getUsCloseUtcHour, detectMarketKind, toDayStr, toEpochSec, getMarketBarSettleTs, getCrossDailyTolSec };
+    })());
+
     // -------------------------------------------------------------
     // 1. 타임프레임(주기) 정의 (총 15종)
     // -------------------------------------------------------------
@@ -10197,32 +10285,9 @@
             });
             compPointsTs.sort((a, b) => a.ts - b.ts);
 
-            // [v233 A01 + U01] 시장별 정규장 확정 시각 기반 인과 매칭 (KR 15:30 KST / US 16:00 ET DST / Upbit D+1 09:00 KST)
-            const getUsCloseUtcHour = (yr, mo1, day) => {
-                // US DST (2007+): 2nd Sunday of March ~ 1st Sunday of November -> EDT (20:00 UTC), else EST (21:00 UTC)
-                if (mo1 < 3 || mo1 > 11) return 21;
-                if (mo1 > 3 && mo1 < 11) return 20;
-                const firstDow = new Date(Date.UTC(yr, mo1 - 1, 1)).getUTCDay();
-                if (mo1 === 3) {
-                    const secondSun = 1 + ((7 - firstDow) % 7) + 7;
-                    return day >= secondSun ? 20 : 21;
-                }
-                const firstSun = 1 + ((7 - firstDow) % 7);
-                return day < firstSun ? 20 : 21;
-            };
-            const getMarketSettleTs = (dayStr, mkt) => {
-                const s = String(dayStr || '').slice(0, 10);
-                if (s.length < 10) return 0;
-                const yr = Number(s.slice(0, 4));
-                const mo1 = Number(s.slice(5, 7));
-                const dy = Number(s.slice(8, 10));
-                if (!Number.isFinite(yr) || !Number.isFinite(mo1) || !Number.isFinite(dy)) return 0;
-                if (mkt === 'US') return Math.floor(Date.UTC(yr, mo1 - 1, dy, getUsCloseUtcHour(yr, mo1, dy), 0, 0) / 1000);
-                if (mkt === 'CRYPTO') return Math.floor(Date.UTC(yr, mo1 - 1, dy, 0, 0, 0) / 1000) + 86400;
-                return Math.floor(Date.UTC(yr, mo1 - 1, dy, 6, 30, 0) / 1000); // KRX 15:30 KST = 06:30 UTC
-            };
+            const causalClock = DajavataCausalClock;
 
-            // 미래 봉 참조 원천 차단(pt.ts <= targetTs) + 동일 비교 봉 중복 사용 차단 (#07 / v233 A01)
+            // 미래 봉 참조 원천 차단(pt.ts <= targetTs) + 동일 비교 봉 중복 사용 차단 (#07 / v233 A01 / v234 B01)
             const baseCandles = state.currentCandles;
             const matched = [];
             const usedCompTs = new Set();
@@ -10239,11 +10304,11 @@
             const compPointsSettle = isCrossMarketDaily
                 ? Array.from(compByDate.entries()).map(([dKey, cl]) => ({
                     dateStr: dKey,
-                    settleTs: getMarketSettleTs(dKey, compMarketKind),
+                    settleTs: causalClock.getMarketBarSettleTs(dKey, compMarketKind, tf),
                     close: cl
                 })).filter(pt => pt.settleTs > 0 && pt.close > 0).sort((a, b) => a.settleTs - b.settleTs)
                 : [];
-            const crossDailyTolSec = tf === '1W' ? (86400 * 10) : ((tf === '1M' || tf === '1Y') ? (86400 * 35) : (86400 * 5));
+            const crossDailyTolSec = causalClock.getCrossDailyTolSec(tf);
             const maxTolSec = isCrossMarketIntra ? (86400 * 4) : (isIntraTf ? (tfMinutes * 60) : (tf === '1W' ? 86400 * 6 : ((tf === '1M' || tf === '1Y') ? 86400 * 3 : 0)));
             let compIdx = 0;
             let compSettleIdx = 0;
@@ -10255,15 +10320,11 @@
                 let compDateStr = null;
                 let baseSettleTs = null;
                 let isCarriedForward = false;
-                const targetTs = typeof c.time === 'number'
-                    ? Number(c.time)
-                    : Math.floor(new Date(String(c.time).slice(0, 10) + 'T00:00:00Z').getTime() / 1000);
+                const targetTs = causalClock.toEpochSec(c.time);
 
                 if (isCrossMarketDaily && compPointsSettle.length > 0) {
-                    const baseDayStr = typeof c.time === 'string'
-                        ? c.time.slice(0, 10)
-                        : new Date(Number(c.time) * 1000).toISOString().slice(0, 10);
-                    baseSettleTs = getMarketSettleTs(baseDayStr, mainMarketKind);
+                    const baseDayStr = causalClock.toDayStr(c.time);
+                    baseSettleTs = causalClock.getMarketBarSettleTs(baseDayStr, mainMarketKind, tf);
                     while (compSettleIdx + 1 < compPointsSettle.length && compPointsSettle[compSettleIdx + 1].settleTs <= baseSettleTs) {
                         compSettleIdx++;
                     }
@@ -13082,6 +13143,12 @@
         const mtfTrendStripHtml = compute3TfTrendStripHtml(stock, dataset);
         const sizeMeta = getStockSizeMeta(stock);
         const dsMeta = state.currentDatasetMeta || {};
+        const _handoffCtxNow = (window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.getHandoffContext === 'function')
+            ? window.DajavataWorkspaceUX.getHandoffContext()
+            : null;
+        const _handoffRetHtml = (_handoffCtxNow && _handoffCtxNow.fromView && _handoffCtxNow.fromView !== 'chart-scanner')
+            ? `<button type="button" class="cs-handoff-return-btn" id="cs-handoff-return-btn" data-return-view="${escCsHtml(_handoffCtxNow.fromView)}" title="직전 화면과 스크롤 위치로 즉시 복귀">← ${escCsHtml(_handoffCtxNow.fromLabel || '직전 화면')} 복귀</button>`
+            : '';
         if (stock && stock.code && window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.saveHandoffContext === 'function' && !isReplayActive) {
             window.DajavataWorkspaceUX.saveHandoffContext({
                 code: stock.code,
@@ -13157,6 +13224,7 @@
                 <span class="cs-sh-change ${colorClass}"${chgTitleAttr}>${hasChg ? `(${sign}${headerChg.toFixed(2)}%${isPeriodTf ? ` · ${escCsHtml(tfLabel)}` : ''})` : (hasPrice ? '(-)' : '')}</span>
                 
                 <div class="cs-sh-meta">
+                    ${_handoffRetHtml}
                     ${isReplayActive ? '' : `<span class="cs-sh-meta-item">${escCsHtml(sizeMeta.label)} <strong>${escCsHtml(sizeMeta.value)}</strong></span>`}
                     <span class="cs-sh-meta-item">테마 <strong>${escCsHtml(stock.theme)}</strong></span>
                     ${rsiHtml}
@@ -13196,6 +13264,28 @@
                 </div>
             </div>
         `;
+        const handoffRetBtn = headerEl.querySelector('#cs-handoff-return-btn');
+        if (handoffRetBtn) {
+            handoffRetBtn.addEventListener('click', () => {
+                const targetV = handoffRetBtn.getAttribute('data-return-view') || 'home';
+                const viewActionMap = {
+                    'home': 'main-home',
+                    'quant-hub': 'quant-rising',
+                    'pro-workspace': 'pro-watchlist',
+                    'trader-workspace': 'trader-today',
+                    'market-note': 'market-note',
+                    'news-wire': 'news-wire',
+                    'community-hub': 'community-vault'
+                };
+                const act = viewActionMap[targetV] || 'main-home';
+                const li = document.querySelector(`#sidebar li[data-action="${act}"]`) || document.querySelector(`#dj-topnav [data-tn-action="${act}"]`);
+                if (li) li.click();
+                else if (window.ChartScanner && typeof window.ChartScanner.hide === 'function') window.ChartScanner.hide();
+                if (window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.restoreReturnScroll === 'function') {
+                    window.DajavataWorkspaceUX.restoreReturnScroll();
+                }
+            });
+        }
         const trustBtn = headerEl.querySelector('#cs-btn-trust-panel');
         const trustWrap = headerEl.querySelector('#cs-trust-panel-wrap');
         if (trustBtn && trustWrap) {
@@ -18012,13 +18102,23 @@
                     const arr = Array.isArray(prevList) ? prevList : [];
                     const fullLenVal = auditSnap ? auditSnap.fullLen : 0;
                     const sliceLenVal = auditSnap ? auditSnap.sliceLen : 0;
+                    const fmtSaveCursorTs = (t) => {
+                        if (t == null) return '';
+                        if (typeof t === 'string') return t;
+                        if (typeof t === 'number') {
+                            const d = new Date((t > 1e11 ? t : t * 1000) + 9 * 3600 * 1000);
+                            return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')} ${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')} KST`;
+                        }
+                        if (typeof t === 'object' && t.year) return `${t.year}-${String(t.month).padStart(2, '0')}-${String(t.day).padStart(2, '0')}`;
+                        return String(t);
+                    };
                     arr.unshift({
                         id: 'debrief-' + Date.now(),
                         savedAt: new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' ') + ' KST',
                         code: (stock && stock.code) || '',
                         name: (stock && stock.name) || '리플레이 종목',
                         tf: (auditSnap && auditSnap.tf) || state.activeTimeframe || '1D',
-                        cursorTime: (auditSnap && auditSnap.lastBarTime != null) ? String(auditSnap.lastBarTime) : '',
+                        cursorTime: fmtSaveCursorTs(auditSnap ? auditSnap.lastBarTime : null),
                         excludedFutureBars: Math.max(0, fullLenVal - sliceLenVal),
                         isBlind: !!(auditSnap && auditSnap.isBlind),
                         cmpName: (auditSnap && auditSnap.cmpName) || '',
@@ -18164,18 +18264,39 @@
         const stSnap = state.currentStock;
         const _rpFullLen = Array.isArray(full) ? full.length : (Array.isArray(state.currentCandles) ? state.currentCandles.length : 0);
         const _rpSliceLen = Array.isArray(full) ? Math.min(full.length, Math.max(1, Number(state.replayIdx || 0) + 1)) : 0;
+        const _rpLastTime = (Array.isArray(full) && full[state.replayIdx]) ? full[state.replayIdx].time : null;
+        const _toRpSec = (t) => {
+            if (window.DajavataCausalClock && typeof window.DajavataCausalClock.toEpochSec === 'function') {
+                return window.DajavataCausalClock.toEpochSec(t);
+            }
+            if (typeof t === 'number') return t > 1e11 ? Math.floor(t / 1000) : t;
+            if (t && typeof t === 'object' && t.year) {
+                return Math.floor(Date.UTC(t.year, t.month - 1, t.day) / 1000);
+            }
+            const parsed = Date.parse(String(t || '').slice(0, 10) + 'T00:00:00Z');
+            return Number.isFinite(parsed) ? Math.floor(parsed / 1000) : NaN;
+        };
+        const _rpLastSec = _rpLastTime != null ? _toRpSec(_rpLastTime) : Infinity;
+        // [v234 B03] 리플레이 커서 시점까지만 비교 표본을 절단해 미래 비교 일자/표본 수 누출 차단
+        const _rpCausalCmpRows = (state.compareSeries && Array.isArray(state.compareMatchedRaw))
+            ? state.compareMatchedRaw.filter((m) => {
+                const ms = _toRpSec(m && m.time);
+                return Number.isFinite(ms) && ms <= _rpLastSec;
+            })
+            : [];
+        const _rpCausalCmpLast = _rpCausalCmpRows.length > 0 ? _rpCausalCmpRows[_rpCausalCmpRows.length - 1] : null;
         const auditSnap = {
             fullLen: _rpFullLen,
             sliceLen: _rpSliceLen,
             excludedFutureBars: Math.max(0, _rpFullLen - _rpSliceLen),
             isBlind: document.body.classList.contains('tv2-replay-blind'),
             tf: state.activeTimeframe || '1D',
-            lastBarTime: (Array.isArray(full) && full[state.replayIdx]) ? full[state.replayIdx].time : null,
+            lastBarTime: _rpLastTime,
             splitOn: !!state.splitMtfEnabled,
             splitBars: Array.isArray(state.splitMtfCandles) ? state.splitMtfCandles.length : 0,
             cmpName: (state._cmpLastMeta && state.compareSeries && state._cmpLastMeta.niceLabel) || (state.splitMtfCompare && (state.splitMtfCompare.name || state.splitMtfCompare.code)) || '',
-            cmpDate: (state._cmpLastMeta && state.compareSeries && state._cmpLastMeta.lastCompDate) || '',
-            cmpRawCnt: (state.compareSeries && Array.isArray(state.compareMatchedRaw)) ? state.compareMatchedRaw.length : (Array.isArray(state.splitMtfCompareRawRows) ? state.splitMtfCompareRawRows.length : 0)
+            cmpDate: (_rpCausalCmpLast && (_rpCausalCmpLast.compDateStr || String(_rpCausalCmpLast.time || ''))) || '',
+            cmpRawCnt: (state.compareSeries && Array.isArray(state.compareMatchedRaw)) ? _rpCausalCmpRows.length : (Array.isArray(state.splitMtfCompareRawRows) ? state.splitMtfCompareRawRows.length : 0)
         };
         if (showReport && paperSnap && paperSnap.pos && Array.isArray(full) && full[state.replayIdx]) {
             const curC = full[state.replayIdx];
@@ -18255,7 +18376,15 @@
         state.replayIdx = clamped;
         const slice = full.slice(0, clamped + 1);
         const lastC = slice[slice.length - 1];
-        const toTs = (t) => (typeof t === 'number' ? t : new Date(t).getTime());
+        const toTs = (t) => {
+            if (window.DajavataCausalClock && typeof window.DajavataCausalClock.toEpochSec === 'function') {
+                return window.DajavataCausalClock.toEpochSec(t);
+            }
+            if (typeof t === 'number') return t > 1e11 ? Math.floor(t / 1000) : t;
+            if (t && typeof t === 'object' && t.year) return Math.floor(Date.UTC(t.year, t.month - 1, t.day) / 1000);
+            const p = Date.parse(String(t || '').slice(0, 10) + 'T00:00:00Z');
+            return Number.isFinite(p) ? Math.floor(p / 1000) : new Date(t).getTime();
+        };
         const lastTs = lastC ? toTs(lastC.time) : Infinity;
 
         // Backward slider scrub: drop open paper position entered after the new cursor bar (prevents negative-time trade)
@@ -18385,14 +18514,22 @@
                 }
                 if (state.replayPaper.trades > 0) {
                     state.replayPaper._reportShown = true;
+                    const _endCmpRows = (state.compareSeries && Array.isArray(state.compareMatchedRaw))
+                        ? state.compareMatchedRaw.filter(m => toTs(m && m.time) <= lastTs)
+                        : [];
+                    const _endCmpLast = _endCmpRows.length ? _endCmpRows[_endCmpRows.length - 1] : null;
                     openReplaySessionReport(state.replayPaper, state.currentStock, {
                         fullLen: full.length,
                         sliceLen: slice.length,
+                        excludedFutureBars: Math.max(0, full.length - slice.length),
+                        isBlind: document.body.classList.contains('tv2-replay-blind'),
+                        tf: state.activeTimeframe || '1D',
                         lastBarTime: lastC && lastC.time,
                         splitOn: !!state.splitMtfEnabled,
                         splitBars: Array.isArray(state.splitMtfCandles) ? state.splitMtfCandles.length : 0,
-                        cmpName: (state.splitMtfCompare && state.splitMtfCompare.code) ? (state.splitMtfCompare.name || state.splitMtfCompare.code) : '',
-                        cmpRawCnt: Array.isArray(state.splitMtfCompareRawRows) ? state.splitMtfCompareRawRows.length : 0
+                        cmpName: (state._cmpLastMeta && state.compareSeries && state._cmpLastMeta.niceLabel) || ((state.splitMtfCompare && state.splitMtfCompare.code) ? (state.splitMtfCompare.name || state.splitMtfCompare.code) : ''),
+                        cmpDate: (_endCmpLast && (_endCmpLast.compDateStr || String(_endCmpLast.time || ''))) || '',
+                        cmpRawCnt: (state.compareSeries && Array.isArray(state.compareMatchedRaw)) ? _endCmpRows.length : (Array.isArray(state.splitMtfCompareRawRows) ? state.splitMtfCompareRawRows.length : 0)
                     });
                 }
             }
@@ -20897,6 +21034,21 @@
                         state._pendingPreset = String(opts.preset);
                     }
                 }
+                // [v234 B12 + UP-03] 스캐너 진입 직전 화면·스크롤 컨텍스트 자동 저장
+                try {
+                    const scBoxNow = document.getElementById('chart-scanner-container');
+                    const alreadyInScanner = !!(scBoxNow && getComputedStyle(scBoxNow).display !== 'none');
+                    if (!alreadyInScanner && window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.captureCurrentViewForHandoff === 'function') {
+                        const snap = window.DajavataWorkspaceUX.captureCurrentViewForHandoff();
+                        window.DajavataWorkspaceUX.saveHandoffContext({
+                            code: String(code || '').trim().toUpperCase(),
+                            name: String(name || code || '').trim(),
+                            fromView: snap.fromView,
+                            fromLabel: snap.fromLabel,
+                            scrollY: snap.scrollY
+                        });
+                    }
+                } catch (e) {}
                 window.ChartScanner.show();
                 if (opts && opts.timeframe) {
                     const normTf = normalizeTfParam(opts.timeframe);
@@ -20911,11 +21063,12 @@
                     }, 80);
                 }
             } else {
+                const safeCode = encodeURIComponent(String(code || '').trim());
                 const isKR = /^[0-9][0-9A-Z]{5}$/.test(String(code || '').toUpperCase());
                 const url = isKR
-                    ? `https://finance.naver.com/item/main.naver?code=${code}`
-                    : `https://finance.yahoo.com/quote/${code}`;
-                window.open(url, '_blank');
+                    ? `https://finance.naver.com/item/main.naver?code=${safeCode}`
+                    : `https://finance.yahoo.com/quote/${safeCode}`;
+                window.open(url, '_blank', 'noopener,noreferrer');
             }
         };
         try {

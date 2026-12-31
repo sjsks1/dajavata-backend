@@ -417,8 +417,14 @@
     function renderAlertsTab() {
         const pAlerts = loadPriceAlerts();
         const kAlerts = loadKimpAlerts();
-        const cur = getCurrentScannerStock();
-        const quickAddHtml = cur ? `
+        const isBlind = !!(document.body && document.body.classList.contains('tv2-replay-blind'));
+        const cur = isBlind ? null : getCurrentScannerStock();
+        const quickAddHtml = isBlind ? `
+            <div class="tvd-quick-box">
+                <div class="tvd-quick-title">🙈 블라인드 리플레이 중</div>
+                <div class="tvd-empty" style="padding:6px 0;">종목명·현재가 유출 방지를 위해 빠른 가격 알림이 잠시 숨겨집니다.</div>
+            </div>
+        ` : (cur ? `
             <div class="tvd-quick-box">
                 <div class="tvd-quick-title">🔔 빠른 가격 알림 (${esc(cur.name)})</div>
                 <div class="tvd-quick-row">
@@ -430,7 +436,7 @@
                     <button type="button" class="tvd-btn-pri" id="tvd-al-add">등록</button>
                 </div>
             </div>
-        ` : '';
+        ` : '');
 
         const pHtml = pAlerts.length
             ? pAlerts.slice(0, 20).map(a => `
@@ -531,9 +537,14 @@
         if (dockState.calendarCache || dockState.calendarLoading) return;
         dockState.calendarLoading = true;
         try {
+            const mnPromise = (window._dajavataMarketNoteCache && typeof window._dajavataMarketNoteCache === 'object')
+                ? Promise.resolve(window._dajavataMarketNoteCache)
+                : ((window.DajavataMarketNoteBus && typeof window.DajavataMarketNoteBus.getOrFetch === 'function')
+                    ? window.DajavataMarketNoteBus.getOrFetch().catch(() => null)
+                    : fetch('data/market_note_cache.json').then(r => (r.ok ? r.json() : null)).catch(() => null));
             const [cal, mn] = await Promise.all([
                 fetch('data/quant_hub_calendar.json').then(r => (r.ok ? r.json() : null)).catch(() => null),
-                fetch('data/market_note_cache.json').then(r => (r.ok ? r.json() : null)).catch(() => null),
+                mnPromise,
             ]);
             const events = [];
             const highMacroRe = /(FOMC|Fed Interest Rate|Federal Funds|CPI\b|Core CPI|PCE Price|Nonfarm Payroll|Non-Farm|GDP\b|Unemployment Rate)/i;
@@ -559,7 +570,8 @@
                         badge: '🏛️',
                         title: it.event,
                         sub: [it.estimate != null ? `예상 ${it.estimate}` : '', it.actual != null ? `실제 ${it.actual}` : '발표 예정'].filter(Boolean).join(' · '),
-                        code: ''
+                        code: '',
+                        isEstimated: false
                     });
                 };
                 (cal.calendar.us_economic || []).forEach(pushMacroEv);
@@ -609,7 +621,8 @@
                         title: `${it.symbol} 실적발표`,
                         sub: it.epsEst != null ? `예상 EPS ${Number(it.epsEst).toFixed(2)}` : '실적 예정',
                         code: it.symbol,
-                        _isKey: !!it.key
+                        _isKey: !!it.key,
+                        isEstimated: false
                     });
                 });
                 (keyEarn.length >= 5 ? fullEarn.filter(x => x._isKey) : fullEarn).slice(0, 20).forEach(it => events.push(it));
@@ -617,6 +630,20 @@
             }
             if (mn && mn.lockup_schedule) {
                 const lockups = [];
+                // [v234 B10 + UP-05] 확정 의무보유(SEIBro items)는 isEstimated:false, 추정 마일스톤만 isEstimated:true
+                (mn.lockup_schedule.items || []).slice(0, 80).forEach(it => {
+                    if (!it || !it.date || (!it.code && !it.name)) return;
+                    const dt = String(it.date).slice(0, 10);
+                    if (dt < todayIso) return;
+                    lockups.push({
+                        date: dt,
+                        badge: '🔒',
+                        title: `${it.name || it.code} 의무보유 해제(확정)`,
+                        sub: it.ratio ? `해제비율 ${it.ratio}% · SEIBro 확정` : 'SEIBro 의무보유 해제 확정',
+                        code: String(it.code || '').toUpperCase(),
+                        isEstimated: false
+                    });
+                });
                 (mn.lockup_schedule.upcomingEstimated || []).slice(0, 80).forEach(it => {
                     if (!it || !it.date || !it.code) return;
                     lockups.push({
@@ -624,7 +651,8 @@
                         badge: '🔒',
                         title: `${it.name || it.code} 보호예수(${it.milestone || '추정'})`,
                         sub: '신규상장 보호예수 도래 추정',
-                        code: String(it.code).toUpperCase()
+                        code: String(it.code).toUpperCase(),
+                        isEstimated: true
                     });
                 });
                 lockups.slice(0, 15).forEach(it => events.push(it));
@@ -701,12 +729,31 @@
         } catch (e) {}
         const makeEvAckId = (ev) => `${String(ev.date || '').slice(0, 10)}|${String(ev.code || ev.badge || '').toUpperCase()}|${String(ev.title || '').slice(0, 32)}`;
 
-        const list = sourcePool.filter(ev => {
+        const todayKstIso = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+        const todayUtcMs = Date.parse(todayKstIso + 'T00:00:00Z');
+        const calHorizon = dockState.calHorizon || 'all'; // 'all' | '7d'
+        const extraTriggeredAlerts = calFilter === 'review'
+            ? loadPriceAlerts().filter(a => a && a.triggered).slice(0, 10).map(a => ({
+                date: String(a.triggeredAt || a.createdAt || todayKstIso).slice(0, 10),
+                badge: '🔔',
+                title: `${a.name || a.code} 가격 알림 도달`,
+                sub: `${fmtAssetPx(a.price, a.code)} · ${a.note || '로컬 알림 트리거'}`,
+                code: String(a.code || '').toUpperCase(),
+                isEstimated: false
+            }))
+            : [];
+        const list = extraTriggeredAlerts.concat(sourcePool).filter(ev => {
+            if (calHorizon === '7d') {
+                const tMs = Date.parse(String(ev.date || '').slice(0, 10) + 'T00:00:00Z');
+                if (Number.isFinite(tMs)) {
+                    const dd = Math.round((tMs - todayUtcMs) / 86400000);
+                    if (dd < 0 || dd > 7) return false;
+                }
+            }
             if (calFilter === 'macro') return ev.badge === '🏛️' || !ev.code;
             if (calFilter === 'mine' || calFilter === 'review') {
-                // Exclude pure macro events (no ticker code) so 2-letter US tickers like AI/ON/IT never false-match macro titles
+                if (calFilter === 'review' && (ev.badge === '🏛️' || ev.badge === '🔔')) return true;
                 const c = String(ev.code || '').toUpperCase();
-                if (calFilter === 'review' && ev.badge === '🏛️') return true;
                 if (!c) return false;
                 if (myCodes.has(c)) return true;
                 const t = String(ev.title || '').toUpperCase();
@@ -716,7 +763,6 @@
         });
         const reviewUncheckedCnt = calFilter === 'review' ? list.filter(ev => !reviewAckMap[makeEvAckId(ev)]).length : 0;
         const reviewCheckedCnt = calFilter === 'review' ? (list.length - reviewUncheckedCnt) : 0;
-        const todayUtcMs = Date.parse(new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10) + 'T00:00:00Z');
         const fmtDDayBadge = (dtStr) => {
             const tMs = Date.parse(String(dtStr || '').slice(0, 10) + 'T00:00:00Z');
             if (!Number.isFinite(tMs)) return '';
@@ -726,22 +772,24 @@
             return '';
         };
         return `
-            <div style="display:flex;gap:5px;margin-bottom:8px;flex-wrap:wrap;" id="tvd-cal-filter-bar">
+            <div style="display:flex;gap:5px;margin-bottom:6px;flex-wrap:wrap;" id="tvd-cal-filter-bar">
                 ${[
                     { id: 'all', lbl: '전체' },
                     { id: 'macro', lbl: '🏛️ 거시·FOMC' },
                     { id: 'mine', lbl: '⭐ 내 종목' },
                     { id: 'review', lbl: '✅ 오늘 검토' }
                 ].map(f => `<button type="button" class="tvd-btn-sec${calFilter === f.id ? ' active' : ''}" data-tvd-cal-filter="${f.id}" style="padding:4px 9px;font-size:11px;">${f.lbl}</button>`).join('')}
+                <button type="button" class="tvd-btn-sec${calHorizon === '7d' ? ' active' : ''}" data-tvd-cal-horizon="${calHorizon === '7d' ? 'all' : '7d'}" style="padding:4px 8px;font-size:10.5px;margin-left:auto;" title="오늘~7일 이내 임박 일정만 빠르게 보기">${calHorizon === '7d' ? '📅 7일 이내 ON' : '📅 7일 필터'}</button>
             </div>
             ${calFilter === 'review' ? `<div id="tvd-review-summary" style="font-size:11px;opacity:0.86;margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;"><span>미확인 <b>${reviewUncheckedCnt}건</b> · 확인 완료 <b>${reviewCheckedCnt}건</b></span><span style="font-size:10px;opacity:0.75;">로컬 저장 · Vault v3 연동</span></div>` : ''}
             <div class="tvd-list">
                 ${list.length ? list.map(ev => {
                     const ackId = makeEvAckId(ev);
                     const isAck = !!reviewAckMap[ackId];
-                    const isEst = /추정|예상|milestone/i.test(String(ev.sub || '') + ' ' + String(ev.title || ''));
+                    // [v234 B10] 오분류 방지: 명시적 isEstimated 플래그만 '추정' 표기 (거시 예상치·실적 EPS 예상은 '확정' 일정)
+                    const isEst = ev.isEstimated === true;
                     const kindPill = calFilter === 'review'
-                        ? `<span style="font-size:9.5px;padding:1px 5px;border-radius:999px;border:1px solid ${isEst ? 'rgba(245,158,11,0.45)' : 'rgba(16,185,129,0.45)'};color:${isEst ? '#f59e0b' : '#10b981'};margin-left:4px;">${isEst ? '추정' : '확정'}</span>`
+                        ? `<span class="tvd-kind-pill ${isEst ? 'is-est' : 'is-conf'}" style="margin-left:4px;">${isEst ? '추정' : '확정'}</span>`
                         : '';
                     const ackBtnHtml = calFilter === 'review'
                         ? `<button type="button" class="tvd-btn-sec${isAck ? ' active' : ''}" data-tvd-ack-id="${esc(ackId)}" style="margin-top:4px;padding:2px 7px;font-size:10.5px;">${isAck ? '✓ 확인함' : '○ 확인 체크'}</button>`
@@ -767,6 +815,15 @@
     }
 
     function renderNotesTab() {
+        const isBlind = !!(document.body && document.body.classList.contains('tv2-replay-blind'));
+        if (isBlind) {
+            return `
+                <div class="tvd-sub-hdr">🙈 블라인드 리플레이 중</div>
+                <div class="tvd-empty" style="padding:18px 10px;">
+                    종목명·메모 스포일러 방지를 위해 블라인드 리플레이가 끝날 때까지 빠른 종목 메모가 가려집니다.
+                </div>
+            `;
+        }
         const cur = getCurrentScannerStock();
         const notes = loadStockNotes();
         const noteCodes = Object.keys(notes).filter(k => notes[k] && (typeof notes[k] === 'string' ? notes[k].trim() : String(notes[k].memo || notes[k].text || '').trim()));
@@ -987,6 +1044,12 @@
         body.querySelectorAll('[data-tvd-cal-filter]').forEach(btn => {
             btn.addEventListener('click', () => {
                 dockState.calFilter = btn.getAttribute('data-tvd-cal-filter') || 'all';
+                renderDrawerBody();
+            });
+        });
+        body.querySelectorAll('[data-tvd-cal-horizon]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                dockState.calHorizon = btn.getAttribute('data-tvd-cal-horizon') || 'all';
                 renderDrawerBody();
             });
         });
@@ -1347,7 +1410,13 @@
         window.addEventListener('dajavata:chart-rendered', onScannerChartSync);
         window.addEventListener('dajavata:scanner-chart-rendered', onScannerChartSync);
         window.addEventListener('dajavata:replay-step', () => refreshIfOpen(['gauge']));
-        window.addEventListener('dajavata:blind-changed', () => refreshIfOpen(['gauge']));
+        window.addEventListener('dajavata:blind-changed', () => refreshIfOpen(['gauge', 'alerts', 'notes']));
+        // [v234 B14] Vault v3 복원 즉시 우측 독 숨김 상태·배지·열린 패널 재동기화
+        window.addEventListener('dajavata:vault-restored', () => {
+            try { dockState.railHidden = localStorage.getItem(DOCK_HIDDEN_KEY) === '1'; } catch (e) {}
+            syncDockVisibility();
+            refreshIfOpen(null);
+        });
         let _liveQuoteRefreshTimer = null;
         window.addEventListener('dajavata:live-quotes-updated', () => {
             // [v216 C1] Coalesce high-frequency WS quote bursts to <=2Hz so Right Dock Watchlist stays responsive
@@ -1401,10 +1470,13 @@
     function ensureHoverStockLookup() {
         if (_hoverAllStocksMap || _hoverLoadingStocks) return;
         _hoverLoadingStocks = true;
-        Promise.all([
-            fetch('data/all_stocks.json').then(r => (r.ok ? r.json() : null)).catch(() => null),
-            fetch('data/crypto_desk_cache.json').then(r => (r.ok ? r.json() : null)).catch(() => null),
-        ]).then(([allD, crD]) => {
+        const pAll = (Array.isArray(window.allStocks) && window.allStocks.length > 50)
+            ? Promise.resolve(window.allStocks)
+            : fetch('data/all_stocks.json').then(r => (r.ok ? r.json() : null)).catch(() => null);
+        const pCr = (window._dajavataCryptoDeskCache && Array.isArray(window._dajavataCryptoDeskCache.kimp_rows))
+            ? Promise.resolve(window._dajavataCryptoDeskCache)
+            : fetch('data/crypto_desk_cache.json').then(r => (r.ok ? r.json() : null)).catch(() => null);
+        Promise.all([pAll, pCr]).then(([allD, crD]) => {
             const map = new Map();
             const arr = Array.isArray(allD) ? allD : (allD && Array.isArray(allD.stocks) ? allD.stocks : []);
             arr.forEach(s => {

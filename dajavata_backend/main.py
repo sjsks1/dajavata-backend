@@ -8,6 +8,7 @@ import weakref
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import hmac
+import ipaddress
 import math
 import secrets
 import threading
@@ -541,10 +542,14 @@ def get_client_ip(request: Request) -> str:
     if forwarded:
         parts = [p.strip() for p in forwarded.split(",") if p.strip()]
         if parts:
-            # 우측 끝의 사설/루프백 프록시 홉은 스킵하되, 단일 외부 홉만 남으면 해당 IP 반환
+            # 우측 끝의 사설/루프백 프록시 홉은 스킵하되, 단일 외부 홉만 남으면 해당 IP 반환 ([v234 B26] 표준 ipaddress 검증)
             for candidate in reversed(parts):
-                if not candidate.startswith(("10.", "127.", "192.168.", "::1", "fc", "fd", "172.16.", "172.17.", "172.18.", "172.19.", "172.2", "172.30.", "172.31.")):
-                    return candidate
+                try:
+                    ip_obj = ipaddress.ip_address(candidate)
+                    if not (ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_reserved):
+                        return candidate
+                except ValueError:
+                    continue
             return parts[-1]
     return request.client.host if request.client else "unknown"
 
@@ -663,7 +668,7 @@ def sanitize_html_content(raw_html: str) -> str:
         val_2hex = re.sub(r'&#[xX]([0-9a-fA-F]{2});?', lambda hm: chr(int(hm.group(1), 16)), val)
         for cand_raw in (val, val_2hex):
             decoded = re.sub(r'[\x00-\x20]+', '', _decode_all_entities(cand_raw)).lower()
-            if decoded.startswith(("javascript:", "vbscript:", "livescript:", "mocha:")):
+            if decoded.startswith(("javascript:", "vbscript:", "livescript:", "mocha:", "//", "/\\", "\\\\")):
                 return f'{attr}="#"'
             if decoded.startswith("data:"):
                 if not re.match(r'^data:image/(?:png|jpe?g|gif|webp);base64,', decoded):
@@ -679,7 +684,7 @@ def sanitize_html_content(raw_html: str) -> str:
         if "\\" in dec:
             return ''
         dec_nc = re.sub(r'/\*.*?\*/', '', dec, flags=re.S)
-        if re.search(r'expression\s*\(|javascript:|vbscript:|data:|position\s*:\s*fixed|@import|behavior\s*:', dec_nc):
+        if re.search(r'expression\s*\(|url\s*\(|javascript:|vbscript:|data:|position\s*:\s*fixed|@import|behavior\s*:', dec_nc):
             return ''
         return m.group(0)
 
@@ -689,14 +694,14 @@ def sanitize_html_content(raw_html: str) -> str:
         prev = cleaned
         # 1. 위험 블록 태그(내용 포함) 제거
         cleaned = re.sub(
-            r'<\s*(script|iframe|object|embed|applet|svg|math|form|style|textarea|title|noscript)[^>]*>.*?<\s*/\s*\1\s*>',
+            r'<\s*(script|iframe|object|embed|applet|svg|math|form|style|textarea|title|noscript|template)[^>]*>.*?<\s*/\s*\1\s*>',
             '',
             cleaned,
             flags=re.IGNORECASE | re.DOTALL,
         )
         # 2. 닫히지 않은 위험/메타 단일 태그 제거
         cleaned = re.sub(
-            r'<\s*/?\s*(script|iframe|object|embed|applet|svg|math|form|style|meta|base|link|input|button|textarea)[^>]*>',
+            r'<\s*/?\s*(script|iframe|object|embed|applet|svg|math|form|style|meta|base|link|input|button|textarea|template)[^>]*>',
             '',
             cleaned,
             flags=re.IGNORECASE,
@@ -4057,16 +4062,17 @@ def get_stock_chart(request: Request, code: str, periodType: str = "dayCandle", 
     if cached:
         age = now_ts - cached["ts"]
         _cached_partial = bool(isinstance(cached.get("data"), dict) and cached["data"].get("partial"))
-        if age < cache_ttl:
+        _retry_after = float(cached.get("partial_retry_at") or 0.0)
+        # [v234 B04] Honor partial_retry_at cooldown even when age >= 3600 so Upbit 429 never thrashes synchronously
+        if age < cache_ttl or (now_ts < _retry_after and not _cached_partial):
             if "bytes" not in cached or "etag" not in cached:
                 enc_c = _encode_cached_json_payload(cached["data"])
                 cached["bytes"] = enc_c["bytes"]
                 cached["etag"] = enc_c["etag"]
-            _cc_hit = "no-store" if _cached_partial else f"public, max-age={min(60, cache_ttl)}"
+            _cc_hit = "no-store" if (_cached_partial or age >= cache_ttl) else f"public, max-age={min(60, cache_ttl)}"
             return _serve_preencoded_json(request, cached["bytes"], cached["etag"], _cc_hit)
         if age < 3600:
             _swr_cap = 8 if os.getenv("RENDER") else 24
-            _retry_after = float(cached.get("partial_retry_at") or 0.0)
             with _swr_lock:
                 should_spawn = (now_ts >= _retry_after) and (clean_key not in _chart_swr_inflight) and (len(_chart_swr_inflight) < _swr_cap)
                 if should_spawn:
@@ -4116,6 +4122,9 @@ def get_stock_chart(request: Request, code: str, periodType: str = "dayCandle", 
         if isinstance(result, dict) and result.get("priceInfos"):
             committed_entry, was_written = _commit_chart_cache_entry(clean_key, result, cache_ttl, now_ts=now_ts)
             if result.get("partial") and not was_written:
+                # [v234 B04] Serve preserved complete history (committed_entry) instead of degraded 200-bar partial
+                if committed_entry is not None and committed_entry.get("bytes") and committed_entry.get("etag"):
+                    return _serve_preencoded_json(request, committed_entry["bytes"], committed_entry["etag"], "no-store")
                 _enc_p = _encode_cached_json_payload(result)
                 return _serve_preencoded_json(request, _enc_p["bytes"], _enc_p["etag"], "no-store")
             if committed_entry is not None:
@@ -5597,7 +5606,9 @@ def get_quant_hub(request: Request, response: Response, market: Optional[str] = 
     """국내+미국 8대 퀀트·마켓 인텔리전스 통합 캐시 ([v138 P1-02 / v140 ?market=kr|us|calendar 경량 분할 / v150 U-09 ETag])"""
     response.headers["Cache-Control"] = "public, max-age=30, stale-while-revalidate=60"
     now_ts = time.time()
-    if _quant_hub_live_cache["data"] and (now_ts - _quant_hub_live_cache["ts"] < 60):
+    # [v234 B20] Hourly CI batch cadence: keep Render warm cache 300s (5m) instead of 60s to avoid 1.2MB warming churn
+    _qh_ttl = 300 if os.getenv("RENDER") else 60
+    if _quant_hub_live_cache["data"] and (now_ts - _quant_hub_live_cache["ts"] < _qh_ttl):
         qh_data = _quant_hub_live_cache["data"]
         tag_seed = f"quanthub:{market or 'all'}:{qh_data.get('updated_at', '')}"
         not_mod = _match_etag_304(request, response, tag_seed)

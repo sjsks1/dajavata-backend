@@ -990,8 +990,13 @@
             }
             if (retryTimer) return;
 
-            const lastTs = Number(window._dajavataUpbitWsLastConnectTs || 0);
-            const waitMs = 1800 - (Date.now() - lastTs);
+            // [v234 B16] 페이지 이동/새로고침 간에도 Upbit WS 쿨다운을 sessionStorage로 공유해 429 차단 예방
+            const WS_CD_STORAGE = 'dj_upbit_ws_cd_ts';
+            let storedTs = 0;
+            try { storedTs = Number(sessionStorage.getItem(WS_CD_STORAGE) || 0); } catch (e) {}
+            const lastTs = Math.max(Number(window._dajavataUpbitWsLastConnectTs || 0), storedTs);
+            const minGapMs = backoffMs > 0 ? Math.min(8000, Math.max(3000, backoffMs)) : 2500;
+            const waitMs = minGapMs - (Date.now() - lastTs);
             if (waitMs > 0) {
                 retryTimer = setTimeout(() => {
                     retryTimer = null;
@@ -1000,7 +1005,9 @@
                 return;
             }
 
-            window._dajavataUpbitWsLastConnectTs = Date.now();
+            const nowWsTs = Date.now();
+            window._dajavataUpbitWsLastConnectTs = nowWsTs;
+            try { sessionStorage.setItem(WS_CD_STORAGE, String(nowWsTs)); } catch (e) {}
             pendingCodes = unionCodes;
             try {
                 const ws = new WebSocket('wss://api.upbit.com/websocket/v1');
@@ -1048,10 +1055,16 @@
                     } catch (e) {}
                 };
                 ws.onerror = () => {
-                    if (sock === ws) notifyStatus(false);
-                };
-                ws.onclose = () => {
                     if (sock === ws) {
+                        try { sessionStorage.setItem('dj_upbit_ws_cd_ts', String(Date.now() + 3500)); } catch (e) {}
+                        notifyStatus(false);
+                    }
+                };
+                ws.onclose = (ev) => {
+                    if (sock === ws) {
+                        if (ev && ev.code && ev.code !== 1000) {
+                            try { sessionStorage.setItem('dj_upbit_ws_cd_ts', String(Date.now() + 3500)); } catch (e) {}
+                        }
                         sock = null;
                         sentCodesKey = '';
                         notifyStatus(false);
@@ -1260,7 +1273,10 @@
                 compareSym: ctx.compareSym !== undefined ? String(ctx.compareSym || '').trim() : (prev.compareSym || ''),
                 compareLabel: ctx.compareLabel !== undefined ? String(ctx.compareLabel || '').trim() : (prev.compareLabel || ''),
                 fromView: ctx.fromView !== undefined ? String(ctx.fromView || '').trim() : (prev.fromView || ''),
-                scrollY: Number.isFinite(Number(ctx.scrollY)) ? Math.max(0, Math.round(Number(ctx.scrollY))) : (prev.scrollY || 0),
+                fromLabel: ctx.fromLabel !== undefined ? String(ctx.fromLabel || '').trim() : (prev.fromLabel || ''),
+                scrollY: (ctx.scrollY !== undefined && ctx.scrollY !== null && ctx.scrollY !== '' && Number.isFinite(Number(ctx.scrollY)))
+                    ? Math.max(0, Math.round(Number(ctx.scrollY)))
+                    : (prev.scrollY || 0),
                 ts: Date.now()
             };
             sessionStorage.setItem(HANDOFF_STORAGE_ID, JSON.stringify(merged));
@@ -1321,6 +1337,38 @@
         getHandoffContext,
         clearHandoffContext,
         restoreReturnScroll,
+        captureCurrentViewForHandoff: function () {
+            const isVis = (id) => {
+                const el = document.getElementById(id);
+                return !!(el && getComputedStyle(el).display !== 'none');
+            };
+            let fromView = 'home';
+            let fromLabel = '메인 홈';
+            let scrollY = Math.round(window.scrollY || document.documentElement.scrollTop || 0);
+            if (isVis('quant-hub-container')) {
+                fromView = 'quant-hub';
+                fromLabel = '퀀트 허브';
+            } else if (isVis('pro-workspace-container')) {
+                fromView = 'pro-workspace';
+                fromLabel = '워치리스트·스크리너';
+            } else if (isVis('trader-workspace-container')) {
+                fromView = 'trader-workspace';
+                fromLabel = '트레이더 룸';
+            } else if (isVis('market-note-container')) {
+                fromView = 'market-note';
+                fromLabel = '마켓 노트';
+            } else if (isVis('news-wire-container')) {
+                fromView = 'news-wire';
+                fromLabel = '뉴스 와이어';
+            } else if (isVis('community-hub-container')) {
+                fromView = 'community-hub';
+                fromLabel = '알파 라운지';
+            } else {
+                const mh = document.getElementById('main-home-dashboard');
+                if (mh && mh.scrollTop > 0) scrollY = Math.round(mh.scrollTop);
+            }
+            return { fromView, fromLabel, scrollY };
+        },
         updateMacroCountdownPills,
         openPrefsPopover: renderUxPopover
     };

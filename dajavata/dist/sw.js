@@ -1,5 +1,5 @@
 /* DAJAVATA Lightweight PWA Service Worker (Cache-First for ?v= Static Assets, Network-First + Bounded Runtime Cache for HTML/Pages) */
-const SW_CACHE = 'dajavata-static-v238';
+const SW_CACHE = 'dajavata-static-v239';
 const SW_RUNTIME_CACHE = 'dajavata-runtime-v1';
 const SW_DATA_OFFLINE_CACHE = 'dajavata-data-offline-v1';
 const SW_RUNTIME_MAX = 80;
@@ -7,7 +7,8 @@ const HOME_OFFLINE_DATA_PATHS = new Set([
     '/data/market_indices_cache.json',
     '/data/daily_briefing.json',
     '/data/news_ticker.json',
-    '/data/theme_cache.json'
+    '/data/theme_cache.json',
+    '/data/crypto_desk_cache.json'
 ]);
 
 function trimRuntimeCache(cache) {
@@ -69,8 +70,8 @@ self.addEventListener('install', (event) => {
     event.waitUntil(
         caches.open(SW_CACHE)
             .then((cache) => cache.addAll(['/', '/manifest.json']))
-            .catch(() => { })
             .then(() => self.skipWaiting())
+            .catch(() => { })
     );
 });
 
@@ -167,8 +168,9 @@ self.addEventListener('fetch', (event) => {
     // [P2-09 / v217] SPA 루트 셸(/ 또는 /index.html?view=...)만 '/' 키로 SW_CACHE에 보존하고,
     // 기타 비버전 런타임 HTML/자산은 최대 80건 FIFO 제한이 걸린 SW_RUNTIME_CACHE에 보관
     const isRootSpaNav = req.mode === 'navigate' && (url.pathname === '/' || url.pathname === '/index.html');
+    const isManifest = url.pathname === '/manifest.json';
     const cacheKey = isRootSpaNav ? new Request(url.origin + '/', { method: 'GET' }) : req;
-    const targetCacheName = isRootSpaNav ? SW_CACHE : SW_RUNTIME_CACHE;
+    const targetCacheName = (isRootSpaNav || isManifest) ? SW_CACHE : SW_RUNTIME_CACHE;
 
     // HTML / CSS / JS 정적 파일은 Network-First (오프라인 시 캐시 폴백, 미캐시 시 브랜디드 503 응답 보장)
     event.respondWith(

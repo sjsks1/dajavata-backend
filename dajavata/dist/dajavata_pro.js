@@ -3857,6 +3857,8 @@
             if (lbl) lbl.textContent = cnt > 0 ? `${cnt}종목 선택됨:` : '체크박스로 종목 선택(최대 8종) →';
             if (bW) bW.disabled = cnt === 0;
             if (bX) bX.disabled = cnt === 0;
+            // [v234 UP-08] 스크리너 체크 선택도 공용 비교 바스켓(2~4종)과 실시간 동기화
+            if (typeof syncCompareBasketFromMap === 'function') syncCompareBasketFromMap(selectedScrCodes);
         };
         const bWatchBtn = container.querySelector('#pro-scr-batch-watch');
         if (bWatchBtn) {
@@ -4137,7 +4139,7 @@
             const metaEl = container.querySelector('#pro-scr-delta-meta');
             if (pillsEl) {
                 if (!dInfo.hasPrev) {
-                    pillsEl.innerHTML = `<span style="font-size:11.5px; color:#94a3b8;">📊 변화함: 우측 <b>[📌 기준점 저장]</b>을 누르면 다음 방문 시 <b>신규 진입·이탈 종목</b>을 자동 비교합니다.</span>`;
+                    pillsEl.innerHTML = `<span class="pro-wl-empty-muted" style="font-size:11.5px;">📊 변화함: 우측 <b>[📌 기준점 저장]</b>을 누르면 다음 방문 시 <b>신규 진입·이탈 종목</b>을 자동 비교합니다.</span>`;
                 } else {
                     pillsEl.innerHTML = `
                         <button type="button" class="pro-preset-chip ${deltaMode === 'all' ? 'active' : ''}" data-scr-delta="all">전체 (${baseList.length})</button>
@@ -5117,10 +5119,12 @@
                    </select>`
                 : '';
 
+            const isBasketChecked = proState.compareBasket && proState.compareBasket.has(String(it.code || '').toUpperCase());
             return `
                 <tr data-wl-sec="${esc(curSecName)}" data-stock-code="${esc(it.code)}">
                     <td>
-                        <div>
+                        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                            <input type="checkbox" class="pro-basket-chk" data-pro-basket-code="${esc(it.code)}" data-pro-basket-name="${esc(it.name)}" ${isBasketChecked ? 'checked' : ''} aria-label="${esc(it.name)} 비교 바스켓 선택" title="2~4종목 선택 시 4종목 비교·ETF 비교·X-Ray 원클릭 전송">
                             <strong class="pro-strong-title" style="cursor:pointer;" data-wl-brief="${esc(it.code)}">${esc(it.name)}</strong>
                             <span style="font-size:11px; color:#64748b; margin-left:4px; font-family:monospace;">${esc(it.code)}</span>
                             ${isShort ? `<span class="pro-inline-tag short">SHORT</span>` : ''}
@@ -5169,6 +5173,26 @@
                 else delete cfg.map[cd];
                 saveWlSections(cfg);
                 renderWatchlistView(container, false);
+            });
+        });
+
+        container.querySelectorAll('[data-pro-basket-code]').forEach(chk => {
+            chk.addEventListener('click', (e) => e.stopPropagation());
+            chk.addEventListener('change', () => {
+                const cd = String(chk.getAttribute('data-pro-basket-code') || '').trim().toUpperCase();
+                const nm = chk.getAttribute('data-pro-basket-name') || cd;
+                if (!proState.compareBasket) proState.compareBasket = new Map();
+                if (chk.checked) {
+                    if (proState.compareBasket.size >= 4) {
+                        chk.checked = false;
+                        showProToast('비교 바스켓은 최대 4종목까지 선택할 수 있습니다.');
+                        return;
+                    }
+                    proState.compareBasket.set(cd, { code: cd, name: nm });
+                } else {
+                    proState.compareBasket.delete(cd);
+                }
+                renderProCompareBasketBar();
             });
         });
 
@@ -5221,7 +5245,7 @@
                     <div class="pro-wl-mob-sheet-hdr">
                         <div>
                             <strong>${esc(curItem.name)}</strong>
-                            <span style="font-size:12px;color:#94a3b8;margin-left:6px;">${esc(curItem.code)}</span>
+                            <span class="pro-wl-empty-muted" style="font-size:12px;margin-left:6px;">${esc(curItem.code)}</span>
                         </div>
                         <button type="button" class="pro-btn sm" id="pro-wl-mob-close" aria-label="닫기">✕</button>
                     </div>
@@ -6003,8 +6027,10 @@
         if (window._dajavataMarketNoteCache || proState._marketNoteFetched) return;
         proState._marketNoteFetched = true;
         const cb = Math.floor(Date.now() / 120000);
-        fetch(`data/market_note_cache.json?t=${cb}`, { cache: 'no-cache' })
-            .then(res => (res && res.ok ? res.json() : null))
+        const mnReq = (window.DajavataMarketNoteBus && typeof window.DajavataMarketNoteBus.getOrFetch === 'function')
+            ? window.DajavataMarketNoteBus.getOrFetch()
+            : fetch(`data/market_note_cache.json?t=${cb}`, { cache: 'no-cache' }).then(res => (res && res.ok ? res.json() : null));
+        mnReq
             .then(data => {
                 if (!data || typeof data !== 'object') return;
                 window._dajavataMarketNoteCache = data;
@@ -6017,6 +6043,138 @@
                 }
             })
             .catch(() => {});
+    }
+
+    // [v234 UP-08 (Choice 3-A)] 워치리스트·스크리너 공용 2~4종목 비교 바스켓 플로팅 바 (추가 API 0건)
+    function syncCompareBasketFromMap(sourceMap) {
+        if (!proState.compareBasket) proState.compareBasket = new Map();
+        proState.compareBasket.clear();
+        if (sourceMap && typeof sourceMap.forEach === 'function') {
+            let n = 0;
+            sourceMap.forEach((st, cd) => {
+                if (n >= 4) return;
+                const up = String(cd || (st && st.code) || '').trim().toUpperCase();
+                if (!up) return;
+                proState.compareBasket.set(up, { code: up, name: (st && st.name) || up });
+                n++;
+            });
+        }
+        renderProCompareBasketBar();
+    }
+
+    function removeProCompareBasketBar() {
+        const old = document.getElementById('pro-basket-bar');
+        if (old) old.remove();
+    }
+
+    function renderProCompareBasketBar() {
+        const box = document.getElementById('pro-workspace-container');
+        if (!box || box.style.display === 'none') {
+            removeProCompareBasketBar();
+            return;
+        }
+        const basket = proState.compareBasket || new Map();
+        const items = Array.from(basket.values()).slice(0, 4);
+        if (items.length < 2) {
+            removeProCompareBasketBar();
+            return;
+        }
+        let bar = document.getElementById('pro-basket-bar');
+        if (!bar) {
+            bar = document.createElement('div');
+            bar.id = 'pro-basket-bar';
+            bar.className = 'pro-basket-bar';
+            bar.setAttribute('role', 'region');
+            bar.setAttribute('aria-label', '다종목 비교 바스켓');
+            document.body.appendChild(bar);
+        }
+        bar.innerHTML = `
+            <span style="font-weight:800;">🧺 ${items.length}종목 선택:</span>
+            ${items.map(it => `<span class="pro-basket-chip">${esc(it.name || it.code)}</span>`).join('')}
+            <button type="button" class="pro-btn sm primary" id="pro-basket-tv2-cmp">📊 4종목 비교</button>
+            <button type="button" class="pro-btn sm" id="pro-basket-etf-cmp">📈 ETF 비교</button>
+            <button type="button" class="pro-btn sm" id="pro-basket-xray">🧪 X-Ray</button>
+            <button type="button" class="pro-btn sm" id="pro-basket-clear" aria-label="바스켓 선택 해제">✕</button>
+        `;
+        const codes = items.map(it => it.code);
+        const first = items[0];
+
+        bar.querySelector('#pro-basket-tv2-cmp').addEventListener('click', () => {
+            removeProCompareBasketBar();
+            openStockInScanner(first.code, first.name || first.code);
+            const launchCmp = () => {
+                let tries = 0;
+                const iv = setInterval(() => {
+                    tries++;
+                    if (window.DajavataTvWave2 && typeof window.DajavataTvWave2.openMultiCmpModal === 'function') {
+                        clearInterval(iv);
+                        window.DajavataTvWave2.openMultiCmpModal(codes);
+                    } else if (tries >= 35) {
+                        clearInterval(iv);
+                    }
+                }, 200);
+            };
+            if (typeof window.ensureChartScannerLoaded === 'function') {
+                window.ensureChartScannerLoaded().then(launchCmp).catch(launchCmp);
+            } else {
+                launchCmp();
+            }
+        });
+
+        bar.querySelector('#pro-basket-etf-cmp').addEventListener('click', () => {
+            removeProCompareBasketBar();
+            const isFirstUs = isUsStockCode(first.code);
+            const navOpt = { market: isFirstUs ? 'US' : 'KR', compareTickers: codes.slice(0, 3) };
+            const goEtf = () => {
+                if (window.QuantHub && typeof window.QuantHub.navigate === 'function') {
+                    window.QuantHub.navigate('quant-etf-finder', navOpt);
+                }
+            };
+            if (typeof window.ensureQuantHubLoaded === 'function') {
+                window.ensureQuantHubLoaded().then(goEtf).catch(goEtf);
+            } else {
+                goEtf();
+            }
+        });
+
+        bar.querySelector('#pro-basket-xray').addEventListener('click', () => {
+            removeProCompareBasketBar();
+            const eq = Math.floor(100 / items.length);
+            const holdings = items.map((s, i) => ({
+                code: s.code,
+                name: s.name || s.code,
+                weight: i === 0 ? (100 - eq * (items.length - 1)) : eq
+            }));
+            try {
+                const prev = JSON.parse(localStorage.getItem('dajavata_xray_state_v1') || '{}');
+                localStorage.setItem('dajavata_xray_state_v1', JSON.stringify({ ...prev, userEdited: true, holdings }));
+                window.dispatchEvent(new CustomEvent('dajavata:xray-updated', { detail: { source: 'pro-basket', count: holdings.length } }));
+            } catch (e) {}
+            const goXray = () => {
+                if (window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
+                    Promise.resolve(window.TraderRoom.navigate('trader-analytics')).then(() => {
+                        let tries = 0;
+                        const waitXray = setInterval(() => {
+                            tries++;
+                            const xBtn = document.querySelector('#dj-analytics-tabs [data-atab="xray"]');
+                            if (xBtn) { clearInterval(waitXray); xBtn.click(); }
+                            else if (tries >= 25) clearInterval(waitXray);
+                        }, 80);
+                    }).catch(() => {});
+                }
+            };
+            if (typeof window.ensureTraderRoomLoaded === 'function') {
+                window.ensureTraderRoomLoaded().then(goXray).catch(goXray);
+            } else {
+                goXray();
+            }
+        });
+
+        bar.querySelector('#pro-basket-clear').addEventListener('click', () => {
+            if (proState.compareBasket) proState.compareBasket.clear();
+            document.querySelectorAll('.pro-basket-chk, .pro-scr-chk').forEach(el => { el.checked = false; });
+            removeProCompareBasketBar();
+        });
     }
 
     async function renderWatchlistView(container, doLiveFetch = true) {
@@ -6386,8 +6544,9 @@
                     } else if (Number(proState.wlUsdKrwRate) > 500) {
                         renderWatchlistView(container, false);
                     } else {
-                        fetch('data/market_indices_cache.json', { cache: 'default' })
-                            .then(r => (r.ok ? r.json() : null))
+                        (window._dajavataMarketIndicesPromise
+                            ? Promise.resolve(window._dajavataMarketIndicesPromise)
+                            : fetch('data/market_indices_cache.json', { cache: 'default' }).then(r => (r.ok ? r.json() : null)))
                             .then(d => {
                                 if (d && !window._dajavataMarketIndicesCache) window._dajavataMarketIndicesCache = d;
                                 const rate = extractUsdKrw(d);
@@ -6565,6 +6724,7 @@
     // 4. VIEW NAVIGATION & SAFE INTEGRATION WITH EXISTING VIEWS
     // =========================================================================
     function hideProView() {
+        removeProCompareBasketBar();
         const box = document.getElementById('pro-workspace-container');
         if (box) box.style.display = 'none';
         proState.activeView = null;

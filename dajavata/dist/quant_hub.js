@@ -562,6 +562,10 @@
 
             if (Object.keys(pmap).length > 0) {
                 liveQuantSyncDone = true;
+                if (state.cache) {
+                    state.cache.live_synced = true;
+                    state.cache.warming = false;
+                }
             }
             if (applyPriceMap(pmap)) {
                 const box = document.getElementById('quant-hub-container');
@@ -612,6 +616,10 @@
             });
             if (Object.keys(umap).length === 0) return;
             liveQuantUsSyncDone = true;
+            if (state.cache) {
+                state.cache.live_synced = true;
+                state.cache.warming = false;
+            }
             if (window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.upsertQuotes === 'function') {
                 window.DajavataLiveQuotes.upsertQuotes(umap, { source: 'quant-hub-us', market: 'US' });
             }
@@ -758,6 +766,9 @@
             if (!sliceObj || typeof sliceObj !== 'object') return baseObj;
             const out = baseObj && typeof baseObj === 'object' ? baseObj : {};
             ['updated_at', 'source', 'kr_updated_at'].forEach(k => { if (sliceObj[k] && !out[k]) out[k] = sliceObj[k]; });
+            // [v234 B11] 분할 슬라이스 병합 시 live_synced / warming 메타 보존
+            if (sliceObj.live_synced) out.live_synced = true;
+            if (sliceObj.warming !== undefined) out.warming = !!sliceObj.warming;
             ['rising', 'promising', 'market_view', 'peer', 'etf_finder', 'guru'].forEach(sec => {
                 if (sliceObj[sec] && typeof sliceObj[sec] === 'object') {
                     out[sec] = { ...(out[sec] || {}), ...sliceObj[sec] };
@@ -904,11 +915,13 @@
         const rawUpd = (state.cache && state.cache.updated_at) ? state.cache.updated_at : '';
         const updatedStr = formatEffectiveQuantUpdateTime(rawUpd);
         const qhStatusPill = (() => {
-            if (!state.cache) return '<span id="qh-data-status-pill" style="display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;font-size:10px;font-weight:700;background:rgba(245,158,11,0.16);color:#f59e0b;">로딩 중</span>';
-            if (state.cache.warming) return '<span id="qh-data-status-pill" style="display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;font-size:10px;font-weight:700;background:rgba(245,158,11,0.16);color:#f59e0b;" title="백엔드 최신 스냅샷 갱신 중">갱신 중</span>';
+            if (!state.cache) return '<span id="qh-data-status-pill" class="dj-status-pill is-warn" style="margin-left:6px;">로딩 중</span>';
+            if (state.cache.warming) return '<span id="qh-data-status-pill" class="dj-status-pill is-warn" style="margin-left:6px;" title="백엔드 최신 스냅샷 갱신 중">갱신 중</span>';
             const srcTag = String(state.cache.source || '').toLowerCase();
-            if (srcTag.includes('live') || srcTag.includes('api')) return '<span id="qh-data-status-pill" style="display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;font-size:10px;font-weight:700;background:rgba(16,185,129,0.16);color:#10b981;" title="실시간 API 데이터 기준">LIVE</span>';
-            return '<span id="qh-data-status-pill" style="display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;font-size:10px;font-weight:700;background:rgba(56,189,248,0.14);color:#38bdf8;" title="사전 구축 캐시 스냅샷 기준">저장본</span>';
+            if (state.cache.live_synced || liveQuantSyncDone || liveQuantUsSyncDone || srcTag.includes('live') || srcTag.includes('api')) {
+                return '<span id="qh-data-status-pill" class="dj-status-pill is-live" style="margin-left:6px;" title="실시간 시세 오버레이·API 데이터 기준">LIVE</span>';
+            }
+            return '<span id="qh-data-status-pill" class="dj-status-pill is-cache" style="margin-left:6px;" title="사전 구축 캐시 스냅샷 기준">저장본</span>';
         })();
 
         const tabs = [
@@ -4931,6 +4944,12 @@
                 state.calSelectedDate = opts.calDate;
                 state.calYear = Number(opts.calDate.slice(0, 4));
                 state.calMonth = Number(opts.calDate.slice(5, 7));
+            }
+            if (opts && Array.isArray(opts.compareTickers) && opts.compareTickers.length > 0) {
+                const cleanTks = opts.compareTickers.map(x => String(x || '').trim().toUpperCase()).filter(Boolean).slice(0, 3);
+                const cmpKeyNav = state.market === 'KR' ? 'etfCompareTickersKR' : 'etfCompareTickersUS';
+                state[cmpKeyNav] = cleanTks.slice(0, 2);
+                if (cleanTks.length > 0) state.etfSearch = '';
             }
 
             const defaultView = document.getElementById('default-view-container');

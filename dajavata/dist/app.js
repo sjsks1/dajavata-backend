@@ -2273,8 +2273,8 @@ document.addEventListener('DOMContentLoaded', () => {
         if (/["'<>\u0000-\u001f\u007f]/.test(raw)) return '#';
         const cleaned = raw.replace(/\s+/g, '');
         if (!cleaned) return '#';
-        // Allow http(s), hash anchors, and single-slash root-relative paths (block protocol-relative //evil.com)
-        if (/^(?:https?:\/\/|#(?!)|\/(?!\/))/i.test(cleaned)) return raw;
+        // Allow http(s), hash anchors, and single-slash root-relative paths (block protocol-relative //evil.com & /\evil.com)
+        if (/^(?:https?:\/\/|#(?!)|\/(?![\/\\]))/i.test(cleaned)) return raw;
         // Allow safe site-relative asset paths (e.g. data/company_images/..., ./data/..., images/..., assets/...) without traversal or scheme
         if (!cleaned.includes('..') && !cleaned.includes(':') && /^(?:\.\/)?(?:data|images|img|assets)\/[a-zA-Z0-9._\-\/%]+$/i.test(cleaned)) {
             return raw;
@@ -2309,7 +2309,7 @@ document.addEventListener('DOMContentLoaded', () => {
         try {
             const tpl = document.createElement('template');
             tpl.innerHTML = String(rawHtml || '');
-            const blockedTags = new Set(['SCRIPT', 'IFRAME', 'OBJECT', 'EMBED', 'APPLET', 'SVG', 'MATH', 'FORM', 'STYLE', 'META', 'BASE', 'LINK', 'TEXTAREA', 'INPUT', 'BUTTON']);
+            const blockedTags = new Set(['SCRIPT', 'IFRAME', 'OBJECT', 'EMBED', 'APPLET', 'SVG', 'MATH', 'FORM', 'STYLE', 'META', 'BASE', 'LINK', 'TEXTAREA', 'INPUT', 'BUTTON', 'TEMPLATE']);
             const blockedAttrs = new Set(['srcdoc', 'formaction', 'srcset', 'poster']);
             const walk = (node) => {
                 Array.from(node.childNodes).forEach((child) => {
@@ -5745,6 +5745,8 @@ document.addEventListener('DOMContentLoaded', () => {
         if (isLight) {
             document.documentElement.setAttribute('data-theme', 'light');
             document.body.classList.add('light-theme');
+            // [v234 B08] 라이트 전환 시 OLED 클래스를 즉시 제거해 1프레임 암전/혼합 충돌 원천 차단
+            document.body.classList.remove('oled-black-theme');
             syncThemeColorMeta(true);
             if (footerThemeLabel) footerThemeLabel.textContent = '다크 테마로';
             const icon = footerThemeToggle && footerThemeToggle.querySelector('i');
@@ -5752,6 +5754,16 @@ document.addEventListener('DOMContentLoaded', () => {
         } else {
             document.documentElement.removeAttribute('data-theme');
             document.body.classList.remove('light-theme');
+            let wantOled = false;
+            try {
+                if (window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.getPrefs === 'function') {
+                    wantOled = !!window.DajavataWorkspaceUX.getPrefs().oledBlack;
+                } else {
+                    const rawUx = JSON.parse(localStorage.getItem('dajavata_workspace_ux_v1') || '{}');
+                    wantOled = !!(rawUx && rawUx.oledBlack);
+                }
+            } catch (e) {}
+            document.body.classList.toggle('oled-black-theme', wantOled);
             syncThemeColorMeta(false);
             if (footerThemeLabel) footerThemeLabel.textContent = '라이트 테마로';
             const icon = footerThemeToggle && footerThemeToggle.querySelector('i');
@@ -8971,8 +8983,8 @@ document.addEventListener('DOMContentLoaded', () => {
                         <button type="button" id="dj-ux-pop-x" style="background:none;border:none;color:inherit;opacity:0.7;cursor:pointer;font-size:13px;" aria-label="닫기">✕</button>
                     </div>
                     <button type="button" id="dj-ux-pop-theme" style="${rowStyle}"><span>${isLight ? '🌙 다크 모드' : '☀️ 라이트 모드'}</span><span style="opacity:0.75;font-size:11px;">${isLight ? '라이트 중' : '다크 중'}</span></button>
-                    <button type="button" id="dj-ux-pop-oled" style="${rowStyle}"><span>🖤 OLED 순수 블랙</span><span style="font-size:11px;color:${isOled ? '#34d399' : '#94a3b8'};">${isOled ? 'ON' : 'OFF'}</span></button>
-                    <button type="button" id="dj-ux-pop-flip" style="${rowStyle}"><span>🌐 글로벌 색상반전 (녹↑적↓)</span><span style="font-size:11px;color:${isGlobal ? '#34d399' : '#94a3b8'};">${isGlobal ? 'ON' : 'OFF'}</span></button>
+                    <button type="button" id="dj-ux-pop-oled" style="${rowStyle}"><span>🖤 OLED 순수 블랙</span><span class="${isOled ? 'dj-ux-val-on' : 'dj-ux-val-off'}">${isOled ? 'ON' : 'OFF'}</span></button>
+                    <button type="button" id="dj-ux-pop-flip" style="${rowStyle}"><span>🌐 글로벌 색상반전 (녹↑적↓)</span><span class="${isGlobal ? 'dj-ux-val-on' : 'dj-ux-val-off'}">${isGlobal ? 'ON' : 'OFF'}</span></button>
                 `;
                 document.body.appendChild(pop);
                 tnUxBtn.setAttribute('aria-expanded', 'true');

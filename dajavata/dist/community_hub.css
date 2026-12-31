@@ -57,7 +57,8 @@
     width: fit-content;
 }
 
-.al-title-area h1 {
+.al-title-area h1,
+.al-title-area h2 {
     font-size: 21px;
     font-weight: 800;
     color: #f8fafc;
@@ -1167,7 +1168,8 @@ body.light-theme .al-top-banner {
     border-color: #cbd5e1;
     box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
 }
-body.light-theme .al-title-area h1 { color: #0f172a; }
+body.light-theme .al-title-area h1,
+body.light-theme .al-title-area h2 { color: #0f172a; }
 body.light-theme .al-title-area p { color: #475569; }
 body.light-theme .al-top-banner div[style*="#34d399"] {
     background: #ecfdf5 !important;

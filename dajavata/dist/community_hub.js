@@ -2612,7 +2612,7 @@
             <div class="al-top-banner">
                 <div class="al-title-area">
                     <span class="al-eyebrow"><i class="ph-fill ph-sparkle"></i> DAJAVATA COLLECTIVE ALPHA NETWORK</span>
-                    <h1>다자바타 알파 라운지 & 집단지성 허브</h1>
+                    <h2>다자바타 알파 라운지 & 집단지성 허브</h2>
                     <p>AI 차트 스캐너 작도와 트레이더 룸 매매 시나리오를 원클릭으로 공유·적용하고, 알파 포인트(AP)와 인사이트 패스를 적립하세요.</p>
                     <div style="margin-top:6px; display:inline-flex; align-items:center; gap:6px; background:rgba(16,185,129,0.12); border:1px solid rgba(16,185,129,0.45); color:#34d399; padding:5px 11px; border-radius:7px; font-size:12px; font-weight:700;">
                         <i class="ph-fill ph-shield-check"></i>
@@ -3868,12 +3868,15 @@
                     if (btnR) { btnR.disabled = false; btnR.textContent = '↻ 실시간 갱신'; }
                 }
 
-                // 4. 누락된 소수 KR 종목(시총 600위 밖)만 최대 40개 단위로 경량 보강
+                // 4. 누락된 소수 KR 종목(시총 600위 밖)만 최대 40개 단위로 경량 보강 ([v234 B06] 워밍업/in-flight/30초 쿨다운 가드)
                 const missingKr = [];
                 KR_SECTOR_TREE.forEach(sec => sec.stocks.forEach(s => {
                     if (!s._liveLocked && s.code) missingKr.push(s.code);
                 }));
-                if (missingKr.length > 0 && missingKr.length <= 60) {
+                const nowMsKr = Date.now();
+                if (!isWarmingSeed && missingKr.length > 0 && missingKr.length <= 60 && !homeState._missingKrInFlight && (nowMsKr - Number(homeState._missingKrLastTs || 0) > 30000)) {
+                    homeState._missingKrInFlight = true;
+                    homeState._missingKrLastTs = nowMsKr;
                     fetch(`${API_BASE}/api/stocks/realtime?codes=${missingKr.slice(0, 40).join(',')}`)
                         .then(r => r.ok ? r.json() : null)
                         .then(res => {
@@ -3898,7 +3901,9 @@
                             if (patchUpdated && b2 && b2.style.display !== 'none' && homeState.heatmapTab === 'KR') {
                                 renderMainHomeDashboardSafe(true);
                             }
-                        }).catch(() => {});
+                        }).catch(() => {}).finally(() => {
+                            homeState._missingKrInFlight = false;
+                        });
                 }
             })
             .catch(() => {
@@ -4228,7 +4233,7 @@
         // 먼저 대표 라벨 후보(중요도 높은 순)에 충돌 없는 좌표 배정 + 3일 이동 화살표 궤적 ([v135 P2-08] 실패 시 재시도 허용)
         if (!homeState.rrgHistoryLoaded && !homeState.rrgHistoryFetching) {
             homeState.rrgHistoryFetching = true;
-            fetch('data/rrg_history.json', { cache: 'no-store' })
+            fetch('data/rrg_history.json', { cache: 'no-cache' })
                 .then(r => (r.ok ? r.json() : null))
                 .then(j => {
                     const days = (j && Array.isArray(j.days)) ? j.days : (Array.isArray(j) ? j : []);
@@ -4726,7 +4731,7 @@
                         <i class="ph-fill ph-article" style="color:#60a5fa;"></i>
                         <span>최신 심층 기업개요 · ICT/SMC 차트분석 리포트</span>
                     </h2>
-                    <span style="font-size:11.5px; color:#94a3b8;">OpenDART 공시 재무 · 동종 피어 밸류에이션 · 2년 8대 스마트머니 차트</span>
+                    <span class="mh-sec-sub">OpenDART 공시 재무 · 동종 피어 밸류에이션 · 2년 8대 스마트머니 차트</span>
                 </div>
                 <a href="/company/" class="al-pill-btn mh-open-company-all" style="text-decoration:none; display:inline-flex; align-items:center; gap:5px;">
                     전체 리포트 보기 (${posts.length}편) →
@@ -6721,9 +6726,25 @@
         } catch (e) {}
         if (!hasDeepLink) {
             renderMainHomeDashboard();
-            ensureCommunityDataLoaded().then(() => {
-                syncHeaderAuthWidget();
-            });
+            // [v234 B20 + UP-02] 미로그인(익명) 홈 진입 시 /api/community/data를 idle 후 지연 로드하여 초기 렌더 부하 축소
+            let hasSavedCommUser = false;
+            try {
+                hasSavedCommUser = !!(localStorage.getItem('dajavata_alpha_uid') || localStorage.getItem('dajavata_alpha_nick') || (state.user && state.user.id));
+            } catch (e) {}
+            if (hasSavedCommUser) {
+                ensureCommunityDataLoaded().then(() => {
+                    syncHeaderAuthWidget();
+                });
+            } else {
+                const _deferHomeComm = () => {
+                    const ric = window.requestIdleCallback || ((cb) => setTimeout(cb, 1600));
+                    ric(() => {
+                        ensureCommunityDataLoaded().then(() => { syncHeaderAuthWidget(); });
+                    }, { timeout: 3200 });
+                };
+                if (document.readyState === 'complete') _deferHomeComm();
+                else window.addEventListener('load', _deferHomeComm, { once: true });
+            }
         } else {
             // [v221 Lossless Speed] On non-community deep links (?view=scanner etc.), defer /api/community/data (1.1s Render API) until after load idle so chart/target view renders immediately
             const _vDeep = (new URLSearchParams(window.location.search).get('view') || '').toLowerCase();

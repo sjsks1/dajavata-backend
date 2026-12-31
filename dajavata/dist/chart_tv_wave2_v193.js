@@ -2810,8 +2810,16 @@
         `;
     }
 
-    function openMultiCmpModal() {
+    function openMultiCmpModal(seedCodes) {
         state.multiCmpOpen = true;
+        if (Array.isArray(seedCodes) && seedCodes.length >= 2) {
+            const st = getScannerState();
+            const meta = getActiveStockMeta(st);
+            const cur = meta ? String(meta.code || '').trim().toUpperCase() : '';
+            const norm = Array.from(new Set(seedCodes.map(c => String(c || '').trim().toUpperCase()).filter(Boolean)));
+            const peers = cur ? norm.filter(c => c !== cur) : norm.slice(1);
+            if (peers.length > 0) state.multiCmpCodes = peers.slice(0, 3);
+        }
         if (!state.multiCmpCodes.length) {
             const st = getScannerState();
             const meta = getActiveStockMeta(st);
@@ -4416,6 +4424,7 @@
         renderCandlestickPatterns,
         computeMultiCompareStats,
         openMultiCmpModal,
+        openMultiCompare: openMultiCmpModal,
         closeMultiCmpModal,
         computeStrategyBacktest,
         openStrategyModal,

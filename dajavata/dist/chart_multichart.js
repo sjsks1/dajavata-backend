@@ -3401,17 +3401,42 @@
             if (!state.open || state.instances[slotIdx] !== inst || inst._cmpReqToken !== reqToken || !curItem || !curItem.compare || curItem.compare.code !== cmp.code) return;
             if (!Array.isArray(cmpCandles) || cmpCandles.length < 5) return;
 
-            const toNumKey = (t) => (typeof t === 'number' ? t : Date.parse(`${String(t).slice(0, 10)}T00:00:00Z`) / 1000);
+            // [v234 B02 + UP-01] 멀티차트 타일 비교 오버레이도 공용 DajavataCausalClock(시장별·주기별 확정 시각) 기반 인과 매칭 통일
+            const cc = window.DajavataCausalClock;
+            const toNumKey = (t) => {
+                if (cc && typeof cc.toEpochSec === 'function') return cc.toEpochSec(t);
+                if (typeof t === 'number') return t > 1e11 ? Math.floor(t / 1000) : t;
+                if (t && typeof t === 'object' && t.year) return Math.floor(Date.UTC(t.year, t.month - 1, t.day) / 1000);
+                return Date.parse(`${String(t).slice(0, 10)}T00:00:00Z`) / 1000;
+            };
+            const detectMkt = (codeStr) => {
+                if (cc && typeof cc.detectMarketKind === 'function') return cc.detectMarketKind(codeStr);
+                const sym = String(codeStr || '').trim().toUpperCase();
+                if (sym.startsWith('KRW-')) return 'CRYPTO';
+                if (/^[0-9][0-9A-Z]{5}$/.test(sym)) return 'KR';
+                return 'US';
+            };
+            const tfNorm = String(inst.tileTf || '1D').trim();
+            const isDailyLike = (tfNorm === '1D' || tfNorm === '1W' || tfNorm === '1M' || tfNorm === '1Y');
+            const baseMkt = detectMkt(curItem.code);
+            const cmpMkt = detectMkt(cmp.code);
+            const useCrossSettle = isDailyLike && baseMkt !== cmpMkt && cc && typeof cc.getMarketBarSettleTs === 'function';
+            const crossTolSec = useCrossSettle ? cc.getCrossDailyTolSec(tfNorm) : Infinity;
+
             const base = inst.candles;
-            const cSorted = cmpCandles.map(c => ({ tk: toNumKey(c.time), close: Number(c.close) })).filter(x => Number.isFinite(x.tk) && x.close > 0);
+            const cSorted = cmpCandles.map(c => ({
+                tk: useCrossSettle ? cc.getMarketBarSettleTs(c.time, cmpMkt, tfNorm) : toNumKey(c.time),
+                close: Number(c.close)
+            })).filter(x => Number.isFinite(x.tk) && x.tk > 0 && x.close > 0).sort((a, b) => a.tk - b.tk);
             if (cSorted.length < 5) return;
 
             let ci = 0;
             const matched = [];
             for (let i = 0; i < base.length; i++) {
-                const bt = toNumKey(base[i].time);
+                const bt = useCrossSettle ? cc.getMarketBarSettleTs(base[i].time, baseMkt, tfNorm) : toNumKey(base[i].time);
+                if (!Number.isFinite(bt) || bt <= 0) continue;
                 while (ci + 1 < cSorted.length && cSorted[ci + 1].tk <= bt) ci++;
-                if (cSorted[ci].tk <= bt) {
+                if (cSorted[ci].tk <= bt && (bt - cSorted[ci].tk) <= crossTolSec) {
                     matched.push({ time: base[i].time, baseClose: base[i].close, cmpClose: cSorted[ci].close });
                 }
             }

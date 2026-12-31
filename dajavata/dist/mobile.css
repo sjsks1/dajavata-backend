@@ -37,12 +37,17 @@
     }
 
     /* 아이폰(iOS Safari) 입력창 터치 시 화면 자동 확대(Auto-Zoom) 원천 방지 */
+    input:not([type]),
     input[type="text"],
     input[type="number"],
     input[type="search"],
     input[type="password"],
     input[type="email"],
+    input[type="url"],
+    input[type="tel"],
     input[type="date"],
+    input[type="month"],
+    input[type="time"],
     textarea,
     select {
         font-size: 16px !important;
@@ -1788,14 +1793,14 @@ body.light-theme .cs-mob-fs-title {
         background: #f1f5f9;
         border-color: #cbd5e1;
     }
-    body.oled-black-theme #dj-mob-ux-bar {
+    body.oled-black-theme:not(.light-theme) #dj-mob-ux-bar {
         background: #000000;
         border-color: rgba(56, 189, 248, 0.35);
     }
     #dj-mob-ux-bar .dj-mob-ux-chip {
         flex: 1;
-        min-height: 32px;
-        padding: 4px 6px;
+        min-height: 44px;
+        padding: 6px 8px;
         border-radius: 8px;
         border: 1px solid rgba(148, 163, 184, 0.26);
         background: rgba(30, 41, 59, 0.65);
@@ -1874,9 +1879,12 @@ body.light-theme .cs-mob-fs-title {
         border-color: rgba(2, 132, 199, 0.45) !important;
     }
 
-    body.oled-black-theme tr[data-wl-editing] {
+    body.oled-black-theme:not(.light-theme) tr[data-wl-editing] {
         background: #000000 !important;
         border-color: rgba(56, 189, 248, 0.5) !important;
+    }
+    .cs-mctrl-btn {
+        min-height: 44px !important;
     }
 
     body.light-theme .tw-mob-calc-sticky-metrics strong {

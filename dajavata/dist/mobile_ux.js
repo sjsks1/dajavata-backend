@@ -311,19 +311,30 @@
             const syncCleanButtons = (isClean) => {
                 scannerRoot.querySelectorAll('[data-mact="clean"]').forEach((b) => {
                     b.classList.toggle('active', !!isClean);
+                    b.setAttribute('aria-pressed', isClean ? 'true' : 'false');
                 });
             };
 
             const updateFsTitle = () => {
                 const titleEl = chartWrapper.querySelector('#cs-mob-fs-title');
+                if (!titleEl) return;
+                // [v234 B09] 블라인드 리플레이 중 모바일 전체화면 상단 바 종목명/가격 마스킹
+                if (document.body && document.body.classList.contains('tv2-replay-blind')) {
+                    titleEl.textContent = '🙈 블라인드 리플레이';
+                    return;
+                }
                 const stockNameEl = scannerRoot.querySelector('.cs-sh-name');
                 const stockPxEl = scannerRoot.querySelector('.cs-sh-price');
-                if (titleEl && stockNameEl) {
+                if (stockNameEl) {
                     const nm = (stockNameEl.textContent || '').trim();
                     const px = stockPxEl ? (stockPxEl.textContent || '').trim() : '';
                     titleEl.textContent = (px ? `${nm} · ${px}` : nm || '차트 전체화면').slice(0, 30);
                 }
             };
+            if (!chartWrapper.dataset.mobBlindBound) {
+                chartWrapper.dataset.mobBlindBound = '1';
+                window.addEventListener('dajavata:blind-changed', updateFsTitle);
+            }
 
             const stockHeaderEl = scannerRoot.querySelector('#cs-stock-header');
             if (stockHeaderEl && !stockHeaderEl.dataset.mobFsTitleWatched) {
