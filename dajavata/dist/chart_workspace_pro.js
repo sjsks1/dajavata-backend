@@ -891,6 +891,7 @@
         if (rerender !== false) {
             applyChartTypeAndColors();
             syncUpbitCandleWs();
+            try { requestAnimationFrame(() => { if (window.ChartScanner && typeof window.ChartScanner.redrawDrawings === 'function') window.ChartScanner.redrawDrawings(); }); } catch (e) {}
         }
     }
 
@@ -963,6 +964,7 @@
         } catch (e) {}
 
         applyChartTypeAndColors();
+        try { requestAnimationFrame(() => { if (window.ChartScanner && typeof window.ChartScanner.redrawDrawings === 'function') window.ChartScanner.redrawDrawings(); }); } catch (e) {}
 
         // Render ratio banner above legend bar
         const anchor = document.getElementById('cs-compare-duel-bar') || document.getElementById('cs-chart-legend-bar');
@@ -1340,6 +1342,41 @@
                 }
             }
 
+            // [v241 UP241-04] Zero-cost Data Window volatility & relative-volume rows (<0.5ms from loaded candles)
+            const dwVolRows = (() => {
+                if (!Array.isArray(candles) || ind.barIdx < 1 || ind.barIdx >= candles.length) return '';
+                const bIdx = ind.barIdx;
+                const atrStart = Math.max(1, bIdx - 13);
+                let trSum = 0, trCnt = 0;
+                for (let k = atrStart; k <= bIdx; k++) {
+                    const hi = Number(candles[k].high || 0), lo = Number(candles[k].low || 0), pc = Number(candles[k - 1].close || 0);
+                    const tr = Math.max(hi - lo, Math.abs(hi - pc), Math.abs(lo - pc));
+                    if (Number.isFinite(tr) && tr > 0) { trSum += tr; trCnt++; }
+                }
+                const atr14 = trCnt > 0 ? (trSum / trCnt) : 0;
+                const atrPct = (atr14 > 0 && Number(bar.close) > 0) ? (atr14 / Number(bar.close)) * 100 : null;
+                const vStart = Math.max(0, bIdx - 20);
+                let vSum = 0, vCnt = 0;
+                for (let k = vStart; k < bIdx; k++) {
+                    const vv = Number(candles[k].volume || 0);
+                    if (Number.isFinite(vv) && vv > 0) { vSum += vv; vCnt++; }
+                }
+                const avgV20 = vCnt > 0 ? (vSum / vCnt) : 0;
+                const rvol = (avgV20 > 0 && Number(bar.volume) >= 0) ? (Number(bar.volume) / avgV20) : null;
+                let hiPeak = 0;
+                for (let k = Math.max(0, bIdx - 251); k <= bIdx; k++) {
+                    const hh = Number(candles[k].high || candles[k].close || 0);
+                    if (hh > hiPeak) hiPeak = hh;
+                }
+                const offHi = (hiPeak > 0 && Number(bar.close) > 0) ? ((Number(bar.close) - hiPeak) / hiPeak) * 100 : null;
+                return `
+                    <div class="cwp-obj-sec-title">변동성 · 거래량 스냅샷</div>
+                    <div class="cwp-dw-row"><span class="cwp-dw-k">ATR(14) / %</span><span class="cwp-dw-v">${atr14 > 0 ? `${esc(fmtPrice(atr14, isUs))} (${atrPct.toFixed(2)}%)` : '-'}</span></div>
+                    <div class="cwp-dw-row"><span class="cwp-dw-k">20봉 RVOL</span><span class="cwp-dw-v">${rvol != null ? `${rvol.toFixed(2)}x` : '-'}</span></div>
+                    <div class="cwp-dw-row"><span class="cwp-dw-k">구간 고점 대비</span><span class="cwp-dw-v">${offHi != null ? `${offHi >= 0 ? '+' : ''}${offHi.toFixed(1)}%` : '-'}</span></div>
+                `;
+            })();
+
             const isBlindTime = !!(document.body && document.body.classList.contains('tv2-replay-blind'));
             body.innerHTML = `
                 <div class="cwp-dw-row"><span class="cwp-dw-k">시점</span><span class="cwp-dw-v">${isBlindTime ? '🙈 BLIND' : esc(fmtTime(bar.time))}</span></div>
@@ -1354,6 +1391,7 @@
                 <div class="cwp-dw-row"><span class="cwp-dw-k">MA60</span><span class="cwp-dw-v">${ind.ma60 != null ? esc(fmtPrice(ind.ma60, isUs)) : '-'}</span></div>
                 <div class="cwp-dw-row"><span class="cwp-dw-k">MA120</span><span class="cwp-dw-v">${ind.ma120 != null ? esc(fmtPrice(ind.ma120, isUs)) : '-'}</span></div>
                 <div class="cwp-dw-row"><span class="cwp-dw-k">Wilder RSI(14)</span><span class="cwp-dw-v">${ind.rsi14 != null ? fmtNum(ind.rsi14, 1) : '-'}</span></div>
+                ${dwVolRows}
                 ${extraRows}
             `;
             return;
@@ -1777,7 +1815,9 @@
                 const j = await res.json();
                 const raw = (j && (j.priceInfos || j.candles)) || [];
                 if (!Array.isArray(raw) || !raw.length || !Array.isArray(st.currentCandles) || !st.currentCandles.length) return;
-                if (String((st.currentStock && st.currentStock.code) || '').toUpperCase() !== code) return;
+                if (String((st.currentStock && st.currentStock.code) || '').toUpperCase() !== code
+                    || (st.activeTimeframe || '1D') !== tf
+                    || st.replayMode || st.isBarReplayActive || ws.ratioActive) return;
                 const lastC = st.currentCandles[st.currentCandles.length - 1];
                 if (!lastC) return;
                 const targetKey = normalizeCandleTimeKey(lastC.time);
@@ -2575,8 +2615,9 @@
             const q = json && json.realtime && (json.realtime[code] || json.realtime[code.toLowerCase()]);
             if (!q) return;
 
-            const livePrice = Number(q.price ?? q.close ?? q.last);
-            const liveChg = Number(q.changeRate ?? q.chg ?? q.change_pct);
+            // [v241 V01 / E02] /api/stocks/realtime (KR) returns current_price & day1 (while /realtime-us also returns price/changeRate)
+            const livePrice = Number(q.current_price ?? q.price ?? q.close ?? q.last);
+            const liveChg = Number(q.day1 ?? q.changeRate ?? q.chg ?? q.change_pct);
             if (!Number.isFinite(livePrice) || livePrice <= 0) return;
 
             // Update shared quote bus

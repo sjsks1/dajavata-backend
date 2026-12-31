@@ -620,9 +620,13 @@
                             ? (isGlobalFlip ? (light ? '#047857' : '#10b981') : (light ? '#be123c' : '#f43f5e'))
                             : (isGlobalFlip ? (light ? '#be123c' : '#f43f5e') : (light ? '#0369a1' : '#38bdf8'));
                         const isTh = !!(isThemeTab || d.isTheme);
+                        const isUsNode = payload.tab === 'US' || (typeof window.dajavataIsUsStock === 'function' && window.dajavataIsUsStock({ code: d.code }));
+                        const fmtPx = (typeof window.dajavataFormatAssetPrice === 'function')
+                            ? window.dajavataFormatAssetPrice(px, { code: d.code, isUs: isUsNode })
+                            : (isUsNode ? `$${px.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: px < 1 ? 4 : 2 })}` : `${Math.round(px).toLocaleString()}원`);
                         return `<div style="font-variant-numeric:tabular-nums;">
                             <div style="font-weight:800;">${escHtml(d.name)}${!isTh ? ` <span style="opacity:0.7; font-size:11px;">${escHtml(d.code)}</span>` : ''}</div>
-                            <div style="margin-top:3px;">등락률: <b style="color:${col};">${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%</b>${(!isTh && px > 0) ? ` · 현재가 <b>${px.toLocaleString()}</b>` : ''}</div>
+                            <div style="margin-top:3px;">등락률: <b style="color:${col};">${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%</b>${(!isTh && px > 0) ? ` · 현재가 <b>${escHtml(fmtPx)}</b>` : ''}</div>
                             <div style="font-size:10.5px; color:#38bdf8; margin-top:3px;">${isTh ? '클릭 시 테마 상세 종목 열기 →' : '클릭 시 종목 종합 브리핑 열기 →'}</div>
                         </div>`;
                     }

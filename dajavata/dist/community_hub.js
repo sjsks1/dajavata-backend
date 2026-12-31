@@ -14,6 +14,42 @@
 (function () {
     'use strict';
 
+    // [v241 V03] Shared deep-merge helper for split Quant Hub JSONs (preserves peer.kr/etf_finder.kr/guru.kr/money_flow/calendar/live_synced)
+    if (typeof window.dajavataMergeQuantSlices !== 'function') {
+        window.dajavataMergeQuantSlices = (base, incoming) => {
+            if (!base && !incoming) return null;
+            if (!base) return incoming;
+            if (!incoming) return base;
+            const out = Object.assign({}, base, incoming);
+            const bUpd = String(base.updated_at || '');
+            const iUpd = String(incoming.updated_at || '');
+            out.updated_at = (iUpd && (!bUpd || iUpd >= bUpd)) ? iUpd : (bUpd || iUpd);
+            if (base.live_synced || incoming.live_synced) out.live_synced = true;
+            ['market_view', 'rising', 'promising', 'ranking', 'peer', 'etf_finder', 'guru'].forEach((sec) => {
+                if (base[sec] || incoming[sec]) {
+                    out[sec] = Object.assign({}, base[sec] || {}, incoming[sec] || {});
+                }
+            });
+            if (base.money_flow || incoming.money_flow) {
+                const bMf = base.money_flow || {};
+                const iMf = incoming.money_flow || {};
+                const mergedMf = Object.assign({}, bMf, iMf);
+                Object.keys(bMf).forEach((k) => {
+                    if (k.startsWith('kr') && (mergedMf[k] === undefined || mergedMf[k] === null)) {
+                        mergedMf[k] = bMf[k];
+                    }
+                });
+                out.money_flow = mergedMf;
+            }
+            if (base.calendar && (!incoming.calendar || !Object.keys(incoming.calendar).length)) {
+                out.calendar = base.calendar;
+            } else if (base.calendar && incoming.calendar) {
+                out.calendar = Object.assign({}, base.calendar, incoming.calendar);
+            }
+            return out;
+        };
+    }
+
     const API_BASE = (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
         ? 'http://localhost:8001'
         : 'https://dajavata-backend.onrender.com';
@@ -4038,20 +4074,13 @@
                         .finally(() => clearTimeout(tid));
                 };
                 window._dajavataQuantHubPromise = (async () => {
-                    // [v217 Payload Diet] 분할 경량 JSON(kr + us)을 우선 병렬 로드(~1.9MB, 캘린더 933KB 제외)하고 실패 시 통합 캐시 폴백
+                    // [v217 Payload Diet / v241 V03] 분할 경량 JSON(kr + us)을 딥머지로 병렬 로드 (peer.kr/etf_finder.kr/guru.kr 완전 보존)
                     const mergeSplit = (kr, us) => {
-                        if (!kr && !us) return null;
-                        const out = Object.assign({}, kr || {}, us || {});
-                        out.updated_at = (kr && kr.updated_at) || (us && us.updated_at) || '';
-                        out.market_view = Object.assign({}, (kr && kr.market_view) || {}, (us && us.market_view) || {});
-                        out.rising = Object.assign({}, (kr && kr.rising) || {}, (us && us.rising) || {});
-                        out.promising = Object.assign({}, (kr && kr.promising) || {}, (us && us.promising) || {});
-                        out.ranking = Object.assign({}, (kr && kr.ranking) || {}, (us && us.ranking) || {});
-                        out.money_flow = Object.assign({}, (us && us.money_flow) || {}, (kr && kr.money_flow) || {});
-                        if (kr && kr.etf_kr) out.etf_kr = kr.etf_kr;
-                        if (us && us.etf_us) out.etf_us = us.etf_us;
-                        if (us && us.gurus) out.gurus = us.gurus;
-                        return out;
+                        let merged = window.dajavataMergeQuantSlices(kr, us);
+                        if (merged && window._dajavataQuantHubCache) {
+                            merged = window.dajavataMergeQuantSlices(window._dajavataQuantHubCache, merged);
+                        }
+                        return merged;
                     };
                     const [krD, usD] = await Promise.all([
                         fetchQ(`data/quant_hub_kr.json?t=${cb}`, 3500),
@@ -4066,8 +4095,8 @@
                     const localD = splitMerged || await fetchQ(`data/quant_hub_cache.json?t=${cb}`, 3500);
                     const localHasMf = !!(localD && localD.money_flow && ((localD.money_flow.mmf && localD.money_flow.mmf.length) || (localD.money_flow.krDepositSeries && localD.money_flow.krDepositSeries.length)));
                     if (localD && isFreshKst(localD.updated_at) && localHasMf) {
-                        window._dajavataQuantHubCache = localD;
-                        return localD;
+                        window._dajavataQuantHubCache = window.dajavataMergeQuantSlices(window._dajavataQuantHubCache, localD);
+                        return window._dajavataQuantHubCache;
                     }
                     const rawD = await fetchQ(`https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/quant_hub_cache.json?t=${cb}`, 4500);
                     const valid = [rawD, localD].filter(Boolean);

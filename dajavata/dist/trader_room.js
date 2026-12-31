@@ -2976,9 +2976,16 @@
         return { krwPnl, usdPnl, usdtPnl, hasKrw, hasUsd, hasUsdt, netR, wins, pnlText };
     }
 
+    function parseRiskCapVal(raw, defVal, minVal = 0) {
+        if (raw === undefined || raw === null || raw === '') return defVal;
+        const n = Number(raw);
+        return (Number.isFinite(n) && n >= minVal) ? n : defVal;
+    }
+
     function renderRiskProfileBarHtml(profile, idPrefix = 'rp') {
-        const krwCap = Number(profile.accountBalance || 10000000);
-        const usdCap = Number(profile.usdAccountBalance || 10000);
+        // [v241 V11] Honor explicit $0 USD balance for KR-only traders (nullish fallback only)
+        const krwCap = parseRiskCapVal(profile.accountBalance, 10000000, 0);
+        const usdCap = parseRiskCapVal(profile.usdAccountBalance, 10000, 0);
         const defR = Number(profile.defaultRiskPercent || 1.0);
         const maxHeat = Number(profile.maxHeatPct || 5.0);
         const dailyLim = Number(profile.dailyLossLimitR || 2.0);
@@ -3059,8 +3066,8 @@
                 showTraderToast('ℹ️ 매매일지에 기록된 실전 청산 거래가 아직 없습니다.');
                 return;
             }
-            const curKrw = Math.max(100000, parseFloat(container.querySelector(`#${idPrefix}-krw-cap`)?.value) || Number(p.accountBalance || 10000000));
-            const curUsd = Math.max(100, parseFloat(container.querySelector(`#${idPrefix}-usd-cap`)?.value) || Number(p.usdAccountBalance || 10000));
+            const curKrw = Math.max(100000, parseRiskCapVal(container.querySelector(`#${idPrefix}-krw-cap`)?.value, parseRiskCapVal(p.accountBalance, 10000000, 100000), 100000));
+            const curUsd = Math.max(0, parseRiskCapVal(container.querySelector(`#${idPrefix}-usd-cap`)?.value, parseRiskCapVal(p.usdAccountBalance, 10000, 0), 0));
             const prevSyncedKrw = Number(p.syncedJournalPnlKrw || 0);
             const prevSyncedUsd = Number(p.syncedJournalPnlUsd || 0);
             const deltaKrw = Math.round(totals.krwPnl - prevSyncedKrw);
@@ -3070,7 +3077,7 @@
                 return;
             }
             const nextKrw = Math.max(100000, Math.round(curKrw + deltaKrw));
-            const nextUsd = Math.max(100, Number((curUsd + deltaUsd).toFixed(2)));
+            const nextUsd = Math.max(0, Number((curUsd + deltaUsd).toFixed(2)));
             const previewMsg = [
                 `매매일지 미반영 실현손익(${totals.count}건 누적 기준)을 자본금에 반영할까요?`,
                 `• KRW 반영액: ${deltaKrw >= 0 ? '+' : ''}${formatKRW(deltaKrw)} (${formatKRW(curKrw)} → ${formatKRW(nextKrw)})`,
@@ -4028,8 +4035,8 @@
                 rpSaveBtn.addEventListener('click', () => {
                     const dbNow = Storage.load();
                     const p = dbNow.profile || {};
-                    const krwCap = Math.max(100000, parseFloat(container.querySelector('#calc-rp-krw-cap')?.value) || 10000000);
-                    const usdCap = Math.max(100, parseFloat(container.querySelector('#calc-rp-usd-cap')?.value) || 10000);
+                    const krwCap = Math.max(100000, parseRiskCapVal(container.querySelector('#calc-rp-krw-cap')?.value, 10000000, 100000));
+                    const usdCap = Math.max(0, parseRiskCapVal(container.querySelector('#calc-rp-usd-cap')?.value, 10000, 0));
                     const defR = Math.max(0.1, Math.min(10, parseFloat(container.querySelector('#calc-rp-def-r')?.value) || 1.0));
                     const maxHeat = Math.max(1, Math.min(30, parseFloat(container.querySelector('#calc-rp-max-heat')?.value) || 5.0));
                     const dailyLim = Math.max(0.5, Math.min(10, parseFloat(container.querySelector('#calc-rp-daily-lim')?.value) || 2.0));
@@ -5312,6 +5319,65 @@
                                 </div>
                             `);
                         }
+                        // [v241 UP241-05] 4-Light Pre-Trade Guardrail Gate (0 API, reuses ht + cached lockup/earnings)
+                        const curSymUp = String(selectedStockCode || (initialParams && initialParams.code) || '').trim().toUpperCase();
+                        let catHit = null;
+                        if (curSymUp) {
+                            const todayIso = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+                            const tMs = Date.parse(todayIso + 'T00:00:00Z');
+                            const mn = window._dajavataMarketNoteCache;
+                            if (mn && mn.lockup) {
+                                const lkAll = []
+                                    .concat(Array.isArray(mn.lockup.upcoming) ? mn.lockup.upcoming : [])
+                                    .concat(Array.isArray(mn.lockup.upcomingEstimated) ? mn.lockup.upcomingEstimated : []);
+                                for (const it of lkAll) {
+                                    if (!it || String(it.code || '').toUpperCase() !== curSymUp) continue;
+                                    const dt = String(it.releaseDate || it.date || '').slice(0, 10);
+                                    const diffD = Math.round((Date.parse(dt + 'T00:00:00Z') - tMs) / 86400000);
+                                    if (Number.isFinite(diffD) && diffD >= 0 && diffD <= 14) {
+                                        catHit = `보호예수 D-${diffD}`;
+                                        break;
+                                    }
+                                }
+                            }
+                            if (!catHit && window._dajavataQuantHubCache && window._dajavataQuantHubCache.calendar) {
+                                const calObj = window._dajavataQuantHubCache.calendar;
+                                const earnPool = Array.isArray(calObj.us_earnings) ? calObj.us_earnings.slice() : [];
+                                if (calObj.months && typeof calObj.months === 'object') {
+                                    Object.values(calObj.months).forEach(m => {
+                                        if (m && Array.isArray(m.earnings)) earnPool.push(...m.earnings);
+                                    });
+                                }
+                                for (const eIt of earnPool) {
+                                    if (!eIt || String(eIt.symbol || '').toUpperCase() !== curSymUp) continue;
+                                    const dt = String(eIt.date || '').slice(0, 10);
+                                    const diffD = Math.round((Date.parse(dt + 'T00:00:00Z') - tMs) / 86400000);
+                                    if (Number.isFinite(diffD) && diffD >= 0 && diffD <= 14) {
+                                        catHit = `실적발표 D-${diffD}`;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        const gLights = [
+                            { lbl: '일일 한도', ok: !dailyBreached, txt: dailyBreached ? '초과' : '안전' },
+                            { lbl: '계좌 Heat', ok: !heatWarn, txt: heatWarn ? `${nextHeatPct.toFixed(1)}%` : '적정' },
+                            { lbl: '연패 틸트', ok: ht.curLossStreak < 2, txt: ht.curLossStreak >= 2 ? `${ht.curLossStreak}연패` : '정상' },
+                            { lbl: 'D-14 일정', ok: !catHit, txt: catHit || '특이없음' }
+                        ];
+                        const warnCount = gLights.filter(g => !g.ok).length;
+                        const defHalfR = Number(Math.max(0.1, (ht.defaultRiskPercent || 1) * 0.5).toFixed(2));
+                        htmlParts.push(`
+                            <div id="tw-guardrail-4light" style="margin:8px 0;padding:8px 10px;border-radius:8px;border:1px solid ${warnCount > 0 ? 'rgba(245,158,11,0.38)' : 'rgba(16,185,129,0.28)'};background:${warnCount > 0 ? 'rgba(245,158,11,0.08)' : 'rgba(16,185,129,0.06)'};font-size:11.5px;">
+                                <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:6px;">
+                                    <strong>🚦 진입 전 4-신호등 가드레일 (${warnCount === 0 ? '전 항목 통과' : `주의 ${warnCount}건`})</strong>
+                                    ${warnCount > 0 ? `<button type="button" class="tw-btn tw-btn-secondary tw-btn-sm" id="btn-guardrail-half-r" data-half-r="${defHalfR}" style="padding:2px 8px;font-size:11px;">🛡️ 0.5R 방어 사이징 (${defHalfR}%)</button>` : ''}
+                                </div>
+                                <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;">
+                                    ${gLights.map(g => `<div style="display:flex;justify-content:space-between;padding:3px 7px;border-radius:6px;background:rgba(148,163,184,0.09);"><span>${g.ok ? '🟢' : '🟠'} ${g.lbl}</span><strong>${escTwHtml(g.txt)}</strong></div>`).join('')}
+                                </div>
+                            </div>
+                        `);
                         return htmlParts.join('');
                     })()}
 
@@ -5704,11 +5770,10 @@
                     });
                 });
 
-                // 틸트 0.5R 자동 적용 버튼 바인딩
-                const tiltBtn = resultBox.querySelector('#btn-apply-tilt-half-r');
-                if (tiltBtn) {
-                    tiltBtn.addEventListener('click', () => {
-                        const halfR = tiltBtn.getAttribute('data-half-r') || '0.5';
+                // 틸트·가드레일 0.5R 자동 적용 버튼 바인딩
+                resultBox.querySelectorAll('#btn-apply-tilt-half-r, #btn-guardrail-half-r').forEach((halfBtn) => {
+                    halfBtn.addEventListener('click', () => {
+                        const halfR = halfBtn.getAttribute('data-half-r') || '0.5';
                         riskMode = 'percent';
                         btnPct.classList.add('active');
                         btnFixed.classList.remove('active');
@@ -5719,7 +5784,7 @@
                         });
                         recalc();
                     });
-                }
+                });
 
                 // 시나리오 연계 버튼 클릭 이벤트 (B-04: 깔끔한 stockCode & stockName 유지, '(US)' 접미사 오염 차단)
                 // [v162 U-08 / v163 RSK-01] GARCH(1,1) 1.5σ / 2.0σ Auto-Stop & High-Vol 1R Auto-Scale (exact IDs, KRX tick & non-increasing 1R)
@@ -9581,8 +9646,8 @@
                 vRpSaveBtn.addEventListener('click', () => {
                     const dbNow = Storage.load();
                     const p = dbNow.profile || {};
-                    const krwCap = Math.max(100000, parseFloat(container.querySelector('#vault-rp-krw-cap')?.value) || 10000000);
-                    const usdCap = Math.max(100, parseFloat(container.querySelector('#vault-rp-usd-cap')?.value) || 10000);
+                    const krwCap = Math.max(100000, parseRiskCapVal(container.querySelector('#vault-rp-krw-cap')?.value, 10000000, 100000));
+                    const usdCap = Math.max(0, parseRiskCapVal(container.querySelector('#vault-rp-usd-cap')?.value, 10000, 0));
                     const totalsNow = computeJournalRealizedTotals(dbNow);
                     const capEdited = krwCap !== Number(p.accountBalance) || usdCap !== Number(p.usdAccountBalance);
                     dbNow.profile = Object.assign(p, {

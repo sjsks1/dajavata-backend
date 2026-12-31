@@ -1393,6 +1393,14 @@
         recomputeAll();
         triggerRedraw();
     });
+    // [v241 V12 / E06] Recompute cached tl_breaks detailText date mask immediately when Blind Replay toggles
+    if (!window.__cqlV3BlindBound) {
+        window.__cqlV3BlindBound = true;
+        window.addEventListener('dajavata:blind-changed', () => {
+            recomputeAll();
+            triggerRedraw();
+        });
+    }
 
     // [v148 U-02] Split MTF & Multi-Chart helpers so V3 AI SuperTrend & SSL Hybrid work on 2/4/6-split views too
     function computeSplitSuperTrendAI(candles) {

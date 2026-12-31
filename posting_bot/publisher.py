@@ -226,6 +226,7 @@ def update_sitemap_xml(
         latest_date = datetime.now(KST).strftime("%Y-%m-%d")
 
     # Upsert static trust/policy pages (Cloudflare Pages Pretty URLs without .html to avoid 308 redirects)
+    # [v241 V30] Preserve existing <lastmod> on unchanged trust/policy pages to avoid artificial crawl churn
     dist_dir = sitemap_path.parent
     for static_page, freq, prio in (
         ("about.html", "monthly", "0.7"),
@@ -233,9 +234,13 @@ def update_sitemap_xml(
         ("terms.html", "yearly", "0.4"),
         ("contact.html", "monthly", "0.5"),
     ):
-        if (dist_dir / static_page).is_file():
+        sp_file = dist_dir / static_page
+        if sp_file.is_file():
             slug = static_page[:-5]
-            _upsert(f"{base}/{slug}", latest_date, freq, prio)
+            slug_loc = f"{base}/{slug}"
+            if slug_loc not in index_by_loc:
+                mtime_ymd = datetime.fromtimestamp(sp_file.stat().st_mtime, tz=KST).strftime("%Y-%m-%d")
+                _upsert(slug_loc, mtime_ymd, freq, prio)
 
     # Upsert static SEO company archive page (/company/)
     _upsert(f"{base}/company/", latest_date, "daily", "0.95")

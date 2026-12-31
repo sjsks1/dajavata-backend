@@ -254,6 +254,48 @@ def generate_theme_pages(today_ymd: str, themes_raw: list, details_map: dict) ->
         return []
 
     flagship_ids = select_flagship_theme_ids(selected, SITEMAP_THEME_LIMIT)
+    # [v241 UP241-10] Preload 5-day RRG trajectory history for compact zero-JS SVG badges on flagship theme pages
+    rrg_hist_raw = load_json(DATA_DIR / "rrg_history.json") or {}
+    rrg_by_theme: dict = {}
+    if isinstance(rrg_hist_raw, dict):
+        _snaps = rrg_hist_raw.get("snapshots") if isinstance(rrg_hist_raw.get("snapshots"), list) else []
+        for _sn in _snaps[-5:]:
+            if not isinstance(_sn, dict):
+                continue
+            for _row in (_sn.get("themes") or _sn.get("items") or []):
+                if not isinstance(_row, dict):
+                    continue
+                _tnm = str(_row.get("name") or "").strip()
+                if not _tnm:
+                    continue
+                _x = safe_float(_row.get("rsRatio", _row.get("x", 100.0)), 100.0)
+                _y = safe_float(_row.get("rsMomentum", _row.get("y", 100.0)), 100.0)
+                rrg_by_theme.setdefault(_tnm, []).append((_x, _y))
+
+    def _inline_rrg_mini_svg(pts: list) -> str:
+        if not isinstance(pts, list) or len(pts) < 2:
+            return ""
+        w, h = 112, 34
+        xs = [p[0] for p in pts]
+        ys = [p[1] for p in pts]
+        mnx, mxx = min(xs + [98.0]), max(xs + [102.0])
+        mny, mxy = min(ys + [98.0]), max(ys + [102.0])
+        sx = max(1e-6, mxx - mnx)
+        sy = max(1e-6, mxy - mny)
+        coords = [f"{round(6 + ((x - mnx) / sx) * (w - 12), 1)},{round((h - 5) - ((y - mny) / sy) * (h - 10), 1)}" for x, y in pts]
+        lx, ly = pts[-1]
+        col = "#34d399" if (lx >= 100 and ly >= 100) else ("#fbbf24" if lx >= 100 else ("#38bdf8" if ly >= 100 else "#f87171"))
+        quad = "선도(Leading)" if (lx >= 100 and ly >= 100) else ("약화(Weakening)" if lx >= 100 else ("개선(Improving)" if ly >= 100 else "소외(Lagging)"))
+        cx, cy = coords[-1].split(",")
+        return (
+            f'<div class="kpi"><div class="kpi-lbl">5일 RRG 자금 궤적 ({quad})</div>'
+            f'<svg viewBox="0 0 {w} {h}" width="{w}" height="{h}" style="display:block;margin-top:4px;" aria-hidden="true">'
+            f'<line x1="4" y1="{h/2}" x2="{w-4}" y2="{h/2}" stroke="rgba(148,163,184,0.22)" stroke-dasharray="2,2"/>'
+            f'<polyline fill="none" stroke="{col}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" points="{" ".join(coords)}"/>'
+            f'<circle cx="{cx}" cy="{cy}" r="2.6" fill="{col}"/>'
+            f'</svg></div>'
+        )
+
     generated_urls = []
     written_files = {"index.html"}
 
@@ -378,6 +420,7 @@ def generate_theme_pages(today_ymd: str, themes_raw: list, details_map: dict) ->
         <div class="kpi"><div class="kpi-lbl">52주 고점 복귀 여력</div><div class="kpi-val">{esc(fmt_pct(high52))}</div></div>
         <div class="kpi"><div class="kpi-lbl">52주 소외도 지표</div><div class="kpi-val">{neglect52:.1f}%</div></div>
         <div class="kpi"><div class="kpi-lbl">구성 종목 / 상승 비중</div><div class="kpi-val">{len(stocks)}종목 ({pos_cnt}↑)</div></div>
+        {_inline_rrg_mini_svg(rrg_by_theme.get(name) or []) if tid in flagship_ids else ""}
       </div>
 
       <h2>📋 {esc(name)} 핵심 관련주 · 대장주 TOP {len(top_stocks)}</h2>
@@ -562,6 +605,7 @@ def generate_briefing_pages(today_ymd: str, themes_raw: list, details_map: dict,
                     px_num = safe_float(raw_px, 0.0)
                     val_str = f"{px_num:,.2f}" if px_num != 0 else str(raw_px)
                     return {
+                        "key": k,
                         "name": v.get("name") or k,
                         "value": val_str,
                         "changePct": safe_float(v.get("chgPct", v.get("changePct", v.get("change_pct", 0.0)))),
@@ -684,7 +728,7 @@ def generate_briefing_pages(today_ymd: str, themes_raw: list, details_map: dict,
             f'<div class="kpi"><div class="kpi-lbl">{esc(ix.get("label") or ix.get("name"))}</div>'
             f'<div class="kpi-val">{esc(ix.get("value"))}</div>'
             f'<div class="{"pos" if safe_float(ix.get("changePct")) > 0 else ("neg" if safe_float(ix.get("changePct")) < 0 else "")}" style="font-size:13px;font-weight:800;font-family:monospace;">{esc(fmt_pct(ix.get("changePct")))}</div>'
-            f'{_inline_spark_svg((_live_idx_map.get(str(ix.get("key") or ix.get("id") or "")) or {}).get("series") if ymd == snap_ymd else [], safe_float(ix.get("changePct")))}</div>'
+            f'{_inline_spark_svg((_live_idx_map.get(str(ix.get("key") or ix.get("id") or ix.get("name") or "")) or {}).get("series") if ymd == snap_ymd else [], safe_float(ix.get("changePct")))}</div>'
             for ix in (item.get("indices") or [])
         )
         th_rows_list = []
@@ -839,6 +883,7 @@ def generate_briefing_pages(today_ymd: str, themes_raw: list, details_map: dict,
             f'<div style="padding:10px 12px;border-radius:10px;border:1px solid rgba(148,163,184,0.22);background:rgba(15,23,42,0.45);">'
             f'<div style="font-size:11.5px;color:#94a3b8;font-weight:700;">{esc(k_lbl)}</div>'
             f'<div style="font-size:16px;font-weight:800;color:#f8fafc;margin-top:2px;">{esc(val)} <span style="font-size:12px;color:{chg_col};">{esc(chg_str)}</span></div>'
+            f'{_inline_spark_svg(item.get("series") or [], safe_float(chg, 0.0))}'
             f'</div>'
         )
     kpi_grid_html = (

@@ -34,9 +34,17 @@
     }
     function saveKimpAlerts(list) {
         try {
-            const payload = JSON.stringify((list || []).slice(0, 8));
+            const clipped = (list || []).slice(0, 8);
+            const payload = JSON.stringify(clipped);
             localStorage.setItem(KIMP_ALERTS_KEY, payload);
-            return localStorage.getItem(KIMP_ALERTS_KEY) === payload;
+            const ok = localStorage.getItem(KIMP_ALERTS_KEY) === payload;
+            if (ok) {
+                // [v241 V22] Keep Right Utility Dock Alerts tab & Home Portfolio Pulse synced immediately
+                window.dispatchEvent(new CustomEvent('dajavata:alerts-changed', {
+                    detail: { source: 'crypto-desk', count: clipped.length }
+                }));
+            }
+            return ok;
         } catch (e) {
             return false;
         }
@@ -534,9 +542,24 @@
             if (res.ok && reqSeq === state._reqSeq) {
                 const live = await res.json();
                 if (live && Array.isArray(live.kimp_rows) && (live.kimp_rows.length > 0 || !state.data) && reqSeq === state._reqSeq) {
-                    state.data = live;
+                    // [v241 V08 / E01] Guard against stale Render disk fallback clobbering fresher live/static data or active Upbit WS USDT
+                    const _parseKstTs = (s) => {
+                        const d = String(s || '').replace(/\D/g, '').slice(0, 14);
+                        return d || '0';
+                    };
                     const stFlags = live.section_stale || {};
                     const secUpd = live.section_updated || {};
+                    const curTsK = _parseKstTs(state.data && state.data.updated_at);
+                    const liveTsK = _parseKstTs(live.updated_at);
+                    const bothStale = !!(stFlags.kimp && stFlags.funding);
+                    const allowReplace = !state.data || (!bothStale && (liveTsK >= curTsK || curTsK === '0'));
+                    if (allowReplace) {
+                        const wsUsdtPx = state.wsPrices && state.wsPrices.USDT && Number(state.wsPrices.USDT.price);
+                        if (Number.isFinite(wsUsdtPx) && wsUsdtPx >= 900 && wsUsdtPx <= 2500) {
+                            live.usdt_krw = wsUsdtPx;
+                        }
+                        state.data = live;
+                    }
                     if (stFlags.kimp && stFlags.funding) {
                         state.sourceLabel = `직전 유효 캐시 (${secUpd.kimp || live.updated_at || '-'} · 일시 지연 재시도 중)`;
                     } else if (stFlags.kimp || stFlags.funding) {
@@ -1064,22 +1087,32 @@
                 const km = kMap.get(sym);
                 const sp8 = Number(fr.spread_8h_pct || 0);
                 if (km && km.kp < 0 && sp8 > 0) {
-                    combos.push({ sym, name_ko: km.name_ko, kp: km.kp, sp8, apr: Number(fr.spread_apr_pct || 0), score: Math.abs(km.kp) + sp8 * 25 });
+                    // [v241 UP241-07] Combined Reverse-Kimchi + 7-Day Net Funding Carry (21 settlements - round-trip fee)
+                    const capMan = Math.max(10, Number(state.fundCapMan) || 1000);
+                    const rtFeePct = (Number(state.netFeePct) || 0.15) + (Number(state.fundFeeRtPct) || 0.20);
+                    const net7dPct = Math.abs(km.kp) + (sp8 * 21) - rtFeePct;
+                    const net7dMan = (capMan * net7dPct) / 100;
+                    const livePx = Number((state.wsPrices && state.wsPrices[sym] && state.wsPrices[sym].price) || (kRows.find(x => String(x.symbol || '').toUpperCase() === sym)?.upbit_krw) || 0);
+                    combos.push({ sym, name_ko: km.name_ko, kp: km.kp, sp8, apr: Number(fr.spread_apr_pct || 0), net7dPct, net7dMan, livePx, score: net7dPct });
                 }
             });
             combos.sort((a, b) => b.score - a.score);
             const top3 = combos.slice(0, 3);
             if (!top3.length) return '';
+            const capManLbl = Math.max(10, Number(state.fundCapMan) || 1000).toLocaleString('ko-KR');
             return `
                 <div id="qhp-rev-fund-combo-strip" class="qhp-rev-fund-combo-strip">
-                    <span class="qhp-combo-lbl">⚡ 역프+펀딩 복합 기회 TOP ${top3.length}</span>
+                    <span class="qhp-combo-lbl">⚡ 역프+7일 펀딩 합산 캐리 TOP ${top3.length} (${capManLbl}만 기준)</span>
                     ${top3.map(c => `
-                        <button type="button" class="qhp-combo-chip" data-qh-chart-code="KRW-${esc(c.sym)}" title="${esc(c.name_ko)} 실시간 차트 열기">
-                            <b>${esc(c.sym)}</b>
-                            <span class="qhp-down">김프 ${c.kp.toFixed(2)}%</span>
-                            <span class="qhp-up">8h +${c.sp8.toFixed(4)}%</span>
-                            <span class="qhp-muted">APR ${c.apr.toFixed(0)}%</span>
-                        </button>
+                        <span style="display:inline-flex;align-items:center;gap:4px;">
+                            <button type="button" class="qhp-combo-chip" data-qh-chart-code="KRW-${esc(c.sym)}" title="${esc(c.name_ko)} 실시간 차트 열기 (역프 ${c.kp.toFixed(2)}% + 7일 펀딩 21회 - 왕복수수료)">
+                                <b>${esc(c.sym)}</b>
+                                <span class="qhp-down">김프 ${c.kp.toFixed(2)}%</span>
+                                <span class="qhp-up">7일순 ${c.net7dPct >= 0 ? '+' : ''}${c.net7dPct.toFixed(2)}% (${c.net7dMan >= 0 ? '+' : ''}${c.net7dMan.toFixed(1)}만)</span>
+                                <span class="qhp-muted">APR ${c.apr.toFixed(0)}%</span>
+                            </button>
+                            ${c.livePx > 0 ? `<button type="button" class="qhp-combo-chip" style="padding:3px 7px;" data-qhp-calc-coin="KRW-${esc(c.sym)}" data-qhp-calc-name="${esc(c.name_ko)}" data-qhp-calc-px="${c.livePx}" title="1R 포지션 계산기로 전송">📐 1R</button>` : ''}
+                        </span>
                     `).join('')}
                 </div>
             `;
@@ -1164,10 +1197,10 @@
                 </div>
 
                 <div class="qhp-seg-tabs" role="tablist">
-                    <button type="button" class="qhp-seg-btn${state.subTab === 'kimp' ? ' active' : ''}" data-cd-tab="kimp">🇰🇷 김치 프리미엄 (${(d.counts && d.counts.kimp) || 0})</button>
-                    <button type="button" class="qhp-seg-btn${state.subTab === 'funding' ? ' active' : ''}" data-cd-tab="funding">⚡ 펀딩비 차익 (${(d.counts && d.counts.funding) || 0})</button>
-                    <button type="button" class="qhp-seg-btn${state.subTab === 'krw' ? ' active' : ''}" data-cd-tab="krw">🚨 원화 마켓 경보 (${(d.counts && d.counts.cautions) || 0})</button>
-                    <button type="button" class="qhp-seg-btn${state.subTab === 'heatmap' ? ' active' : ''}" data-cd-tab="heatmap">🗺️ 크립토 히트맵</button>
+                    <button type="button" role="tab" aria-selected="${state.subTab === 'kimp' ? 'true' : 'false'}" class="qhp-seg-btn${state.subTab === 'kimp' ? ' active' : ''}" data-cd-tab="kimp">🇰🇷 김치 프리미엄 (${(d.counts && d.counts.kimp) || 0})</button>
+                    <button type="button" role="tab" aria-selected="${state.subTab === 'funding' ? 'true' : 'false'}" class="qhp-seg-btn${state.subTab === 'funding' ? ' active' : ''}" data-cd-tab="funding">⚡ 펀딩비 차익 (${(d.counts && d.counts.funding) || 0})</button>
+                    <button type="button" role="tab" aria-selected="${state.subTab === 'krw' ? 'true' : 'false'}" class="qhp-seg-btn${state.subTab === 'krw' ? ' active' : ''}" data-cd-tab="krw">🚨 원화 마켓 경보 (${(d.counts && d.counts.cautions) || 0})</button>
+                    <button type="button" role="tab" aria-selected="${state.subTab === 'heatmap' ? 'true' : 'false'}" class="qhp-seg-btn${state.subTab === 'heatmap' ? ' active' : ''}" data-cd-tab="heatmap">🗺️ 크립토 히트맵</button>
                 </div>
 
                 <div id="qhp-crypto-subbody">${bodyHtml}</div>

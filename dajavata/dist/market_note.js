@@ -182,15 +182,19 @@
             let best = state.data;
             let bestTs = parseTsKey(best && best.updated_at);
             let fetchedAny = false;
+            let replacedByStatic = false;
+            // [v241 V07 / E01] When live quotes are already overlaid, only a STRICTLY newer static snapshot (k > bestTs) may replace state.data
+            const isIncomingBetter = (k) => !best || (state.liveSyncDone ? (k > bestTs) : (k >= bestTs));
 
             // Same-Origin Fresh-First: 동일 출처 CDN 우선 조회, 실패 또는 수동 강제갱신 시에만 GitHub Raw 폴백
             const localData = await fetchOne(`data/market_note_cache.json?t=${cb}`, 4500);
             if (localData) {
                 fetchedAny = true;
                 const k = parseTsKey(localData.updated_at);
-                if (!best || k >= bestTs) {
+                if (isIncomingBetter(k)) {
                     best = localData;
                     bestTs = k;
+                    replacedByStatic = true;
                 }
             }
             if (!localData || force) {
@@ -198,9 +202,10 @@
                 if (rawData) {
                     fetchedAny = true;
                     const k = parseTsKey(rawData.updated_at);
-                    if (!best || k >= bestTs) {
+                    if (isIncomingBetter(k)) {
                         best = rawData;
                         bestTs = k;
+                        replacedByStatic = true;
                     }
                 }
             }
@@ -211,7 +216,7 @@
             }
             if (fetchedAny) {
                 state.loadedAt = Date.now();
-                state.liveSyncDone = false;
+                if (replacedByStatic) state.liveSyncDone = false;
             }
             state.loading = false;
             return state.data;
@@ -254,8 +259,10 @@
                 fetchJsonTimeout(`${API_BASE}/api/stocks/realtime-us?codes=${encodeURIComponent(usSyms)}`, 26000),
             ]);
 
-            const hmIndices = (hmRes && hmRes.indices) || {};
-            const hmStocks = (hmRes && hmRes.stocks) || {};
+            // [v241 V07 / E01] Reject Render cold-boot warming:true stale seed so it never overwrites fresher market_note_cache.json
+            const hmIsWarming = !!(hmRes && hmRes.warming === true);
+            const hmIndices = (!hmIsWarming && hmRes && hmRes.indices) || {};
+            const hmStocks = (!hmIsWarming && hmRes && hmRes.stocks) || {};
             const usRt = (usRes && usRes.realtime) || {};
 
             let touched = 0;

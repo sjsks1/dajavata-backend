@@ -485,7 +485,7 @@ def render_static_post_html(category: str, post: Dict[str, Any]) -> str:
         except Exception:
             pass
     else:
-        # [v240 D13] Resolve primary article image (first uploaded WebP/PNG block -> fallback og-image.png)
+        # [v240 D13 / v241 V30] Resolve primary article image & real local pixel dimensions (fallback og-image.png 1200x630)
         _art_img_url = "https://dajavata.com/og-image.png"
         _art_img_w, _art_img_h = 1200, 630
         for _blk in (post.get("blocks") or []):
@@ -493,6 +493,17 @@ def render_static_post_html(category: str, post: Dict[str, Any]) -> str:
                 _raw_src = str(_blk.get("src") or _blk.get("url") or "").strip()
                 if _raw_src:
                     _art_img_url = _raw_src if _raw_src.startswith("http") else f"https://dajavata.com/{_raw_src.lstrip('/')}"
+                    _rel_local = _raw_src.split("dajavata.com/", 1)[-1].lstrip("/") if "dajavata.com/" in _raw_src else _raw_src.lstrip("/")
+                    _img_p = Path(__file__).resolve().parent.parent / "dajavata" / "dist" / _rel_local
+                    if _img_p.is_file():
+                        try:
+                            from PIL import Image as _PilImg
+                            with _PilImg.open(_img_p) as _im:
+                                _iw, _ih = _im.size
+                                if _iw > 0 and _ih > 0:
+                                    _art_img_w, _art_img_h = int(_iw), int(_ih)
+                        except Exception:
+                            pass
                     break
         ld_obj = {
             "@context": "https://schema.org",
@@ -586,7 +597,7 @@ def render_static_post_html(category: str, post: Dict[str, Any]) -> str:
     <div class="disclaimer"{disc_style}><strong>{html.escape(disc_title)}</strong> {html.escape(meta['disclaimer'])}</div>
   </article>
   <footer class="footer">
-    <span>© 2026–2027 DAJAVATA</span>
+    <span>© 2026–{datetime.now(KST).year} DAJAVATA</span>
     <span><a href="/about">사이트 소개</a> · <a href="/privacy">개인정보처리방침</a> · <a href="/terms">이용약관</a> · <a href="/contact">문의</a></span>
   </footer>
 </main>
@@ -647,7 +658,7 @@ def render_static_index_html(category: str, posts: List[Dict[str, Any]]) -> str:
   <h1 style="margin:0 0 18px;font-size:26px;color:#fff;">{meta['section_title']}</h1>
   <div class="post-grid">{list_body}</div>
   <footer class="footer">
-    <span>© 2026–2027 DAJAVATA</span>
+    <span>© 2026–{datetime.now(KST).year} DAJAVATA</span>
     <span><a href="/about">사이트 소개</a> · <a href="/privacy">개인정보처리방침</a> · <a href="/terms">이용약관</a> · <a href="/contact">문의</a></span>
   </footer>
 </main>
@@ -798,11 +809,12 @@ def rebuild_rss_xml(base_dir: Path, max_items: int = 20, max_briefings: int = 5)
                 dm = re.search(r'<meta[^>]+name=["\']description["\'][^>]+content=["\']([^"\']*)["\']', gtxt, re.I)
                 g_title = html.unescape(tm.group(1).strip()) if tm else gp.stem
                 g_desc = html.unescape(dm.group(1).strip()) if dm else g_title
+                g_dt = datetime.fromtimestamp(gp.stat().st_mtime, tz=KST)
                 editorial_items.append({
                     "title": g_title,
                     "link": f"https://dajavata.com/guide/{gp.stem}",
                     "category": "기능가이드",
-                    "dt": datetime(2026, 12, 23, 0, 0, tzinfo=KST),
+                    "dt": g_dt,
                     "desc_html": f'<p><img src="https://dajavata.com/og-image.png" alt="{html.escape(g_title)}"/></p><p>{html.escape(g_desc)}</p>',
                 })
             except Exception:

@@ -1904,6 +1904,13 @@ body.light-theme .cs-mob-fs-title {
         border-color: #0284c7;
         color: #ffffff;
     }
+
+    /* [v241 V27] Lift global SW & lazy-load toasts above fixed mobile bottom nav bar */
+    #dajavata-lazy-err-toast,
+    #dj-sw-update-toast {
+        bottom: calc(68px + env(safe-area-inset-bottom, 0px)) !important;
+        max-width: calc(100vw - 24px) !important;
+    }
 }
 
 @media (min-width: 769px) {

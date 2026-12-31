@@ -2013,7 +2013,7 @@ document.addEventListener('DOMContentLoaded', () => {
             window._dajavataEarlyThemesPromise = null;
         }
         const [apiRes, localRes] = await Promise.all([
-            fetchWithAbort(API_URL, 2200),
+            fetchWithAbort(API_URL, isBackgroundRefresh ? 8000 : 2800),
             earlyThemeP ? earlyThemeP.then(r => (r && r.ok) ? r : fetchWithAbort(`data/theme_cache.json?t=${cacheBuster}`, 2000)).catch(() => fetchWithAbort(`data/theme_cache.json?t=${cacheBuster}`, 2000))
                         : fetchWithAbort(`data/theme_cache.json?t=${cacheBuster}`, 2000)
         ]);
@@ -2078,9 +2078,14 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         }
 
-        if (bestThemes.length > 0) {
+        // [v241 V06 / E01] Monotonic freshness guard: never let background static theme_cache.json roll back newer live window.allThemes
+        const _curThMs = window._themeUpdatedAt ? getKstDate(window._themeUpdatedAt).getTime() : 0;
+        const _nextThDt = getKstDate(bestUpdatedAt || new Date());
+        const _nextThMs = _nextThDt ? _nextThDt.getTime() : 0;
+        const _skipStaleBg = isBackgroundRefresh && Array.isArray(window.allThemes) && window.allThemes.length > 20 && _curThMs > 0 && _nextThMs > 0 && _nextThMs < _curThMs;
+        if (bestThemes.length > 0 && !_skipStaleBg) {
             window.allThemes = bestThemes;
-            window._themeUpdatedAt = getKstDate(bestUpdatedAt || new Date());
+            window._themeUpdatedAt = _nextThDt;
             updateHeaderBadge();
             if (currentMode === 'home' && window.MainHome && typeof window.MainHome.refreshBriefing === 'function') {
                 const mhEl = document.getElementById('main-home-dashboard');
@@ -6706,21 +6711,27 @@ document.addEventListener('DOMContentLoaded', () => {
                 const mn = window._dajavataMarketNoteCache;
                 const nmLow = String(stock.name || '').trim().toLowerCase();
                 const hasKrNm = nmLow.length >= 2 && /[가-힣]/.test(nmLow);
-                if (mn && mn.lockup_schedule && Array.isArray(mn.lockup_schedule.items)) {
+                // [v241 V10] Include upcomingEstimated 60-day IPO lockup milestones alongside confirmed SEIBro releases
+                if (mn && mn.lockup_schedule && (Array.isArray(mn.lockup_schedule.items) || Array.isArray(mn.lockup_schedule.upcomingEstimated))) {
+                    const _allLk = [
+                        ...(Array.isArray(mn.lockup_schedule.items) ? mn.lockup_schedule.items : []),
+                        ...(Array.isArray(mn.lockup_schedule.upcomingEstimated) ? mn.lockup_schedule.upcomingEstimated.map(x => Object.assign({}, x, { isEstimated: true })) : [])
+                    ];
                     let bestD = 999;
-                    mn.lockup_schedule.items.forEach(x => {
+                    let bestIsEst = false;
+                    _allLk.forEach(x => {
                         if (!x) return;
                         const xCode = String(x.code || '').trim().toUpperCase();
                         const xName = String(x.name || x.stockName || '').trim().toLowerCase();
                         const matched = (xCode && xCode === upCode) || (hasKrNm && xName === nmLow);
                         if (!matched) return;
                         const d = calcBriefingKstDDay(x.date);
-                        if (d != null && d >= 0 && d <= 14 && d < bestD) bestD = d;
+                        if (d != null && d >= 0 && d <= 14 && d < bestD) { bestD = d; bestIsEst = !!x.isEstimated; }
                     });
                     if (bestD <= 14) {
                         flags.push({
                             tone: 'high',
-                            text: `🔓 SEIBro 의무보유 해제 ${bestD === 0 ? '오늘(D-DAY)' : `D-${bestD}`} · 단기 물량 출회 가능성 관찰`
+                            text: `🔓 SEIBro 의무보유 해제${bestIsEst ? '(IPO 추정)' : ''} ${bestD === 0 ? '오늘(D-DAY)' : `D-${bestD}`} · 단기 물량 출회 가능성 관찰`
                         });
                     }
                 }
@@ -7113,17 +7124,26 @@ document.addEventListener('DOMContentLoaded', () => {
                 let mn = window._dajavataMarketNoteCache;
                 if (!mn) {
                     try {
-                        const r = await fetch('data/market_note_cache.json', { cache: 'no-cache' });
-                        if (r && r.ok) { mn = await r.json(); window._dajavataMarketNoteCache = mn; }
+                        if (window.DajavataMarketNoteBus && typeof window.DajavataMarketNoteBus.getOrFetch === 'function') {
+                            mn = await window.DajavataMarketNoteBus.getOrFetch();
+                        } else {
+                            const r = await fetch('data/market_note_cache.json', { cache: 'no-cache' });
+                            if (r && r.ok) { mn = await r.json(); window._dajavataMarketNoteCache = mn; }
+                        }
                     } catch (e) {}
                 }
                 if (sessionId !== briefingSessionId) return;
-                if (mn && mn.lockup_schedule && Array.isArray(mn.lockup_schedule.items)) {
+                // [v241 V10] Include upcomingEstimated 60-day IPO lockup milestones
+                if (mn && mn.lockup_schedule && (Array.isArray(mn.lockup_schedule.items) || Array.isArray(mn.lockup_schedule.upcomingEstimated))) {
+                    const _allLkCat = [
+                        ...(Array.isArray(mn.lockup_schedule.items) ? mn.lockup_schedule.items : []),
+                        ...(Array.isArray(mn.lockup_schedule.upcomingEstimated) ? mn.lockup_schedule.upcomingEstimated.map(x => Object.assign({}, x, { isEstimated: true })) : [])
+                    ];
                     const nmLowCat = String(stock.name || '').trim().toLowerCase();
                     const hasKrNmCat = nmLowCat.length >= 2 && /[가-힣]/.test(nmLowCat);
                     let bestLk = null;
                     let bestD = 999;
-                    mn.lockup_schedule.items.forEach(x => {
+                    _allLkCat.forEach(x => {
                         if (!x) return;
                         const xCode = String(x.code || '').trim().toUpperCase();
                         const xName = String(x.name || x.stockName || '').trim().toLowerCase();
@@ -7137,7 +7157,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     if (bestLk) {
                         const dTxt = bestD === 0 ? '오늘' : `D-${bestD}`;
                         const rPct = bestLk.ratioPct != null ? bestLk.ratioPct : bestLk.ratio;
-                        badges.push({ text: `🚨 의무보유 해제 ${dTxt}${rPct != null ? ` (${Number(rPct).toFixed(1)}%)` : ''}`, clr: '#f59e0b', act: 'lockup' });
+                        badges.push({ text: `🚨 의무보유 해제${bestLk.isEstimated ? '(추정)' : ''} ${dTxt}${rPct != null ? ` (${Number(rPct).toFixed(1)}%)` : ''}`, clr: '#f59e0b', act: 'lockup' });
                     }
                 }
                 // 2) Quant Hub 캐시 (FINRA 공매도 · 실적/배당 D-day · 대가 보유 · 급등초입)
@@ -8004,74 +8024,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (sessionId !== briefingSessionId) return;
             }
 
-            // 2차: 국내 종목이면서 백엔드 미배포 시에만 브라우저 CORS 프록시로 네이버 모바일 API 직접 조회 (미국 종목 및 업비트 KRW-* 코인은 절대 네이버 국내 API 호출 금지)
-            const isCryptoCodeForProxy = String(stock.code || '').trim().toUpperCase().startsWith('KRW-');
-            const isKrCodeForProxy = !window.dajavataIsUsStock(stock) && !isCryptoCodeForProxy;
-            if (isKrCodeForProxy && (!briefingData || (!briefingData.dealTrends?.length && !briefingData.news?.length))) {
-                const fetchViaProxy = async (targetUrl) => {
-                    const proxies = [
-                        `https://api.allorigins.win/raw?url=${encodeURIComponent(targetUrl)}`,
-                        `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(targetUrl)}`
-                    ];
-                    for (const pUrl of proxies) {
-                        const pCtrl = new AbortController();
-                        const pTimer = setTimeout(() => pCtrl.abort(), 6000);
-                        try {
-                            const r = await fetch(pUrl, { signal: pCtrl.signal });
-                            if (r.ok) return await r.json();
-                        } catch (err) {
-                        } finally {
-                            clearTimeout(pTimer);
-                        }
-                    }
-                    return null;
-                };
-
-                const [integJson, newsJson] = await Promise.all([
-                    fetchViaProxy(`https://m.stock.naver.com/api/stock/${stock.code}/integration`),
-                    fetchViaProxy(`https://m.stock.naver.com/api/news/stock/${stock.code}?pageSize=6&page=1`)
-                ]);
-
-                if (integJson || newsJson) {
-                    const infoMap = {};
-                    if (integJson && Array.isArray(integJson.totalInfos)) {
-                        integJson.totalInfos.forEach(it => {
-                            const k = it.code || it.key;
-                            if (k) infoMap[k] = { label: it.key || k, value: it.value };
-                        });
-                    }
-                    const newsItems = [];
-                    if (Array.isArray(newsJson)) {
-                        newsJson.forEach(grp => {
-                            (grp.items || []).forEach(it => {
-                                if (newsItems.length >= 6) return;
-                                const dtRaw = String(it.datetime || '');
-                                const dtFmt = dtRaw.length >= 12 ? `${dtRaw.slice(4, 6)}.${dtRaw.slice(6, 8)} ${dtRaw.slice(8, 10)}:${dtRaw.slice(10, 12)}` : dtRaw;
-                                const oid = it.officeId || '';
-                                const aid = it.articleId || '';
-                                newsItems.push({
-                                    title: it.titleFull || it.title || '',
-                                    office: it.officeName || '',
-                                    datetime: dtFmt,
-                                    url: it.mobileNewsUrl || (oid && aid ? `https://n.news.naver.com/mnews/article/${oid}/${aid}` : '#')
-                                });
-                            });
-                        });
-                    }
-                    const prevBrief = briefingData || {};
-                    briefingData = {
-                        ...prevBrief,
-                        code: stock.code,
-                        name: (integJson && integJson.stockName) || prevBrief.name || stock.name,
-                        market: prevBrief.market || 'KRX',
-                        totalInfos: Object.keys(infoMap).length ? infoMap : (prevBrief.totalInfos || {}),
-                        dealTrends: (integJson && integJson.dealTrendInfos) ? integJson.dealTrendInfos.slice(0, 7) : (prevBrief.dealTrends || []),
-                        consensus: (integJson && integJson.consensusInfo) || prevBrief.consensus || {},
-                        researches: (integJson && integJson.researches) ? integJson.researches.slice(0, 4) : (prevBrief.researches || []),
-                        news: newsItems.length ? newsItems : (prevBrief.news || [])
-                    };
-                }
-            }
+            // [v241 UP241-10 / 3-A] Removed legacy unvetted 3rd-party CORS proxies (allorigins/codetabs); Render /api/stocks/briefing/{code} + local all_stocks.json fallback handle briefing cleanly with 0 third-party stall
 
             if (sessionId !== briefingSessionId) return;
             if (briefingData) {
@@ -8148,7 +8101,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     document.getElementById('sb-m-trval').textContent = ti.accumulatedTradingValue.value;
                 } else if (ti.highPriceOf52Weeks && ti.lowPriceOf52Weeks) {
                     document.getElementById('sb-m-trval').textContent = `${ti.lowPriceOf52Weeks.value} ~ ${ti.highPriceOf52Weeks.value}`;
-                } else if (!isKrCodeForProxy) {
+                } else if (typeof window.dajavataIsUsStock === 'function' ? window.dajavataIsUsStock(stock.code, stock.market) : !/^[0-9][0-9A-Z]{5}$/i.test(String(stock.code || ''))) {
                     document.getElementById('sb-m-trval').textContent = '-';
                 }
             }

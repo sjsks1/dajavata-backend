@@ -115,12 +115,12 @@ def main():
                 body = resp.read().decode("utf-8", errors="ignore")
                 cc = ", ".join(resp.headers.get_all("Cache-Control") or [])
             check(
-                "LIVE /sw.js single Cache-Control & dajavata-static-v248",
-                ("max-age=0" in cc) and ("max-age=86400" not in cc) and ("dajavata-static-v248" in body),
+                "LIVE /sw.js single Cache-Control & dajavata-static-v249",
+                ("max-age=0" in cc) and ("max-age=86400" not in cc) and ("dajavata-static-v249" in body),
                 f"cc={cc!r}",
             )
         except Exception as e:
-            check("LIVE /sw.js single Cache-Control & dajavata-static-v248", False, str(e))
+            check("LIVE /sw.js single Cache-Control & dajavata-static-v249", False, str(e))
 
         try:
             req = urllib.request.Request(f"{base}/", headers=hdrs)
@@ -129,15 +129,15 @@ def main():
             expected_assets = [
                 "app.js?v=148",
                 "community_hub.js?v=109",
-                "chart_scanner.js?v=168",
-                "chart_workspace_pro.js?v=201",
-                "chart_quant_lab.js?v=81",
-                "chart_multichart.js?v=40",
-                "chart_tv_wave2_v193.js?v=28",
-                "dajavata_pro.js?v=77",
-                "trader_room.js?v=88",
-                "quant_hub.js?v=78",
-                "news_wire.js?v=50",
+                "chart_scanner.js?v=169",
+                "chart_workspace_pro.js?v=202",
+                "chart_quant_lab.js?v=82",
+                "chart_multichart.js?v=41",
+                "chart_tv_wave2_v193.js?v=29",
+                "dajavata_pro.js?v=78",
+                "trader_room.js?v=89",
+                "quant_hub.js?v=79",
+                "news_wire.js?v=51",
             ]
             missing = [a for a in expected_assets if a not in html]
             check("LIVE index.html all 11 v237 cache-busters", len(missing) == 0, f"missing={missing}")

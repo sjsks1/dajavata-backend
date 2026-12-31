@@ -746,11 +746,12 @@
             const liveIsFresher = (liveUpdTs > 0 && curTs > 0)
                 ? (liveUpdTs > curTs || (liveUpdTs === curTs && liveData.items.length >= state.items.length))
                 : (liveItemTs > curItemTs);
-            if (forceRefresh || !state.items.length || liveIsFresher) {
+            // [v241 V09 / E01] Never let a cold-boot warming:true seed overwrite fresher news on manual refresh, and keep 5.5s auto-retry active
+            if ((!isWarming && forceRefresh) || !state.items.length || liveIsFresher) {
                 state.updatedTs = liveUpdTs || curTs;
                 applyPayload(liveData, isWarming ? '캐시 시드 (실시간 갱신 중)' : '실시간 LIVE API', isPoll);
             }
-            if (isWarming && !forceRefresh && (state._warmingRetryCnt || 0) < 2) {
+            if (isWarming && (state._warmingRetryCnt || 0) < 2) {
                 state._warmingRetryCnt = (state._warmingRetryCnt || 0) + 1;
                 if (state._warmingTimer) clearTimeout(state._warmingTimer);
                 state._warmingTimer = setTimeout(() => {
@@ -1354,22 +1355,22 @@
 
                 <section class="nw-toolbar">
                     <div class="nw-tabs" role="tablist">
-                        <button type="button" class="nw-tab-btn${state.activeTab === 'all' ? ' active' : ''}" data-nw-tab="all">
+                        <button type="button" role="tab" aria-selected="${state.activeTab === 'all' ? 'true' : 'false'}" class="nw-tab-btn${state.activeTab === 'all' ? ' active' : ''}" data-nw-tab="all">
                             전체 <span class="nw-tab-cnt">${state.items.length}</span>
                         </button>
-                        <button type="button" class="nw-tab-btn${state.activeTab === 'kr' ? ' active' : ''}" data-nw-tab="kr">
+                        <button type="button" role="tab" aria-selected="${state.activeTab === 'kr' ? 'true' : 'false'}" class="nw-tab-btn${state.activeTab === 'kr' ? ' active' : ''}" data-nw-tab="kr">
                             🇰🇷 국내 속보 <span class="nw-tab-cnt">${krNewsCnt}</span>
                         </button>
-                        <button type="button" class="nw-tab-btn${state.activeTab === 'us' ? ' active' : ''}" data-nw-tab="us">
+                        <button type="button" role="tab" aria-selected="${state.activeTab === 'us' ? 'true' : 'false'}" class="nw-tab-btn${state.activeTab === 'us' ? ' active' : ''}" data-nw-tab="us">
                             🇺🇸 미국 외신 <span class="nw-tab-cnt">${usNewsCnt}</span>
                         </button>
-                        <button type="button" class="nw-tab-btn${state.activeTab === 'disc' ? ' active' : ''}" data-nw-tab="disc">
+                        <button type="button" role="tab" aria-selected="${state.activeTab === 'disc' ? 'true' : 'false'}" class="nw-tab-btn${state.activeTab === 'disc' ? ' active' : ''}" data-nw-tab="disc">
                             📋 DART·SEC 공시 <span class="nw-tab-cnt">${discCnt}</span>
                         </button>
-                        <button type="button" class="nw-tab-btn${state.activeTab === 'watch' ? ' active' : ''}" data-nw-tab="watch">
+                        <button type="button" role="tab" aria-selected="${state.activeTab === 'watch' ? 'true' : 'false'}" class="nw-tab-btn${state.activeTab === 'watch' ? ' active' : ''}" data-nw-tab="watch">
                             ⭐ 내 관심만 <span class="nw-tab-cnt">${watchCnt}</span>
                         </button>
-                        <button type="button" class="nw-tab-btn${state.activeTab === 'saved' ? ' active' : ''}" data-nw-tab="saved">
+                        <button type="button" role="tab" aria-selected="${state.activeTab === 'saved' ? 'true' : 'false'}" class="nw-tab-btn${state.activeTab === 'saved' ? ' active' : ''}" data-nw-tab="saved">
                             ⭐ 저장함 <span class="nw-tab-cnt">${state.bookmarks.length}</span>
                         </button>
                     </div>
@@ -1422,6 +1423,25 @@
                         <button type="button" class="nw-sub-btn${state.discSub === 'sec_form4_buy' ? ' active' : ''}" data-nw-disc="sec_form4_buy">🟢 내부자 직접매수만 (${state.items.filter((x) => x.kind === 'sec_form4' && x.insiderMeta && x.insiderMeta.action === 'BUY').length})</button>
                     </div>
                 ` : ''}
+
+                ${state.activeTab === 'watch' ? (() => {
+                    // [v241 UP241-09] 0-LLM Daily Research Digest for My Holdings/Watchlist + 1-click Trader Memo copy
+                    const watchItems = getFilteredItems().slice(0, 12);
+                    const gEarn = [], gDil = [], gSh = [], gIns = [];
+                    watchItems.forEach((it) => {
+                        const tags = classifyMaterialityTags(it);
+                        if (tags.includes('earnings')) gEarn.push(it);
+                        if (tags.includes('dilution')) gDil.push(it);
+                        if (tags.includes('shareholder')) gSh.push(it);
+                        if (tags.includes('insider')) gIns.push(it);
+                    });
+                    return `
+                        <div class="nw-subfilters" id="nw-watch-digest-bar" style="justify-content:space-between;flex-wrap:wrap;gap:8px;padding:8px 12px;">
+                            <span style="font-size:12px;font-weight:800;">📝 내 관심종목 데일리 다이제스트: <span style="font-weight:600;">💰실적 ${gEarn.length} · ⚠️유증/CB ${gDil.length} · 🏛️자사주 ${gSh.length} · 👤내부자 ${gIns.length}</span></span>
+                            <button type="button" class="nw-sub-btn" id="nw-watch-digest-copy" style="font-weight:800;" title="관심종목 핵심 속보·공시 요약을 트레이더 룸 시황 메모와 클립보드에 1클릭 복사">📝 트레이더 메모로 복사</button>
+                        </div>
+                    `;
+                })() : ''}
 
                 ${state.activeTab === 'saved' ? (() => {
                     const tkCounts = new Map();
@@ -1718,6 +1738,38 @@
                 state.visibleLimit = INITIAL_VISIBLE;
                 state.focusedIdx = -1;
                 render();
+                return;
+            }
+            const watchDigestBtn = e.target.closest('#nw-watch-digest-copy');
+            if (watchDigestBtn) {
+                try {
+                    const matched = getFilteredItems().slice(0, 10);
+                    const kstDay = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+                    const lines = [`[DAJAVATA 내 관심종목 리서치 다이제스트 · ${kstDay}]`];
+                    if (matched.length) {
+                        matched.forEach((it) => lines.push(`• [${it.source || it.market || '속보'}] ${it.title}`));
+                    } else {
+                        lines.push('• 당일 매칭된 핵심 속보·공시 없음');
+                    }
+                    const block = lines.join('\n');
+                    const DB_KEY = 'dajavata_trader_db_v1';
+                    const raw = localStorage.getItem(DB_KEY);
+                    const db = raw ? JSON.parse(raw) : { sessionNotes: '' };
+                    const prev = String(db.sessionNotes || '').trim();
+                    if (!prev.includes(block)) {
+                        db.sessionNotes = prev ? `${block}\n\n${prev}` : block;
+                        localStorage.setItem(DB_KEY, JSON.stringify(db));
+                        window.dispatchEvent(new CustomEvent('dajavata:trader-db-updated', { detail: { source: 'news-digest' } }));
+                    }
+                    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                        navigator.clipboard.writeText(block).catch(() => {});
+                    }
+                    watchDigestBtn.textContent = '✅ 메모 저장·복사됨';
+                    setTimeout(() => { watchDigestBtn.textContent = '📝 트레이더 메모로 복사'; }, 2000);
+                } catch (err) {
+                    watchDigestBtn.textContent = '⚠️ 저장 실패';
+                    setTimeout(() => { watchDigestBtn.textContent = '📝 트레이더 메모로 복사'; }, 2000);
+                }
                 return;
             }
             const savedToNoteBtn = e.target.closest('#nw-saved-to-trader-note');

@@ -214,22 +214,35 @@
         return HIGH_EVENT_KO.some(([re]) => re.test(title));
     }
 
+    function mergeSharedMarketIndicesSafely(d) {
+        if (!d || typeof d !== 'object') return window._dajavataMarketIndicesCache || null;
+        const prev = window._dajavataMarketIndicesCache;
+        const prevLive = !!(prev && prev._isLive);
+        const prevUpd = String((prev && prev.updated_at) || '');
+        const nextUpd = String(d.updated_at || '');
+        // [v241 V02 / E01] Never let static market_indices_cache.json overwrite live _isLive USD/KRW FX & indices
+        if (prevLive && prev) {
+            if (d.macro_snapshot) prev.macro_snapshot = d.macro_snapshot;
+            if (d.macro_next_events) prev.macro_next_events = d.macro_next_events;
+            return prev;
+        }
+        if (!prev || !prevUpd || !nextUpd || nextUpd >= prevUpd) {
+            window._dajavataMarketIndicesCache = d;
+            return d;
+        }
+        return prev;
+    }
+
     function getSharedMarketIndicesCache(forceRefresh) {
         if (!forceRefresh && window._dajavataMarketIndicesCache && typeof window._dajavataMarketIndicesCache === 'object') {
             return Promise.resolve(window._dajavataMarketIndicesCache);
         }
         if (!forceRefresh && window._dajavataMarketIndicesPromise) {
-            return window._dajavataMarketIndicesPromise.then(d => {
-                if (d && typeof d === 'object') window._dajavataMarketIndicesCache = d;
-                return d;
-            }).catch(() => null);
+            return window._dajavataMarketIndicesPromise.then(d => mergeSharedMarketIndicesSafely(d)).catch(() => null);
         }
         const p = fetch('data/market_indices_cache.json', { cache: forceRefresh ? 'no-cache' : 'default' })
             .then(r => (r.ok ? r.json() : null))
-            .then(d => {
-                if (d && typeof d === 'object') window._dajavataMarketIndicesCache = d;
-                return d;
-            })
+            .then(d => mergeSharedMarketIndicesSafely(d))
             .catch(() => null);
         if (!forceRefresh) window._dajavataMarketIndicesPromise = p;
         return p;

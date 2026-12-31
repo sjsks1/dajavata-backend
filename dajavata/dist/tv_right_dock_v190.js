@@ -561,6 +561,35 @@
                     <div class="tvd-gs-c">매도 ${ma.sell} · 중립 ${ma.neutral} · 매수 ${ma.buy}</div>
                 </div>
             </div>
+            ${(() => {
+                // [v241 UP241-01] Live 3-Tier Support/Resistance Price-Magnet Ladder (reuses ChartQuantLab confluence engine, 0 API)
+                const isRatio = !!(window.ChartWorkspacePro && typeof window.ChartWorkspacePro.isRatioMode === 'function' && window.ChartWorkspacePro.isRatioMode());
+                if (isBlind || isRatio || !window.ChartQuantLab || typeof window.ChartQuantLab.getPriceMagnetClusters !== 'function') return '';
+                const pm = window.ChartQuantLab.getPriceMagnetClusters(cur.candles, { maxDistPct: 20 });
+                if (!pm || (!pm.resistances.length && !pm.supports.length)) return '';
+                const fmtP = (v) => (typeof window.dajavataFormatAssetPrice === 'function')
+                    ? window.dajavataFormatAssetPrice(v, cur.code)
+                    : Number(v).toLocaleString('ko-KR');
+                const rowHtml = (cl, isRes) => `
+                    <div class="tvd-pm-row" style="display:flex;align-items:center;justify-content:space-between;gap:5px;padding:3px 6px;border-radius:6px;background:rgba(148,163,184,0.08);font-size:11px;">
+                        <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+                            <b style="color:${isRes ? 'var(--tvp-buy,#f43f5e)' : 'var(--tvp-sell,#38bdf8)'};">${isRes ? '▲저항' : '▼지지'}</b>
+                            <strong>${esc(fmtP(cl.avgPrice))}</strong>
+                            <span style="opacity:0.8;">(${cl.distPct >= 0 ? '+' : ''}${cl.distPct.toFixed(1)}% · ${cl.count}중)</span>
+                        </span>
+                        <button type="button" class="tvd-btn-sec" data-tvd-magnet-hline="${cl.avgPrice}" data-tvd-magnet-lbl="${esc(cl.topLabel || (isRes ? '합류 저항' : '합류 지지'))}" style="padding:1px 6px;font-size:10px;flex-shrink:0;" title="차트에 수평선 추가">➖ 선</button>
+                    </div>
+                `;
+                return `
+                    <div id="tvd-price-magnet-ladder" style="margin:10px 0 8px;padding:8px;border-radius:8px;border:1px solid rgba(56,189,248,0.24);background:rgba(15,23,42,0.35);">
+                        <div style="font-size:11.5px;font-weight:800;margin-bottom:6px;color:#38bdf8;">🎯 근접 지지·저항 3단 합류 레이더</div>
+                        <div style="display:flex;flex-direction:column;gap:4px;">
+                            ${pm.resistances.slice(0, 3).map(cl => rowHtml(cl, true)).join('')}
+                            ${pm.supports.slice(0, 3).map(cl => rowHtml(cl, false)).join('')}
+                        </div>
+                    </div>
+                `;
+            })()}
             <div class="tvd-foot-actions">
                 <button type="button" class="tvd-btn-full" id="tvd-open-full-gauge">🧭 26개 세부 지표 전체 표 열기</button>
             </div>
@@ -1084,6 +1113,17 @@
                 if (li) li.click();
             });
         }
+        body.querySelectorAll('[data-tvd-magnet-hline]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const px = Number(btn.getAttribute('data-tvd-magnet-hline'));
+                const lbl = btn.getAttribute('data-tvd-magnet-lbl') || '합류 레벨';
+                if (Number.isFinite(px) && px > 0 && window.ChartScanner && typeof window.ChartScanner.addHorizontalLevel === 'function') {
+                    window.ChartScanner.addHorizontalLevel(px, lbl);
+                    btn.textContent = '✓ 추가됨';
+                    setTimeout(() => { btn.textContent = '➖ 선'; }, 1400);
+                }
+            });
+        });
         const fullG = body.querySelector('#tvd-open-full-gauge');
         if (fullG) {
             fullG.addEventListener('click', () => {

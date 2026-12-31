@@ -4682,6 +4682,9 @@
                 ${!isText ? `<button type="button" class="cs-dsb-btn${raw.dashed ? ' active' : ''}" id="cs-dsb-dash" title="실선/점선 전환">${raw.dashed ? '┄ 점선' : '━ 실선'}</button>` : ''}
                 ${isText ? `<button type="button" class="cs-dsb-btn" id="cs-dsb-edit-txt">✎ 문구 수정</button>` : ''}
                 ${canAlert ? `<button type="button" class="cs-dsb-btn" id="cs-dsb-alert" title="이 가격선 도달 시 로컬 알림 발생">🔔 가격 알림</button>` : ''}
+                ${isRR ? `<button type="button" class="cs-dsb-btn" id="cs-dsb-snap-atr" title="현재 종목 14봉 ATR × 1.5 거리로 손절가 자동 스냅">⚡1.5ATR</button>` : ''}
+                ${isRR ? `<button type="button" class="cs-dsb-btn" id="cs-dsb-snap-2r" title="진입가·손절가 기준 목표가를 정확히 2R로 스냅">🎯2R</button>` : ''}
+                ${isRR ? `<button type="button" class="cs-dsb-btn" id="cs-dsb-snap-3r" title="진입가·손절가 기준 목표가를 정확히 3R로 스냅">🎯3R</button>` : ''}
                 ${isRR ? `<button type="button" class="cs-dsb-btn primary" id="cs-dsb-send-calc">🧮 계산기 전송</button>` : ''}
                 ${isRR ? `<button type="button" class="cs-dsb-btn" id="cs-dsb-save-journal" title="이 진입·손절·목표 시나리오와 차트 썸네일을 매매일지에 1클릭 저장">📓 일지 저장</button>` : ''}
                 <button type="button" class="cs-dsb-btn" id="cs-dsb-undo" title="실행 취소 (Ctrl+Z)">↶</button>
@@ -4723,6 +4726,15 @@
             const alertBtn = bar.querySelector('#cs-dsb-alert');
             if (alertBtn && canAlert) {
                 alertBtn.addEventListener('click', () => {
+                    // [v241 V12] Block drawing-bar price alert creation in Blind Replay, Replay, or Ratio Mode
+                    if (document.body && document.body.classList.contains('tv2-replay-blind')) {
+                        showScannerToast('🙈 블라인드 리플레이 중에는 가격 알림 생성이 잠겨 있습니다.');
+                        return;
+                    }
+                    if (state.replayMode || (window.ChartWorkspacePro && typeof window.ChartWorkspacePro.isRatioMode === 'function' && window.ChartWorkspacePro.isRatioMode())) {
+                        showScannerToast('⚠️ 리플레이 또는 비율(Ratio) 비교 모드에서는 원시 가격 알림을 등록할 수 없습니다.');
+                        return;
+                    }
                     const st = state.currentStock;
                     if (!st) return;
                     const s = projectShapeToPixels(raw);
@@ -4775,9 +4787,79 @@
                     redrawDrawings();
                 });
             }
+            // [v241 UP241-04] 1-Click 1.5×ATR Stop & 2R/3R Target Snaps for Long/Short Position Boxes
+            const snapRoundPx = (v) => {
+                const st = state.currentStock;
+                if (st && typeof window.dajavataRoundAssetPrice === 'function') {
+                    return window.dajavataRoundAssetPrice(v, st.code, st.market);
+                }
+                const isOv = st ? isOverseasStock(st.code, st.market) : false;
+                return isOv ? Number(v.toFixed(2)) : Math.round(v);
+            };
+            const snapAtrBtn = bar.querySelector('#cs-dsb-snap-atr');
+            if (snapAtrBtn && isRR) {
+                snapAtrBtn.addEventListener('click', () => {
+                    const candles = Array.isArray(state.currentCandles) ? state.currentCandles : [];
+                    if (candles.length < 15) {
+                        showScannerToast('ATR 계산을 위해 최소 15봉 이상이 필요합니다.');
+                        return;
+                    }
+                    let trSum = 0;
+                    const len = candles.length;
+                    for (let k = len - 14; k < len; k++) {
+                        const c = candles[k];
+                        const p = candles[k - 1];
+                        const tr = Math.max(c.high - c.low, Math.abs(c.high - p.close), Math.abs(c.low - p.close));
+                        trSum += Number.isFinite(tr) ? tr : 0;
+                    }
+                    const atr14 = trSum / 14;
+                    const s = projectShapeToPixels(raw);
+                    const g = getPosBoxGeometry(s);
+                    if (!(g.entryP > 0) || !(atr14 > 0)) return;
+                    const minPx = Math.min(0.01, Math.max(1e-8, g.entryP * 0.001));
+                    const nextStop = snapRoundPx(g.isShort ? (g.entryP + atr14 * 1.5) : Math.max(minPx, g.entryP - atr14 * 1.5));
+                    if (!(nextStop > 0)) return;
+                    pushDrawingHistory();
+                    raw.stopPrice = nextStop;
+                    persistCurrentDrawings();
+                    updateDrawSelectionBar();
+                    redrawDrawings();
+                    showScannerToast(`⚡ 손절가를 1.5×ATR 기준으로 자동 스냅했습니다`);
+                });
+            }
+            const bindRRTargetSnap = (btnId, mult) => {
+                const btn = bar.querySelector(btnId);
+                if (!btn || !isRR) return;
+                btn.addEventListener('click', () => {
+                    const s = projectShapeToPixels(raw);
+                    const g = getPosBoxGeometry(s);
+                    const risk = (g.entryP > 0 && g.stopP > 0) ? Math.abs(g.entryP - g.stopP) : 0;
+                    if (!(risk > 0)) return;
+                    const minPx = Math.min(0.01, Math.max(1e-8, g.entryP * 0.001));
+                    const nextTgt = snapRoundPx(g.isShort ? Math.max(minPx, g.entryP - risk * mult) : (g.entryP + risk * mult));
+                    if (!(nextTgt > 0)) return;
+                    pushDrawingHistory();
+                    raw.p2 = Object.assign({}, raw.p2 || {}, { price: nextTgt });
+                    if (state.candlestickSeries && typeof state.candlestickSeries.priceToCoordinate === 'function') {
+                        const ty = state.candlestickSeries.priceToCoordinate(nextTgt);
+                        if (ty != null && Number.isFinite(ty)) raw.endY = ty;
+                    }
+                    persistCurrentDrawings();
+                    updateDrawSelectionBar();
+                    redrawDrawings();
+                    showScannerToast(`🎯 목표가를 손익비 ${mult}R 기준으로 자동 스냅했습니다`);
+                });
+            };
+            bindRRTargetSnap('#cs-dsb-snap-2r', 2);
+            bindRRTargetSnap('#cs-dsb-snap-3r', 3);
+
             const calcBtn = bar.querySelector('#cs-dsb-send-calc');
             if (calcBtn && isRR) {
                 calcBtn.addEventListener('click', () => {
+                    if (document.body && document.body.classList.contains('tv2-replay-blind')) {
+                        showScannerToast('🙈 블라인드 리플레이 중에는 계산기 전송이 잠겨 있습니다.');
+                        return;
+                    }
                     const st = state.currentStock;
                     if (!st || !window.TraderRoom || typeof window.TraderRoom.navigate !== 'function') return;
                     const s = projectShapeToPixels(raw);
@@ -5237,6 +5319,11 @@
         const dpr = Math.min(2, window.devicePixelRatio || 1);
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         ctx.clearRect(0, 0, getCanvasLogicalW(ctx), getCanvasLogicalH(ctx));
+
+        // [v241 V04 / E08] Skip raw-price canvas overlays while Ratio Mode (A / B dimensionless Y-axis) is active
+        if (window.ChartWorkspacePro && typeof window.ChartWorkspacePro.isRatioMode === 'function' && window.ChartWorkspacePro.isRatioMode()) {
+            return;
+        }
 
         // -1. 커스텀 수식 강세/약세 패턴 배경 수직 음영 (최하단 레이어 · 다중 투명도 자동 보정)
         if (window.ChartFormulaStudio && typeof window.ChartFormulaStudio.drawBackground === 'function' && state.chartInstance && state.candlestickSeries) {
@@ -6724,8 +6811,17 @@
             const isUp = diffVal >= 0;
             const barsCnt = (l1 != null && l2 != null && Number.isFinite(l1) && Number.isFinite(l2)) ? Math.abs(Math.round(l2 - l1)) : null;
 
-            const accent = hasPrices ? (isUp ? '#10b981' : '#ef4444') : '#38bdf8';
-            const fillRgba = hasPrices ? (isUp ? 'rgba(16, 185, 129, 0.14)' : 'rgba(239, 68, 68, 0.14)') : 'rgba(56, 189, 248, 0.12)';
+            // [v241 V15 / E09] Respect KR Red-Up/Blue-Down vs Global Green-Up/Red-Down candle polarity on Ruler
+            const _rPol = (window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.getCandleColors === 'function')
+                ? window.DajavataWorkspaceUX.getCandleColors()
+                : { up: '#ef4444', down: '#3b82f6' };
+            const _hexRgba = (hex, a) => {
+                const m = String(hex || '').replace('#', '');
+                if (m.length !== 6) return `rgba(56,189,248,${a})`;
+                return `rgba(${parseInt(m.slice(0,2),16)},${parseInt(m.slice(2,4),16)},${parseInt(m.slice(4,6),16)},${a})`;
+            };
+            const accent = hasPrices ? (isUp ? _rPol.up : _rPol.down) : '#38bdf8';
+            const fillRgba = hasPrices ? _hexRgba(accent, 0.14) : 'rgba(56, 189, 248, 0.12)';
 
             ctx.fillStyle = fillRgba;
             ctx.fillRect(xMin, yMin, w, h);
@@ -6770,7 +6866,7 @@
             ctx.lineWidth = 1.3;
             ctx.strokeRect(cx, cy, cardW, cardH);
 
-            ctx.fillStyle = hasPrices ? (isUp ? (isLightTheme ? '#047857' : '#34d399') : (isLightTheme ? '#dc2626' : '#f87171')) : (isLightTheme ? '#0369a1' : '#38bdf8');
+            ctx.fillStyle = hasPrices ? accent : (isLightTheme ? '#0369a1' : '#38bdf8');
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
             ctx.fillText(line1, cx + cardW / 2, line2 ? (cy + 13) : (cy + cardH / 2));
@@ -9085,6 +9181,11 @@
         const shareBtn = container.querySelector('#cs-btn-share-link');
         if (shareBtn) {
             shareBtn.addEventListener('click', () => {
+                // [v241 V12] Block ticker URL leak during Blind Replay
+                if (document.body && document.body.classList.contains('tv2-replay-blind')) {
+                    showScannerToast('🙈 블라인드 리플레이 훈련 중에는 종목 링크 복사가 잠겨 있습니다.');
+                    return;
+                }
                 const code = (state.currentStock && state.currentStock.code) || state.selectedStockCode || '000660';
                 const tf = state.activeTimeframe || '1D';
                 const url = new URL(window.location.origin + '/');
@@ -13759,11 +13860,15 @@
         if (isRepBr) {
             dynamicTradePlan = `[리플레이 훈련 중 · ${actualTfBrLabel}] 커서 종가 ${formatPrice(repBrClose, isOverseas)} 기준 (미래 가격·목표가·손절선 비표시).`;
         }
-        const priceBasisText = isRepBr
-            ? `리플레이 커서 기준: ${repBrDateStr || '-'} (${actualTfBrLabel} · 미래 정보 차단)`
-            : (dsMetaBr.lastBarKst
-                ? `가격 기준: ${dsMetaBr.lastBarKst} (${dsMetaBr.provider || '실시간 시세'} · ${actualTfBrLabel})`
-                : `기준: ${actualTfBrLabel} 차트 시세`);
+        // [v241 V05 / E06] Mask cursor date, future stopPrice, and real theme/sector during Blind Replay
+        const isBlindBr = !!(document.body && document.body.classList.contains('tv2-replay-blind'));
+        const priceBasisText = isBlindBr
+            ? `🙈 블라인드 리플레이 훈련 중 (절대 날짜·종목 숨김 · ${actualTfBrLabel})`
+            : (isRepBr
+                ? `리플레이 커서 기준: ${repBrDateStr || '-'} (${actualTfBrLabel} · 미래 정보 차단)`
+                : (dsMetaBr.lastBarKst
+                    ? `가격 기준: ${dsMetaBr.lastBarKst} (${dsMetaBr.provider || '실시간 시세'} · ${actualTfBrLabel})`
+                    : `기준: ${actualTfBrLabel} 차트 시세`));
         const bullZonesCnt = activeZones.filter(isBullishZone).length;
         const bearZonesCnt = activeZones.filter(isBearishZone).length;
         const totalBullActiveCnt = allActiveZones.filter(isBullishZone).length;
@@ -13847,7 +13952,7 @@
                         기술적 관찰 가격 구간 및 무효화 기준
                     </div>
                     <div class="cs-card-value-big" style="color: var(--cs-accent-gold);">
-                        시나리오 무효화 기준가 ${formatPrice(stock.stopPrice, isOverseas)}
+                        ${(isRepBr || isBlindBr) ? `리플레이 커서 종가 ${formatPrice(repBrClose, isOverseas)}` : `시나리오 무효화 기준가 ${formatPrice(stock.stopPrice, isOverseas)}`}
                     </div>
                     <div class="cs-card-desc">
                         ${escCsHtml(dynamicTradePlan)}
@@ -13861,7 +13966,7 @@
                         메이저 수급 및 테마 모멘텀
                     </div>
                     <div class="cs-card-value-big" style="color: #10b981;">
-                        ${escCsHtml((stock.theme || '대표 테마주').split('/')[0])}
+                        ${isBlindBr ? '🙈 블라인드 자산 (테마 숨김)' : escCsHtml((stock.theme || '대표 테마주').split('/')[0])}
                     </div>
                     <div class="cs-card-desc">
                         ${dynamicSupplyHtml}
@@ -14039,9 +14144,14 @@
             const kstTodayMs = new Date(`${nowKstStr}T00:00:00+09:00`).getTime();
 
             const mn = window._dajavataMarketNoteCache;
-            if (mn && mn.lockup_schedule && Array.isArray(mn.lockup_schedule.items)) {
+            // [v241 V10] Include upcomingEstimated 60-day IPO lockup milestones + read ratioPct first
+            if (mn && mn.lockup_schedule && (Array.isArray(mn.lockup_schedule.items) || Array.isArray(mn.lockup_schedule.upcomingEstimated))) {
                 const seenLk = new Set();
-                mn.lockup_schedule.items.forEach(x => {
+                const allLockups = [
+                    ...(Array.isArray(mn.lockup_schedule.items) ? mn.lockup_schedule.items : []),
+                    ...(Array.isArray(mn.lockup_schedule.upcomingEstimated) ? mn.lockup_schedule.upcomingEstimated.map(x => Object.assign({}, x, { isEstimated: true })) : [])
+                ];
+                allLockups.forEach(x => {
                     if (!x) return;
                     const xCode = String(x.code || '').trim().toUpperCase();
                     const xNameLow = String(x.name || x.stockName || '').trim().toLowerCase();
@@ -14055,11 +14165,12 @@
                     const dedupK = `${xCode || xNameLow}|${dtStr}`;
                     if (seenLk.has(dedupK)) return;
                     seenLk.add(dedupK);
-                    const ratioVal = x.ratio != null ? Number(x.ratio) : (x.lockup_ratio != null ? Number(x.lockup_ratio) : null);
+                    const rawRatio = x.ratioPct != null ? x.ratioPct : (x.ratio != null ? x.ratio : x.lockup_ratio);
+                    const ratioVal = rawRatio != null ? Number(rawRatio) : null;
                     const ratioTxt = (ratioVal != null && Number.isFinite(ratioVal) && ratioVal > 0) ? ` · 발행주식 대비 ${ratioVal.toFixed(1)}%` : '';
                     flags.push({
                         level: dDiff <= 3 ? 'high' : 'warn',
-                        title: `SEIBro 의무보유 해제 예정 (${dDiff === 0 ? 'D-Day' : `D-${dDiff}`} · ${dtStr})`,
+                        title: `SEIBro 의무보유 해제${x.isEstimated ? ' 추정(IPO)' : ' 예정'} (${dDiff === 0 ? 'D-Day' : `D-${dDiff}`} · ${dtStr})`,
                         detail: `14일 이내 보호예수 물량 해제 일정(${dtStr}${ratioTxt})이 예정되어 있어 단기 오버행 수급 변화를 점검할 필요가 있습니다.`
                     });
                 });
@@ -14202,6 +14313,11 @@
         const stock = stockArg || state.currentStock;
         if (!stock) {
             slot.innerHTML = '';
+            return;
+        }
+        // [v241 V05 / E06] Never expose earnings dates, news headlines, or ticker-named flags during Blind Replay
+        if (document.body && document.body.classList.contains('tv2-replay-blind')) {
+            slot.innerHTML = '<div class="cs-da-card"><div class="cs-da-clear-banner">🙈 블라인드 리플레이 훈련 중에는 종목·공시·실적 반박 단서가 가려져 있습니다.</div></div>';
             return;
         }
         if (!_daIntelHydrateRequested && (!window._dajavataMarketNoteCache || !window._dajavataNewsWireCache) && typeof window.dajavataEnsureIntelCaches === 'function') {
@@ -15198,6 +15314,11 @@
     }
 
     function openRiskCalcFromSignalBtn(btn) {
+        // [v241 V12] Block real ticker reveal via signal-row calculator button during Blind Replay
+        if (document.body && document.body.classList.contains('tv2-replay-blind')) {
+            showScannerToast('🙈 블라인드 리플레이 중에는 실제 종목명 노출 방지를 위해 1R 계산기 전송이 잠겨 있습니다.');
+            return;
+        }
         const st = state.currentStock;
         if (!st || !st.code) return;
         if (!window.TraderRoom || typeof window.TraderRoom.navigate !== 'function') {
@@ -15938,18 +16059,26 @@
                 );
                 const rows = Array.isArray(fullRes.tradeLog) ? fullRes.tradeLog : [];
                 if (!rows.length) return;
-                const escCsv = (v) => `"${String(v == null ? '' : v).replace(/"/g, '""')}"`;
+                // [v241 V12] Mask ticker & dates in Blind Replay + neutralize CSV formula injection (= + - @)
+                const isBlindCsv = !!(document.body && document.body.classList.contains('tv2-replay-blind'));
+                const escCsv = (v) => {
+                    let s = String(v == null ? '' : v);
+                    if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+                    return `"${s.replace(/"/g, '""')}"`;
+                };
                 const header = ['종목', '전략', '방향', '체결방식', '비용(%)', '미래이동포함', '진입일', '청산일', '진입가', '청산가', '수익률(%)', '종료사유'];
-                const stkLbl = stock ? `${stock.name || ''}(${stock.code || ''})` : '';
-                const lines = [header.map(escCsv).join(',')].concat(rows.map(tr => [
+                const stkLbl = isBlindCsv ? '블라인드 종목 (BLIND)' : (stock ? `${stock.name || ''}(${stock.code || ''})` : '');
+                const lines = [header.map(escCsv).join(',')].concat(rows.map((tr, ri) => [
                     stkLbl, card.name, meta.btDir, tr.fillMode || 'signal_close', meta.btOpts.costPct || 0,
-                    card.hasLookahead ? 'Y' : 'N', formatTimeDisplay(tr.entryTime), formatTimeDisplay(tr.exitTime),
+                    card.hasLookahead ? 'Y' : 'N',
+                    isBlindCsv ? `Trade #${ri + 1} In` : formatTimeDisplay(tr.entryTime),
+                    isBlindCsv ? `Trade #${ri + 1} Out` : formatTimeDisplay(tr.exitTime),
                     tr.entryPx, tr.exitPx, tr.ret, tr.reason
                 ].map(escCsv).join(',')));
                 const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
                 const a = document.createElement('a');
                 a.href = URL.createObjectURL(blob);
-                a.download = `dajavata_backtest_${(stock && stock.code) || 'chart'}_${rows.length}trades.csv`;
+                a.download = `dajavata_backtest_${isBlindCsv ? 'BLIND' : ((stock && stock.code) || 'chart')}_${rows.length}trades.csv`;
                 a.click();
                 setTimeout(() => URL.revokeObjectURL(a.href), 2000);
             });
@@ -16897,17 +17026,17 @@
             ? `퀀트 V2·V3 (${v23Png.length}) · 도서관 (${cfsCompactPng.activeCount})`
             : (hasV2Png
                 ? `퀀트 V2·V3 활성 (${v23Png.length}종)`
-                : (hasCfsPng ? `보조지표 도서관 활성 (${cfsCompactPng.activeCount}종)` : '데이터 출처 · 테마'));
+                : (hasCfsPng ? `보조지표 도서관 활성 (${cfsCompactPng.activeCount}종)` : (isBlindPng ? '블라인드 훈련 모드' : '데이터 출처 · 테마')));
         const kpi4Val = hasV2Png
             ? String(v23Png[0]).slice(0, 22)
-            : (hasCfsPng ? String(cfsCompactPng.names[0] || cfsCompactPng.summaryLine).slice(0, 22) : String(stock.theme || '대표 종목').split('/')[0].slice(0, 14));
+            : (hasCfsPng ? String(cfsCompactPng.names[0] || cfsCompactPng.summaryLine).slice(0, 22) : (isBlindPng ? '🙈 종목·테마 숨김' : String(stock.theme || '대표 종목').split('/')[0].slice(0, 14)));
         const kpi4Sub = hasV2Png && hasCfsPng
             ? String(cfsCompactPng.summaryLine).slice(0, 34)
             : (v23Png.length > 1
                 ? String(v23Png[1]).slice(0, 34)
                 : (hasCfsPng && cfsCompactPng.lines && cfsCompactPng.lines.length
                     ? String(cfsCompactPng.lines[0]).slice(0, 34)
-                    : `${dsMeta.provider || (isOv ? 'US API' : 'KRX API')} · MFE ${tlSum.avgMfe !== null ? `+${tlSum.avgMfe.toFixed(1)}%` : '-'}`));
+                    : `${isBlindPng ? '인과 검증' : (dsMeta.provider || (isOv ? 'US API' : 'KRX API'))} · MFE ${tlSum.avgMfe !== null ? `+${tlSum.avgMfe.toFixed(1)}%` : '-'}`));
         const kpis = [
             {
                 k: (isBlindPng || isReplayPng) ? '훈련 시점 인과 지표' : '시나리오 기준가 (손절 / 1차 목표)',
@@ -18088,10 +18217,29 @@
         return true;
     }
 
-    function recordReplayTrade(side, entry, exitPx, reason, timeStr) {
+    function recordReplayTrade(side, entry, exitPx, reason, timeStr, exitIdxOverride = null) {
         const pp = state.replayPaper;
         if (!pp || !(entry > 0) || !(exitPx > 0)) return 0;
         const pct = ((exitPx - entry) / entry) * 100 * (side === 'short' ? -1 : 1);
+        const entryIdx = (pp.pos && Number.isFinite(pp.pos.entryIdx)) ? pp.pos.entryIdx : -1;
+        const exitIdx = Number.isFinite(exitIdxOverride) ? exitIdxOverride : (Number.isFinite(state.replayIdx) ? state.replayIdx : -1);
+        let mfePct = Math.max(0, pct);
+        let maePct = Math.max(0, -pct);
+        const full = Array.isArray(state.replayFullCandles) ? state.replayFullCandles : [];
+        if (full.length > 0 && entryIdx >= 0 && exitIdx >= entryIdx) {
+            const fromB = Math.max(0, entryIdx);
+            const toB = Math.min(full.length - 1, exitIdx);
+            for (let b = fromB; b <= toB; b++) {
+                const bar = full[b];
+                if (!bar) continue;
+                const hi = Number(bar.high) || entry;
+                const lo = Number(bar.low) || entry;
+                const fav = side === 'short' ? ((entry - lo) / entry) * 100 : ((hi - entry) / entry) * 100;
+                const adv = side === 'short' ? ((hi - entry) / entry) * 100 : ((entry - lo) / entry) * 100;
+                if (fav > mfePct) mfePct = fav;
+                if (adv > maePct) maePct = adv;
+            }
+        }
         pp.realizedPct = Number((pp.realizedPct + pct).toFixed(2));
         pp.trades += 1;
         if (pct > 0) pp.wins = (pp.wins || 0) + 1;
@@ -18100,7 +18248,18 @@
         const dd = pp.peakEq > 0 ? ((pp.peakEq - pp.eq) / pp.peakEq) * 100 : 0;
         pp.maxDd = Number(Math.max(pp.maxDd || 0, dd).toFixed(2));
         pp.history = pp.history || [];
-        pp.history.unshift({ side, entry, exitPx, pct: Number(pct.toFixed(2)), reason, timeStr });
+        pp.history.unshift({
+            side,
+            entry,
+            exitPx,
+            pct: Number(pct.toFixed(2)),
+            mfePct: Number(mfePct.toFixed(2)),
+            maePct: Number(maePct.toFixed(2)),
+            entryIdx,
+            exitIdx,
+            reason,
+            timeStr
+        });
         pp.pos = null;
         return pct;
     }
@@ -18135,17 +18294,35 @@
                     <div class="cql-tm-kpi ${pp.realizedPct >= 0 ? 'ok' : 'risk'}"><span>누적 수익률</span><strong>${pp.realizedPct >= 0 ? '+' : ''}${pp.realizedPct.toFixed(2)}%</strong><small>단리 합산</small></div>
                     <div class="cql-tm-kpi risk"><span>최대 낙폭(MDD)</span><strong>-${(pp.maxDd || 0).toFixed(2)}%</strong><small>자산곡선 기준</small></div>
                 </div>
-                ${(pp.history && pp.history.length) ? `
-                    <div style="max-height:200px; overflow-y:auto; display:flex; flex-direction:column; gap:5px;">
-                        ${pp.history.slice(0, 20).map(h => `
-                            <div class="cs-rprep-row">
-                                <span><b>${h.side === 'short' ? '📉 숏' : '📈 롱'}</b> · ${escCsHtml(h.reason)}</span>
-                                <span style="font-family:monospace;">${formatPrice(h.entry, isOv)} → ${formatPrice(h.exitPx, isOv)}</span>
-                                <strong style="color:${h.pct >= 0 ? (document.body.classList.contains('light-theme') ? '#047857' : '#10b981') : (document.body.classList.contains('light-theme') ? '#dc2626' : '#ef4444')}; font-family:monospace;">${h.pct >= 0 ? '+' : ''}${h.pct.toFixed(2)}%</strong>
-                            </div>
-                        `).join('')}
-                    </div>
-                ` : ''}
+                ${(pp.history && pp.history.length) ? (() => {
+                    const hist = pp.history;
+                    const avgMfe = hist.reduce((a, h) => a + (Number.isFinite(h.mfePct) ? h.mfePct : Math.max(0, h.pct)), 0) / hist.length;
+                    const avgMae = hist.reduce((a, h) => a + (Number.isFinite(h.maePct) ? h.maePct : Math.max(0, -h.pct)), 0) / hist.length;
+                    const edgeRatio = avgMae > 0.05 ? (avgMfe / avgMae) : (avgMfe > 0 ? 9.9 : 0);
+                    const winners = hist.filter(h => h.pct > 0);
+                    const capturePct = winners.length > 0
+                        ? (winners.reduce((a, h) => {
+                            const mf = Number.isFinite(h.mfePct) && h.mfePct > 0.05 ? h.mfePct : h.pct;
+                            return a + (mf > 0 ? Math.min(100, (h.pct / mf) * 100) : 100);
+                        }, 0) / winners.length)
+                        : 0;
+                    return `
+                        <div id="cs-rprep-mfe-strip" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:0 0 10px;padding:8px 10px;border-radius:8px;border:1px solid rgba(56,189,248,0.24);background:rgba(56,189,248,0.06);font-size:11px;">
+                            <div><span style="opacity:0.78;">평균 MFE / MAE</span><br><strong style="font-family:monospace;color:#34d399;">+${avgMfe.toFixed(2)}%</strong> / <strong style="font-family:monospace;color:#f87171;">-${avgMae.toFixed(2)}%</strong></div>
+                            <div><span style="opacity:0.78;">엣지 비율 (MFE÷MAE)</span><br><strong style="font-family:monospace;color:${edgeRatio >= 1.5 ? '#34d399' : (edgeRatio >= 1.0 ? '#fbbf24' : '#f87171')};">${edgeRatio.toFixed(2)}x</strong></div>
+                            <div><span style="opacity:0.78;">익절 포착률</span><br><strong style="font-family:monospace;color:#38bdf8;">${capturePct.toFixed(0)}%</strong></div>
+                        </div>
+                        <div style="max-height:200px; overflow-y:auto; display:flex; flex-direction:column; gap:5px;">
+                            ${hist.slice(0, 20).map(h => `
+                                <div class="cs-rprep-row">
+                                    <span><b>${h.side === 'short' ? '📉 숏' : '📈 롱'}</b> · ${escCsHtml(h.reason)}${(Number.isFinite(h.mfePct) && Number.isFinite(h.maePct)) ? ` <small style="opacity:0.72;font-family:monospace;">(MFE +${h.mfePct.toFixed(1)}% / MAE -${h.maePct.toFixed(1)}%)</small>` : ''}</span>
+                                    <span style="font-family:monospace;">${formatPrice(h.entry, isOv)} → ${formatPrice(h.exitPx, isOv)}</span>
+                                    <strong style="color:${h.pct >= 0 ? (document.body.classList.contains('light-theme') ? '#047857' : '#10b981') : (document.body.classList.contains('light-theme') ? '#dc2626' : '#ef4444')}; font-family:monospace;">${h.pct >= 0 ? '+' : ''}${h.pct.toFixed(2)}%</strong>
+                                </div>
+                            `).join('')}
+                        </div>
+                    `;
+                })() : ''}
                 ${(() => {
                     // [v165 P1-02] Use immutable auditSnap captured BEFORE stopBarReplay resets state (real keys: replayIdx / currentCandles)
                     const fallbackFull = Array.isArray(state.replayFullCandles) ? state.replayFullCandles : (Array.isArray(state.currentCandles) ? state.currentCandles : []);
@@ -18528,19 +18705,19 @@
                 const hitSl = pos.slPrice > 0 && (isShort ? bar.high >= pos.slPrice : bar.low <= pos.slPrice);
                 const hitTp = pos.tpPrice > 0 && (isShort ? bar.low <= pos.tpPrice : bar.high >= pos.tpPrice);
                 if (gapSl) {
-                    const p = recordReplayTrade(pos.side, pos.entry, barOpen, '자동 손절(SL 갭)', String(bar.time || ''));
+                    const p = recordReplayTrade(pos.side, pos.entry, barOpen, '자동 손절(SL 갭)', String(bar.time || ''), b);
                     showScannerToast(`🛑 모의 ${isShort ? '숏' : '롱'} 갭 손절 시가 체결 (${p.toFixed(2)}%)`);
                     break;
                 } else if (gapTp) {
-                    const p = recordReplayTrade(pos.side, pos.entry, barOpen, '자동 익절(TP 갭)', String(bar.time || ''));
+                    const p = recordReplayTrade(pos.side, pos.entry, barOpen, '자동 익절(TP 갭)', String(bar.time || ''), b);
                     showScannerToast(`🎯 모의 ${isShort ? '숏' : '롱'} 갭 익절 시가 체결 (+${p.toFixed(2)}%)`);
                     break;
                 } else if (hitSl) {
-                    const p = recordReplayTrade(pos.side, pos.entry, pos.slPrice, '자동 손절(SL)', String(bar.time || ''));
+                    const p = recordReplayTrade(pos.side, pos.entry, pos.slPrice, '자동 손절(SL)', String(bar.time || ''), b);
                     showScannerToast(`🛑 모의 ${isShort ? '숏' : '롱'} 자동 손절 체결 (${p.toFixed(2)}%)`);
                     break;
                 } else if (hitTp) {
-                    const p = recordReplayTrade(pos.side, pos.entry, pos.tpPrice, '자동 익절(TP)', String(bar.time || ''));
+                    const p = recordReplayTrade(pos.side, pos.entry, pos.tpPrice, '자동 익절(TP)', String(bar.time || ''), b);
                     showScannerToast(`🎯 모의 ${isShort ? '숏' : '롱'} 자동 익절 체결 (+${p.toFixed(2)}%)`);
                     break;
                 }
@@ -18687,11 +18864,16 @@
             </select>
             <label class="cs-rp-bracket-lbl" title="자동 손절 % (0 또는 빈칸=해제)">SL-<input type="number" id="cs-rp-sl" min="0" max="50" step="0.5" value="${state.replaySlPct || ''}" class="cs-rp-num">%</label>
             <label class="cs-rp-bracket-lbl" title="자동 익절 % (0 또는 빈칸=해제)">TP+<input type="number" id="cs-rp-tp" min="0" max="200" step="0.5" value="${state.replayTpPct || ''}" class="cs-rp-num">%</label>
-            ${!pp.pos
-                ? `<button type="button" class="cs-dsb-btn" id="cs-rp-buy" style="border-color:#10b981;color:#10b981;">📈 모의 매수</button>
-                   <button type="button" class="cs-dsb-btn" id="cs-rp-short" style="border-color:#ef4444;color:#ef4444;">📉 모의 숏</button>`
-                : `<button type="button" class="cs-dsb-btn" id="cs-rp-close-pos" style="border-color:#f59e0b;color:#f59e0b;">${pp.pos.side === 'short' ? '숏' : '롱'} 청산 (${openPct >= 0 ? '+' : ''}${openPct.toFixed(2)}%)</button>`
-            }
+            ${(() => {
+                // [v241 V15] Respect KR vs Global candle polarity on Bar Replay Deck buttons
+                const _rpPol = (window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.getCandleColors === 'function')
+                    ? window.DajavataWorkspaceUX.getCandleColors()
+                    : { up: '#ef4444', down: '#3b82f6' };
+                return !pp.pos
+                    ? `<button type="button" class="cs-dsb-btn" id="cs-rp-buy" style="border-color:${_rpPol.up};color:${_rpPol.up};">📈 모의 매수</button>
+                       <button type="button" class="cs-dsb-btn" id="cs-rp-short" style="border-color:${_rpPol.down};color:${_rpPol.down};">📉 모의 숏</button>`
+                    : `<button type="button" class="cs-dsb-btn" id="cs-rp-close-pos" style="border-color:#f59e0b;color:#f59e0b;">${pp.pos.side === 'short' ? '숏' : '롱'} 청산 (${openPct >= 0 ? '+' : ''}${openPct.toFixed(2)}%)</button>`;
+            })()}
             ${(() => {
                 // [v181 U-05 / v206 P1-3] Real-time Bar Replay paper-trading equity sparkline + Max Drawdown (MDD) badge (chronological + h.pct)
                 const hist = Array.isArray(pp.history) ? pp.history : [];
@@ -18720,13 +18902,16 @@
                     const y = H - 2 - ((v - minV) / span) * (H - 4);
                     return `${x.toFixed(1)},${y.toFixed(1)}`;
                 }).join(' ');
+                const _eqPol = (window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.getCandleColors === 'function')
+                    ? window.DajavataWorkspaceUX.getCandleColors()
+                    : { up: '#ef4444', down: '#3b82f6' };
                 const lastEq = eqPts[eqPts.length - 1];
-                const strokeCol = lastEq >= 100 ? '#10b981' : '#ef4444';
+                const strokeCol = lastEq >= 100 ? _eqPol.up : _eqPol.down;
                 const sparkHtml = eqPts.length >= 2
                     ? `<svg id="cs-replay-eq-spark" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" style="vertical-align:middle;margin:0 4px;" aria-label="리플레이 누적 수익곡선"><polyline fill="none" stroke="${strokeCol}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" points="${poly}"/></svg>`
                     : `<svg id="cs-replay-eq-spark" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" style="vertical-align:middle;margin:0 4px;" aria-label="리플레이 누적 수익곡선"><line x1="2" y1="9" x2="${W - 2}" y2="9" stroke="#64748b" stroke-width="1.2" stroke-dasharray="2,2"/></svg>`;
                 const mddHtml = `<span id="cs-replay-mdd-badge" style="font-size:10.5px;opacity:0.85;margin-left:3px;" title="바 리플레이 모의투자 누적 최대낙폭(MDD)">MDD ${maxDd.toFixed(1)}%</span>`;
-                return `<span class="cs-rp-pnl">누적: <b style="color:${pp.realizedPct >= 0 ? '#10b981' : '#ef4444'};">${pp.realizedPct >= 0 ? '+' : ''}${pp.realizedPct.toFixed(2)}%</b> (${pp.trades}회${pp.trades ? `·승률${winRate}%` : ''})${sparkHtml}${mddHtml}</span>`;
+                return `<span class="cs-rp-pnl">누적: <b style="color:${pp.realizedPct >= 0 ? _eqPol.up : _eqPol.down};">${pp.realizedPct >= 0 ? '+' : ''}${pp.realizedPct.toFixed(2)}%</b> (${pp.trades}회${pp.trades ? `·승률${winRate}%` : ''})${sparkHtml}${mddHtml}</span>`;
             })()}
             <button type="button" class="cs-dsb-btn danger" id="cs-rp-exit">✕ 종료</button>
         `;
@@ -21051,7 +21236,8 @@
             out.height = targetH;
             const octx = out.getContext('2d');
             const isLight = document.body && document.body.classList.contains('light-theme');
-            octx.fillStyle = isLight ? '#ffffff' : '#0b0f19';
+            const isOled = !isLight && document.body && document.body.classList.contains('oled-black-theme');
+            octx.fillStyle = isLight ? '#ffffff' : (isOled ? '#000000' : '#0b0f19');
             octx.fillRect(0, 0, targetW, targetH);
             const boxRect = box.getBoundingClientRect();
             const sx = targetW / Math.max(1, boxRect.width);

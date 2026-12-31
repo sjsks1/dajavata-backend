@@ -163,13 +163,13 @@
     <link rel="stylesheet" href="style.css?v=37">
     <link rel="stylesheet" href="community_hub.css?v=35">
     <link rel="stylesheet" href="dajavata_pro.css?v=15">
-    <link rel="stylesheet" href="mobile.css?v=25">
+    <link rel="stylesheet" href="mobile.css?v=26">
     <link rel="stylesheet" href="design_tokens_v154.css?v=11">
-    <link rel="stylesheet" href="chart_workspace_pro.css?v=205">
+    <link rel="stylesheet" href="chart_workspace_pro.css?v=206">
     <link rel="stylesheet" href="dajavata_suite.css?v=15" media="print" onload="this.media='all'">
     <link rel="stylesheet" href="dajavata_scorecard.css?v=6" media="print" onload="this.media='all'">
     <link rel="stylesheet" href="vendor/uPlot.min.css?v=1" media="print" onload="this.media='all'">
-    <link rel="stylesheet" href="trader_room.css?v=27" media="print" onload="this.media='all'" data-view-css="trader">
+    <link rel="stylesheet" href="trader_room.css?v=28" media="print" onload="this.media='all'" data-view-css="trader">
     <link rel="stylesheet" href="chart_scanner.css?v=67" media="print" onload="this.media='all'" data-view-css="scanner">
     <link rel="stylesheet" href="chart_formula_studio.css?v=17" media="print" onload="this.media='all'" data-view-css="scanner-cfs">
     <link rel="stylesheet" href="chart_multichart.css?v=10" media="print" onload="this.media='all'" data-view-css="scanner-mc">
@@ -212,7 +212,21 @@
                     var cb180 = Math.floor(Date.now() / 180000);
                     window._dajavataMarketIndicesPromise = fetch('data/market_indices_cache.json?t=' + cb60, { cache: 'no-cache' })
                         .then(function (r) { return r.ok ? r.json() : null; })
-                        .then(function (d) { if (d && d.indices) window._dajavataMarketIndicesCache = d; return d; })
+                        .then(function (d) {
+                            if (d && d.indices) {
+                                var prev = window._dajavataMarketIndicesCache;
+                                var prevLive = !!(prev && prev._isLive);
+                                var prevUpd = String((prev && prev.updated_at) || '');
+                                var nextUpd = String(d.updated_at || '');
+                                if (!prevLive && (!prevUpd || !nextUpd || nextUpd >= prevUpd)) {
+                                    window._dajavataMarketIndicesCache = d;
+                                } else if (prevLive && prev) {
+                                    if (d.macro_snapshot && !prev.macro_snapshot) prev.macro_snapshot = d.macro_snapshot;
+                                    if (d.macro_next_events && !prev.macro_next_events) prev.macro_next_events = d.macro_next_events;
+                                }
+                            }
+                            return d;
+                        })
                         .catch(function () { return null; });
                     window._dajavataEarlyBriefingPromise = fetch('data/daily_briefing.json?t=' + cb60, { cache: 'no-cache' })
                         .then(function (r) { return r.ok ? r.json() : null; })
@@ -258,7 +272,7 @@
         <link rel="stylesheet" href="dajavata_suite.css?v=15">
         <link rel="stylesheet" href="dajavata_scorecard.css?v=6">
         <link rel="stylesheet" href="vendor/uPlot.min.css?v=1">
-        <link rel="stylesheet" href="trader_room.css?v=27">
+        <link rel="stylesheet" href="trader_room.css?v=28">
         <link rel="stylesheet" href="chart_scanner.css?v=67">
         <link rel="stylesheet" href="chart_formula_studio.css?v=17">
         <link rel="stylesheet" href="chart_multichart.css?v=10">
@@ -1092,17 +1106,17 @@
                 // [v221 Lossless Speed] Download lightweight-charts + all 12 scanner scripts in ONE parallel ordered queue (async=false preserves strict execution order while eliminating 1.14s sequential waterfall)
                 var scannerScripts = [
                     'chart_tv_legends.js?v=14',
-                    'chart_quant_lab.js?v=81',
+                    'chart_quant_lab.js?v=82',
                     'chart_quant_lab_v2.js?v=31',
-                    'chart_quant_lab_v3.js?v=11',
+                    'chart_quant_lab_v3.js?v=12',
                     'chart_formula_engine.js?v=24',
                     'chart_formula_vault.js?v=24',
                     'chart_formula_studio.js?v=50',
-                    'chart_multichart.js?v=40',
-                    'chart_scanner.js?v=168',
-                    'chart_workspace_pro.js?v=201',
+                    'chart_multichart.js?v=41',
+                    'chart_scanner.js?v=169',
+                    'chart_workspace_pro.js?v=202',
                     'chart_tv_power_v187.js?v=11',
-                    'chart_tv_wave2_v193.js?v=28'
+                    'chart_tv_wave2_v193.js?v=29'
                 ];
                 var lwcPrimary = 'https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js';
                 var lwcFallback = 'https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js';
@@ -1259,23 +1273,23 @@
             }
             window.ensureSuiteLoaded = function () {
                 if (window.DajavataSuite && !window.DajavataSuite.__isStub) return Promise.resolve(window.DajavataSuite);
-                return loadModuleOnce('suite', ['dajavata_suite.js?v=57'], function () { return window.DajavataSuite; });
+                return loadModuleOnce('suite', ['dajavata_suite.js?v=58'], function () { return window.DajavataSuite; });
             };
             window.ensureTraderRoomLoaded = function () {
                 if (window.TraderRoom && !window.TraderRoom.__isStub) return Promise.resolve(window.TraderRoom);
-                return loadModuleOnce('trader', ['dajavata_suite.js?v=57', 'trader_room.js?v=88'], function () { return window.TraderRoom; });
+                return loadModuleOnce('trader', ['dajavata_suite.js?v=58', 'trader_room.js?v=89'], function () { return window.TraderRoom; });
             };
             window.ensureQuantHubLoaded = function () {
                 if (window.QuantHub && !window.QuantHub.__isStub && window.QuantHubProV169 && window.CryptoDeskV170) return Promise.resolve(window.QuantHub);
-                return loadModuleOnce('quant', ['quant_hub.js?v=78', 'quant_hub_pro_v169.js?v=197', 'crypto_desk_v170.js?v=197'], function () { return window.QuantHub; });
+                return loadModuleOnce('quant', ['quant_hub.js?v=79', 'quant_hub_pro_v169.js?v=198', 'crypto_desk_v170.js?v=198'], function () { return window.QuantHub; });
             };
             window.ensureMarketNoteLoaded = function () {
                 if (window.MarketNote && !window.MarketNote.__isStub) return Promise.resolve(window.MarketNote);
-                return loadModuleOnce('marketNote', ['market_note.js?v=55'], function () { return window.MarketNote; });
+                return loadModuleOnce('marketNote', ['market_note.js?v=56'], function () { return window.MarketNote; });
             };
             window.ensureNewsWireLoaded = function () {
                 if (window.NewsWire && !window.NewsWire.__isStub) return Promise.resolve(window.NewsWire);
-                return loadModuleOnce('newsWire', ['news_wire.js?v=50'], function () { return window.NewsWire; });
+                return loadModuleOnce('newsWire', ['news_wire.js?v=51'], function () { return window.NewsWire; });
             };
             if (!window.TraderRoom) {
                 window.TraderRoom = {
@@ -1429,13 +1443,13 @@
     <script defer src="vendor/dajavata-floating.min.js?v=1"></script>
     <script defer src="vendor/lucide-icons.js?v=1"></script>
     <script defer src="vendor/uPlot.iife.min.js?v=1"></script>
-    <script defer src="dajavata_visual_v157.js?v=10"></script>
+    <script defer src="dajavata_visual_v157.js?v=11"></script>
     <script defer src="dajavata_scorecard.js?v=15"></script>
-    <script defer src="community_hub.js?v=110"></script>
-    <script defer src="app.js?v=149"></script>
-    <script defer src="dajavata_pro.js?v=77"></script>
-    <script defer src="workspace_global_ux.js?v=197"></script>
-    <script defer src="tv_right_dock_v190.js?v=24"></script>
+    <script defer src="community_hub.js?v=111"></script>
+    <script defer src="app.js?v=150"></script>
+    <script defer src="dajavata_pro.js?v=78"></script>
+    <script defer src="workspace_global_ux.js?v=198"></script>
+    <script defer src="tv_right_dock_v190.js?v=25"></script>
     <script defer src="mobile_ux.js?v=18"></script>
 
     <!-- PWA Service Worker (정적 파일 경량 캐싱 · API/JSON은 항상 Network-First + 비침해형 새 버전 토스트) -->

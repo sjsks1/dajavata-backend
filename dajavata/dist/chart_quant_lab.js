@@ -5262,7 +5262,8 @@
             cv.height = Math.round(h * dpr);
             const ctx = cv.getContext('2d');
             ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-            ctx.fillStyle = isLight ? '#f8fafc' : '#0b1220';
+            const _isOledC = !isLight && document.body && document.body.classList.contains('oled-black-theme');
+            ctx.fillStyle = isLight ? '#f8fafc' : (_isOledC ? '#000000' : '#0b1220');
             ctx.fillRect(0, 0, w, h);
             return { ctx, w, h };
         };
@@ -5844,7 +5845,8 @@
             cv.height = Math.round(h * dpr);
             const ctx = cv.getContext('2d');
             ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-            ctx.fillStyle = isLight ? '#f8fafc' : '#0b1220';
+            const _isOledT = !isLight && document.body && document.body.classList.contains('oled-black-theme');
+            ctx.fillStyle = isLight ? '#f8fafc' : (_isOledT ? '#000000' : '#0b1220');
             ctx.fillRect(0, 0, w, h);
             return { ctx, w, h };
         };
@@ -6728,7 +6730,8 @@
             cv.height = Math.round(h * dpr);
             const ctx = cv.getContext('2d');
             ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-            ctx.fillStyle = isLight ? '#f8fafc' : '#0b1220';
+            const _isOledZ = !isLight && document.body && document.body.classList.contains('oled-black-theme');
+            ctx.fillStyle = isLight ? '#f8fafc' : (_isOledZ ? '#000000' : '#0b1220');
             ctx.fillRect(0, 0, w, h);
 
             const padL = 14, padR = 72, padT = 18, padB = 30;
@@ -6805,12 +6808,15 @@
                 const gridVals = [0.1, 0.3, 0.5, 0.7, 0.9].map((f) => yMax - f * (yMax - yMin));
                 drawHGrid(gridVals, (v) => fmtAxisPrice(v, state.isOverseas));
 
+                const _zPol = (window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.getCandleColors === 'function')
+                    ? window.DajavataWorkspaceUX.getCandleColors()
+                    : { up: '#ef4444', down: '#3b82f6' };
                 const bw = Math.max(2, Math.min(14, (plotW / winSize) * 0.68));
                 for (let i = start; i < endIdx; i++) {
                     const c = candles[i];
                     const x = toX(i);
                     const up = c.close >= c.open;
-                    const col = up ? '#10b981' : '#ef4444';
+                    const col = up ? _zPol.up : _zPol.down;
                     ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 1.2;
                     ctx.beginPath(); ctx.moveTo(x, toY(c.high)); ctx.lineTo(x, toY(c.low)); ctx.stroke();
                     const yO = toY(c.open), yC = toY(c.close);
@@ -7112,7 +7118,8 @@
                 out.width = cv.width;
                 out.height = cv.height + padTop;
                 const octx = out.getContext('2d');
-                octx.fillStyle = isLight ? '#ffffff' : '#0f172a';
+                const _isOledSave = !isLight && document.body && document.body.classList.contains('oled-black-theme');
+                octx.fillStyle = isLight ? '#ffffff' : (_isOledSave ? '#000000' : '#0f172a');
                 octx.fillRect(0, 0, out.width, out.height);
                 octx.fillStyle = isLight ? '#0f172a' : '#f8fafc';
                 octx.font = `800 ${Math.round(14 * scale)}px Pretendard, sans-serif`;
@@ -7123,7 +7130,8 @@
                 octx.fillText(hudPlain, Math.round(14 * scale), Math.round(44 * scale), Math.max(120, out.width - Math.round(32 * scale)));
                 octx.drawImage(cv, 0, padTop);
                 const a = document.createElement('a');
-                const safeName = `${(state.stock && state.stock.code) || stockName || 'chart'}_${activeKey}`.replace(/[^\w가-힣-]/g, '');
+                // [v241 V12] Mask hidden stock code in saved zoom modal PNG filename during Blind Replay
+                const safeName = `${isBlindZoom ? 'BLIND' : ((state.stock && state.stock.code) || stockName || 'chart')}_${activeKey}`.replace(/[^\w가-힣-]/g, '');
                 a.download = `dajavata_${safeName}.png`;
                 a.href = out.toDataURL('image/png');
                 a.click();
@@ -7317,13 +7325,16 @@
                 ctx.fillText(shortPx, w - padR + 4, py);
             });
 
-            // Candlesticks
+            // Candlesticks ([v241 V15 / E09] Respect KR vs Global candle polarity)
+            const _mtfPol = (window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.getCandleColors === 'function')
+                ? window.DajavataWorkspaceUX.getCandleColors()
+                : { up: '#ef4444', down: '#3b82f6' };
             const cw = Math.max(1.5, Math.min(7, (plotW / win) * 0.66));
             for (let i = start; i < total; i++) {
                 const c = m.candles[i];
                 const x = toX(i);
                 const isUp = c.close >= c.open;
-                const col = isUp ? '#10b981' : '#ef4444';
+                const col = isUp ? _mtfPol.up : _mtfPol.down;
                 ctx.strokeStyle = col;
                 ctx.fillStyle = col;
                 ctx.lineWidth = 1;
@@ -7377,7 +7388,7 @@
                 lastBar ? {
                     y: toY(lastBar.close),
                     text: state.isOverseas ? lastBar.close.toFixed(1) : fmtMiniCompactNum(lastBar.close, false),
-                    bg: lastBar.close >= lastBar.open ? '#10b981' : '#ef4444',
+                    bg: lastBar.close >= lastBar.open ? _mtfPol.up : _mtfPol.down,
                     fg: '#ffffff'
                 } : null);
         }
@@ -11733,14 +11744,16 @@
     });
     if (!window.__cqlV1BlindBound) {
         window.__cqlV1BlindBound = true;
-        window.addEventListener('dajavata:blind-changed', () => {
+        const _cqlV1Repaint = () => {
             requestAnimationFrame(() => {
                 if (state.showMtf && !state.mtfDrawerCollapsed && state.mtf && !state.mtf.insufficient) renderMtfMatrixPanel();
                 if (state.showTop5 && !state.top5DrawerCollapsed && state.top5 && (state.top5ShowSqz || state.top5ShowWvf)) renderTop5OscPanel();
                 if (state.showClassic && !state.clsDrawerCollapsed && state.classic && (state.clsShowStoch || state.clsShowAdx)) renderClassicOscPanel();
                 if (state.showCipher && state.cipher) renderTvOscPanel();
             });
-        });
+        };
+        window.addEventListener('dajavata:blind-changed', _cqlV1Repaint);
+        window.addEventListener('dajavata:candle-colors-changed', _cqlV1Repaint);
     }
     if (typeof MutationObserver !== 'undefined' && document.body) {
         let lastLightState = document.body.classList.contains('light-theme');
@@ -11775,7 +11788,140 @@
         }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
     }
 
+    // [v241 UP241-01] 3-Tier Support/Resistance Price-Magnet Cluster Radar (0 API, O(N) over candles + active engines)
+    function getPriceMagnetClusters(candlesArg, opts = {}) {
+        const candles = (Array.isArray(candlesArg) && candlesArg.length >= 20) ? candlesArg : state.candles;
+        if (!Array.isArray(candles) || candles.length < 20) return { resistances: [], supports: [], refPrice: 0 };
+        const n = candles.length;
+        const last = candles[n - 1];
+        const refPrice = Number(last && last.close) || 0;
+        if (!(refPrice > 0)) return { resistances: [], supports: [], refPrice: 0 };
+
+        const maxDistPct = Math.max(2, Math.min(50, Number(opts.maxDistPct) || 20));
+        const atrArr = computeAtrSeries(candles, 14);
+        const atrVal = Number(atrArr[n - 1]) || (refPrice * 0.02);
+        const cands = [];
+        const addCand = (price, label, weight = 1) => {
+            const p = Number(price);
+            if (!Number.isFinite(p) || p <= 0) return;
+            const distPct = Math.abs((p - refPrice) / refPrice) * 100;
+            if (distPct < 0.08 || distPct > maxDistPct) return;
+            cands.push({ price: p, label: String(label || '레벨'), weight });
+        };
+
+        // (a) Recent 20 / 60-bar highs & lows + key MAs (always available even when overlays are OFF)
+        const win20 = candles.slice(Math.max(0, n - 20));
+        const win60 = candles.slice(Math.max(0, n - 60));
+        let hi20 = -Infinity, lo20 = Infinity, sum20 = 0;
+        for (const b of win20) {
+            if (b.high > hi20) hi20 = b.high;
+            if (b.low > 0 && b.low < lo20) lo20 = b.low;
+            sum20 += Number(b.close) || 0;
+        }
+        addCand(hi20, '20봉 고점', 1.2);
+        addCand(lo20, '20봉 저점', 1.2);
+        addCand(sum20 / win20.length, 'SMA20', 1.0);
+
+        let hi60 = -Infinity, lo60 = Infinity, sum60 = 0;
+        for (const b of win60) {
+            if (b.high > hi60) hi60 = b.high;
+            if (b.low > 0 && b.low < lo60) lo60 = b.low;
+            sum60 += Number(b.close) || 0;
+        }
+        addCand(hi60, '60봉 고점', 1.4);
+        addCand(lo60, '60봉 저점', 1.4);
+        if (win60.length >= 40) addCand(sum60 / win60.length, 'SMA60', 1.1);
+
+        if (n >= 120) {
+            let s120 = 0;
+            for (let i = n - 120; i < n; i++) s120 += Number(candles[i].close) || 0;
+            addCand(s120 / 120, 'SMA120', 1.2);
+        }
+
+        // (b) Reuse active Quant Lab V1 computed levels when loaded
+        if (state.avwap) {
+            if (Number.isFinite(state.avwap.lastLowVwap)) addCand(state.avwap.lastLowVwap, '저점 AVWAP', 1.6);
+            if (Number.isFinite(state.avwap.lastHighVwap)) addCand(state.avwap.lastHighVwap, '고점 AVWAP', 1.6);
+        }
+        if (state.klc && Array.isArray(state.klc.zones)) {
+            state.klc.zones.forEach(z => {
+                if (z && Number.isFinite(z.mid)) addCand(z.mid, `KLC(${(z.labels || []).slice(0, 2).join('+')})`, 1.8);
+            });
+        }
+        if (state.volSr && Array.isArray(state.volSr.zones)) {
+            state.volSr.zones.slice(0, 12).forEach(z => {
+                if (z && Number.isFinite(z.mid)) addCand(z.mid, z.role === 'res' ? '볼륨 저항' : '볼륨 지지', 1.5);
+            });
+        }
+        if (state.autoFib && Array.isArray(state.autoFib.levels)) {
+            state.autoFib.levels.forEach(lv => {
+                if (lv && Number.isFinite(lv.price)) addCand(lv.price, `Fib ${lv.label || ''}`, 1.3);
+            });
+        }
+        if (state.smc) {
+            ['pdh', 'pdl', 'pwh', 'pwl', 'pmh', 'pml'].forEach(k => {
+                if (Number.isFinite(state.smc[k])) addCand(state.smc[k], k.toUpperCase(), 1.4);
+            });
+        }
+        // (c) Reuse KLC dual-nature clusters from latest bar if KLC wasn't toggled ON yet
+        if (!state.klc && n >= 35) {
+            const pA = { hi: hi20, lo: lo20, cl: Number(candles[Math.max(0, n - 2)].close) || refPrice };
+            const pB = { hi: hi60, lo: lo60, cl: refPrice };
+            const autoKlc = buildKlcZones(refPrice, atrVal, pA, pB, [hi20, hi60], [lo20, lo60], false, !!state.isOverseas);
+            autoKlc.forEach(z => addCand(z.mid, (z.labels || [])[0] || '합류 레벨', 1.5));
+        }
+
+        if (!cands.length) return { resistances: [], supports: [], refPrice };
+        cands.sort((a, b) => a.price - b.price);
+        const tol = Math.max(atrVal * 0.45, refPrice * 0.0045);
+        const clusters = [];
+        let cur = [cands[0]];
+        for (let i = 1; i < cands.length; i++) {
+            if (cands[i].price - cur[0].price <= tol) {
+                cur.push(cands[i]);
+            } else {
+                clusters.push(cur);
+                cur = [cands[i]];
+            }
+        }
+        clusters.push(cur);
+
+        const resistances = [];
+        const supports = [];
+        for (const cl of clusters) {
+            let sumW = 0, sumP = 0;
+            let best = cl[0];
+            const uniqLabels = new Set();
+            for (const it of cl) {
+                sumW += it.weight;
+                sumP += it.price * it.weight;
+                uniqLabels.add(it.label);
+                if (it.weight > best.weight) best = it;
+            }
+            const avgPrice = sumW > 0 ? (sumP / sumW) : cl[0].price;
+            const distPct = ((avgPrice - refPrice) / refPrice) * 100;
+            const entry = {
+                avgPrice,
+                distPct,
+                count: uniqLabels.size,
+                score: Number(sumW.toFixed(2)),
+                topLabel: best.label,
+                labels: Array.from(uniqLabels).slice(0, 4)
+            };
+            if (avgPrice > refPrice) resistances.push(entry);
+            else if (avgPrice < refPrice) supports.push(entry);
+        }
+        resistances.sort((a, b) => a.distPct - b.distPct);
+        supports.sort((a, b) => b.distPct - a.distPct);
+        return {
+            refPrice,
+            resistances: resistances.slice(0, 3),
+            supports: supports.slice(0, 3)
+        };
+    }
+
     window.ChartQuantLab = {
+        getPriceMagnetClusters,
         refreshTheme() {
             if (state.showTop5 && state.top5 && !state.top5DrawerCollapsed) {
                 try { paintTop5OscCanvases(state.top5); } catch (e) {}

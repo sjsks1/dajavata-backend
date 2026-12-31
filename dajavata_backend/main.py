@@ -29,9 +29,25 @@ _briefing_swr_inflight = set()
 _swr_lock = threading.Lock()
 
 
+try:
+    from market_calendar import KRX_HOLIDAYS_2026_2027 as _KRX_HOLIDAYS_2026_2027
+    from market_calendar import is_krx_market_open_kst as _cal_is_kr_open_kst
+except Exception:
+    _KRX_HOLIDAYS_2026_2027 = frozenset({
+        "2026-12-25", "2026-12-31",
+        "2027-01-01", "2027-02-06", "2027-02-07", "2027-02-08", "2027-02-09",
+        "2027-03-01", "2027-05-03", "2027-05-05", "2027-05-13", "2027-06-06", "2027-07-19",
+        "2027-08-15", "2027-08-16", "2027-09-14", "2027-09-15", "2027-09-16",
+        "2027-10-03", "2027-10-04", "2027-10-09", "2027-10-11", "2027-12-25", "2027-12-27", "2027-12-31",
+    })
+    _cal_is_kr_open_kst = None
+
+
 def _is_kr_market_open_kst() -> bool:
     dt = now_kst()
-    if dt.weekday() >= 5:
+    if _cal_is_kr_open_kst is not None:
+        return bool(_cal_is_kr_open_kst(dt))
+    if dt.weekday() >= 5 or dt.strftime("%Y-%m-%d") in _KRX_HOLIDAYS_2026_2027:
         return False
     hm = dt.hour * 100 + dt.minute
     return 830 <= hm <= 2015
@@ -1495,18 +1511,18 @@ def get_zigzags(df, pct_change=0.15):
         
     return zigzags
 
-# --- Theme calculation logic ---
+# --- Theme calculation logic ([v241 V18] Verified active KRX ETFs; removed delisted/mismapped tickers) ---
 THEME_ETF_MAP = {
     "2차전지": "305540",      # TIGER 2차전지테마
     "반도체 장비": "091160",   # KODEX 반도체
-    "의료AI": "447770",       # KODEX K-로봇액티브
-    "로봇": "447770",        # KODEX K-로봇액티브
-    "우주항공": "439250",     # ARIRANG 우주항공&UAM iSelect
+    "의료AI": "483020",       # KIWOOM 의료AI
+    "로봇": "445290",        # KODEX 로봇액티브
+    "우주항공": "0207G0",     # SOL 우주항공밸류체인
     "바이오/제약": "143860",   # TIGER 헬스케어
     "IT": "139260",         # TIGER IT
     "자동차": "091180",       # KODEX 자동차
-    "건설": "117700",       # TIGER 건설건자재
-    "엔터테인먼트": "157500",  # TIGER 미디어컨텐츠
+    "건설": "117700",       # KODEX 건설
+    "엔터테인먼트": "228810",  # TIGER 미디어컨텐츠
 }
 
 def calculate_rsi_for_theme(df, period=14):
@@ -2780,7 +2796,10 @@ def get_market_heatmap_live(request: Request, response: Response, refresh: bool 
     try:
         now_ts = time.time()
         if _heatmap_live_cache["data"] and (now_ts - _heatmap_live_cache["ts"] < min_ttl):
-            return _heatmap_live_cache["data"]
+            hm_cached = _heatmap_live_cache["data"]
+            if hm_cached.get("warming"):
+                response.headers["Cache-Control"] = "no-store"
+            return hm_cached
         return _fetch_heatmap_live_locked(urllib.parse, now_ts)
     finally:
         _heatmap_refresh_lock.release()
@@ -4915,7 +4934,11 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle", chart_
                                     if is_intra and us_needs_resample and us_bucket_min:
                                         raw_intra_bars.append((ts, o_val, h_val, l_val, c_val, v_val))
                                     elif is_intra:
-                                        dt_obj = datetime.datetime.fromtimestamp(ts, tz=datetime.timezone.utc)
+                                        # [v241 V17] Align non-resampled KRX index intraday candles (^KS11/^KQ11/^KS200) to KST so 1m~1h match 3m/10m/2h (eliminates -9h shift)
+                                        _ex_tz_i = str(meta0.get("exchangeTimezoneName") or "").strip()
+                                        _is_seoul_i = (_ex_tz_i == "Asia/Seoul")
+                                        _intra_tz = datetime.timezone(datetime.timedelta(hours=9)) if _is_seoul_i else datetime.timezone.utc
+                                        dt_obj = datetime.datetime.fromtimestamp(ts, tz=_intra_tz)
                                         priceInfos.append({
                                             "localDateTime": dt_obj.strftime("%Y%m%d%H%M"),
                                             "openPrice": round(o_val, 4),
@@ -4990,6 +5013,7 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle", chart_
                                         "regularMarketPrice": meta.get("regularMarketPrice"),
                                         "chartRange": chart_range or ("5y" if periodType in ("dayCandle", "day") else eff_range),
                                         "actualGranularity": actual_gran,
+                                        "localDateTimeTz": "KST" if (is_intra and str(meta.get("exchangeTimezoneName") or "").strip() == "Asia/Seoul") else "UTC",
                                         "priceInfos": priceInfos[-_max_bars:]
                                     }
                 except Exception as ye:
@@ -5478,34 +5502,63 @@ def _load_freshest_json_with_raw(local_paths: List[str], raw_filename: str, min_
         except Exception:
             continue
 
-    # [v138 P1-02] ETag + 30s check cooldown to eliminate repeated multi-MB GitHub Raw downloads
+    # [v138 P1-02 / v241 V19] ETag + 30s check cooldown + Render /tmp disk-backed 304 for quant_hub_cache.json (0 duplicate RAM + 100% 304 hit rate)
     now_t = time.time()
     cached_raw = _get_raw_etag_cache(raw_filename)
+    _tmp_disk_path = os.path.join(tempfile.gettempdir(), f"dajavata_raw_{raw_filename}") if (os.getenv("RENDER") and raw_filename == "quant_hub_cache.json") else ""
+    _has_disk_backup = bool(_tmp_disk_path and os.path.isfile(_tmp_disk_path) and os.path.getsize(_tmp_disk_path) > 500)
     raw_obj = None
     if cached_raw and cached_raw.get("data") is not None and (now_t - cached_raw.get("ts", 0.0) < 30.0):
         raw_obj = cached_raw.get("data")
+    elif cached_raw and _has_disk_backup and (now_t - cached_raw.get("ts", 0.0) < 30.0):
+        try:
+            with open(_tmp_disk_path, "r", encoding="utf-8") as _df:
+                raw_obj = json.load(_df)
+        except Exception:
+            raw_obj = None
     else:
         try:
             req_hdrs = {"Cache-Control": "no-cache", "User-Agent": "Mozilla/5.0"}
-            if cached_raw and cached_raw.get("etag") and cached_raw.get("data") is not None:
+            if cached_raw and cached_raw.get("etag") and (cached_raw.get("data") is not None or _has_disk_backup):
                 req_hdrs["If-None-Match"] = cached_raw["etag"]
             r = _FAST_HTTP_SESSION.get(
                 f"{_GITHUB_RAW_DATA_BASE}/{raw_filename}",
                 timeout=5,
                 headers=req_hdrs,
             )
-            if r.status_code == 304 and cached_raw and cached_raw.get("data") is not None:
+            if r.status_code == 304 and cached_raw:
                 _touch_raw_etag_ts(raw_filename, now_t)
-                raw_obj = cached_raw.get("data")
+                if cached_raw.get("data") is not None:
+                    raw_obj = cached_raw.get("data")
+                elif _has_disk_backup:
+                    try:
+                        with open(_tmp_disk_path, "r", encoding="utf-8") as _df:
+                            raw_obj = json.load(_df)
+                    except Exception:
+                        raw_obj = None
             elif r.status_code == 200:
                 parsed = r.json()
                 if isinstance(parsed, dict) and parsed:
+                    if _tmp_disk_path:
+                        try:
+                            _tp = _tmp_disk_path + ".tmp"
+                            with open(_tp, "wb") as _wf:
+                                _wf.write(r.content)
+                            os.replace(_tp, _tmp_disk_path)
+                        except Exception:
+                            pass
                     # [v152 P2-11 / v153 P0-07] Render 512MB RAM 보호: 공용 락 보호 하드캡 헬퍼 사용
-                    _set_raw_etag_cache(raw_filename, now_t, r.headers.get("ETag") or "", parsed)
+                    _set_raw_etag_cache(raw_filename, now_t, r.headers.get("ETag") or "", None if _tmp_disk_path else parsed)
                     raw_obj = parsed
         except Exception:
             if cached_raw and cached_raw.get("data") is not None:
                 raw_obj = cached_raw.get("data")
+            elif _has_disk_backup:
+                try:
+                    with open(_tmp_disk_path, "r", encoding="utf-8") as _df:
+                        raw_obj = json.load(_df)
+                except Exception:
+                    raw_obj = None
 
     if isinstance(raw_obj, dict) and raw_obj:
         if best is None or _extract_iso_stamp(raw_obj) > _extract_iso_stamp(best):
@@ -5635,18 +5688,16 @@ def _build_quant_hub_live_payload(candidates: List[str]) -> Optional[dict]:
             payload["live_synced"] = True
         except Exception as oe:
             print(f"[QuantHub Live Overlay Warning]: {oe}")
-    _quant_hub_live_cache["ts"] = time.time()
-    _quant_hub_live_cache["data"] = payload
-    _quant_hub_live_cache["encoded"] = {}
-    # [v240 UP-09] Render 512MB RAM diet: prevent ~28MB duplicate quant_hub_cache dict inside _RAW_JSON_ETAG_CACHE
-    if os.getenv("RENDER"):
-        try:
-            with _MEM_CACHE_LOCK:
-                _qe = _RAW_JSON_ETAG_CACHE.get("quant_hub_cache.json")
-                if isinstance(_qe, dict):
-                    _qe["data"] = None
-        except Exception:
-            pass
+    # [v241 V19] Lock-guarded commit: write data & clear encoded BEFORE updating ts
+    with _MEM_CACHE_LOCK:
+        _quant_hub_live_cache["data"] = payload
+        _quant_hub_live_cache["encoded"] = {}
+        _quant_hub_live_cache["ts"] = time.time()
+        # [v240 UP-09] Render 512MB RAM diet: prevent ~28MB duplicate quant_hub_cache dict inside _RAW_JSON_ETAG_CACHE
+        if os.getenv("RENDER"):
+            _qe = _RAW_JSON_ETAG_CACHE.get("quant_hub_cache.json")
+            if isinstance(_qe, dict):
+                _qe["data"] = None
     return payload
 
 
@@ -5713,19 +5764,24 @@ def get_quant_hub(request: Request, response: Response, market: Optional[str] = 
     # [v234 B20] Hourly CI batch cadence: keep Render warm cache 300s (5m) instead of 60s to avoid 1.2MB warming churn
     _qh_ttl = 300 if os.getenv("RENDER") else 60
     if _quant_hub_live_cache["data"] and (now_ts - _quant_hub_live_cache["ts"] < _qh_ttl):
-        qh_data = _quant_hub_live_cache["data"]
-        mkt_key = str(market or "all").strip().lower() or "all"
-        tag_seed = f"quanthub:{mkt_key}:{qh_data.get('updated_at', '')}"
-        # [v240 UP-09] Pre-encoded split slice cache eliminates repeat ~1MB json.dumps on Render 0.1-CPU
-        enc_map = _quant_hub_live_cache.setdefault("encoded", {})
-        enc_entry = enc_map.get(mkt_key)
+        with _MEM_CACHE_LOCK:
+            qh_data = _quant_hub_live_cache["data"]
+            raw_m = str(market or "").strip().lower()
+            # [v241 V19] Strict ?market= whitelist prevents arbitrary query strings from thrashing enc_map
+            mkt_key = raw_m if raw_m in ("kr", "us", "calendar") else "all"
+            tag_seed = f"quanthub:{mkt_key}:{qh_data.get('updated_at', '')}"
+            # [v240 UP-09] Pre-encoded split slice cache eliminates repeat ~1MB json.dumps on Render 0.1-CPU
+            enc_map = _quant_hub_live_cache.setdefault("encoded", {})
+            enc_entry = enc_map.get(mkt_key)
         if not enc_entry or enc_entry.get("seed") != tag_seed:
-            sliced = _slice_quant_hub_payload(qh_data, market)
+            sliced = _slice_quant_hub_payload(qh_data, mkt_key if mkt_key != "all" else None)
             enc_entry = _encode_cached_json_payload(sliced)
             enc_entry["seed"] = tag_seed
-            if len(enc_map) >= 4:
-                enc_map.clear()
-            enc_map[mkt_key] = enc_entry
+            with _MEM_CACHE_LOCK:
+                _em = _quant_hub_live_cache.setdefault("encoded", {})
+                if len(_em) >= 4:
+                    _em.clear()
+                _em[mkt_key] = enc_entry
         return _serve_preencoded_json(request, enc_entry["bytes"], enc_entry["etag"], cache_control="public, max-age=30, stale-while-revalidate=60")
 
     _bd = os.path.dirname(os.path.abspath(__file__))
@@ -7460,13 +7516,6 @@ def get_market_note(request: Request, response: Response):
     return payload
 
 
-_KRX_HOLIDAYS_2026_2027 = frozenset({
-    "2026-12-25", "2026-12-31",
-    "2027-01-01", "2027-02-06", "2027-02-07", "2027-02-08", "2027-02-09",
-    "2027-03-01", "2027-05-03", "2027-05-05", "2027-05-13", "2027-06-06", "2027-07-19",
-    "2027-08-15", "2027-08-16", "2027-09-14", "2027-09-15", "2027-09-16",
-    "2027-10-03", "2027-10-04", "2027-10-09", "2027-10-11", "2027-12-25", "2027-12-27", "2027-12-31",
-})
 _LS_SETTLE_LAST_FETCH_TS = 0.0
 _LS_SETTLE_LOCK = threading.Lock()
 
@@ -8536,27 +8585,34 @@ def _fetch_crypto_desk_live_core(prev_warm=None) -> dict:
         },
     }
     if kimp_top or funding_top:
+        # [v241 V29] Pre-encode UTF-8 bytes & weak ETag once on commit (eliminates repeat json.dumps+md5 on 15s cache hits)
+        _cd_enc = _encode_cached_json_payload(result)
         with _CRYPTO_DESK_LOCK:
-            _CRYPTO_DESK_CACHE["ts"] = time.time()
             _CRYPTO_DESK_CACHE["data"] = result
+            _CRYPTO_DESK_CACHE["encoded"] = _cd_enc
+            _CRYPTO_DESK_CACHE["ts"] = time.time()
     return result
 
 
 @app.get("/api/crypto/desk")
 async def get_crypto_desk(request: Request):
-    """[v175 U-10] 실시간 크립토 김프(업비트 USDT 기준) · 3거래소 펀딩비 차익 · 원화 마켓 경보 (ETag/304 지원)"""
+    """[v175 U-10 / v241 V29] 실시간 크립토 김프(업비트 USDT 기준) · 3거래소 펀딩비 차익 · 원화 마켓 경보 (사전직렬화 ETag/304 지원)"""
     _check_rate_limit("crypto_desk", get_client_ip(request), max_req=40, window_sec=60.0)
     data = await asyncio.to_thread(_fetch_crypto_desk_live_sync)
-    raw = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    etag = f'W/"cd-{hashlib.md5(raw).hexdigest()[:16]}"'
-    inm = (request.headers.get("if-none-match") or "").strip()
     st_flags = data.get("section_stale") if isinstance(data, dict) else {}
     any_stale = bool(isinstance(st_flags, dict) and (st_flags.get("kimp") or st_flags.get("funding")))
     cc_val = "no-store" if any_stale else "public, max-age=10, stale-while-revalidate=20"
-    hdrs = {"ETag": etag, "Cache-Control": cc_val}
-    if not any_stale and inm == etag:
-        return Response(status_code=304, headers=hdrs)
-    return Response(content=raw, media_type="application/json; charset=utf-8", headers=hdrs)
+    with _CRYPTO_DESK_LOCK:
+        _cd_enc = _CRYPTO_DESK_CACHE.get("encoded") if (_CRYPTO_DESK_CACHE.get("data") is data) else None
+    if not isinstance(_cd_enc, dict) or not _cd_enc.get("bytes"):
+        _cd_enc = _encode_cached_json_payload(data)
+    if any_stale:
+        return Response(
+            content=_cd_enc["bytes"],
+            media_type="application/json; charset=utf-8",
+            headers={"ETag": _cd_enc["etag"], "Cache-Control": cc_val},
+        )
+    return _serve_preencoded_json(request, _cd_enc["bytes"], _cd_enc["etag"], cache_control=cc_val)
 
 
 @app.on_event("shutdown")

@@ -608,8 +608,8 @@
                     <div class="qhp-card-sub">최근 ${bucket.count}회 완료 일정 기준 · 미국(+1D 발표 당일 종가) / 코스피(+1D 익영업일 종가) 인과 집계 · 기준 ${esc(mr.updated || '-')}</div>
                 </div>
                 <div class="qhp-seg-tabs" role="tablist">
-                    <button type="button" class="qhp-seg-btn${activeKey === 'fomc' ? ' active' : ''}" data-mr-tab="fomc">🏛️ FOMC 금리결정</button>
-                    <button type="button" class="qhp-seg-btn${activeKey === 'cpi' ? ' active' : ''}" data-mr-tab="cpi">🔥 미국 CPI 물가</button>
+                    <button type="button" role="tab" aria-selected="${activeKey === 'fomc' ? 'true' : 'false'}" class="qhp-seg-btn${activeKey === 'fomc' ? ' active' : ''}" data-mr-tab="fomc">🏛️ FOMC 금리결정</button>
+                    <button type="button" role="tab" aria-selected="${activeKey === 'cpi' ? 'true' : 'false'}" class="qhp-seg-btn${activeKey === 'cpi' ? ' active' : ''}" data-mr-tab="cpi">🔥 미국 CPI 물가</button>
                 </div>
             </div>
             <div class="qhp-kpi-row">
@@ -1397,7 +1397,7 @@
                         window.DajavataSuite.openXrayWithHoldings(holdings, ctxOpts);
                     }
                 };
-                if (typeof window.ensureDajavataSuiteLoaded === 'function') Promise.resolve(window.ensureDajavataSuiteLoaded()).then(openX);
+                if (typeof window.ensureSuiteLoaded === 'function') Promise.resolve(window.ensureSuiteLoaded()).then(openX);
                 else openX();
             });
         }

@@ -2994,8 +2994,8 @@
             for (let i = 1; i < n; i++) {
                 const d = closes[i] - closes[i - 1];
                 const g = d > 0 ? d : 0, l = d < 0 ? -d : 0;
-                if (i <= 14) { avgG += g / 14; avgL += l / 14; if (i === 14) rsi[i] = avgL === 0 ? 100 : 100 - 100 / (1 + avgG / avgL); }
-                else { avgG = (avgG * 13 + g) / 14; avgL = (avgL * 13 + l) / 14; rsi[i] = avgL === 0 ? 100 : 100 - 100 / (1 + avgG / avgL); }
+                if (i <= 14) { avgG += g / 14; avgL += l / 14; if (i === 14) rsi[i] = (avgG === 0 && avgL === 0) ? 50 : (avgL === 0 ? 100 : 100 - 100 / (1 + avgG / avgL)); }
+                else { avgG = (avgG * 13 + g) / 14; avgL = (avgL * 13 + l) / 14; rsi[i] = (avgG === 0 && avgL === 0) ? 50 : (avgL === 0 ? 100 : 100 - 100 / (1 + avgG / avgL)); }
                 if (i > 15 && rsi[i - 1] != null && rsi[i] != null) {
                     if (rsi[i - 1] < 30 && rsi[i] >= 30) buySig[i] = 1;
                     if (rsi[i - 1] > 70 && rsi[i] <= 70) sellSig[i] = 1;
@@ -3009,8 +3009,10 @@
                 let v = 0;
                 for (let j = i - 19; j <= i; j++) v += (closes[j] - ma) * (closes[j] - ma);
                 const sd = Math.sqrt(v / 20);
-                if (closes[i] <= ma - 2 * sd) buySig[i] = 1;
-                else if (closes[i] >= ma + 1.8 * sd) sellSig[i] = 1;
+                if (sd > 1e-12) {
+                    if (closes[i] <= ma - 2 * sd) buySig[i] = 1;
+                    else if (closes[i] >= ma + 1.8 * sd) sellSig[i] = 1;
+                }
             }
         } else if (stratId === 'macd_cross') {
             const e12 = calcEmaArr(closes, 12);
@@ -4245,7 +4247,7 @@
             avgG = (avgG * (rsiP - 1) + (d > 0 ? d : 0)) / rsiP;
             avgL = (avgL * (rsiP - 1) + (d < 0 ? -d : 0)) / rsiP;
         }
-        const rsi = avgL === 0 ? 100 : 100 - (100 / (1 + avgG / avgL));
+        const rsi = (avgG === 0 && avgL === 0) ? 50 : (avgL === 0 ? 100 : 100 - (100 / (1 + avgG / avgL)));
         // Kaufman Efficiency Ratio (10)
         const erLen = Math.min(10, n - 1);
         const netChg = Math.abs(closes[n - 1] - closes[n - 1 - erLen]);

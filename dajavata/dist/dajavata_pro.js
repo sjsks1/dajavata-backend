@@ -238,18 +238,25 @@
                             _fetchIntelJson(`data/quant_hub_us.json?t=${cb}`, 5000)
                         ]);
                         if (krS || usS) {
-                            qh = Object.assign({}, krS || {}, usS || {});
-                            qh.market_view = Object.assign({}, (krS && krS.market_view) || {}, (usS && usS.market_view) || {});
-                            qh.rising = Object.assign({}, (krS && krS.rising) || {}, (usS && usS.rising) || {});
-                            qh.promising = Object.assign({}, (krS && krS.promising) || {}, (usS && usS.promising) || {});
-                            qh.money_flow = Object.assign({}, (usS && usS.money_flow) || {}, (krS && krS.money_flow) || {});
+                            // [v241 V03] Deep-merge all 7 nested sections so peer.kr/etf_finder.kr/guru.kr/money_flow are never wiped
+                            if (typeof window.dajavataMergeQuantSlices === 'function') {
+                                qh = window.dajavataMergeQuantSlices(krS, usS);
+                            } else {
+                                qh = Object.assign({}, krS || {}, usS || {});
+                                ['market_view', 'rising', 'promising', 'ranking', 'peer', 'etf_finder', 'guru'].forEach(sec => {
+                                    if ((krS && krS[sec]) || (usS && usS[sec])) qh[sec] = Object.assign({}, (krS && krS[sec]) || {}, (usS && usS[sec]) || {});
+                                });
+                                qh.money_flow = Object.assign({}, (usS && usS.money_flow) || {}, (krS && krS.money_flow) || {});
+                            }
                         } else {
                             qh = await _fetchIntelJson(`data/quant_hub_cache.json?t=${cb}`, 7000);
                         }
                     }
                     if (qh && typeof qh === 'object' && (qh.market_view || qh.rising || qh.calendar)) {
-                        window._dajavataQuantHubCache = qh;
-                        proState.quantCache = qh;
+                        window._dajavataQuantHubCache = (typeof window.dajavataMergeQuantSlices === 'function')
+                            ? window.dajavataMergeQuantSlices(window._dajavataQuantHubCache, qh)
+                            : qh;
+                        proState.quantCache = window._dajavataQuantHubCache;
                         if (!Array.isArray(proState.usScreenerPool) || proState.usScreenerPool.length === 0) {
                             try { proState.usScreenerPool = buildUsScreenerPool(qh); } catch (e) {}
                         }
@@ -1997,15 +2004,25 @@
                         fetchQ(`data/quant_hub_us.json?t=${cb}`)
                     ]);
                     if (krS || usS) {
-                        qh = Object.assign({}, krS || {}, usS || {});
-                        qh.market_view = Object.assign({}, (krS && krS.market_view) || {}, (usS && usS.market_view) || {});
-                        qh.rising = Object.assign({}, (krS && krS.rising) || {}, (usS && usS.rising) || {});
-                        qh.promising = Object.assign({}, (krS && krS.promising) || {}, (usS && usS.promising) || {});
+                        if (typeof window.dajavataMergeQuantSlices === 'function') {
+                            qh = window.dajavataMergeQuantSlices(krS, usS);
+                        } else {
+                            qh = Object.assign({}, krS || {}, usS || {});
+                            ['market_view', 'rising', 'promising', 'ranking', 'peer', 'etf_finder', 'guru'].forEach(sec => {
+                                if ((krS && krS[sec]) || (usS && usS[sec])) qh[sec] = Object.assign({}, (krS && krS[sec]) || {}, (usS && usS[sec]) || {});
+                            });
+                            qh.money_flow = Object.assign({}, (usS && usS.money_flow) || {}, (krS && krS.money_flow) || {});
+                        }
                     } else {
                         qh = await fetchQ(`data/quant_hub_cache.json?t=${cb}`)
                             || await fetchQ(`https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/quant_hub_cache.json?t=${cb}`);
                     }
-                    if (qh) window._dajavataQuantHubCache = qh;
+                    if (qh) {
+                        window._dajavataQuantHubCache = (typeof window.dajavataMergeQuantSlices === 'function')
+                            ? window.dajavataMergeQuantSlices(window._dajavataQuantHubCache, qh)
+                            : qh;
+                        qh = window._dajavataQuantHubCache;
+                    }
                 }
                 if (qh) {
                     proState.quantCache = qh;
@@ -2278,9 +2295,15 @@
         try {
             const tdb = JSON.parse(localStorage.getItem('dajavata_trader_db_v1') || '{}');
             const prof = (tdb && tdb.profile) || {};
-            const baseKrw = (prof.accountBalance !== undefined && prof.accountBalance !== null && prof.accountBalance !== '')
-                ? Number(prof.accountBalance) : 10000000;
-            capKrw = (Number.isFinite(baseKrw) ? baseKrw : 10000000) + (Number(prof.usdAccountBalance) || 0) * fx;
+            // [v241 V11] Unified strict nullish capital calculation matching Trader Room (honors explicit 0 USD for KR-only traders)
+            const parseCapField = (val, defVal) => {
+                if (val === undefined || val === null || val === '') return defVal;
+                const n = Number(val);
+                return Number.isFinite(n) && n >= 0 ? n : defVal;
+            };
+            const baseKrw = parseCapField(prof.accountBalance, 10000000);
+            const baseUsd = parseCapField(prof.usdAccountBalance, 10000);
+            capKrw = baseKrw + baseUsd * fx;
             maxHeatPct = Number(prof.maxHeatPct) || 5.0;
             const plans = Array.isArray(tdb.plans) ? tdb.plans : [];
             openPlans = plans.filter(p => p && !p.isSample && p.id !== 'plan-sample-1' && (p.status === '진행중' || p.status === '초안')).length;
@@ -3510,6 +3533,45 @@
         const num = (v) => (v !== '' && v !== null && v !== undefined && !isNaN(Number(v))) ? Number(v) : null;
         const drawnSet = proState.screenerOnlyDrawn ? getDrawnCodeSet() : null;
         const watchSet = proState.screenerOnlyWatch ? getWatchCodeSet() : null;
+        // [v241 UP241-08] 0ms multi-factor cross-signal filter sets from already-loaded memory caches
+        const leaderSet = (() => {
+            if (!proState.screenerOnlyThemeLeader || isUsMkt) return null;
+            const s = new Set();
+            const store = window.globalThemeDetailsStore;
+            if (store && typeof store === 'object') {
+                Object.values(store).forEach(arr => {
+                    if (!Array.isArray(arr) || !arr.length) return;
+                    let best = null;
+                    arr.forEach(st => {
+                        if (!st || !st.code) return;
+                        if (!best || (Number(st.day1) || -999) > (Number(best.day1) || -999)) best = st;
+                    });
+                    if (best && best.code) s.add(String(best.code).trim().toUpperCase());
+                });
+            }
+            return s;
+        })();
+        const crossFactorSet = (() => {
+            if (!proState.screenerOnlyCrossSignal) return null;
+            const s = new Set();
+            const qh = proState.quantCache || window._dajavataQuantHubCache;
+            if (qh) {
+                const mk = isUsMkt ? 'us' : 'kr';
+                const riseTop = (qh.rising && qh.rising[mk] && Array.isArray(qh.rising[mk].top)) ? qh.rising[mk].top : [];
+                const guruList = (qh.guru && Array.isArray(qh.guru[mk])) ? qh.guru[mk] : [];
+                const guruSet = new Set();
+                guruList.forEach(g => (g.holdings || []).forEach(h => { if (h && h.symbol) guruSet.add(String(h.symbol).trim().toUpperCase()); }));
+                riseTop.forEach(r => {
+                    const c = String(r.s || r.code || r.ticker || '').trim().toUpperCase();
+                    if (c && (!guruSet.size || guruSet.has(c))) s.add(c);
+                });
+                if (!s.size) {
+                    riseTop.forEach(r => { const c = String(r.s || r.code || r.ticker || '').trim().toUpperCase(); if (c) s.add(c); });
+                    guruSet.forEach(c => s.add(c));
+                }
+            }
+            return s;
+        })();
 
         const minMc = num(f.minMarcapEok);
         const maxMc = num(f.maxMarcapEok);
@@ -3530,6 +3592,8 @@
         for (const s of (stocks || [])) {
             if (!s || !s.code || !s.name) continue;
             const upCode = String(s.code).trim().toUpperCase();
+            if (leaderSet && !leaderSet.has(upCode)) continue;
+            if (crossFactorSet && !crossFactorSet.has(upCode)) continue;
             const live = resolveLivePriceChg(upCode, s.current_price, s.day1);
             if (live.price <= 0) continue;
             if (drawnSet && !drawnSet.has(upCode)) continue;
@@ -3603,7 +3667,9 @@
             lines.push([
                 `"\t${String(s.code || '').replace(/"/g, '""')}"`,
                 csvSafeCell(s.name || ''),
-                isUsMkt ? Number(s.current_price || 0).toFixed(2) : Math.round(s.current_price || 0),
+                (typeof window.dajavataRoundAssetPrice === 'function')
+                    ? window.dajavataRoundAssetPrice(s.current_price || 0, { code: s.code, isUs: isUsMkt })
+                    : (isUsMkt ? (Number(s.current_price || 0) > 0 && Number(s.current_price || 0) < 1 ? Number(s.current_price || 0).toFixed(4) : Number(s.current_price || 0).toFixed(2)) : Math.round(s.current_price || 0)),
                 Number(s.day1 || 0).toFixed(2),
                 (s.day3 !== null && s.day3 !== undefined && s.day3 !== '' && Number.isFinite(Number(s.day3))) ? Number(s.day3).toFixed(2) : '',
                 Math.round(s._mcEok || 0),
@@ -3745,6 +3811,8 @@
                     <button type="button" class="pro-preset-chip pro-quick-toggle ${proState.screenerOnlyDrawn ? 'active' : ''}" id="pro-scr-toggle-drawn">✏️ 작도 종목만</button>
                     <button type="button" class="pro-preset-chip pro-quick-toggle ${proState.screenerOnlyWatch ? 'active' : ''}" id="pro-scr-toggle-watch">⭐ 워치리스트만</button>
                     <button type="button" class="pro-preset-chip pro-quick-toggle ${proState.screenerShowScore ? 'active' : ''}" id="pro-scr-toggle-score" title="상위 150종목에 0-API 5축 정량 점수를 즉시 표시합니다">🏆 5축 점수</button>
+                    ${!isUsMkt ? `<button type="button" class="pro-preset-chip pro-quick-toggle ${proState.screenerOnlyThemeLeader ? 'active' : ''}" id="pro-scr-toggle-leader" title="각 테마별 당일 1위 대장주만 0ms 필터링">👑 테마 1위 대장주</button>` : ''}
+                    <button type="button" class="pro-preset-chip pro-quick-toggle ${proState.screenerOnlyCrossSignal ? 'active' : ''}" id="pro-scr-toggle-cross" title="퀀트 급등초입 ∩ 대가·큰손 보유 교집합 0ms 필터링">⚡ 급등초입·대가 ∩</button>
                     ${proState.activeAutoIndicators.length ? `<span class="pro-inline-tag draw" style="font-size:11px; padding:4px 9px;">⚡ 차트 자동 지표 연동: <b>${esc(proState.activeAutoIndicators.map(x => x.toUpperCase()).join(' · '))}</b></span>` : ''}
                 </div>
 
@@ -3818,9 +3886,9 @@
                 </span>
                 <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                     <div class="pro-view-switcher" id="pro-scr-view-switcher" role="tablist" aria-label="조건검색 결과 보기 전환">
-                        <button type="button" class="pro-preset-chip ${proState.screenerViewMode === 'table' ? 'active' : ''}" data-scr-view="table">📋 표</button>
-                        <button type="button" class="pro-preset-chip ${proState.screenerViewMode === 'heatmap' ? 'active' : ''}" data-scr-view="heatmap">🟦 히트맵</button>
-                        <button type="button" class="pro-preset-chip ${proState.screenerViewMode === 'cards' ? 'active' : ''}" data-scr-view="cards">📈 미니차트 카드</button>
+                        <button type="button" role="tab" aria-selected="${proState.screenerViewMode === 'table' ? 'true' : 'false'}" class="pro-preset-chip ${proState.screenerViewMode === 'table' ? 'active' : ''}" data-scr-view="table">📋 표</button>
+                        <button type="button" role="tab" aria-selected="${proState.screenerViewMode === 'heatmap' ? 'true' : 'false'}" class="pro-preset-chip ${proState.screenerViewMode === 'heatmap' ? 'active' : ''}" data-scr-view="heatmap">🟦 히트맵</button>
+                        <button type="button" role="tab" aria-selected="${proState.screenerViewMode === 'cards' ? 'true' : 'false'}" class="pro-preset-chip ${proState.screenerViewMode === 'cards' ? 'active' : ''}" data-scr-view="cards">📈 미니차트 카드</button>
                     </div>
                     <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;" id="pro-scr-batch-bar">
                         <span id="pro-scr-sel-cnt" class="pro-muted" style="font-size:11.5px;">체크박스로 종목 선택(최대 8종) →</span>
@@ -4326,6 +4394,20 @@
                 renderCustomScreenerView(container);
             });
         }
+        const tglLeader = container.querySelector('#pro-scr-toggle-leader');
+        if (tglLeader) {
+            tglLeader.addEventListener('click', () => {
+                proState.screenerOnlyThemeLeader = !proState.screenerOnlyThemeLeader;
+                renderCustomScreenerView(container);
+            });
+        }
+        const tglCross = container.querySelector('#pro-scr-toggle-cross');
+        if (tglCross) {
+            tglCross.addEventListener('click', () => {
+                proState.screenerOnlyCrossSignal = !proState.screenerOnlyCrossSignal;
+                renderCustomScreenerView(container);
+            });
+        }
 
         // Bind filter inputs with IME-safe partial DOM update (입력창 파괴 없음; activeAutoIndicators 보존!)
         let debTimer = null;
@@ -4628,18 +4710,24 @@
                     fetchWith28s(`${API_BASE}/api/crypto/desk`)
                         .then(r => r.ok ? r.json() : null)
                         .then(d => {
-                            const rows = (d && Array.isArray(d.kimp_rows)) ? d.kimp_rows : [];
+                            // [v241 V08 / E01] Skip stale disk fallback and never overwrite fresh (<30s) Upbit WS ticks
+                            if (!d || (d.section_stale && d.section_stale.kimp)) return;
+                            const rows = Array.isArray(d.kimp_rows) ? d.kimp_rows : [];
+                            const nowMs = Date.now();
                             rows.forEach(r => {
                                 if (!r || !r.symbol || !(Number(r.upbit_krw) > 0)) return;
                                 const kc = `KRW-${String(r.symbol).toUpperCase()}`;
-                                if (cryptoCodes.includes(kc)) {
-                                    rmap[kc] = {
-                                        current_price: Number(r.upbit_krw),
-                                        price: Number(r.upbit_krw),
-                                        day1: Number(r.chg_24h),
-                                        name: `${r.name_ko || r.symbol} (${r.symbol})`
-                                    };
-                                }
+                                if (!cryptoCodes.includes(kc)) return;
+                                const busQ = (window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.getStockQuote === 'function')
+                                    ? window.DajavataLiveQuotes.getStockQuote(kc)
+                                    : null;
+                                if (busQ && busQ.source === 'upbit-ws' && (nowMs - Number(busQ.ts || 0)) < 30000) return;
+                                rmap[kc] = {
+                                    current_price: Number(r.upbit_krw),
+                                    price: Number(r.upbit_krw),
+                                    day1: Number(r.chg_24h),
+                                    name: `${r.name_ko || r.symbol} (${r.symbol})`
+                                };
                             });
                         })
                         .catch(() => {})
@@ -5745,7 +5833,13 @@
         try {
             const tdb = JSON.parse(localStorage.getItem('dajavata_trader_db_v1') || '{}');
             const prof = (tdb && tdb.profile) || {};
-            capKrw = (Number(prof.accountBalance) || 0) + (Number(prof.usdAccountBalance) || 0) * liveFx;
+            // [v241 V11] Unified strict nullish capital calculation matching Trader Room & /heat
+            const parseCapField = (val, defVal) => {
+                if (val === undefined || val === null || val === '') return defVal;
+                const n = Number(val);
+                return Number.isFinite(n) && n >= 0 ? n : defVal;
+            };
+            capKrw = parseCapField(prof.accountBalance, 10000000) + parseCapField(prof.usdAccountBalance, 10000) * liveFx;
             maxHeatPct = Number(prof.maxHeatPct) || 5.0;
         } catch (e) {}
         list.forEach(it => {
@@ -5901,9 +5995,21 @@
                 </div>
 
                 <div>
-                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-                        <strong class="pro-strong-title" style="font-size:12.5px;"><i class="ph-fill ph-calendar-check" style="color:#fbbf24;"></i> 내 관심종목 다가오는 일정 (60일 내)</strong>
-                        <span style="font-size:11px; color:#64748b;">캘린더 자동 연동</span>
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; gap:6px; flex-wrap:wrap;">
+                        <strong class="pro-strong-title" style="font-size:12.5px;"><i class="ph-fill ph-calendar-check" style="color:#fbbf24;"></i> 내 관심종목 촉매 통합 레이더 (60일)</strong>
+                        ${(() => {
+                            // [v241 UP241-06] Compact 1-line holdings catalyst radar counter (D-14 lockups + earnings + matched news)
+                            const lk14 = upcoming.filter(ev => ev.kind && ev.kind.includes('의무보유') && ev.diffDays <= 14).length;
+                            const ernCnt = upcoming.filter(ev => ev.kind && ev.kind.includes('실적')).length;
+                            let nwCnt = 0;
+                            try {
+                                const nw = window._dajavataNewsWireCache;
+                                const nwItems = Array.isArray(nw && nw.items) ? nw.items : [];
+                                const wlCodes = new Set(list.map(x => String(x.code || '').toUpperCase()));
+                                nwCnt = nwItems.filter(it => Array.isArray(it.tickers) && it.tickers.some(t => t && wlCodes.has(String(t.code || '').toUpperCase()))).length;
+                            } catch (e) {}
+                            return `<span id="pro-wl-catalyst-radar" style="font-size:11px; color:#fbbf24; font-weight:700;">🔓 D-14 보호예수 ${lk14} · 📅 실적 ${ernCnt} · ⚡ 속보 ${nwCnt}</span>`;
+                        })()}
                     </div>
                     ${upcoming.length > 0 ? `
                         <div style="display:flex; flex-wrap:wrap; gap:6px;">
@@ -6431,7 +6537,7 @@
 
             const tv2BarHtml = `
                 <div class="pro-wl-tv2-bar" id="pro-wl-tv2-bar">
-                    <div class="pro-wl-sec-chips" role="tablist" aria-label="워치리스트 섹션 필터">
+                    <div class="pro-wl-sec-chips" role="toolbar" aria-label="워치리스트 섹션 필터">
                         <span class="pro-muted" style="font-size:11.5px;font-weight:800;">📂 섹션:</span>
                         <button type="button" class="pro-preset-chip ${activeSec === 'ALL' ? 'active' : ''}" data-wl-sec-filter="ALL">전체 (${list.length})</button>
                         ${secState.sections.map((sn, sIdx) => {
@@ -6446,12 +6552,12 @@
                             <button type="button" class="pro-btn sm primary" id="pro-wl-new-sec-ok">확인</button>
                         </span>
                     </div>
-                    <div class="pro-wl-view-tabs" role="tablist" aria-label="워치리스트 어드밴스드 탭">
+                    <div class="pro-wl-view-tabs" role="toolbar" aria-label="워치리스트 어드밴스드 탭">
                         <button type="button" class="pro-preset-chip" id="pro-wl-sec-multichart" title="현재 섹션(또는 전체) 상위 6종목을 6분할 멀티차트에서 즉시 열기">📺 섹션 멀티차트</button>
                         <button type="button" class="pro-preset-chip" id="pro-wl-sec-xray" title="현재 섹션(또는 전체) 종목을 포트폴리오 X-Ray로 즉시 분석">🧬 섹션 X-Ray</button>
-                        <button type="button" class="pro-preset-chip ${activeTab === 'overview' ? 'active' : ''}" data-wl-viewtab="overview">📋 기본 시세·손익</button>
-                        <button type="button" class="pro-preset-chip ${activeTab === 'perf' ? 'active' : ''}" data-wl-viewtab="perf">📈 성과·52주</button>
-                        <button type="button" class="pro-preset-chip ${activeTab === 'val' ? 'active' : ''}" data-wl-viewtab="val">💎 밸류에이션</button>
+                        <button type="button" aria-pressed="${activeTab === 'overview' ? 'true' : 'false'}" class="pro-preset-chip ${activeTab === 'overview' ? 'active' : ''}" data-wl-viewtab="overview">📋 기본 시세·손익</button>
+                        <button type="button" aria-pressed="${activeTab === 'perf' ? 'true' : 'false'}" class="pro-preset-chip ${activeTab === 'perf' ? 'active' : ''}" data-wl-viewtab="perf">📈 성과·52주</button>
+                        <button type="button" aria-pressed="${activeTab === 'val' ? 'true' : 'false'}" class="pro-preset-chip ${activeTab === 'val' ? 'active' : ''}" data-wl-viewtab="val">💎 밸류에이션</button>
                         <button type="button" class="pro-preset-chip ${proState.wlShowKrwEquiv ? 'active' : ''}" id="pro-wl-krw-toggle" title="공식 하나은행 USD/KRW 환율 기준으로 미국 종목 현재가를 원화 환산 병기">💱 원화 환산${proState.wlShowKrwEquiv && proState.wlUsdKrwRate ? ` (${Math.round(proState.wlUsdKrwRate).toLocaleString()}원)` : ''}</button>
                     </div>
                 </div>

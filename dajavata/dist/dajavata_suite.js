@@ -104,10 +104,13 @@
                     fetchJsonSafe(`data/quant_hub_us.json?t=${cb}`, 5500)
                 ]).then(([kr, us]) => {
                     if (kr || us) {
+                        if (typeof window.dajavataMergeQuantSlices === 'function') {
+                            return window.dajavataMergeQuantSlices(kr, us);
+                        }
                         const m = Object.assign({}, kr || {}, us || {});
-                        m.market_view = Object.assign({}, (kr && kr.market_view) || {}, (us && us.market_view) || {});
-                        m.rising = Object.assign({}, (kr && kr.rising) || {}, (us && us.rising) || {});
-                        m.promising = Object.assign({}, (kr && kr.promising) || {}, (us && us.promising) || {});
+                        ['market_view', 'rising', 'promising', 'ranking', 'peer', 'etf_finder', 'guru'].forEach(sec => {
+                            if ((kr && kr[sec]) || (us && us[sec])) m[sec] = Object.assign({}, (kr && kr[sec]) || {}, (us && us[sec]) || {});
+                        });
                         m.money_flow = Object.assign({}, (us && us.money_flow) || {}, (kr && kr.money_flow) || {});
                         return m;
                     }
@@ -115,8 +118,11 @@
                 });
             jobs.push(loadQh.then(d => {
                 if (d) {
-                    memCache.quantHub = d;
-                    window._dajavataQuantHubCache = d;
+                    const merged = (typeof window.dajavataMergeQuantSlices === 'function')
+                        ? window.dajavataMergeQuantSlices(window._dajavataQuantHubCache, d)
+                        : d;
+                    memCache.quantHub = merged;
+                    window._dajavataQuantHubCache = merged;
                 }
             }));
         }
@@ -708,16 +714,23 @@
                     });
                 }
             });
-            const lockItems = (mn.lockup_schedule && Array.isArray(mn.lockup_schedule.items)) ? mn.lockup_schedule.items : [];
+            // [v241 V10] Include upcomingEstimated 60-day IPO lockup radar alongside confirmed SEIBro releases
+            const lockItems = [
+                ...((mn.lockup_schedule && Array.isArray(mn.lockup_schedule.items)) ? mn.lockup_schedule.items : []),
+                ...((mn.lockup_schedule && Array.isArray(mn.lockup_schedule.upcomingEstimated))
+                    ? mn.lockup_schedule.upcomingEstimated.map(x => Object.assign({}, x, { isEstimated: true }))
+                    : [])
+            ];
             lockItems.forEach(lk => {
                 const diff = addDaysDiff(lk.date);
                 if (diff >= 0 && diff <= maxDays) {
                     const rVal = lk.ratioPct != null ? lk.ratioPct : lk.ratio;
                     const ratio = rVal != null ? ` (${Number(rVal).toFixed(1)}%)` : '';
+                    const estSuffix = lk.isEstimated ? ' · 추정' : '';
                     upcomingEvents.push({
                         cat: 'ipo_lock',
                         diff,
-                        tag: diff === 0 ? '오늘 해제' : `의무보유 D-${diff}`,
+                        tag: diff === 0 ? `오늘 해제${estSuffix}` : `의무보유 D-${diff}${estSuffix}`,
                         tone: 'red',
                         title: `${lk.name || lk.stockName || '-'}${ratio}`,
                         sub: lk.date,
@@ -5997,6 +6010,19 @@
                 const isDivActive = !!document.querySelector('#dj-calc-tabs [data-ctab="div"].active');
                 if (isDivActive && divPane && divPane.offsetParent !== null && typeof renderDividendCompoundCalculator === 'function') {
                     renderDividendCompoundCalculator(divPane);
+                }
+            } catch (e) {}
+        });
+        // [v241 V21] Refresh X-Ray and drop stale Compare Session when Screener/Watchlist sends a new basket
+        window.addEventListener('dajavata:xray-updated', () => {
+            try {
+                xrayState.compareSession = null;
+                syncXRayFromStorage(true);
+                const xrayWrap = document.getElementById('dj-analytics-xray-pane');
+                if (xrayWrap && xrayWrap.offsetParent !== null) {
+                    renderPortfolioXRay(xrayWrap);
+                } else if (xrayWrap) {
+                    xrayWrap.dataset.rendered = '';
                 }
             } catch (e) {}
         });

@@ -518,13 +518,21 @@ def collect_sentiment_and_adr(existing_cache: Dict[str, Any]) -> Dict[str, Any]:
     def _has_multi_day_gap(hist_rows: List[Dict[str, Any]], live_biz: str) -> bool:
         if not hist_rows:
             return False
+        # [v241 V28] Exclude official 2026-2027 KRX holidays so Chuseok/Seollal multi-day breaks never trigger 44-Yahoo-call monthly loops
+        _krx_hols = {
+            "2026-12-25", "2026-12-31",
+            "2027-01-01", "2027-02-06", "2027-02-07", "2027-02-08", "2027-02-09",
+            "2027-03-01", "2027-05-03", "2027-05-05", "2027-05-13", "2027-06-06", "2027-07-19",
+            "2027-08-15", "2027-08-16", "2027-09-14", "2027-09-15", "2027-09-16",
+            "2027-10-03", "2027-10-04", "2027-10-09", "2027-10-11", "2027-12-25", "2027-12-27", "2027-12-31",
+        }
         def _count_missing_weekdays(d1, d2) -> int:
             if d2 <= d1:
                 return 0
             cur = d1 + timedelta(days=1)
             biz = 0
             while cur < d2:
-                if cur.weekday() < 5:
+                if cur.weekday() < 5 and cur.strftime("%Y-%m-%d") not in _krx_hols:
                     biz += 1
                 cur += timedelta(days=1)
             return biz

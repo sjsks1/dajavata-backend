@@ -851,7 +851,9 @@
                 try {
                     const shared = await window.dajavataLoadQuantHubCache();
                     if (shared && shared.rising) {
-                        _loadedSlices.add('kr'); _loadedSlices.add('us'); _loadedSlices.add('calendar');
+                        _loadedSlices.add('kr'); _loadedSlices.add('us');
+                        // [v241 V03] Only mark calendar loaded if shared cache actually contains calendar data
+                        if (shared.calendar && Object.keys(shared.calendar).length > 0) _loadedSlices.add('calendar');
                         return finalizeCache(shared);
                     }
                 } catch (e) {}
@@ -1855,8 +1857,8 @@
                 </div>
                 <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                     <div class="tv-view-seg" role="tablist" aria-label="ETF 보기 전환">
-                        <button type="button" class="qh-pill ${state.etfViewMode !== 'heatmap' ? 'active' : ''}" data-etf-view="table">📋 표</button>
-                        <button type="button" class="qh-pill ${state.etfViewMode === 'heatmap' ? 'active' : ''}" data-etf-view="heatmap">🗺️ ETF 히트맵</button>
+                        <button type="button" role="tab" aria-selected="${state.etfViewMode !== 'heatmap' ? 'true' : 'false'}" class="qh-pill ${state.etfViewMode !== 'heatmap' ? 'active' : ''}" data-etf-view="table">📋 표</button>
+                        <button type="button" role="tab" aria-selected="${state.etfViewMode === 'heatmap' ? 'true' : 'false'}" class="qh-pill ${state.etfViewMode === 'heatmap' ? 'active' : ''}" data-etf-view="heatmap">🗺️ ETF 히트맵</button>
                     </div>
                     <input type="text" class="qh-search-input" id="qh-etf-search" placeholder="ETF 이름·티커 검색 (예: 반도체, 배당, QQQ, SOXL)..." value="${esc(state.etfSearch)}">
                 </div>
@@ -2200,9 +2202,16 @@
             { date: clampBusinessDay(year, month, 29), code: '086790', title: '하나금융지주 (086790) 자사주 소각 및 밸류업 공시', sub: '실적 발표와 함께 대규모 자사주 소각 결의', badge: '밸류업', key: true, isEstimated: true, scheduleSource: 'rule_estimate' }
         ].map(enrichKrEvent);
 
-        if (mnCache && mnCache.lockup_schedule && Array.isArray(mnCache.lockup_schedule.items)) {
+        if (mnCache && mnCache.lockup_schedule && (Array.isArray(mnCache.lockup_schedule.items) || Array.isArray(mnCache.lockup_schedule.upcomingEstimated))) {
             const lockupByKey = new Map();
-            mnCache.lockup_schedule.items.forEach(lk => {
+            // [v241 V10] Include upcomingEstimated 60-day IPO lockup radar alongside past confirmed SEIBro releases
+            const combinedLockups = [
+                ...(Array.isArray(mnCache.lockup_schedule.items) ? mnCache.lockup_schedule.items : []),
+                ...(Array.isArray(mnCache.lockup_schedule.upcomingEstimated)
+                    ? mnCache.lockup_schedule.upcomingEstimated.map(x => Object.assign({}, x, { isEstimated: true }))
+                    : [])
+            ];
+            combinedLockups.forEach(lk => {
                 const dt = String(lk.date || '').slice(0, 10);
                 if (!dt.startsWith(ymPrefix)) return;
                 if (lk.market === '기타비상장') return;
@@ -2325,10 +2334,14 @@
                 state.calErrorMonths[ym] = true;
             } else {
                 delete state.calLiveSyncedMonths[ym];
+                // [v241 V24] Clear _liveSynced on failure so revisiting this month retries live sync
+                if (calCache[ym]) delete calCache[ym]._liveSynced;
                 if (bypassServerCache) state.calRefreshNotice = '⚠️ 서버 응답 지연 — 기존 캐시 데이터를 유지합니다';
             }
-        } else if (bypassServerCache) {
-            state.calRefreshNotice = `✅ ${year}년 ${month}월 최신 발표치 동기화 완료`;
+        } else {
+            if (calCache[ym]) calCache[ym]._liveSynced = true;
+            if (state.calDynamicMonths[ym]) state.calDynamicMonths[ym]._liveSynced = true;
+            if (bypassServerCache) state.calRefreshNotice = `✅ ${year}년 ${month}월 최신 발표치 동기화 완료`;
         }
         state.calLoadingMonth = false;
         const qhEl = document.getElementById('quant-hub-container');
@@ -2340,9 +2353,15 @@
 
     function ensureMarketNoteCacheLoaded() {
         if (state.marketNoteCache || state.marketNoteFetching) return;
+        if (window._dajavataMarketNoteCache && typeof window._dajavataMarketNoteCache === 'object') {
+            state.marketNoteCache = window._dajavataMarketNoteCache;
+            return;
+        }
         state.marketNoteFetching = true;
-        fetchWithTimeout('data/market_note_cache.json', { cache: 'default' }, 8000)
-            .then(r => (r && r.ok ? r.json() : null))
+        const p = (window.DajavataMarketNoteBus && typeof window.DajavataMarketNoteBus.getOrFetch === 'function')
+            ? window.DajavataMarketNoteBus.getOrFetch()
+            : fetchWithTimeout('data/market_note_cache.json', { cache: 'default' }, 8000).then(r => (r && r.ok ? r.json() : null));
+        Promise.resolve(p)
             .then(j => {
                 if (j && typeof j === 'object') {
                     state.marketNoteCache = j;
@@ -2404,7 +2423,6 @@
                 setTimeout(() => ensureCalendarMonthLoaded(year, month, true), 10);
             } else if (usMonthObj && !state.calLiveSyncedMonths[ym] && !usMonthObj._liveSynced) {
                 state.calLiveSyncedMonths[ym] = true;
-                usMonthObj._liveSynced = true;
                 const hasStalePastEarnings = (usMonthObj.earnings || []).some(
                     e => e.key && e.date && e.date < todayStr && e.epsAct == null
                 );
@@ -2417,6 +2435,8 @@
                 });
                 if (hasStalePastEarnings || hasStalePastEconomic) {
                     setTimeout(() => ensureCalendarMonthLoaded(year, month, true), 20);
+                } else {
+                    usMonthObj._liveSynced = true;
                 }
             }
         }
