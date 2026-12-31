@@ -29,7 +29,7 @@ _BULLET_RE = re.compile(r"^(?:[-*•▪▸])\s+(.+?)\s*$")
 _NUM_RE = re.compile(r"^(\d+)[.)]\s+(.+?)\s*$")
 _DIVIDER_RE = re.compile(r"^(?:---|===|\*\*\*)\s*$")
 _TABLE_SEP_RE = re.compile(r"^\|?[\s:|\-]+\|?$")
-_XSS_RE = re.compile(r"(?:<\s*script|<\s*iframe|javascript:|on\w+\s*=)", re.IGNORECASE)
+_XSS_RE = re.compile(r"(?:<\s*/?\s*script|<\s*/?\s*iframe|javascript:|on\w+\s*=)", re.IGNORECASE)
 
 
 def parse_markdown_to_blocks(raw_text: str) -> List[Dict[str, Any]]:

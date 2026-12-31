@@ -487,6 +487,9 @@ def publish_post(
         import importlib.util as _ilu
         _art_pub_path = config.LOCAL_ROOT / "article_studio" / "publisher.py"
         if _art_pub_path.exists():
+            _art_dir = str(_art_pub_path.parent)
+            if _art_dir not in sys.path:
+                sys.path.insert(0, _art_dir)
             _spec = _ilu.spec_from_file_location("_dajavata_article_studio_publisher", str(_art_pub_path))
             if _spec and _spec.loader:
                 _art_pub = _ilu.module_from_spec(_spec)

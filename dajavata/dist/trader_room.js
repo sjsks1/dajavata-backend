@@ -4290,7 +4290,7 @@
                         </div>
                         <div class="tw-input-grid-2" style="margin-top:8px;">
                             <div class="tw-form-group">
-                                <label>2026 거래세 유형 (일반 vs ETF)</label>
+                                <label>국내 거래세 유형 (일반 vs ETF)</label>
                                 <div class="tw-input-wrapper">
                                     <select id="calc-krx-tax-mode">
                                         <option value="stock" ${!isKrEtfDefault ? 'selected' : ''}>KRX 일반주식 (매도 거래세 0.20%)</option>
@@ -4311,7 +4311,7 @@
                     `;
                     feeLabel.textContent = isKrEtfDefault
                         ? "국내상장 ETF 거래세 비과세(0.00%) · 위탁수수료(0.015%) 실질 손익 반영"
-                        : "2026 국내주식 거래세(0.20%) 및 위탁수수료(0.015%) 실질 손익 반영";
+                        : "국내주식 거래세(0.20%) 및 위탁수수료(0.015%) 실질 손익 반영";
                     capitalUnit.textContent = "원";
                     unitEntry.textContent = "원";
                     unitStop.textContent = "원";
@@ -4757,7 +4757,7 @@
                         if (feeLabel) {
                             feeLabel.textContent = isKrEtfSel
                                 ? "국내상장 ETF 거래세 비과세(0.00%) · 위탁수수료(0.015%) 실질 손익 반영"
-                                : "2026 국내주식 거래세(0.20%) 및 위탁수수료(0.015%) 실질 손익 반영";
+                                : "국내주식 거래세(0.20%) 및 위탁수수료(0.015%) 실질 손익 반영";
                         }
                         if (isKrEtfSel && !wasEtf && typeof window.showToast === 'function') {
                             window.showToast('📌 국내 ETF 감지: 거래세 0% · 5원 호가 단위가 자동 적용되었습니다.');
@@ -5085,7 +5085,7 @@
                     const fPctTxt = Number.isFinite(krxFeePctVal) ? krxFeePctVal.toFixed(3) : '0.015';
                     feeLabel.textContent = krxTaxModeVal === 'etf'
                         ? `국내상장 ETF 거래세 비과세(0.00%) · 위탁수수료(${fPctTxt}%) 실질 손익 반영`
-                        : `2026 국내주식 거래세(0.20%) 및 위탁수수료(${fPctTxt}%) 실질 손익 반영`;
+                        : `국내주식 거래세(0.20%) 및 위탁수수료(${fPctTxt}%) 실질 손익 반영`;
                 }
 
                 const _useLiveEq = !!(liveEqChk && liveEqChk.checked);
@@ -7361,12 +7361,14 @@
                     }
                     const rawMkt = idxMarket >= 0 ? cols[idxMarket] : '';
                     let market = 'KOSPI';
-                    if (effectivePreset === 'ibkr' || /US|USD|NASDAQ|NYSE|AMEX|미국/i.test(rawMkt) || (stockCode && /^[A-Z][A-Z0-9.\-]{0,9}$/.test(stockCode))) {
-                        market = 'US Equity';
-                    } else if (/CME|FUT|선물/i.test(rawMkt)) {
-                        market = 'CME Futures';
-                    } else if (/CRYPTO|USDT|코인|가상/i.test(rawMkt)) {
+                    if (/^KRW-/i.test(stockCode) || /UPBIT|업비트/i.test(rawMkt)) {
+                        market = 'UPBIT KRW';
+                    } else if (/\b(?:CRYPTO|USDT|USDC)\b|코인|가상/i.test(rawMkt)) {
                         market = 'Crypto';
+                    } else if (/CME|FUT|선물/i.test(rawMkt) || /=F$/i.test(stockCode)) {
+                        market = 'CME Futures';
+                    } else if (effectivePreset === 'ibkr' || /\b(?:US|USD|NASDAQ|NYSE|AMEX)\b|미국/i.test(rawMkt) || (stockCode && !stockCode.startsWith('KRW-') && /^[A-Z][A-Z0-9.\-]{0,9}$/.test(stockCode))) {
+                        market = 'US Equity';
                     } else if (/KOSDAQ|코스닥/i.test(rawMkt)) {
                         market = 'KOSDAQ';
                     }

@@ -471,6 +471,8 @@
         }
         ws.altSeries = null;
         ws.altSeriesChart = null;
+        const st = getScannerState();
+        if (st) st._cwpAltSeries = null;
     }
 
     function getActiveSourceCandles() {
@@ -703,6 +705,14 @@
                 } catch (e) {}
             }
         }
+        st._cwpSplitAltSeries = ws.splitAltSeries || null;
+        // [v237 R03] Transfer split MTF markers onto active split alt series when split candlestick is hidden
+        try {
+            const origSplitMarkers = (typeof cSer.markers === 'function' ? cSer.markers() : []) || [];
+            if (ws.splitAltSeries && origSplitMarkers.length) {
+                ws.splitAltSeries.setMarkers(origSplitMarkers);
+            }
+        } catch (e) {}
     }
 
     function applyChartTypeAndColors() {
@@ -816,11 +826,16 @@
                 } catch (e) {}
             }
         }
+        st._cwpAltSeries = ws.altSeries || null;
         scheduleVisibleHLDraw();
         applyChartTypeToSplitMtf();
         if (ws.priceScaleMode !== 0) {
             applyPriceScaleMode(ws.priceScaleMode, { syncLogChk: false });
         }
+        // [v237 R03] Re-attach buy/sell/ICT markers whenever alt series (line/area/baseline/bar) is rebuilt
+        try {
+            window.dispatchEvent(new CustomEvent('dajavata:chart-type-changed', { detail: { chartType: ws.chartType || 'candle' } }));
+        } catch (e) {}
     }
 
     // Ratio Expression Candles (A / B)
@@ -3029,6 +3044,7 @@
             if (sel) sel.value = ws.chartType;
             applyChartTypeAndColors();
         },
+        getChartType: () => ws.chartType || 'candle',
         setPriceScaleMode(m) {
             applyPriceScaleMode(m);
         },

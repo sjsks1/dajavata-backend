@@ -1831,6 +1831,7 @@
                             });
                         }
                         localStorage.setItem(DB_KEY, JSON.stringify(db));
+                        try { window.dispatchEvent(new CustomEvent('dajavata:trader-db-updated')); } catch (ev) {}
                         try { window.dispatchEvent(new CustomEvent('dajavata:watchlist-updated')); } catch (ev) {}
                         planBtn.textContent = '✅ 시나리오 첨부됨';
                         planBtn.disabled = true;

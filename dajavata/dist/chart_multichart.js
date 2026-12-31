@@ -4712,10 +4712,17 @@
                 dayCandle: '1D', weekCandle: '1W', monthCandle: '1M', yearCandle: '1Y'
             };
             const scannerTf = MC_TO_SCANNER_TF[tileTf] || tileTf;
-            const qlMap = { bb: 'classic', supertrend: 'supertrend', ichimoku: 'classic', avwap: 'avwap', nwKernel: 'nw', alphaTrend: 'alphatrend', vcp: 'vcp', vsr: 'vsr', autofib: 'autofib', vrvp: 'vrvp' };
+            // [v237 R08] Valid canonical QL_SLUG_TO_KEY slugs + separate VRVP scanner toggle
+            const qlMap = { bb: 'classic', supertrend: 'top5', squeeze: 'top5', ichimoku: 'classic', avwap: 'avwap', nwKernel: 'nw', alphaTrend: 'atrend', vcp: 'vcp', vsr: 'vsr', autofib: 'fib', mdiv: 'mdiv' };
             const qlKeys = Object.keys(qlMap).filter(k => !!tileInd[k]).map(k => qlMap[k]);
             if (qlKeys.length && typeof window.ChartScanner.applyQuantKeys === 'function') {
                 try { window.ChartScanner.applyQuantKeys(Array.from(new Set(qlKeys)).join(',')); } catch (e) {}
+            }
+            if (tileInd.vrvp) {
+                try {
+                    const vrvpChk = document.getElementById('cs-chk-vrvp');
+                    if (vrvpChk && !vrvpChk.checked) vrvpChk.click();
+                } catch (e) {}
             }
             const v3Keys = [];
             if (tileInd.v3StAi) v3Keys.push('st_ai');

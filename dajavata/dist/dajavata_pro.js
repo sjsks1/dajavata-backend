@@ -2142,7 +2142,7 @@
                     smc: 'smc', showsmc: 'smc',
                     autofib: 'fib', fib: 'fib', showautofib: 'fib',
                     ml: 'ml', cipher: 'cipher', mdiv: 'mdiv', atrend: 'atrend',
-                    nw: 'nw', oneil: 'oneil', stockbee: 'stockbee', volsr: 'volsr',
+                    nw: 'nw', oneil: 'oneil', stockbee: 'stockbee', volsr: 'vsr', vsr: 'vsr',
                     klc: 'klc', mtf: 'mtf', acp: 'acp', top5: 'top5', classic: 'classic'
                 };
                 const idMap = { avwap: 'cs-chk-ql-avwap', vcp: 'cs-chk-ql-vcp', smc: 'cs-chk-ql-smc', fib: 'cs-chk-ql-fib', autofib: 'cs-chk-ql-fib' };

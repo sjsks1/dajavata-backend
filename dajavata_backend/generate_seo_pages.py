@@ -993,8 +993,9 @@ def update_llms_full_and_rss(today_ymd: str, themes_raw: list, brief_urls: list,
         try:
             latest_brief_url = next((u[0] for u in brief_urls if re.search(r"/briefing/20\d{2}-\d{2}-\d{2}$", u[0])), "")
             if latest_brief_url:
+                from email.utils import format_datetime
                 rss_txt = rss_path.read_text(encoding="utf-8")
-                pub_rfc = kst_now().strftime("%a, %d %b %Y %H:%M:%S +0900")
+                pub_rfc = format_datetime(kst_now())
                 m_bd = re.search(r"/briefing/(20\d{2}-\d{2}-\d{2})$", latest_brief_url)
                 brief_ymd = m_bd.group(1) if m_bd else today_ymd
                 changed = False

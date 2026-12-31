@@ -1733,7 +1733,33 @@ def main() -> None:
     if not cur_vix.get("points") and prev_vix.get("points"):
         macro_quant["vixTerm"] = prev_vix
     elif prev_vix.get("points") and len(cur_vix.get("points") or []) < len(prev_vix.get("points") or []):
-        cur_vix["points"] = _merge_list_by_key(cur_vix.get("points"), prev_vix.get("points"), "symbol")
+        merged_pts = _merge_list_by_key(cur_vix.get("points"), prev_vix.get("points"), "symbol")
+        cur_vix["points"] = merged_pts
+        # [v237 R17] Recompute VIX top-level summary metadata from merged points on partial timeout
+        _vmap = {p.get("symbol"): p for p in merged_pts if isinstance(p, dict) and p.get("symbol")}
+        _v1 = (_vmap.get("VIX") or {}).get("value")
+        _v3 = (_vmap.get("VIX3M") or {}).get("value")
+        if _v1 and _v3 and _v3 > 0:
+            _ratio = round(_v1 / _v3, 3)
+            cur_vix["ratio"] = _ratio
+            if not cur_vix.get("asOf"):
+                cur_vix["asOf"] = (_vmap.get("VIX") or {}).get("date") or prev_vix.get("asOf") or ""
+            if _ratio > 1.02:
+                cur_vix["structure"] = "백워데이션 (단기 패닉 경보)"
+                cur_vix["tone"] = "risk"
+                cur_vix["note"] = f"VIX/VIX3M 비율 {_ratio:.2f} (>1.02) — 단기 공포가 3개월 기대 변동성을 상회하는 역전 국면입니다."
+            elif _ratio >= 0.96:
+                cur_vix["structure"] = "플랫 (변동성 경계)"
+                cur_vix["tone"] = "warn"
+                cur_vix["note"] = f"VIX/VIX3M 비율 {_ratio:.2f} — 변동성 곡선이 평탄화되어 단기 변동성 확대에 유의할 구간입니다."
+            else:
+                cur_vix["structure"] = "콘탱고 (정상 안정 구조)"
+                cur_vix["tone"] = "ok"
+                cur_vix["note"] = f"VIX/VIX3M 비율 {_ratio:.2f} (<0.96) — 정상 우상향 콘탱고 구조로 시장 변동성 심리가 안정적입니다."
+        if cur_vix.get("vvix") is None and prev_vix.get("vvix") is not None:
+            cur_vix["vvix"] = prev_vix.get("vvix")
+        if not cur_vix.get("vvixObj") and prev_vix.get("vvixObj"):
+            cur_vix["vvixObj"] = prev_vix.get("vvixObj")
         macro_quant["vixTerm"] = cur_vix
 
     cur_fred = macro_quant.get("fredRegime") if isinstance(macro_quant.get("fredRegime"), dict) else {}
@@ -1741,7 +1767,17 @@ def main() -> None:
     if not cur_fred.get("items") and prev_fred.get("items"):
         macro_quant["fredRegime"] = prev_fred
     elif prev_fred.get("items") and len(cur_fred.get("items") or []) < len(prev_fred.get("items") or []):
-        cur_fred["items"] = _merge_list_by_key(cur_fred.get("items"), prev_fred.get("items"), "id")
+        merged_fred = _merge_list_by_key(cur_fred.get("items"), prev_fred.get("items"), "id")
+        cur_fred["items"] = merged_fred
+        # [v237 R17] Recompute FRED overall/tone from merged items on partial timeout
+        _rc = sum(1 for x in merged_fred if isinstance(x, dict) and x.get("tone") == "risk")
+        _wc = sum(1 for x in merged_fred if isinstance(x, dict) and x.get("tone") == "warn")
+        if _rc >= 2:
+            cur_fred["overall"], cur_fred["tone"] = "방어 · 리스크 경계", "risk"
+        elif _rc == 1 or _wc >= 2:
+            cur_fred["overall"], cur_fred["tone"] = "혼조 · 선별 대응", "warn"
+        else:
+            cur_fred["overall"], cur_fred["tone"] = "거시 안정 · 확장 국면", "ok"
         macro_quant["fredRegime"] = cur_fred
 
     cur_pred = macro_quant.get("predictionOdds") if isinstance(macro_quant.get("predictionOdds"), dict) else {}

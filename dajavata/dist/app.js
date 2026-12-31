@@ -1,14 +1,16 @@
 // =========================================================================
 // [C-02 / H-08] 전역 국내/미국 종목 판별기 및 부호 퍼센트 포맷터
 // =========================================================================
-window.dajavataIsUsStock = function (stockOrCode) {
+window.dajavataIsUsStock = function (stockOrCode, marketHint) {
     const isObj = typeof stockOrCode === 'object' && stockOrCode !== null;
     const code = String(isObj ? (stockOrCode.code || stockOrCode.symbol || '') : (stockOrCode || '')).trim().toUpperCase();
-    const market = String(isObj ? (stockOrCode.market || stockOrCode.exchange || '') : '').trim().toUpperCase();
+    const market = String(isObj ? (stockOrCode.market || stockOrCode.exchange || marketHint || '') : (marketHint || '')).trim().toUpperCase();
     const currency = String(isObj ? (stockOrCode.currency || '') : '').trim().toUpperCase();
     if (code.startsWith('KRW-') || ['KOSPI', 'KOSDAQ', 'KONEX', 'KRX', 'KR', 'UPBIT', 'CRYPTO'].includes(market) || currency === 'KRW') return false;
-    if (['NASDAQ', 'NYSE', 'AMEX', 'US', 'NMS', 'NYQ', 'PCX', 'BTS', 'ARCA'].includes(market) || currency === 'USD') return true;
+    if (/^\^(?:KS11|KQ11|KS200)$/.test(code)) return false;
+    if (['NASDAQ', 'NYSE', 'AMEX', 'US', 'US MARKET', 'US ETF', 'NYSE/NASDAQ', 'NMS', 'NYQ', 'PCX', 'BTS', 'ARCA'].includes(market) || currency === 'USD') return true;
     if (/^\d{6}$/.test(code) || /^Q\d{6}$/.test(code) || /^[0-9][0-9A-Z]{5}$/.test(code)) return false;
+    if (/^\^[A-Z0-9._-]+$/.test(code) || /^[A-Z0-9]{1,6}=F$/.test(code)) return true;
     return /^[A-Z][A-Z0-9.\-]{0,9}$/.test(code);
 };
 
@@ -2089,7 +2091,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     const dispatched = await dispatchRouteFromUrl(true);
                     if (!dispatched) {
                         renderTable(window.allThemes, 'themes');
-                        const mhAlready = document.querySelector('#main-home-dashboard .mh-idx-grid');
+                        const mhAlready = document.querySelector('#main-home-dashboard .mh-idx-top-grid, #main-home-dashboard .mh-idx-card');
                         if (!mhAlready || currentMode !== 'home') {
                             showMainHomeView(false);
                         } else if (window.MainHome && typeof window.MainHome.refreshBriefing === 'function') {

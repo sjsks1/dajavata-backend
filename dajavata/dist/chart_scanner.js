@@ -8109,7 +8109,10 @@
             const st = state.currentStock;
             const isOv = st ? isOverseasStock(st.code, st.market) : false;
             const fx = Number(
-                (window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.getFxRate === 'function' && window.DajavataLiveQuotes.getFxRate())
+                (window.DajavataSuite && typeof window.DajavataSuite.getLiveUsdKrw === 'function' && window.DajavataSuite.getLiveUsdKrw())
+                || (window.TraderRoom && typeof window.TraderRoom.getLiveUsdKrw === 'function' && window.TraderRoom.getLiveUsdKrw())
+                || (window._dajavataMarketIndicesCache && window._dajavataMarketIndicesCache.indices && window._dajavataMarketIndicesCache.indices.USDKRW && window._dajavataMarketIndicesCache.indices.USDKRW.price)
+                || (window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.getFxRate === 'function' && window.DajavataLiveQuotes.getFxRate())
                 || (window._dajavataLiveFxRate)
                 || (tdb && tdb.profile && (tdb.profile.exchangeRate || tdb.profile.usdKrwRate))
                 || 1380
@@ -10099,7 +10102,11 @@
         };
         const bMeta = lookupFundamentalSnapshot(compareSym);
         const escH = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-        const fmtPx = (m) => m.price > 0 ? (m.isUs ? `$${m.price.toFixed(2)}` : `${Math.round(m.price).toLocaleString()}원`) : '-';
+        const fmtPx = (m) => m.price > 0
+            ? (typeof window.dajavataFormatAssetPrice === 'function'
+                ? window.dajavataFormatAssetPrice(m.price, { code: m.code || '', isUs: !!m.isUs })
+                : (m.isUs ? `$${m.price.toFixed(2)}` : `${Math.round(m.price).toLocaleString()}원`))
+            : '-';
         const fmtRet = (v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)}%`;
         const aWinRet = stockRet >= compRet;
         const corrStr = corr !== null ? `r = ${corr.toFixed(2)}` : '-';
@@ -16513,7 +16520,7 @@
         const wsChartType = (window.ChartWorkspacePro && typeof window.ChartWorkspacePro.getChartType === 'function')
             ? window.ChartWorkspacePro.getChartType()
             : 'candle';
-        const useAltHost = !!(state._cwpAltSeries && (wsChartType === 'line' || wsChartType === 'area' || wsChartType === 'baseline'));
+        const useAltHost = !!(state._cwpAltSeries && (wsChartType === 'line' || wsChartType === 'area' || wsChartType === 'baseline' || wsChartType === 'bar'));
         if (useAltHost) {
             try { state.candlestickSeries.setMarkers([]); } catch (e) {}
             try { state._cwpAltSeries.setMarkers(markers); } catch (e) {}
@@ -17106,6 +17113,10 @@
                 updateStockList({ skipAutoSelect: true });
             }
             return selectStock(cleanCode, optionalName, opts);
+        },
+
+        getSelectedCode() {
+            return state.selectedStockCode;
         },
 
         setInvertScale(enabled) {
@@ -19623,6 +19634,9 @@
         if (state.splitMtfSeries) {
             try { state.splitMtfSeries.setMarkers([]); } catch (e) {}
         }
+        if (state._cwpSplitAltSeries) {
+            try { state._cwpSplitAltSeries.setMarkers([]); } catch (e) {}
+        }
         if (state.splitMtfRsiChart) {
             try { state.splitMtfRsiChart.remove(); } catch (e) {}
             state.splitMtfRsiChart = null;
@@ -19848,7 +19862,9 @@
                     shape: s.type === 'Buy' ? 'arrowUp' : 'arrowDown',
                     text: s.type === 'Buy' ? 'Buy' : 'Sell'
                 }));
-                cs.setMarkers(markers);
+                const _smHost = state._cwpSplitAltSeries || cs;
+                if (state._cwpSplitAltSeries) { try { cs.setMarkers([]); } catch (e) {} }
+                _smHost.setMarkers(markers);
             } catch (e) {}
         }
 
@@ -19950,9 +19966,11 @@
                 const tdMk = window.ChartQuantLabV2.computeSplitTDMarkers(higherCandles);
                 if (tdMk && tdMk.length) {
                     try {
-                        const existing = (typeof cs.markers === 'function' ? cs.markers() : []) || [];
+                        const _smHost = state._cwpSplitAltSeries || cs;
+                        const existing = (typeof _smHost.markers === 'function' ? _smHost.markers() : []) || [];
                         const merged = existing.concat(tdMk).sort((a, b) => String(a.time).localeCompare(String(b.time)));
-                        cs.setMarkers(merged);
+                        if (state._cwpSplitAltSeries) { try { cs.setMarkers([]); } catch (e) {} }
+                        _smHost.setMarkers(merged);
                     } catch (e) {}
                 }
             }

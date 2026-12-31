@@ -34,7 +34,9 @@ def _post_json(session: requests.Session, url: str, body: dict, timeout: float =
 
 
 def collect_crypto_desk_snapshot() -> dict:
+    from http.cookiejar import DefaultCookiePolicy
     session = requests.Session()
+    session.cookies.set_policy(DefaultCookiePolicy(allowed_domains=[]))
 
     def _get_bybit_or_bytick():
         d = _get_json(session, "https://api.bybit.com/v5/market/tickers?category=linear")

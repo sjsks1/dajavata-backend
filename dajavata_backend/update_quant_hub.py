@@ -23,7 +23,8 @@ def fetch_json(url, timeout=14, default=None):
         try:
             r = requests.get(url, headers=HEADERS, timeout=timeout)
             if r.status_code == 200:
-                return r.json()
+                data = r.json()
+                return data if data is not None else default
         except Exception as e:
             if attempt == 1:
                 print(f"[WARN] Failed to fetch {url}: {e}")
@@ -763,7 +764,7 @@ def fetch_us_calendar_for_month(year: int, month: int):
         if row.get("actual") is not None or row.get("previous") is not None:
             solid_ev_days.setdefault(ev_l, []).append(d_ord)
 
-    deduped_economic = []
+    deduped_economic_stage1 = []
     for row in deduped_economic_raw:
         dt_s = str(row.get("t") or "")[:10]
         ev_l = str(row.get("event") or "").strip().lower()
@@ -786,7 +787,66 @@ def fetch_us_calendar_for_month(year: int, month: int):
                         continue
             except Exception:
                 pass
-        deduped_economic.append(row)
+        deduped_economic_stage1.append(row)
+
+    # [v237 R13] Collapse consecutive-day duplicate pending/released rows (ISM Jan 4+5, Chicago PMI Dec 30+31, CFTC Dec 25+28)
+    _us_cal_hols = {
+        "2026-12-25", "2027-01-01", "2027-01-18", "2027-02-15", "2027-03-26",
+        "2027-05-31", "2027-06-18", "2027-07-05", "2027-09-06", "2027-11-25", "2027-12-24",
+    }
+    _tv_match_dates = set()
+    for _tvr in (tv_econ_rows or []):
+        _tvd = str(_tvr.get("date") or "")[:10]
+        _tvt = _norm_econ_title(_tvr.get("title"))
+        if len(_tvd) == 10 and _tvt:
+            _tv_match_dates.add((_tvd, _tvt))
+    deduped_economic = []
+    for row in deduped_economic_stage1:
+        dt_s = str(row.get("t") or "")[:10]
+        ev_l = str(row.get("event") or "").strip().lower()
+        if len(dt_s) != 10 or not ev_l:
+            deduped_economic.append(row)
+            continue
+        try:
+            d_ord = datetime.date.fromisoformat(dt_s).toordinal()
+        except Exception:
+            deduped_economic.append(row)
+            continue
+        merged_dup = False
+        prev_str = str(row.get("previous")) if row.get("previous") is not None else None
+        act_str = str(row.get("actual")) if row.get("actual") is not None else None
+        has_ref_p = bool(re.search(r"\([^)]+\)", ev_l))
+        for j in range(len(deduped_economic) - 1, -1, -1):
+            ex = deduped_economic[j]
+            ex_ev = str(ex.get("event") or "").strip().lower()
+            if ex_ev != ev_l:
+                continue
+            ex_dt = str(ex.get("t") or "")[:10]
+            if len(ex_dt) != 10:
+                continue
+            try:
+                ex_ord = datetime.date.fromisoformat(ex_dt).toordinal()
+            except Exception:
+                continue
+            gap = abs(d_ord - ex_ord)
+            ex_prev = str(ex.get("previous")) if ex.get("previous") is not None else None
+            ex_act = str(ex.get("actual")) if ex.get("actual") is not None else None
+            if act_str is not None and ex_act is not None and gap <= 2 and act_str == ex_act and prev_str == ex_prev:
+                merged_dup = True
+                break
+            if act_str is None and ex_act is None and gap <= 3 and ((prev_str is not None and prev_str == ex_prev) or has_ref_p):
+                ex_hol = ex_dt in _us_cal_hols
+                cur_hol = dt_s in _us_cal_hols
+                nt_cur = _norm_econ_title(row.get("event"))
+                ex_tv = (ex_dt, nt_cur) in _tv_match_dates
+                cur_tv = (dt_s, nt_cur) in _tv_match_dates
+                prefer_cur = (ex_hol and not cur_hol) or (cur_tv and not ex_tv and not cur_hol) or (not cur_hol and not ex_tv and d_ord > ex_ord)
+                if prefer_cur:
+                    deduped_economic[j] = row
+                merged_dup = True
+                break
+        if not merged_dup:
+            deduped_economic.append(row)
 
     return {
         "ym": f"{year:04d}-{month:02d}",
@@ -1021,14 +1081,14 @@ def build_macro_event_reactions(cal_obj):
     """Compute historical +1D / +5D real market reactions (KOSPI/SPX/IXIC/KRW) after FOMC & US CPI."""
     today_iso = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9))).strftime("%Y-%m-%d")
 
-    # Verified official 2025-2027 FOMC decision & US CPI release dates (augmented by all calendar months)
+    # Verified official 2025-2027 FOMC rate-decision & BLS US CPI release dates ([v237 R10] federalreserve.gov & bls.gov verified)
     fomc_dates = {
         "2025-01-29", "2025-03-19", "2025-05-07", "2025-06-18",
         "2025-07-30", "2025-09-17", "2025-10-29", "2025-12-10",
         "2026-01-28", "2026-03-18", "2026-04-29", "2026-06-17",
         "2026-07-29", "2026-09-16", "2026-10-28", "2026-12-09",
         "2027-01-27", "2027-03-17", "2027-04-28", "2027-06-09",
-        "2027-07-28", "2027-09-15", "2027-10-27", "2027-12-08",
+        "2027-07-28", "2027-09-15", "2027-11-17",
     }
     cpi_dates = {
         "2025-01-15", "2025-02-12", "2025-03-12", "2025-04-10",
@@ -1037,9 +1097,9 @@ def build_macro_event_reactions(cal_obj):
         "2026-01-14", "2026-02-11", "2026-03-11", "2026-04-14",
         "2026-05-12", "2026-06-10", "2026-07-14", "2026-08-12",
         "2026-09-10", "2026-10-14", "2026-11-12", "2026-12-10",
-        "2027-01-13", "2027-02-10", "2027-03-10", "2027-04-13",
+        "2027-01-13", "2027-02-11", "2027-03-10", "2027-04-13",
         "2027-05-12", "2027-06-10", "2027-07-14", "2027-08-11",
-        "2027-09-14", "2027-10-13", "2027-11-10", "2027-12-10",
+        "2027-09-14", "2027-10-14", "2027-11-10", "2027-12-10",
     }
 
     all_econ = list((cal_obj or {}).get("us_economic") or [])
@@ -2233,13 +2293,20 @@ def main():
                 payload["calendar"][top_k] = prev_v
 
     prev_mf = prev_cache.get("money_flow") or {}
-    for mf_key in ("mmf", "m2Monthly", "netLiquidity", "krDepositSeries", "krM2Series", "krLatestIpos", "ipoLatest", "ipoLatestAll", "fedRate", "treasuryYields", "treasuryYieldCurve", "vixSeries", "rrpSeries", "spxSeries"):
+    # [v237 R14] Include US IPO stats (6 keys) & krInvestorFlows in prev_mf transient-failure safeguard
+    for mf_key in ("mmf", "m2Monthly", "netLiquidity", "krDepositSeries", "krM2Series", "krLatestIpos", "krInvestorFlows", "ipoLatest", "ipoLatestAll", "ipoYears", "ipoYearsAll", "ipoMonths", "ipoMonthsAll", "ipoProceeds", "ipoProceedsAll", "fedRate", "treasuryYields", "treasuryYieldCurve", "vixSeries", "rrpSeries", "spxSeries"):
         cur_v = payload["money_flow"].get(mf_key)
         prev_v = prev_mf.get(mf_key)
         cur_n = len(cur_v) if isinstance(cur_v, (list, dict)) else (1 if cur_v else 0)
         prev_n = len(prev_v) if isinstance(prev_v, (list, dict)) else (1 if prev_v else 0)
         if (not cur_v or _dropped_too_much(cur_n, prev_n, 10)) and prev_v:
             payload["money_flow"][mf_key] = prev_v
+    if not payload["money_flow"].get("ipoYears") or (payload["money_flow"].get("ipoTotal") == 5265 and (prev_mf.get("ipoTotal") or 0) > 5265):
+        if prev_mf.get("ipoTotal"):
+            payload["money_flow"]["ipoTotal"] = prev_mf["ipoTotal"]
+    if not payload["money_flow"].get("ipoYearsAll") or (payload["money_flow"].get("ipoTotalAll") == 5265 and (prev_mf.get("ipoTotalAll") or 0) > 5265):
+        if prev_mf.get("ipoTotalAll"):
+            payload["money_flow"]["ipoTotalAll"] = prev_mf["ipoTotalAll"]
     # [v153 P1-19] Recompute krMacroSummary.fedRate after prev_mf restoration
     restored_ff = payload["money_flow"].get("fedRate") or []
     if restored_ff and isinstance(payload["money_flow"].get("krMacroSummary"), dict):
@@ -2279,11 +2346,20 @@ def main():
             return [_clean_nan_rec(v) for v in obj]
         return obj
 
-    # [v174 P1-12] Build macroEventReactions BEFORE NaN clean with prev_cache empty-overwrite safeguard
-    _mr_live = build_macro_event_reactions(payload.get("calendar"))
-    _mr_prev = prev_cal.get("macroEventReactions")
-    if _mr_live and (_mr_live.get("fomc") or _mr_live.get("cpi")):
-        payload["calendar"]["macroEventReactions"] = _mr_live
+    # [v174 P1-12 / v237 R14] Per-table count > 0 safeguard so empty {count: 0} dicts never overwrite valid prev reactions
+    _mr_live = build_macro_event_reactions(payload.get("calendar")) or {}
+    _mr_prev = prev_cal.get("macroEventReactions") if isinstance(prev_cal.get("macroEventReactions"), dict) else {}
+    _live_fomc = _mr_live.get("fomc") if isinstance(_mr_live.get("fomc"), dict) else {}
+    _live_cpi = _mr_live.get("cpi") if isinstance(_mr_live.get("cpi"), dict) else {}
+    _fomc_ok = int(_live_fomc.get("count") or 0) > 0
+    _cpi_ok = int(_live_cpi.get("count") or 0) > 0
+    if _fomc_ok or _cpi_ok:
+        _merged_mr = dict(_mr_live)
+        if not _fomc_ok and isinstance(_mr_prev.get("fomc"), dict) and int(_mr_prev["fomc"].get("count") or 0) > 0:
+            _merged_mr["fomc"] = _mr_prev["fomc"]
+        if not _cpi_ok and isinstance(_mr_prev.get("cpi"), dict) and int(_mr_prev["cpi"].get("count") or 0) > 0:
+            _merged_mr["cpi"] = _mr_prev["cpi"]
+        payload["calendar"]["macroEventReactions"] = _merged_mr
     elif _mr_prev:
         payload["calendar"]["macroEventReactions"] = _mr_prev
 
@@ -2356,6 +2432,7 @@ def main():
         _hi_dt = _now_utc + _td_macro(days=120)
         _seen_ev = set()
         _compact_events = []
+        _seen_title_days = {}
         for _ev in _raw_ev:
             if not isinstance(_ev, dict) or not _ev.get("t"):
                 continue
@@ -2376,7 +2453,13 @@ def main():
             _ek = f"{_t_str}|{_title}"
             if _ek in _seen_ev:
                 continue
+            # [v237 R13] Deduplicate consecutive-day identical high-impact titles within +-3 days
+            _tl = _title.lower()
+            _d_ord = _parsed_dt.date().toordinal()
+            if any(abs(_d_ord - _prev_ord) <= 3 for _prev_ord in _seen_title_days.get(_tl, [])):
+                continue
             _seen_ev.add(_ek)
+            _seen_title_days.setdefault(_tl, []).append(_d_ord)
             _compact_events.append({"t": _t_str, "event": _title, "impact": "high"})
         _compact_events.sort(key=lambda x: x["t"])
         _compact_events = _compact_events[:40]

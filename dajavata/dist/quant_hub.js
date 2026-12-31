@@ -5012,9 +5012,9 @@
             if (window._dajavataUserNavigated) return;
             const params = new URLSearchParams(window.location.search);
             const v = params.get('view');
-            if (v === 'quant' || (v && v.startsWith('quant-'))) {
+            if (v === 'quant' || v === 'crypto-desk' || (v && v.startsWith('quant-'))) {
                 const mkt = params.get('market');
-                const resolvedTab = (v && v.startsWith('quant-')) ? v : (params.get('tab') || 'quant-rising');
+                const resolvedTab = v === 'crypto-desk' ? 'quant-crypto-desk' : ((v && v.startsWith('quant-')) ? v : (params.get('tab') || 'quant-rising'));
                 window.QuantHub.navigate(resolvedTab, {
                     skipUrlPush: true,
                     market: (mkt === 'KR' || mkt === 'US') ? mkt : undefined

@@ -443,7 +443,9 @@ def translate_en_to_ko_batch(texts: List[str]) -> List[str]:
         else:
             missing_idx.append(i)
 
+    from http.cookiejar import DefaultCookiePolicy
     tr_sess = requests.Session()
+    tr_sess.cookies.set_policy(DefaultCookiePolicy(allowed_domains=[]))
     tr_sess.headers.update(HEADERS)
 
     def _call_translate(text_payload: str) -> str:

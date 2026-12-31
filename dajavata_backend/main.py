@@ -1908,7 +1908,8 @@ def get_themes(request: Request, response: Response):
             response.headers["Cache-Control"] = "no-store"
             return {**_themes_response_cache["data"], "warming": True}
         seed_payload = _format_themes_payload(raw_list_seed, seed_dt)
-        _themes_response_cache["ts"] = now_t - 120.0
+        # [v237 R12] Mark cold-boot seed immediately stale (now - 180s) so warming retries never lock on stale ETag
+        _themes_response_cache["ts"] = now_t - 180.0
         _themes_response_cache["data"] = seed_payload
         _themes_response_cache["etag_seed"] = _themes_payload_etag_seed(seed_payload)
         _trigger_themes_bg_refresh(raw_list_seed, seed_dt)
@@ -1969,20 +1970,26 @@ def get_themes(request: Request, response: Response):
                     theme_details_map = json.load(f)
                 if theme_details_map and len(theme_details_map) > 0:
                     formatted_themes = []
-                    import pandas as pd
+                    # [v237 R20] Pure-Python mean avoids ~100MB pandas/numpy RSS spike on Render 512MB fallback
+                    def _col_mean(rows, col):
+                        vals = []
+                        for row in rows:
+                            v = row.get(col) if isinstance(row, dict) else None
+                            if isinstance(v, (int, float)) and not isinstance(v, bool) and not math.isnan(v) and not math.isinf(v):
+                                vals.append(float(v))
+                        return (sum(vals) / len(vals)) if vals else 0.0
                     for t_name, stocks in theme_details_map.items():
                         if not stocks:
                             continue
-                        df_s = pd.DataFrame(stocks)
-                        d1 = df_s['day1'].mean() if 'day1' in df_s else 0
-                        d3 = df_s['day3'].mean() if 'day3' in df_s else 0
-                        h52 = df_s['high52'].mean() if 'high52' in df_s else 0
-                        l52 = df_s['low52'].mean() if 'low52' in df_s else 0
-                        n52 = df_s['neglect52'].mean() if 'neglect52' in df_s else 0
-                        h3y = df_s['high3y'].mean() if 'high3y' in df_s else 0
-                        l3y = df_s['low3y'].mean() if 'low3y' in df_s else 0
-                        n3y = df_s['neglect3y'].mean() if 'neglect3y' in df_s else 0
-                        exp = df_s['expReturn'].mean() if 'expReturn' in df_s else 0
+                        d1 = _col_mean(stocks, 'day1')
+                        d3 = _col_mean(stocks, 'day3')
+                        h52 = _col_mean(stocks, 'high52')
+                        l52 = _col_mean(stocks, 'low52')
+                        n52 = _col_mean(stocks, 'neglect52')
+                        h3y = _col_mean(stocks, 'high3y')
+                        l3y = _col_mean(stocks, 'low3y')
+                        n3y = _col_mean(stocks, 'neglect3y')
+                        exp = _col_mean(stocks, 'expReturn')
                         formatted_themes.append({
                             "name": t_name,
                             "theme_id": "",
@@ -5648,7 +5655,8 @@ def get_quant_hub(request: Request, response: Response, market: Optional[str] = 
     if local_seed:
         clean_seed = sanitize(local_seed)
         _quant_hub_live_cache["data"] = clean_seed
-        _quant_hub_live_cache["ts"] = now_ts - 60.0
+        # [v237 R12] Match Render _qh_ttl (300s) so cold-boot seed never locks fresh cache for 4 minutes
+        _quant_hub_live_cache["ts"] = now_ts - float(_qh_ttl)
         _trigger_quant_hub_bg_refresh(candidates)
         response.headers["Cache-Control"] = "no-store"
         return _slice_quant_hub_payload({**clean_seed, "warming": True}, market)
@@ -5864,7 +5872,11 @@ def _fetch_quant_calendar_month_locked(y: int, m: int, ym_key: str):
             continue
         dedup_key = (dt_part, ev_name)
         if dedup_key not in econ_dedup_map:
-            econ_dedup_map[dedup_key] = dict(r)
+            row_copy = dict(r)
+            # [v237 R28] Normalize None/null/empty impact to Low (parity with update_quant_hub.py)
+            if str(row_copy.get("impact") or "").strip().lower() in ("none", "null", ""):
+                row_copy["impact"] = "Low"
+            econ_dedup_map[dedup_key] = row_copy
             econ_order.append(dedup_key)
         else:
             existing = econ_dedup_map[dedup_key]
@@ -5963,7 +5975,7 @@ def _fetch_quant_calendar_month_locked(y: int, m: int, ym_key: str):
         if row.get("actual") is not None or row.get("previous") is not None:
             solid_ev_days.setdefault(ev_l, []).append(d_ord)
 
-    deduped_economic = []
+    deduped_economic_stage1 = []
     for row in deduped_economic_raw:
         dt_s = str(row.get("t") or "")[:10]
         ev_l = str(row.get("event") or "").strip().lower()
@@ -5986,7 +5998,67 @@ def _fetch_quant_calendar_month_locked(y: int, m: int, ym_key: str):
                         continue
             except Exception:
                 pass
-        deduped_economic.append(row)
+        deduped_economic_stage1.append(row)
+
+    # [v237 R13] Collapse consecutive-day duplicate pending/released rows (e.g. ISM Jan 4+5, Chicago PMI Dec 30+31, CFTC Dec 25+28)
+    _us_cal_hols = {
+        "2026-12-25", "2027-01-01", "2027-01-18", "2027-02-15", "2027-03-26",
+        "2027-05-31", "2027-06-18", "2027-07-05", "2027-09-06", "2027-11-25", "2027-12-24",
+    }
+    _tv_match_dates = set()
+    for _tvr in (tv_econ_rows or []):
+        _tvd = str(_tvr.get("date") or "")[:10]
+        _tvt = _norm_econ_title(_tvr.get("title"))
+        if len(_tvd) == 10 and _tvt:
+            _tv_match_dates.add((_tvd, _tvt))
+    deduped_economic = []
+    for row in deduped_economic_stage1:
+        dt_s = str(row.get("t") or "")[:10]
+        ev_l = str(row.get("event") or "").strip().lower()
+        if len(dt_s) != 10 or not ev_l:
+            deduped_economic.append(row)
+            continue
+        try:
+            d_ord = datetime.date.fromisoformat(dt_s).toordinal()
+        except Exception:
+            deduped_economic.append(row)
+            continue
+        merged_dup = False
+        prev_str = str(row.get("previous")) if row.get("previous") is not None else None
+        act_str = str(row.get("actual")) if row.get("actual") is not None else None
+        has_ref_p = bool(re.search(r"\([^)]+\)", ev_l))
+        for j in range(len(deduped_economic) - 1, -1, -1):
+            ex = deduped_economic[j]
+            ex_ev = str(ex.get("event") or "").strip().lower()
+            if ex_ev != ev_l:
+                continue
+            ex_dt = str(ex.get("t") or "")[:10]
+            if len(ex_dt) != 10:
+                continue
+            try:
+                ex_ord = datetime.date.fromisoformat(ex_dt).toordinal()
+            except Exception:
+                continue
+            gap = abs(d_ord - ex_ord)
+            ex_prev = str(ex.get("previous")) if ex.get("previous") is not None else None
+            ex_act = str(ex.get("actual")) if ex.get("actual") is not None else None
+            if act_str is not None and ex_act is not None and gap <= 2 and act_str == ex_act and prev_str == ex_prev:
+                merged_dup = True
+                break
+            if act_str is None and ex_act is None and gap <= 3 and ((prev_str is not None and prev_str == ex_prev) or has_ref_p):
+                # Prefer non-US-holiday, then TradingView-confirmed date, else later date
+                ex_hol = ex_dt in _us_cal_hols
+                cur_hol = dt_s in _us_cal_hols
+                nt_cur = _norm_econ_title(row.get("event"))
+                ex_tv = (ex_dt, nt_cur) in _tv_match_dates
+                cur_tv = (dt_s, nt_cur) in _tv_match_dates
+                prefer_cur = (ex_hol and not cur_hol) or (cur_tv and not ex_tv and not cur_hol) or (not cur_hol and not ex_tv and d_ord > ex_ord)
+                if prefer_cur:
+                    deduped_economic[j] = row
+                merged_dup = True
+                break
+        if not merged_dup:
+            deduped_economic.append(row)
 
     data = {
         "ym": ym_key,
@@ -7300,7 +7372,7 @@ def get_market_note(request: Request, response: Response):
 _KRX_HOLIDAYS_2026_2027 = frozenset({
     "2026-12-25", "2026-12-31",
     "2027-01-01", "2027-02-06", "2027-02-07", "2027-02-08", "2027-02-09",
-    "2027-03-01", "2027-05-05", "2027-05-13", "2027-06-06",
+    "2027-03-01", "2027-05-03", "2027-05-05", "2027-05-13", "2027-06-06", "2027-07-19",
     "2027-08-15", "2027-08-16", "2027-09-14", "2027-09-15", "2027-09-16",
     "2027-10-03", "2027-10-04", "2027-10-09", "2027-10-11", "2027-12-25", "2027-12-27", "2027-12-31",
 })

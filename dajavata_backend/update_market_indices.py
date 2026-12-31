@@ -414,7 +414,7 @@ def build_daily_briefing(payload, base_dir):
         krx_holidays = {
             "2026-12-25", "2026-12-31",
             "2027-01-01", "2027-02-06", "2027-02-07", "2027-02-08", "2027-02-09",
-            "2027-03-01", "2027-05-05", "2027-05-13", "2027-06-06",
+            "2027-03-01", "2027-05-03", "2027-05-05", "2027-05-13", "2027-06-06", "2027-07-19",
             "2027-08-15", "2027-08-16", "2027-09-14", "2027-09-15", "2027-09-16",
             "2027-10-03", "2027-10-04", "2027-10-09", "2027-10-11", "2027-12-25", "2027-12-27", "2027-12-31",
         }
@@ -429,6 +429,7 @@ def build_daily_briefing(payload, base_dir):
             else:
                 break
         brief_ymd = brief_dt.strftime("%Y-%m-%d")
+        payload["krx_bizdate"] = brief_ymd
     return {
         "available": True,
         "date": brief_ymd,
@@ -560,9 +561,9 @@ def save_snapshot(payload):
         print("[MarketIndices] Payload failed quality guard, skipping overwrite.")
         return False
 
-    # [v221 Lossless Speed] Preserve compact macro_next_events & macro_snapshot written by update_quant_hub.py
+    # [v221 Lossless Speed / v237 R11] Preserve compact macro_next_events, macro_snapshot & krx_bizdate on stale snapshots
     if isinstance(prev_payload, dict):
-        for _mk in ("macro_next_events", "macro_snapshot"):
+        for _mk in ("macro_next_events", "macro_snapshot", "krx_bizdate"):
             if _mk not in safe_payload and prev_payload.get(_mk):
                 safe_payload[_mk] = prev_payload[_mk]
 

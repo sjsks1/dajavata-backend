@@ -2893,6 +2893,8 @@
             else if (quantHubContainer) quantHubContainer.style.display = 'none';
             if (proContainer) proContainer.style.display = 'none';
             if (marketNoteContainer) marketNoteContainer.style.display = 'none';
+            const fvContainer = document.getElementById('formula-vault-container');
+            if (fvContainer) fvContainer.style.display = 'none';
             if (window.NewsWire && typeof window.NewsWire.hide === 'function') window.NewsWire.hide();
             else {
                 const nwEl = document.getElementById('news-wire-container');
@@ -3094,7 +3096,7 @@
     const KRX_HOLIDAYS_2026_2027 = new Set([
         '2026-12-25', '2026-12-31',
         '2027-01-01', '2027-02-06', '2027-02-07', '2027-02-08', '2027-02-09',
-        '2027-03-01', '2027-05-05', '2027-05-13', '2027-06-06',
+        '2027-03-01', '2027-05-03', '2027-05-05', '2027-05-13', '2027-06-06', '2027-07-19',
         '2027-08-15', '2027-08-16', '2027-09-14', '2027-09-15', '2027-09-16',
         '2027-10-03', '2027-10-04', '2027-10-09', '2027-10-11', '2027-12-25', '2027-12-27', '2027-12-31'
     ]);
@@ -6697,7 +6699,7 @@
                                     nextBreadth.querySelectorAll('[data-mh-sec-pick]').forEach(btn => {
                                         btn.addEventListener('click', () => {
                                             const sec = btn.getAttribute('data-mh-sec-pick') || '';
-                                            const inp = box.querySelector('#mh-treemap-search-input');
+                                            const inp = box.querySelector('#mh-treemap-search');
                                             if (inp) {
                                                 homeState.treemapSearch = (homeState.treemapSearch === sec) ? '' : sec;
                                                 inp.value = homeState.treemapSearch;

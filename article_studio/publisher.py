@@ -31,6 +31,9 @@ import xml.etree.ElementTree as ET
 import certifi
 from PIL import Image
 
+_THIS_STUDIO_DIR = str(Path(__file__).resolve().parent)
+if _THIS_STUDIO_DIR not in sys.path:
+    sys.path.insert(0, _THIS_STUDIO_DIR)
 from parser import validate_post
 
 KST = timezone(timedelta(hours=9))
@@ -499,7 +502,7 @@ def render_static_post_html(category: str, post: Dict[str, Any]) -> str:
                 "logo": {"@type": "ImageObject", "url": "https://dajavata.com/icon-512.png"},
             },
         }
-    ld_json = json.dumps(ld_obj, ensure_ascii=False)
+    ld_json = json.dumps(ld_obj, ensure_ascii=False).replace("</", "<\\/")
 
     has_tex = (category == "math") or bool(re.search(r"\$\$[\s\S]+?\$\$|\$[^$\n]+\$|\\\([\s\S]+?\\\)|\\\[[\s\S]+?\\\]", body_html + quick_scan_html))
     katex_head = (

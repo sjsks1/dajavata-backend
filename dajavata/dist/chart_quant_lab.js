@@ -6524,7 +6524,8 @@
         let dragStartX = 0;
         let dragStartEnd = total;
 
-        const stockName = (state.stock && (state.stock.name || state.stock.code)) || '';
+        const isBlindZoom = !!(document.body && document.body.classList.contains('tv2-replay-blind'));
+        const stockName = isBlindZoom ? '🙈 블라인드 종목' : ((state.stock && (state.stock.name || state.stock.code)) || '');
         const curTf = getTfMeta(state.timeframe);
         const effLbl = isMtf
             ? (m.effectiveTf === 'cur' ? curTf.label : (getAllowedMtfOptions(curTf.code).find((o) => o.value === m.effectiveTf)?.label || m.effectiveTf))
@@ -6602,7 +6603,7 @@
         const updateHud = () => {
             const idx = Math.max(0, Math.min(total - 1, hoverIdx));
             const c = candles[idx];
-            const dt = formatCandleTime(c.time);
+            const dt = isBlindZoom ? `Bar #${idx + 1}` : formatCandleTime(c.time);
             const fNum = (v, d = 2) => (v == null || !Number.isFinite(v)) ? '-' : Number(v).toFixed(d);
             let html = `<span class="cql-zh-dt">📅 ${esc(dt)}</span>`;
             if (activeKey === 'candle' && m) {
@@ -6690,7 +6691,9 @@
             const start = endIdx - winSize;
             const tabObj = tabs.find((t) => t.key === activeKey) || tabs[0];
             titleEl.textContent = `🔍 ${stockName} · ${effLbl} — ${tabObj.label}`;
-            rangeInfoEl.textContent = `표시 구간: ${formatCandleTime(candles[start].time)} ~ ${formatCandleTime(candles[endIdx - 1].time)} (${winSize} / ${total}봉)`;
+            rangeInfoEl.textContent = isBlindZoom
+                ? `표시 구간: Bar #${start + 1} ~ Bar #${endIdx} (${winSize} / ${total}봉 · 블라인드)`
+                : `표시 구간: ${formatCandleTime(candles[start].time)} ~ ${formatCandleTime(candles[endIdx - 1].time)} (${winSize} / ${total}봉)`;
             updateHud();
 
             const isLight = document.body.classList.contains('light-theme');
@@ -6722,7 +6725,7 @@
                 const idx = Math.min(endIdx - 1, Math.max(start, Math.round(start + (t / tickCnt) * (winSize - 1))));
                 const tx = toX(idx);
                 ctx.beginPath(); ctx.moveTo(tx, padT); ctx.lineTo(tx, h - padB); ctx.stroke();
-                ctx.fillText(fmtTickTime(candles[idx].time), Math.max(padL + 28, Math.min(w - padR - 28, tx)), h - padB + 8);
+                ctx.fillText(isBlindZoom ? `#${idx + 1}` : fmtTickTime(candles[idx].time), Math.max(padL + 28, Math.min(w - padR - 28, tx)), h - padB + 8);
             }
             ctx.restore();
 
@@ -11189,8 +11192,9 @@
         const defEntry = roundPx(lastClose);
         const defStop = roundPx(Math.max(lastClose * 0.5, lastClose - atr * 1.5));
         const defTarget = roundPx(lastClose + atr * 3.0);
-        const stockName = (state.stock && (state.stock.name || state.stock.code)) || '현재 종목';
-        const stockCode = (state.stock && state.stock.code) || '';
+        const isBlindTm = !!(document.body && document.body.classList.contains('tv2-replay-blind'));
+        const stockName = isBlindTm ? '🙈 블라인드 종목' : ((state.stock && (state.stock.name || state.stock.code)) || '현재 종목');
+        const stockCode = isBlindTm ? 'BLIND' : ((state.stock && state.stock.code) || '');
         const dm = state.datasetMeta || {};
         const actualTf = dm.actualTf || state.timeframe || '1D';
         const tfMeta = getTfMeta(actualTf);
@@ -11198,8 +11202,9 @@
         const tfBarUnit = tfMeta.barWord;
         const metaParts = [];
         metaParts.push(`실제 주기: ${tfMeta.label}${dm.isFallbackDaily && dm.requestedTf ? ` (요청 ${dm.requestedTf} → 일봉 대체)` : ''}`);
-        if (dm.provider) metaParts.push(`공급자: ${dm.provider}`);
-        if (dm.lastBarKst) metaParts.push(`마지막 봉: ${dm.lastBarKst}`);
+        if (!isBlindTm && dm.provider) metaParts.push(`공급자: ${dm.provider}`);
+        if (!isBlindTm && dm.lastBarKst) metaParts.push(`마지막 봉: ${dm.lastBarKst}`);
+        if (isBlindTm) metaParts.push('블라인드 리플레이 모드(종목·날짜 비공개)');
         const closeOnlyWarn = dm.isCloseOnly
             ? `<span style="display:block; margin-top:6px; padding:6px 10px; border-radius:6px; background:rgba(245,158,11,0.14); border:1px solid rgba(245,158,11,0.35); color:#fbbf24; font-size:11.5px;">⚠️ 현재 데이터는 종가 기준 시세(고·저가 결측)입니다. 장중 꼬리·손절 선도달은 종가 기준으로만 참고하세요.</span>`
             : '';
@@ -13277,7 +13282,7 @@
                 <div class="cql-modal" style="width:min(94vw, 960px); max-width:100%; max-height:90vh; overflow-y:auto; padding:16px 18px; box-sizing:border-box;">
                     <div class="cql-modal-head">
                         <div>
-                            <h3 style="margin:0; font-size:16px;">📈 3년 원클릭 18대 신호 백테스트 스코어카드 — ${esc(st.name)} (${esc(st.code)})</h3>
+                            <h3 style="margin:0; font-size:16px;">📈 3년 원클릭 18대 신호 백테스트 스코어카드 — ${(document.body && document.body.classList.contains('tv2-replay-blind')) ? '🙈 블라인드 종목 (BLIND)' : `${esc(st.name)} (${esc(st.code)})`}</h3>
                             <div style="font-size:11.5px; color:${isLight ? '#475569' : '#94a3b8'}; margin-top:3px; display:flex; align-items:center; flex-wrap:wrap; gap:8px 12px;">
                                 <span>현재 차트 ${candles.length}봉(${esc(state.timeframe)}) 기준 · ${exitMode === 'atr_trail' ? '완전 20봉 윈도우 진입 → ATR 트레일링 청산 시뮬레이션' : '완전 10봉 윈도우 진입 → 5/10/20봉 보유 시뮬레이션'} (${includeCost ? `왕복 비용 ${roundTripCostPct}% 차감 반영` : '수수료 미포함 참고 통계'})</span>
                                 <span style="display:inline-flex; align-items:center; gap:4px;">
@@ -13663,9 +13668,13 @@
                                     ${cur.trades.slice().reverse().slice(0, 60).map((t, i) => {
                                         const tIdx = cur.trades.length - 1 - i;
                                         const pxFmt = (v) => fmtPx(v, state.isOverseas);
+                                        const isBlindBt = !!(document.body && document.body.classList.contains('tv2-replay-blind'));
+                                        const dispDate = isBlindBt ? `Bar #${t.idx != null ? t.idx + 1 : tIdx + 1}` : t.dateStr;
+                                        const dispOrig = isBlindBt ? `Bar #${t.origIdx != null ? t.origIdx + 1 : (t.idx != null ? Math.max(1, t.idx + 1 - (t.confirmLag || 0)) : tIdx + 1)}` : (t.origDateStr || t.dateStr);
+                                        const dispExit = isBlindBt ? (t.exitIdx != null ? `Bar #${t.exitIdx + 1}` : '청산봉') : (t.exitDateStr || '-');
                                         return `
                                         <tr data-bt-jump="${tIdx}" style="cursor:pointer; border-top:1px solid rgba(148,163,184,0.1); text-align:right;">
-                                            <td style="text-align:left; padding:6px 8px; font-family:monospace;">${esc(t.dateStr)}${t.confirmLag > 0 ? ` <span style="font-size:10px; color:#38bdf8;" title="신호 A(${esc(t.origDateStr)}) 발생 후 +${t.confirmLag}봉 뒤 B 확정 시점 진입">(+${t.confirmLag}봉)</span>` : ''}</td>
+                                            <td style="text-align:left; padding:6px 8px; font-family:monospace;">${esc(dispDate)}${t.confirmLag > 0 ? ` <span style="font-size:10px; color:#38bdf8;" title="신호 A(${esc(dispOrig)}) 발생 후 +${t.confirmLag}봉 뒤 B 확정 시점 진입">(+${t.confirmLag}봉)</span>` : ''}</td>
                                             <td style="text-align:left; padding:6px 8px;">${esc(t.label)}</td>
                                             <td style="padding:6px 8px; font-weight:700; color:${t.dir > 0 ? (isLight ? '#047857' : '#10b981') : (isLight ? '#dc2626' : '#ef4444')};">${t.dir > 0 ? '매수' : '매도'}</td>
                                             <td style="padding:6px 8px; color:${t.r5 >= 0 ? (isLight ? '#047857' : '#10b981') : (isLight ? '#dc2626' : '#ef4444')};">${t.r5 >= 0 ? '+' : ''}${t.r5.toFixed(1)}%</td>
@@ -13680,8 +13689,8 @@
                                         <tr data-bt-audit-row="${tIdx}" style="display:none; background:${isLight ? '#f8fafc' : 'rgba(15,23,42,0.65)'}; font-size:11px; color:${isLight ? '#334155' : '#cbd5e1'};">
                                             <td colspan="8" style="padding:6px 10px; text-align:left; white-space:normal; line-height:1.5;">
                                                 <strong>🔍 거래 검산:</strong>
-                                                신호 A <code>${esc(t.origDateStr || t.dateStr)}</code> → 진입확정 <code>${esc(t.dateStr)}</code>${t.confirmLag > 0 ? ` (+${t.confirmLag}봉 B확정 대기)` : ' (당봉 확정)'} ·
-                                                진입가 <strong>${pxFmt(t.entry)}</strong> → 청산 <code>${esc(t.exitDateStr || '-')}</code> <strong>${pxFmt(t.exitPrice)}</strong> (${esc(t.exitReason || '-')}${t.gapFilled ? ' · ⚡시가갭반영' : ''}${t.partialDone ? ' · 50%분할' : ''}) ·
+                                                신호 A <code>${esc(dispOrig)}</code> → 진입확정 <code>${esc(dispDate)}</code>${t.confirmLag > 0 ? ` (+${t.confirmLag}봉 B확정 대기)` : ' (당봉 확정)'} ·
+                                                진입가 <strong>${pxFmt(t.entry)}</strong> → 청산 <code>${esc(dispExit)}</code> <strong>${pxFmt(t.exitPrice)}</strong> (${esc(t.exitReason || '-')}${t.gapFilled ? ' · ⚡시가갭반영' : ''}${t.partialDone ? ' · 50%분할' : ''}) ·
                                                 왕복비용 <code>${(t.feeApplied || 0).toFixed(2)}%</code> · 순수익 <strong>${t.r10 >= 0 ? '+' : ''}${t.r10.toFixed(2)}%</strong>
                                             </td>
                                         </tr>
@@ -14302,7 +14311,8 @@
                 npList.forEach(np => {
                     const p = Number(np && np.price);
                     if (p > 0) {
-                        const sLbl = np.sessionKey ? `미테스트 nPOC (${np.sessionKey})` : '미테스트 nPOC';
+                        const _isBlindCons = !!(document.body && document.body.classList.contains('tv2-replay-blind'));
+                        const sLbl = (!_isBlindCons && np.sessionKey) ? `미테스트 nPOC (${np.sessionKey})` : '미테스트 nPOC';
                         addLvl(p, p, p, 'TPO nPOC', sLbl);
                     }
                 });
@@ -14374,7 +14384,7 @@
             <div class="cql-modal cql-cons-modal" style="width:min(94vw, 960px); max-width:100%; max-height:90vh; overflow-y:auto; padding:18px 20px; box-sizing:border-box;">
                 <div class="cql-modal-head">
                     <div>
-                        <h3>🧠 37대 엔진 + 도서관 컨센서스 레이더 &amp; 통합 S/R 매그넷 래더 — ${esc(st.name)} (${esc(st.code)})</h3>
+                        <h3>🧠 37대 엔진 + 도서관 컨센서스 레이더 &amp; 통합 S/R 매그넷 래더 — ${(document.body && document.body.classList.contains('tv2-replay-blind')) ? '🙈 블라인드 종목 (BLIND)' : `${esc(st.name)} (${esc(st.code)})`}</h3>
                         <p>현재 차트 ${candles.length}봉(${esc(state.timeframe)}) · 현재가 <b>${fmtPx(lastClose, isOv)}</b> · V1 18종 + V2 활성 ${v2ConsLevels.length}종 + V3/도서관 즉시 집계</p>
                     </div>
                     <button type="button" class="cql-close-btn" id="cql-cons-close" aria-label="닫기">✕</button>
