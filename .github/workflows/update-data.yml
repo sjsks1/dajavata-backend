@@ -29,6 +29,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
+          ref: main
           fetch-depth: 10
       
       - name: Set up Python
@@ -219,12 +220,19 @@ jobs:
           fi
           if ! git diff --staged --quiet; then
             git commit -m "Auto-update theme data [skip ci]"
-            if ! git pull --rebase --autostash origin main; then
+            PUSH_OK=0
+            for _attempt in 1 2 3; do
+              if git pull --rebase -X theirs --autostash origin main && git push origin HEAD:main; then
+                PUSH_OK=1
+                break
+              fi
               git rebase --abort || true
-              echo "::error::git pull --rebase conflict on Auto-update theme data"
+              sleep $((_attempt * 4))
+            done
+            if [ "$PUSH_OK" != "1" ]; then
+              echo "::error::git pull --rebase / push failed after 3 attempts on Auto-update theme data"
               exit 1
             fi
-            git push
             echo "DATA_CHANGED=1" >> "$GITHUB_ENV"
           fi
 
