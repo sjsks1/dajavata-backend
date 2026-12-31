@@ -6760,7 +6760,7 @@
             // [v234 B20 + UP-02] 미로그인(익명) 홈 진입 시 /api/community/data를 idle 후 지연 로드하여 초기 렌더 부하 축소
             let hasSavedCommUser = false;
             try {
-                hasSavedCommUser = !!(localStorage.getItem('dajavata_alpha_uid') || localStorage.getItem('dajavata_alpha_nick') || (state.user && state.user.id));
+                hasSavedCommUser = !!(localStorage.getItem(USER_STORAGE_KEY) || (state.user && state.user.id));
             } catch (e) {}
             if (hasSavedCommUser) {
                 ensureCommunityDataLoaded().then(() => {

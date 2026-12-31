@@ -362,8 +362,7 @@ body.oled-black-theme:not(.light-theme) .mn-mq-odd-card {
 /* [v225 P2-01] Light-theme WCAG AA (>=4.5:1) overrides for inline bright accent spans */
 body.light-theme #qh-cal-beat-summary span[style*="#10b981"],
 body.light-theme #qh-cal-beat-summary strong[style*="#10b981"],
-body.light-theme .mn-card span[style*="#34d399"],
-body.light-theme #sb-flow-summary-badge[style*="#34d399"] { color: #047857 !important; }
+body.light-theme .mn-card span[style*="#34d399"] { color: #047857 !important; }
 body.light-theme #qh-cal-beat-summary span[style*="#38bdf8"],
 body.light-theme #qh-cal-macro-rx-strip strong[style*="#38bdf8"],
 body.light-theme .mn-kpi-val[style*="#38bdf8"],

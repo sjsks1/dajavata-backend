@@ -115,12 +115,12 @@ def main():
                 body = resp.read().decode("utf-8", errors="ignore")
                 cc = ", ".join(resp.headers.get_all("Cache-Control") or [])
             check(
-                "LIVE /sw.js single Cache-Control & dajavata-static-v245",
-                ("max-age=0" in cc) and ("max-age=86400" not in cc) and ("dajavata-static-v245" in body),
+                "LIVE /sw.js single Cache-Control & dajavata-static-v246",
+                ("max-age=0" in cc) and ("max-age=86400" not in cc) and ("dajavata-static-v246" in body),
                 f"cc={cc!r}",
             )
         except Exception as e:
-            check("LIVE /sw.js single Cache-Control & dajavata-static-v245", False, str(e))
+            check("LIVE /sw.js single Cache-Control & dajavata-static-v246", False, str(e))
 
         try:
             req = urllib.request.Request(f"{base}/", headers=hdrs)
@@ -128,7 +128,7 @@ def main():
                 html = resp.read().decode("utf-8", errors="ignore")
             expected_assets = [
                 "app.js?v=147",
-                "community_hub.js?v=107",
+                "community_hub.js?v=108",
                 "chart_scanner.js?v=167",
                 "chart_workspace_pro.js?v=200",
                 "chart_quant_lab.js?v=80",

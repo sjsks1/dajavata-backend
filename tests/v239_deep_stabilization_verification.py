@@ -102,7 +102,7 @@ def main():
             with urllib.request.urlopen(urllib.request.Request(f"{base}/sw.js", headers=hdrs), timeout=20) as r:
                 body = r.read().decode("utf-8", errors="ignore")
                 cc = ", ".join(r.headers.get_all("Cache-Control") or [])
-            check("LIVE /sw.js single Cache-Control & dajavata-static-v245", ("max-age=0" in cc) and ("max-age=86400" not in cc) and ("dajavata-static-v245" in body), f"cc={cc!r}")
+            check("LIVE /sw.js single Cache-Control & dajavata-static-v246", ("max-age=0" in cc) and ("max-age=86400" not in cc) and ("dajavata-static-v246" in body), f"cc={cc!r}")
         except Exception as e:
             check("LIVE /sw.js check", False, str(e))
 
