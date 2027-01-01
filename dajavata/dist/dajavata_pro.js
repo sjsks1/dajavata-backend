@@ -270,6 +270,29 @@
             jobs.push(_intelCacheInFlight.quantHub);
         }
 
+        // [v243 Z11] On-demand calendar split slice for Watchlist / Catalyst Radar (0KB added to Main Home)
+        const _hasCalQh = !!(window._dajavataQuantHubCache && window._dajavataQuantHubCache.calendar && window._dajavataQuantHubCache.calendar.months && Object.keys(window._dajavataQuantHubCache.calendar.months).length > 0);
+        if (needList.includes('calendar') && !_hasCalQh) {
+            if (!_intelCacheInFlight.calendar) {
+                _intelCacheInFlight.calendar = _fetchIntelJson(`data/quant_hub_calendar.json?t=${cb}`, 5500)
+                    .then(calD => {
+                        if (calD && calD.calendar) {
+                            const baseQh = window._dajavataQuantHubCache || proState.quantCache || {};
+                            window._dajavataQuantHubCache = (typeof window.dajavataMergeQuantSlices === 'function')
+                                ? window.dajavataMergeQuantSlices(baseQh, calD)
+                                : Object.assign({}, baseQh, { calendar: calD.calendar });
+                            proState.quantCache = window._dajavataQuantHubCache;
+                            loadedNow.push('calendar');
+                            return calD;
+                        }
+                        return null;
+                    })
+                    .catch(() => null)
+                    .finally(() => { delete _intelCacheInFlight.calendar; });
+            }
+            jobs.push(_intelCacheInFlight.calendar);
+        }
+
         if (needList.includes('newsWire') && !window._dajavataNewsWireCache) {
             if (!_intelCacheInFlight.newsWire) {
                 _intelCacheInFlight.newsWire = _fetchIntelJson(`data/news_wire_cache.json?t=${cb}`, 5500)
@@ -3562,7 +3585,7 @@
         const crossFactorSet = (() => {
             if (!proState.screenerOnlyCrossSignal) return null;
             const s = new Set();
-            const qh = proState.quantCache || window._dajavataQuantHubCache;
+            const qh = window._dajavataQuantHubCache || proState.quantCache;
             if (qh) {
                 const mk = isUsMkt ? 'us' : 'kr';
                 const riseTop = (qh.rising && qh.rising[mk] && Array.isArray(qh.rising[mk].top)) ? qh.rising[mk].top : [];
@@ -3743,13 +3766,13 @@
             _needScrIntel.push('themeDetails');
         }
         if (proState.screenerOnlyCrossSignal) {
-            const _qhNow = proState.quantCache || window._dajavataQuantHubCache;
+            const _qhNow = window._dajavataQuantHubCache || proState.quantCache;
             const _mkNow = isUsMkt ? 'us' : 'kr';
             if (!(_qhNow && _qhNow.rising && _qhNow.rising[_mkNow])) _needScrIntel.push('quantHub');
         }
         if (_needScrIntel.length && typeof ensureIntelCaches === 'function') {
             await ensureIntelCaches({ need: _needScrIntel });
-            if (!proState.quantCache && window._dajavataQuantHubCache) proState.quantCache = window._dajavataQuantHubCache;
+            if (window._dajavataQuantHubCache) proState.quantCache = window._dajavataQuantHubCache;
         }
         if (myRenderSeq !== proState._renderSeq || proState.activeView !== 'custom-screener' || !container || container.style.display === 'none') return;
         const filtered = filterScreenerStocks(stocks, proState.screenerMarket);
@@ -5219,7 +5242,8 @@
             const evBadges = [];
             try {
                 const upC = String(it.code || '').toUpperCase();
-                const qCal = proState.quantCache && proState.quantCache.calendar;
+                const _qhRow = window._dajavataQuantHubCache || proState.quantCache;
+                const qCal = _qhRow && _qhRow.calendar;
                 const kstTodayMs = new Date(`${getProKstTodayIso()}T00:00:00+09:00`).getTime();
                 if (qCal) {
                     const earnPool = [];
@@ -5851,7 +5875,8 @@
             }
         };
 
-        const cal = proState.quantCache && proState.quantCache.calendar;
+        const _qhCat = window._dajavataQuantHubCache || proState.quantCache;
+        const cal = _qhCat && _qhCat.calendar;
         if (cal) {
             // 실제 quant_hub_cache.json 스키마: cal.months[YYYY-MM].{earnings, dividends}, cal.us_earnings 및 하위 호환(cal.us/cal.kr) 모두 조회
             if (cal.months && typeof cal.months === 'object') {
@@ -6123,7 +6148,8 @@
         const seenEarn = new Set();
         const seenLock = new Set();
 
-        const qCal = proState.quantCache && proState.quantCache.calendar;
+        const _qhBan = window._dajavataQuantHubCache || proState.quantCache;
+        const qCal = _qhBan && _qhBan.calendar;
         if (qCal) {
             const earnPool = [];
             const pushEarnArr = (arr, fallbackDt = '') => {
@@ -6468,8 +6494,9 @@
         document.title = '관심종목 워치리스트 | DAJAVATA(다자바타)';
         await Promise.all([ensureStocksLoaded(), ensureUsPoolLoaded()]);
         if (myRenderSeq !== proState._renderSeq || proState.activeView !== 'pro-watchlist' || !container || container.style.display === 'none') return;
-        if (!window._dajavataMarketNoteCache || !window._dajavataNewsWireCache || !window.globalThemeDetailsStore || Object.keys(window.globalThemeDetailsStore).length <= 20) {
-            ensureIntelCaches();
+        const _hasCalWl = !!(window._dajavataQuantHubCache && window._dajavataQuantHubCache.calendar && window._dajavataQuantHubCache.calendar.months && Object.keys(window._dajavataQuantHubCache.calendar.months).length > 0);
+        if (!window._dajavataMarketNoteCache || !window._dajavataNewsWireCache || !window.globalThemeDetailsStore || Object.keys(window.globalThemeDetailsStore).length <= 20 || !_hasCalWl) {
+            ensureIntelCaches({ need: ['marketNote', 'quantHub', 'calendar', 'newsWire', 'themeDetails'] });
         }
         const list = loadWatchlist();
         const { kpiHtml, rowsHtml } = buildWatchlistKpiAndRows(list);

@@ -1989,6 +1989,11 @@ body.light-theme .sb-news-item {
     border-color: #cbd5e1 !important;
     color: #0f172a !important;
 }
+/* [v243 Z28] WCAG AA Light theme contrast for Stock Briefing key metric values & US/Crypto OHLC cells */
+body.light-theme #sb-m-trval { color: #0369a1 !important; }
+body.light-theme #sb-m-target { color: #047857 !important; }
+body.light-theme .sb-flow-table td[style*="#f87171"] { color: #be123c !important; }
+body.light-theme .sb-flow-table td[style*="#60a5fa"] { color: #0369a1 !important; }
 body.light-theme .sb-close-btn {
     background: #f1f5f9;
     border-color: #cbd5e1;

@@ -446,6 +446,9 @@ body.light-theme.global-colors-theme .pro-cmdk-wl-pill.neg { background: #fef2f2
     white-space: nowrap;
 }
 .tvd-pm-meta { opacity: 0.82; }
+/* [v243 Z24] Imminent price alert badge WCAG AA Light/Dark */
+.tvd-badge.tvd-al-imminent { background: rgba(245, 158, 11, 0.22); color: #fbbf24; }
+body.light-theme .tvd-badge.tvd-al-imminent { background: #fef3c7 !important; color: #92400e !important; border-color: #fcd34d !important; }
 body.light-theme .tvd-price-magnet-ladder {
     background: #f8fafc;
     border-color: #bae6fd;

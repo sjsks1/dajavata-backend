@@ -830,9 +830,9 @@
 
         state.loading = true;
         const run = (async () => {
+            const reqMktKey = state.market === 'US' ? 'us' : 'kr';
+            const reqNeedCal = state.currentTab === 'quant-calendar' && state.market === 'US';
             try {
-                const reqMktKey = state.market === 'US' ? 'us' : 'kr';
-                const reqNeedCal = state.currentTab === 'quant-calendar' && state.market === 'US';
                 const splitResults = await Promise.all(needSlices.map(sk => fetchSplitSlice(sk)));
                 // [v242 S05] Seed merged from existing state.cache OR global _dajavataQuantHubCache so sibling slices persist
                 const seedBase = state.cache || window._dajavataQuantHubCache;
@@ -861,11 +861,15 @@
                 try {
                     const shared = await window.dajavataLoadQuantHubCache();
                     if (shared && shared.rising) {
+                        const sharedHasCal = !!(shared.calendar && shared.calendar.months && Object.keys(shared.calendar.months).length > 0);
                         if (shared.rising.kr) _loadedSlices.add('kr');
                         if (shared.rising.us) _loadedSlices.add('us');
-                        // [v241 V03 / v242 S29] Only mark calendar loaded if shared cache actually contains calendar.months data
-                        if (shared.calendar && shared.calendar.months && Object.keys(shared.calendar.months).length > 0) _loadedSlices.add('calendar');
-                        return finalizeCache(shared);
+                        // [v241 V03 / v242 S29 / v243 Z12] Only early-return when requested market + calendar slices are actually present; otherwise merge and continue to full fallback
+                        if (sharedHasCal) _loadedSlices.add('calendar');
+                        finalizeCache(shared);
+                        if (shared.rising[reqMktKey] && (!reqNeedCal || sharedHasCal)) {
+                            return state.cache;
+                        }
                     }
                 } catch (e) {}
             }

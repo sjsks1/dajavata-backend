@@ -48,6 +48,23 @@
         { k: 'weekCandle', l: '주봉' },
         { k: 'monthCandle', l: '월봉' }
     ];
+    function mcToast(msg) {
+        // [v243 Z21] Guaranteed user toast feedback without relying on unexported window.showToast
+        if (!msg) return;
+        let el = document.getElementById('dajavata-toast') || document.getElementById('cs-toast-banner');
+        if (!el) {
+            el = document.createElement('div');
+            el.id = 'dajavata-toast';
+            el.style.cssText = 'position:fixed;bottom:30px;left:50%;transform:translateX(-50%);background:rgba(15,23,42,0.94);color:#f8fafc;border:1px solid rgba(56,189,248,0.45);padding:10px 18px;border-radius:10px;font-size:13px;font-weight:700;z-index:99999;box-shadow:0 10px 28px rgba(0,0,0,0.45);transition:opacity 0.25s;pointer-events:none;';
+            document.body.appendChild(el);
+        }
+        el.textContent = String(msg);
+        el.style.opacity = '1';
+        el.style.display = 'block';
+        clearTimeout(el._mcTimer);
+        el._mcTimer = setTimeout(() => { el.style.opacity = '0'; }, 2600);
+    }
+
     const HEIGHT_PRESETS = [
         { h: 225, l: '소' },
         { h: 300, l: '중' },
@@ -1629,13 +1646,16 @@
                     const lastBarSelf = Array.isArray(inst.candles) && inst.candles.length ? inst.candles[inst.candles.length - 1] : null;
                     if (cHitSelf && lastBarSelf && Number(cHitSelf.close) > 0 && Number(lastBarSelf.close) > 0) {
                         const dPct = ((Number(lastBarSelf.close) - Number(cHitSelf.close)) / Number(cHitSelf.close)) * 100;
-                        const pol = (window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.getCandleColors === 'function')
-                            ? window.DajavataWorkspaceUX.getCandleColors()
-                            : { up: '#ef4444', down: '#3b82f6' };
+                        const isLightMc = !!(document.body && document.body.classList.contains('light-theme'));
+                        const isFlipMc = !!(document.body && document.body.classList.contains('global-colors-theme'));
+                        const pol = isLightMc
+                            ? (isFlipMc ? { up: '#047857', down: '#be123c' } : { up: '#be123c', down: '#1d4ed8' })
+                            : ((window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.getCandleColors === 'function')
+                                ? window.DajavataWorkspaceUX.getCandleColors()
+                                : { up: '#ef4444', down: '#3b82f6' });
                         if (!deltaEl) {
                             deltaEl = document.createElement('span');
                             deltaEl.className = 'cs-mc-xhair-delta';
-                            deltaEl.style.cssText = 'font-size:10.5px;font-weight:800;font-family:monospace;padding:1px 6px;border-radius:999px;background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.3);white-space:nowrap;';
                             headMeta.appendChild(deltaEl);
                         }
                         deltaEl.style.color = dPct >= 0 ? pol.up : pol.down;
@@ -3505,7 +3525,9 @@
                 if (/^[0-9][0-9A-Z]{5}$/.test(sym)) return 'KR';
                 return 'US';
             };
-            const tfNorm = String(inst.tileTf || '1D').trim();
+            // [v243 Z01] Map normalized tileTf (dayCandle/weekCandle/monthCandle/yearCandle) to canonical DajavataCausalClock TF
+            const _rawTfMc = String(inst.tileTf || 'dayCandle').trim();
+            const tfNorm = ({ dayCandle: '1D', weekCandle: '1W', monthCandle: '1M', yearCandle: '1Y' }[_rawTfMc]) || _rawTfMc;
             const isDailyLike = (tfNorm === '1D' || tfNorm === '1W' || tfNorm === '1M' || tfNorm === '1Y');
             const baseMkt = detectMkt(curItem.code);
             const cmpMkt = detectMkt(cmp.code);
@@ -4093,7 +4115,7 @@
                             applyTileCompareOverlay(i);
                         }
                     }
-                    if (typeof window.showToast === 'function') window.showToast('✕ 전 타일 벤치마크 비교를 해제했습니다.');
+                    mcToast('✕ 전 타일 벤치마크 비교를 해제했습니다.');
                 } else {
                     const [cCode, cName] = val.split('|');
                     for (let i = 0; i < state.layout; i++) {
@@ -4102,7 +4124,7 @@
                             applyTileCompareOverlay(i);
                         }
                     }
-                    if (typeof window.showToast === 'function') window.showToast(`⚔️ 전 타일에 ${cName || cCode} 비교선을 적용했습니다.`);
+                    mcToast(`⚔️ 전 타일에 ${cName || cCode} 비교선을 적용했습니다.`);
                 }
                 savePrefs();
                 benchBc.value = '';
@@ -4151,7 +4173,7 @@
                 state.tickers[slotIdx] = tmp;
                 savePrefs();
                 renderGrid();
-                if (typeof window.showToast === 'function') window.showToast(`⇄ 타일 #${fromIdx + 1} ↔ #${slotIdx + 1} 순서를 교체했습니다.`);
+                mcToast(`⇄ 타일 #${fromIdx + 1} ↔ #${slotIdx + 1} 순서를 교체했습니다.`);
             });
         });
         // [v162 U-02] Cross-tile time & crosshair sync toggle
@@ -4207,7 +4229,7 @@
                 });
                 if (!state.chgSortOn) {
                     tiles.forEach(el => { el.style.order = ''; });
-                    if (typeof showToast === 'function') showToast('멀티차트 기본 순서로 복원했습니다.');
+                    mcToast('멀티차트 기본 순서로 복원했습니다.');
                     return;
                 }
                 const ranked = tiles.map(el => {
@@ -4234,7 +4256,7 @@
                         }
                     }
                 });
-                if (typeof showToast === 'function') showToast('🏆 최신 등락률 순으로 멀티차트 타일을 즉시 정렬했습니다.');
+                mcToast('🏆 최신 등락률 순으로 멀티차트 타일을 즉시 정렬했습니다.');
             });
         }
         // [v150 U-04] Signal-Priority Sort (bubble tiles with recent 3-bar signals to top-left)
@@ -4878,9 +4900,7 @@
 
     function open(opts = {}) {
         if (document.body.classList.contains('tv2-replay-blind')) {
-            if (typeof window.showToast === 'function') {
-                window.showToast('🙈 블라인드 리플레이 훈련 중에는 멀티차트를 열 수 없습니다. 정체 공개 후 이용해 주세요.');
-            }
+            mcToast('🙈 블라인드 리플레이 훈련 중에는 멀티차트를 열 수 없습니다. 정체 공개 후 이용해 주세요.');
             return;
         }
         loadPrefs();

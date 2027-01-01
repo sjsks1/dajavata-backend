@@ -1472,7 +1472,8 @@
 
         // Higher Timeframe Previous High / Low (PDH/PDL on intraday, PWH/PWL & PMH/PML on daily/intraday)
         const tfCode = String((tfMeta && tfMeta.code) || state.timeframe || '1D');
-        const isIntraday = /^\d+[mh]$/i.test(tfCode);
+        // [v243 Z04] Case-sensitive m/h check so Monthly '1M' is never treated as intraday
+        const isIntraday = /^\d+[mhH]$/.test(tfCode);
         const isWeeklyOrHigher = tfCode === '1W' || tfCode === '1M' || tfCode === '1Y';
         const isMonthlyOrHigher = tfCode === '1M' || tfCode === '1Y';
 
@@ -2029,7 +2030,8 @@
         if (lastClose <= 0) return null;
 
         const tfCode = String((tfMeta && tfMeta.code) || state.timeframe || '1D');
-        const isIntraday = /^\d+[mh]$/i.test(tfCode);
+        // [v243 Z04] Case-sensitive m/h check so Monthly '1M' is never treated as intraday
+        const isIntraday = /^\d+[mhH]$/.test(tfCode);
 
         // Precompute 20-bar average volume
         const avgVol20 = new Array(n).fill(0);
@@ -11467,8 +11469,9 @@
                 alert(dirStr === 'Short' ? '목표가 < 진입가 < 손절가 순서로 올바르게 입력해 주세요.' : '손절가 < 진입가 < 목표가 순서로 올바르게 입력해 주세요.');
                 return;
             }
-            closeAllModals();
-            sendToRiskCalculator(entry, stop, target, '타임머신 시뮬레이터', dirStr);
+            if (sendToRiskCalculator(entry, stop, target, '타임머신 시뮬레이터', dirStr) !== false) {
+                closeAllModals();
+            }
         });
 
         window._cqlRedrawTmFan = () => {
@@ -11480,7 +11483,30 @@
     }
 
     function sendToRiskCalculator(entry, stop, target, sourceLabel = '차트 퀀트 랩', direction = 'Long') {
-        if (!window.TraderRoom || typeof window.TraderRoom.navigate !== 'function') return;
+        // [v243 Z07] Never leak secret Blind Replay stock or distorted Ratio Mode prices into Trader Room Risk Calculator
+        const _cqlNotify = (msg) => {
+            let el = document.getElementById('dajavata-toast') || document.getElementById('cs-toast-banner');
+            if (!el) {
+                el = document.createElement('div');
+                el.id = 'dajavata-toast';
+                el.style.cssText = 'position:fixed;bottom:30px;left:50%;transform:translateX(-50%);background:rgba(15,23,42,0.94);color:#f8fafc;border:1px solid rgba(56,189,248,0.45);padding:10px 18px;border-radius:10px;font-size:13px;font-weight:700;z-index:99999;box-shadow:0 10px 28px rgba(0,0,0,0.45);transition:opacity 0.25s;pointer-events:none;';
+                document.body.appendChild(el);
+            }
+            el.textContent = String(msg);
+            el.style.opacity = '1';
+            el.style.display = 'block';
+            clearTimeout(el._cqlTimer);
+            el._cqlTimer = setTimeout(() => { el.style.opacity = '0'; }, 2600);
+        };
+        if (document.body && document.body.classList.contains('tv2-replay-blind')) {
+            _cqlNotify('🙈 블라인드 리플레이 중에는 리스크 계산기 전송이 잠겨 있습니다.');
+            return false;
+        }
+        if (window.ChartWorkspacePro && typeof window.ChartWorkspacePro.isRatioMode === 'function' && window.ChartWorkspacePro.isRatioMode()) {
+            _cqlNotify('📐 비율(Ratio) 비교 모드에서는 리스크 계산기 전송이 잠겨 있습니다.');
+            return false;
+        }
+        if (!window.TraderRoom || typeof window.TraderRoom.navigate !== 'function') return false;
         const st = state.stock || {};
         const code = String(st.code || '').trim();
         const name = String(st.name || code || '').trim();
@@ -14729,9 +14755,10 @@
                         return { label, n, trend, mom, score: sc, rsiVal, statusTxt };
                     };
                     const curTfStr = String(state.timeframe || '1D');
-                    const isDailyBase = /^(1D|day)$/i.test(curTfStr);
-                    const isWeeklyBase = /^1W$/i.test(curTfStr);
-                    const isMonthlyBase = /^1M$/i.test(curTfStr);
+                    const isDailyBase = /^(1D|day|dayCandle)$/i.test(curTfStr);
+                    const isWeeklyBase = /^(1W|week|weekCandle)$/i.test(curTfStr);
+                    // [v243 Z04] Case-sensitive 1M check so 1-minute '1m' is never treated as Monthly
+                    const isMonthlyBase = /^(?:1M|month|monthCandle)$/.test(curTfStr);
                     if ((!isDailyBase && !isWeeklyBase && !isMonthlyBase) || candles.length < 15) return '';
                     const tfRows = isDailyBase
                         ? [
@@ -14823,16 +14850,21 @@
                     .concat(supClusters.map(c => ({ ...c, _isSup: true })), resClusters.map(c => ({ ...c, _isSup: false })))
                     .sort((a, b) => (b.engines.size - a.engines.size) || (Math.abs(a.distPct) - Math.abs(b.distPct)))
                     .slice(0, 3);
+                let plottedCnt = 0;
                 topConfs.forEach(cl => {
                     const engCnt = cl.engines.size;
-                    window.ChartScanner.addHorizontalLevel(
+                    if (window.ChartScanner.addHorizontalLevel(
                         roundPx(cl.avgPrice),
                         `${engCnt}중 합류 ${cl._isSup ? '지지' : '저항'}`,
                         cl._isSup ? '#10b981' : '#f43f5e'
-                    );
+                    ) !== false) {
+                        plottedCnt += 1;
+                    }
                 });
-                batchPlotBtn.textContent = `✓ ${topConfs.length}개 합류선 작도 완료`;
-                batchPlotBtn.disabled = true;
+                if (plottedCnt > 0) {
+                    batchPlotBtn.textContent = `✓ ${plottedCnt}개 합류선 작도 완료`;
+                    batchPlotBtn.disabled = true;
+                }
             });
         }
         overlay.querySelectorAll('.cql-cons-stop-btn').forEach(btn => {
@@ -14842,8 +14874,9 @@
                 if (!(stopVal > 0) || !(entryVal > stopVal)) return;
                 const risk = entryVal - stopVal;
                 const targetVal = roundPx((nearestResPrice > entryVal + risk * 0.8) ? nearestResPrice : (entryVal + risk * 2.2));
-                closeAllModals();
-                sendToRiskCalculator(entryVal, stopVal, targetVal, '33대 엔진 컨센서스 합류 지지', 'Long');
+                if (sendToRiskCalculator(entryVal, stopVal, targetVal, '33대 엔진 컨센서스 합류 지지', 'Long') !== false) {
+                    closeAllModals();
+                }
             });
         });
         overlay.querySelectorAll('[data-cons-hline]').forEach(btn => {
@@ -14852,9 +14885,10 @@
                 const lbl = btn.getAttribute('data-cons-hlabel') || '합류 레벨';
                 const clr = btn.getAttribute('data-cons-hcolor') || '#38bdf8';
                 if (window.ChartScanner && typeof window.ChartScanner.addHorizontalLevel === 'function') {
-                    window.ChartScanner.addHorizontalLevel(px, lbl, clr);
-                    btn.textContent = '✓ 작도됨';
-                    btn.disabled = true;
+                    if (window.ChartScanner.addHorizontalLevel(px, lbl, clr) !== false) {
+                        btn.textContent = '✓ 작도됨';
+                        btn.disabled = true;
+                    }
                 }
             });
         });
@@ -14863,9 +14897,10 @@
                 const px = Number(btn.getAttribute('data-cons-alert'));
                 const lbl = btn.getAttribute('data-cons-alabel') || '합류 레벨';
                 if (window.ChartScanner && typeof window.ChartScanner.addPriceAlert === 'function') {
-                    window.ChartScanner.addPriceAlert(px, lbl);
-                    btn.textContent = '✓ 등록됨';
-                    btn.disabled = true;
+                    if (window.ChartScanner.addPriceAlert(px, lbl) !== false) {
+                        btn.textContent = '✓ 등록됨';
+                        btn.disabled = true;
+                    }
                 }
             });
         });

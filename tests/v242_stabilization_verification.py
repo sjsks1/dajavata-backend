@@ -123,11 +123,11 @@ def main() -> int:
                 html_body = r.read().decode("utf-8", errors="ignore")
             check(
                 "LIVE /sw.js v250 & HTML v242 cache-busters active",
-                ("dajavata-static-v250" in sw_body)
-                and ("app.js?v=151" in html_body)
-                and ("chart_scanner.js?v=170" in html_body)
-                and ("dajavata_pro.js?v=79" in html_body)
-                and ("chart_workspace_pro.css?v=207" in html_body),
+                ("dajavata-static-v251" in sw_body)
+                and ("app.js?v=152" in html_body)
+                and ("chart_scanner.js?v=171" in html_body)
+                and ("dajavata_pro.js?v=80" in html_body)
+                and ("chart_workspace_pro.css?v=208" in html_body),
             )
         except Exception as e:
             check("LIVE SW & HTML check", False, str(e))

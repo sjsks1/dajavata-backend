@@ -4881,6 +4881,11 @@
                         showScannerToast('🙈 블라인드 리플레이 중에는 계산기 전송이 잠겨 있습니다.');
                         return;
                     }
+                    // [v243 Z05] Block sending distorted ratio coordinates to 1R Risk Calculator
+                    if (window.ChartWorkspacePro && typeof window.ChartWorkspacePro.isRatioMode === 'function' && window.ChartWorkspacePro.isRatioMode()) {
+                        showScannerToast('📐 비율(Ratio) 비교 모드에서는 1R 계산기 전송이 잠겨 있습니다.');
+                        return;
+                    }
                     const st = state.currentStock;
                     if (!st || !window.TraderRoom || typeof window.TraderRoom.navigate !== 'function') return;
                     const s = projectShapeToPixels(raw);
@@ -4931,6 +4936,11 @@
         // 캔버스 마우스 다운 이벤트 (작도 선택·드래그 이동 + 차트 가격·시간 좌표 고정 + OHLC 자석 스냅)
         overlay.addEventListener('mousedown', (e) => {
             if (state.activeTool === 'cursor') return;
+            // [v243 Z05] Never allow drawing or hit-testing hidden drawings in Ratio Mode (prevents ratio values corrupting localStorage)
+            if (window.ChartWorkspacePro && typeof window.ChartWorkspacePro.isRatioMode === 'function' && window.ChartWorkspacePro.isRatioMode()) {
+                showScannerToast('📐 비율(Ratio) 비교 모드에서는 차트 작도/선택이 잠겨 있습니다.');
+                return;
+            }
 
             const rect = overlay.getBoundingClientRect();
             const rawX = e.clientX - rect.left;
@@ -10713,7 +10723,7 @@
                 lastCompDate: state._cmpLastMeta.lastCompDate
             });
             state._cwpLastCompareRaw = raw;
-            try { window.dispatchEvent(new CustomEvent('dajavata:compare-updated', { detail: { symbol: compareSym, label: niceLabel, basis: state.compareBasis || 'abs', raw } })); } catch (e) {}
+            try { window.dispatchEvent(new CustomEvent('dajavata:compare-updated', { detail: { symbol: compareSym, label: niceLabel, basis: state.compareBasis || 'abs', raw, localDateTimeTz: (data && data.localDateTimeTz) || '', isCompareOverseas: !!isCompareOverseas } })); } catch (e) {}
             renderDevilsAdvocateCard(state.currentStock);
         } catch (e) {
             // [P1-08] 구요청 취소/오류가 신규 비교 오버레이 배지를 덮어쓰지 않도록 시퀀스 가드
@@ -13823,6 +13833,10 @@
         const activeZones = state.showICTZones
             ? selectDisplayICTZones(state.currentICTZones, 'table')
             : [];
+        // [v243 Z25] Hoist replay cursor close so ICT zone table compares causally during Bar Replay (never future stock.price)
+        const isRepBrPre = !!(state.replayMode && Array.isArray(state.currentCandles) && state.currentCandles.length > 0);
+        const repBrLastPre = isRepBrPre ? state.currentCandles[state.currentCandles.length - 1] : null;
+        const refZonePx = (isRepBrPre && repBrLastPre && Number.isFinite(Number(repBrLastPre.close))) ? Number(repBrLastPre.close) : stock.price;
         const zonesTableHtml = activeZones.length > 0 ? `
             <table class="cs-data-table">
                 <thead>
@@ -13842,7 +13856,7 @@
             else if (z.type.includes('IFVG')) tagClass = 'ifvg';
             else if (z.type.includes('BPR')) tagClass = 'bpr';
 
-            const posText = stock.price > z.top ? '🛡️ 하단 지지 구름대' : (stock.price < z.bottom ? '⚔️ 상단 저항 구름대' : '⚡ 현재가 구간 내 위치');
+            const posText = refZonePx > z.top ? '🛡️ 하단 지지 구름대' : (refZonePx < z.bottom ? '⚔️ 상단 저항 구름대' : '⚡ 현재가 구간 내 위치');
 
             return `
                             <tr class="cs-jumpable-row" data-jump-time="${escCsHtml(String(z.time))}" data-jump-price="${((Number(z.top) || 0) + (Number(z.bottom) || 0)) / 2}" title="클릭 시 해당 구름대 발생 봉으로 차트 즉시 점프">
@@ -17676,6 +17690,19 @@
             return true;
         },
         addPriceAlert(price, note = '') {
+            // [v243 Z06] Block price alert creation in Blind Replay / Bar Replay / Ratio Mode
+            if (document.body && document.body.classList.contains('tv2-replay-blind')) {
+                showScannerToast('🙈 블라인드 리플레이 중에는 가격 알림을 등록할 수 없습니다.');
+                return false;
+            }
+            if (state.replayMode) {
+                showScannerToast('⏪ 바 리플레이 중에는 가격 알림을 등록할 수 없습니다.');
+                return false;
+            }
+            if (window.ChartWorkspacePro && typeof window.ChartWorkspacePro.isRatioMode === 'function' && window.ChartWorkspacePro.isRatioMode()) {
+                showScannerToast('📐 비율(Ratio) 비교 모드에서는 가격 알림을 등록할 수 없습니다.');
+                return false;
+            }
             const px = Number(price);
             if (!(px > 0) || !state.currentStock) return false;
             const curClose = state.currentCandles && state.currentCandles.length
@@ -17869,6 +17896,8 @@
         } catch (e) {}
     }
     function checkLocalPriceAlerts(code, curPrice, stockName) {
+        // [v243 Z06] Never fire OS/toast price alerts during Bar Replay or Random Blind Drill
+        if (state.replayMode || (document.body && document.body.classList.contains('tv2-replay-blind'))) return;
         if (!code || !(curPrice > 0)) return;
         const upCode = String(code).toUpperCase();
         const list = loadLocalPriceAlerts();
@@ -17947,6 +17976,9 @@
         }
         const list = loadLocalPriceAlerts();
         const st = state.currentStock;
+        const isBlindAl = !!(document.body && document.body.classList.contains('tv2-replay-blind'));
+        const isRatioAl = !!(window.ChartWorkspacePro && typeof window.ChartWorkspacePro.isRatioMode === 'function' && window.ChartWorkspacePro.isRatioMode());
+        const canAddAl = !!(st && !isBlindAl && !state.replayMode && !isRatioAl);
         const isLight = document.body && document.body.classList.contains('light-theme');
         const inputBg = isLight ? '#f8fafc' : 'rgba(15,23,42,0.7)';
         const inputFg = isLight ? '#0f172a' : '#ffffff';
@@ -17965,7 +17997,7 @@
                     <h3 style="margin:0; font-size:15px;">🔔 무서버 로컬 가격 알림 (${list.length}건)</h3>
                     <button type="button" class="cql-close-btn" id="cs-al-close" aria-label="닫기">✕</button>
                 </div>
-                ${st ? `
+                ${canAddAl ? `
                     <div style="display:flex; gap:6px; margin:10px 0 12px; flex-wrap:wrap;">
                         <input type="number" step="any" id="cs-al-px" value="${st.price || ''}" placeholder="목표 가격" style="flex:1; min-width:110px; padding:6px 9px; border-radius:7px; border:1px solid ${inputBr}; background:${inputBg}; color:${inputFg};">
                         <select id="cs-al-dir" style="padding:6px 8px; border-radius:7px; border:1px solid ${inputBr}; background:${inputBg}; color:${inputFg};">
@@ -17974,7 +18006,7 @@
                         </select>
                         <button type="button" class="cs-ind-btn active" id="cs-al-add">+ ${escCsHtml(st.name)} 추가</button>
                     </div>
-                ` : ''}
+                ` : (st ? `<div style="margin:10px 0 12px; padding:8px 10px; border-radius:7px; border:1px solid ${rowBr}; background:${rowBg}; color:${mutedFg}; font-size:12px;">${isBlindAl ? '🙈 블라인드 리플레이' : (isRatioAl ? '📐 비율(Ratio) 모드' : '⏪ 바 리플레이')} 중에는 현재 종목 알림 추가가 잠겨 있습니다.</div>` : '')}
                 <div style="max-height:260px; overflow-y:auto; display:flex; flex-direction:column; gap:6px;">
                     ${list.length ? list.map(a => `
                         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px 10px; border-radius:8px; background:${rowBg}; border:1px solid ${rowBr};">
@@ -18904,14 +18936,19 @@
             <label class="cs-rp-bracket-lbl" title="자동 손절 % (0 또는 빈칸=해제)">SL-<input type="number" id="cs-rp-sl" min="0" max="50" step="0.5" value="${state.replaySlPct || ''}" class="cs-rp-num">%</label>
             <label class="cs-rp-bracket-lbl" title="자동 익절 % (0 또는 빈칸=해제)">TP+<input type="number" id="cs-rp-tp" min="0" max="200" step="0.5" value="${state.replayTpPct || ''}" class="cs-rp-num">%</label>
             ${(() => {
-                // [v241 V15] Respect KR vs Global candle polarity on Bar Replay Deck buttons
-                const _rpPol = (window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.getCandleColors === 'function')
-                    ? window.DajavataWorkspaceUX.getCandleColors()
-                    : { up: '#ef4444', down: '#3b82f6' };
+                // [v241 V15 / v243 Z24] Respect KR vs Global candle polarity & Light theme WCAG AA contrast on Bar Replay Deck buttons
+                const _isLightRp = !!(document.body && document.body.classList.contains('light-theme'));
+                const _isFlipRp = !!(document.body && document.body.classList.contains('global-colors-theme'));
+                const _rpPol = _isLightRp
+                    ? (_isFlipRp ? { up: '#047857', down: '#be123c' } : { up: '#be123c', down: '#1d4ed8' })
+                    : ((window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.getCandleColors === 'function')
+                        ? window.DajavataWorkspaceUX.getCandleColors()
+                        : { up: '#ef4444', down: '#3b82f6' });
+                const _closeCol = _isLightRp ? '#92400e' : '#f59e0b';
                 return !pp.pos
                     ? `<button type="button" class="cs-dsb-btn" id="cs-rp-buy" style="border-color:${_rpPol.up};color:${_rpPol.up};">📈 모의 매수</button>
                        <button type="button" class="cs-dsb-btn" id="cs-rp-short" style="border-color:${_rpPol.down};color:${_rpPol.down};">📉 모의 숏</button>`
-                    : `<button type="button" class="cs-dsb-btn" id="cs-rp-close-pos" style="border-color:#f59e0b;color:#f59e0b;">${pp.pos.side === 'short' ? '숏' : '롱'} 청산 (${openPct >= 0 ? '+' : ''}${openPct.toFixed(2)}%)</button>`;
+                    : `<button type="button" class="cs-dsb-btn" id="cs-rp-close-pos" style="border-color:${_closeCol};color:${_closeCol};">${pp.pos.side === 'short' ? '숏' : '롱'} 청산 (${openPct >= 0 ? '+' : ''}${openPct.toFixed(2)}%)</button>`;
             })()}
             ${(() => {
                 // [v181 U-05 / v206 P1-3] Real-time Bar Replay paper-trading equity sparkline + Max Drawdown (MDD) badge (chronological + h.pct)
@@ -18941,9 +18978,13 @@
                     const y = H - 2 - ((v - minV) / span) * (H - 4);
                     return `${x.toFixed(1)},${y.toFixed(1)}`;
                 }).join(' ');
-                const _eqPol = (window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.getCandleColors === 'function')
-                    ? window.DajavataWorkspaceUX.getCandleColors()
-                    : { up: '#ef4444', down: '#3b82f6' };
+                const _isLightEq = !!(document.body && document.body.classList.contains('light-theme'));
+                const _isFlipEq = !!(document.body && document.body.classList.contains('global-colors-theme'));
+                const _eqPol = _isLightEq
+                    ? (_isFlipEq ? { up: '#047857', down: '#be123c' } : { up: '#be123c', down: '#1d4ed8' })
+                    : ((window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.getCandleColors === 'function')
+                        ? window.DajavataWorkspaceUX.getCandleColors()
+                        : { up: '#ef4444', down: '#3b82f6' });
                 const lastEq = eqPts[eqPts.length - 1];
                 const strokeCol = lastEq >= 100 ? _eqPol.up : _eqPol.down;
                 const sparkHtml = eqPts.length >= 2
@@ -20375,6 +20416,7 @@
                     if (Number.isFinite(uw) && uw >= 50) upperPsW = Math.round(uw);
                 } catch (e) {}
                 const chartH = Math.max(70, rsiEl.clientHeight || (targetRsiH - 30));
+                const isBlindRsi = !!(document.body && document.body.classList.contains('tv2-replay-blind'));
                 const rCh = LightweightCharts.createChart(rsiEl, {
                     width: Math.max(180, rsiEl.clientWidth || 300),
                     height: chartH,
@@ -20387,11 +20429,11 @@
                         scaleMargins: { top: 0.12, bottom: 0.10 }
                     },
                     timeScale: {
-                        visible: true,
+                        visible: !isBlindRsi,
                         borderColor: tOpts.timeScale.borderColor,
                         timeVisible: false
                     },
-                    crosshair: { mode: LightweightCharts.CrosshairMode.Normal }
+                    crosshair: { mode: LightweightCharts.CrosshairMode.Normal, vertLine: { labelVisible: !isBlindRsi } }
                 });
                 const rSer = rCh.addLineSeries({
                     color: '#a78bfa',
@@ -21155,17 +21197,19 @@
 
         state.splitMtfCandles = higherCandles;
         const themeOpts = getLightweightChartThemeOpts();
+        // [v243 Z09] Mask timeScale & crosshair date label when Split MTF is created during Blind Replay
+        const isBlindSplit = !!(document.body && document.body.classList.contains('tv2-replay-blind'));
         const ch = LightweightCharts.createChart(chartEl, {
             width: Math.max(200, chartEl.clientWidth || 340),
             height: Math.max(180, chartEl.clientHeight || 480),
             layout: themeOpts.layout,
             grid: themeOpts.grid,
-            crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
+            crosshair: { mode: LightweightCharts.CrosshairMode.Normal, vertLine: { labelVisible: !isBlindSplit } },
             rightPriceScale: {
                 borderColor: themeOpts.rightPriceScale.borderColor,
                 mode: prefs.logScale ? LightweightCharts.PriceScaleMode.Logarithmic : LightweightCharts.PriceScaleMode.Normal
             },
-            timeScale: { borderColor: themeOpts.timeScale.borderColor, timeVisible: false }
+            timeScale: { visible: !isBlindSplit, borderColor: themeOpts.timeScale.borderColor, timeVisible: false }
         });
         const isSplitUs = !!(state.currentStock && isUsStockSafe(state.currentStock));
         const isSplitCrypto = !!(state.currentStock && (state.currentStock.isCrypto || String(state.currentStock.code || '').toUpperCase().startsWith('KRW-')));

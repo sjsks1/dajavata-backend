@@ -2889,6 +2889,11 @@
         const box = document.getElementById('cs-chart-canvas-box');
         if (!box) return;
         let tip = document.getElementById('cfs-sig-hover-tip');
+        // [v243 Z22] Suppress raw-price signal hover tooltip during dimensionless Ratio Mode (A/B)
+        if (window.ChartWorkspacePro && typeof window.ChartWorkspacePro.isRatioMode === 'function' && window.ChartWorkspacePro.isRatioMode()) {
+            if (tip) tip.style.display = 'none';
+            return;
+        }
         const V = window.ChartFormulaVault;
         if (timeVal == null || !V || !state.candles.length) {
             if (tip) tip.style.display = 'none';
@@ -4729,8 +4734,12 @@
             const res = state.results.get(f.id);
             if (f.kind === 'signal') {
                 const hits = res && res.ok && Array.isArray(res.indices) ? res.indices.length : 0;
-                const lastHit = hits > 0 ? state.candles[res.indices[hits - 1]] : null;
-                return `${f.name} [${f.side === 'sell' ? '매도신호' : '매수신호'}]: 총 ${hits}회 포착${lastHit ? ` (최근 ${fmtAxisDate(lastHit.time, isIntradayTf(state.tf))})` : ''}`;
+                const lastIdxHit = hits > 0 ? res.indices[hits - 1] : -1;
+                const lastHit = lastIdxHit >= 0 ? state.candles[lastIdxHit] : null;
+                // [v243 Z22] Mask real date in PNG KPI #4 during Blind Replay
+                const isBlindSum = !!(document.body && document.body.classList.contains('tv2-replay-blind'));
+                const lastHitLabel = lastHit ? (isBlindSum ? `Bar #${lastIdxHit + 1}` : fmtAxisDate(lastHit.time, isIntradayTf(state.tf))) : '';
+                return `${f.name} [${f.side === 'sell' ? '매도신호' : '매수신호'}]: 총 ${hits}회 포착${lastHit ? ` (최근 ${lastHitLabel})` : ''}`;
             }
             if (f.kind === 'shading') {
                 return `${f.name} [강세/약세 배경음영]`;

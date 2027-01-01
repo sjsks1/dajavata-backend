@@ -126,6 +126,20 @@
                 }
             }));
         }
+        // [v243 Z11] Hydrate split quant_hub_calendar.json on-demand for Routine Desk (0KB added to Main Home)
+        const _curQhSuite = window._dajavataQuantHubCache || memCache.quantHub;
+        if (!(_curQhSuite && _curQhSuite.calendar && _curQhSuite.calendar.months && Object.keys(_curQhSuite.calendar.months).length > 0)) {
+            jobs.push(fetchJsonSafe(`data/quant_hub_calendar.json?t=${cb}`, 5500).then(calD => {
+                if (calD && calD.calendar) {
+                    const baseQh = window._dajavataQuantHubCache || memCache.quantHub || {};
+                    const merged = (typeof window.dajavataMergeQuantSlices === 'function')
+                        ? window.dajavataMergeQuantSlices(baseQh, calD)
+                        : Object.assign({}, baseQh, { calendar: calD.calendar });
+                    memCache.quantHub = merged;
+                    window._dajavataQuantHubCache = merged;
+                }
+            }));
+        }
         if (!memCache.dailyBriefing) {
             jobs.push(fetchJsonSafe(`data/daily_briefing.json?t=${cb}`, 5000).then(d => { if (d) memCache.dailyBriefing = d; }));
         }

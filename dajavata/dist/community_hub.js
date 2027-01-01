@@ -3782,7 +3782,8 @@
         const applySnapshotPayload = (data, isLiveBackend = false, opts = {}) => {
             if (!data || !data.ok) return false;
             const isWarmingPayload = data.warming === true;
-            const forceApply = !!(opts && opts.force);
+            // [v243 Z14] Never allow manual force flag to bypass monotonicity when Render returns a stale warming seed
+            const forceApply = !!(opts && opts.force) && !isWarmingPayload;
             const incomingMs = parseSnapshotEpochMs(data.updated_at);
             const currentMs = parseSnapshotEpochMs(homeState.indicesUpdatedAt);
             // [v240.1] Race-condition shield: never let a late static/stale snapshot clobber newer live indices or themes
@@ -3981,7 +3982,7 @@
                         } catch (e) {}
                     }
                 }
-                const updated = applySnapshotPayload(data, !isWarmingSeed, { force: !!forceFetch });
+                const updated = applySnapshotPayload(data, !isWarmingSeed, { force: !!forceFetch && !isWarmingSeed });
                 const box = document.getElementById('main-home-dashboard');
                 if (updated && isMainHomeVisible(box)) {
                     renderMainHomeDashboardSafe(!forceFetch);
@@ -4123,14 +4124,21 @@
                         fetchQ(`data/quant_hub_us.json?t=${cb}`, 3500)
                     ]);
                     const splitMerged = mergeSplit(krD, usD);
+                    const splitHasBothMkts = !!(splitMerged && splitMerged.rising && splitMerged.rising.kr && splitMerged.rising.us);
                     const splitHasMf = !!(splitMerged && splitMerged.money_flow && ((splitMerged.money_flow.mmf && splitMerged.money_flow.mmf.length) || (splitMerged.money_flow.krDepositSeries && splitMerged.money_flow.krDepositSeries.length)));
-                    if (splitMerged && isFreshKst(splitMerged.updated_at) && splitHasMf) {
+                    // [v243 Z12] Require BOTH kr & us slices before short-circuiting so a timed-out US fetch never poisons the session
+                    if (splitHasBothMkts && isFreshKst(splitMerged.updated_at) && splitHasMf) {
                         window._dajavataQuantHubCache = splitMerged;
                         return splitMerged;
                     }
-                    const localD = splitMerged || await fetchQ(`data/quant_hub_cache.json?t=${cb}`, 3500);
+                    if (splitMerged) {
+                        window._dajavataQuantHubCache = window.dajavataMergeQuantSlices(window._dajavataQuantHubCache, splitMerged);
+                    }
+                    const fullLocal = await fetchQ(`data/quant_hub_cache.json?t=${cb}`, 3500);
+                    const localD = fullLocal ? window.dajavataMergeQuantSlices(splitMerged, fullLocal) : splitMerged;
+                    const localHasBoth = !!(localD && localD.rising && localD.rising.kr && localD.rising.us);
                     const localHasMf = !!(localD && localD.money_flow && ((localD.money_flow.mmf && localD.money_flow.mmf.length) || (localD.money_flow.krDepositSeries && localD.money_flow.krDepositSeries.length)));
-                    if (localD && isFreshKst(localD.updated_at) && localHasMf) {
+                    if (localHasBoth && isFreshKst(localD.updated_at) && localHasMf) {
                         window._dajavataQuantHubCache = window.dajavataMergeQuantSlices(window._dajavataQuantHubCache, localD);
                         return window._dajavataQuantHubCache;
                     }
@@ -4140,7 +4148,9 @@
                     valid.sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
                     window._dajavataQuantHubCache = window.dajavataMergeQuantSlices(window._dajavataQuantHubCache, valid[0]);
                     return window._dajavataQuantHubCache;
-                })().catch(() => null);
+                })().catch(() => null).finally(() => {
+                    window._dajavataQuantHubPromise = null;
+                });
                 return window._dajavataQuantHubPromise;
             };
         }

@@ -1772,15 +1772,17 @@ body.light-theme .cs-mob-fs-title {
         box-shadow: 0 6px 20px rgba(15, 23, 42, 0.16);
     }
 
-    /* [v212 P2-2 & P3-1 / v229 P2-4 / v242 S34] Lift ALL floating toasts above mobile bottom nav & constrain to 360px/390px viewport */
+    /* [v212 P2-2 & P3-1 / v229 P2-4 / v242 S34 / v243 Z13] Lift ALL floating toasts above mobile bottom nav, clear inline translateX(-50%) so left half never clips off-screen */
     #dj-sw-update-toast,
     #dajavata-lazy-err-toast,
     #dajavata-toast,
     #dajavata-pro-toast,
-    #tw-trader-toast {
+    #tw-trader-toast,
+    #qhp-kimp-toast {
         bottom: calc(70px + env(safe-area-inset-bottom, 0px)) !important;
         left: 12px !important;
         right: 12px !important;
+        transform: none !important;
         max-width: calc(100vw - 24px) !important;
         flex-wrap: wrap !important;
         justify-content: center !important;

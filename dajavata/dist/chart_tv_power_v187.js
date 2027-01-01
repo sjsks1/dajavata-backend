@@ -783,16 +783,30 @@
                             if (mObj && Array.isArray(mObj.earnings)) mObj.earnings.forEach(pushEarnItem);
                         });
                     }
-                    (c.us_splits || []).forEach(it => {
+                    // [v243 Z19] Merge calendar.months[ym].splits alongside top-level us_splits so Nov-2026 & 2027-01+ splits render
+                    const seenSplitKey = new Set();
+                    const pushSplitItem = (it) => {
                         if (!it || !it.date || !it.symbol) return;
-                        pushCodeEvent(it.symbol, {
-                            date: String(it.date).slice(0, 10),
+                        const dt = String(it.date).slice(0, 10);
+                        const sym = String(it.symbol).trim().toUpperCase();
+                        const sk = `${dt}|${sym}`;
+                        if (seenSplitKey.has(sk)) return;
+                        seenSplitKey.add(sk);
+                        pushCodeEvent(sym, {
+                            date: dt,
                             kind: 'split',
                             badge: 'S',
                             title: `주식 분할 (${it.numerator}:${it.denominator})`,
-                            detail: `${it.name || it.symbol} 액면분할/병합`,
+                            detail: `${it.name || sym} 액면분할/병합`,
                         });
-                    });
+                    };
+                    (c.us_splits || []).forEach(pushSplitItem);
+                    if (c.months && typeof c.months === 'object') {
+                        Object.keys(c.months).sort().forEach(ym => {
+                            const mObj = c.months[ym];
+                            if (mObj && Array.isArray(mObj.splits)) mObj.splits.forEach(pushSplitItem);
+                        });
+                    }
                     const highMacroRe = /(FOMC|Fed Interest Rate|Federal Funds|CPI\b|Core CPI|PCE Price|Nonfarm Payroll|Non-Farm|GDP\b|Unemployment Rate)/i;
                     const noisySubMacroRe = /(\bn\.s\.a\b|\bs\.a\b|Cleveland\s+CPI|Index\b|Median\s+CPI|Trimmed\s+Mean|Atlanta\s+Fed|GDPNow)/i;
                     const seenMacroDate = new Set();
@@ -1838,6 +1852,8 @@
         const st = getScannerState();
         if (!st || !st.chartInstance || !st.candlestickSeries || !getActiveStockMeta(st)) return false;
         if (st.replayMode) return false;
+        // [v243 Z20] Block Y-axis alert handles during Random Blind Drill blindPrep
+        if (document.body && document.body.classList.contains('tv2-replay-blind')) return false;
         if (window.ChartWorkspacePro && typeof window.ChartWorkspacePro.isRatioMode === 'function' && window.ChartWorkspacePro.isRatioMode()) return false;
         return true;
     }
@@ -2087,6 +2103,7 @@
         window.addEventListener('dajavata:blind-changed', () => {
             hideEventTooltip(true);
             if (state.eventsEnabled) scheduleEventRender();
+            scheduleAlertHandlesRender();
             scheduleSessionBreaksRender();
             if (state.gaugeOpen) openOrRefreshGaugeModal(false);
             if (state.seasonalsOpen) {

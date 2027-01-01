@@ -744,7 +744,8 @@
         const revSet = new Set();
         if (state.onlyRevFundCombo) {
             (Array.isArray(d && d.kimp_rows) ? d.kimp_rows : []).forEach(kr => {
-                const kp = getEffectiveKimpVal(kr);
+                // [v243 Z15] Always use gross kimp (consistent with Top-3 Reverse Kimchi Carry Strip) so Net Kimp fee never misclassifies positive kimp as reverse
+                const kp = getGrossKimpVal(kr);
                 if (kr && kr.symbol && Number.isFinite(kp) && kp < 0) revSet.add(String(kr.symbol).toUpperCase());
             });
         }
@@ -1088,6 +1089,9 @@
                 wrap.innerHTML = nextStripHtml.trim();
                 const nextEl = wrap.firstElementChild;
                 if (nextEl) oldStrip.replaceWith(nextEl);
+            } else {
+                // [v243 Z15] Remove stale reverse-kimp strip when live ticks eliminate all reverse-kimp opportunities
+                oldStrip.remove();
             }
         }
         if (state.subTab === 'kimp') {

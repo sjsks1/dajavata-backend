@@ -139,7 +139,10 @@ def fetch_yahoo_index_canonical(
                     if day_shift >= 86400:
                         cand_s0 = sess_start - int(day_shift)
                         cand_s1 = sess_end - int(day_shift)
-                        if cand_s0 - 600 <= pts_pair[0][0] <= cand_s1 + 600:
+                        if (
+                            cand_s0 - 600 <= pts_pair[0][0] <= cand_s1 + 600
+                            and cand_s0 - 600 <= pts_pair[-1][0] <= cand_s1 + 600
+                        ):
                             sess_start, sess_end = cand_s0, cand_s1
                         else:
                             sess_start = pts_pair[0][0]
@@ -154,7 +157,10 @@ def fetch_yahoo_index_canonical(
                     if day_shift >= 86400:
                         cand_s0 = sess_start + int(day_shift)
                         cand_s1 = sess_end + int(day_shift)
-                        if cand_s0 - 600 <= pts_pair[0][0] <= cand_s1 + 600:
+                        if (
+                            cand_s0 - 600 <= pts_pair[0][0] <= cand_s1 + 600
+                            and cand_s0 - 600 <= pts_pair[-1][0] <= cand_s1 + 600
+                        ):
                             sess_start, sess_end = cand_s0, cand_s1
                         else:
                             sess_start = pts_pair[0][0]

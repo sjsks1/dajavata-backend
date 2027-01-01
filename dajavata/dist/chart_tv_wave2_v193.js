@@ -2853,9 +2853,9 @@
     }
 
     function openMultiCmpModal(seedCodes) {
-        // [v237 R15] Block 4-stock compare modal during Blind Replay so hidden symbol/dates never leak
+        // [v237 R15 / v243 Z21] Block 4-stock compare modal during Blind Replay using local showToast
         if (document.body && document.body.classList.contains('tv2-replay-blind')) {
-            if (typeof window.showToast === 'function') window.showToast('🙈 블라인드 리플레이 중에는 4종 비교를 열 수 없습니다.');
+            showToast('🙈 블라인드 리플레이 중에는 4종 비교를 열 수 없습니다.');
             return;
         }
         state.multiCmpOpen = true;

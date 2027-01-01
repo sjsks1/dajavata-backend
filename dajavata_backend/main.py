@@ -3080,18 +3080,25 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
                                         dt_day = datetime.datetime.fromtimestamp(pairs[0][0], _kr_tz)
                                         s0 = int(dt_day.replace(hour=9, minute=0, second=0, microsecond=0).timestamp())
                                         s1 = int(dt_day.replace(hour=15, minute=30, second=0, microsecond=0).timestamp())
-                                        if len(pairs) > 16:
-                                            idxs = [round(i * (len(pairs) - 1) / 15) for i in range(16)]
-                                            seen_i = []
-                                            for ix in idxs:
-                                                if not seen_i or ix != seen_i[-1]:
-                                                    seen_i.append(ix)
-                                            pairs = [pairs[ix] for ix in seen_i]
-                                        merged_kr["series"] = [p[1] for p in pairs]
-                                        merged_kr["seriesTs"] = [p[0] for p in pairs]
-                                        merged_kr["sessionStart"] = s0
-                                        merged_kr["sessionEnd"] = s1
-                                        _kr_still_prior = False
+                                        # [v243 Z17] Reject lagging prior-session Naver intraday chart on new KRX open
+                                        _chart_day = dt_day.strftime("%Y-%m-%d")
+                                        _chart_is_prior = bool(
+                                            (_n_day and _chart_day < _n_day)
+                                            or (_kmstat_chk == "OPEN" and int(now_ts) > s1)
+                                        )
+                                        if not _chart_is_prior:
+                                            if len(pairs) > 16:
+                                                idxs = [round(i * (len(pairs) - 1) / 15) for i in range(16)]
+                                                seen_i = []
+                                                for ix in idxs:
+                                                    if not seen_i or ix != seen_i[-1]:
+                                                        seen_i.append(ix)
+                                                pairs = [pairs[ix] for ix in seen_i]
+                                            merged_kr["series"] = [p[1] for p in pairs]
+                                            merged_kr["seriesTs"] = [p[0] for p in pairs]
+                                            merged_kr["sessionStart"] = s0
+                                            merged_kr["sessionEnd"] = s1
+                                            _kr_still_prior = False
                             except Exception:
                                 pass
                         # [v228.1 / v242 S13] Keep KR sparkline terminal point & timestamp synced ONLY when curve belongs to same session
@@ -3119,6 +3126,8 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
                     fx_obj = dict(indices_out.get("USDKRW") or {})
                     fx_obj.update(fx_live)
                     if isinstance(fx_obj.get("series"), list) and fx_obj["series"]:
+                        # [v243 Z31] Copy series list before updating terminal price so shared cache list is never mutated in-place
+                        fx_obj["series"] = list(fx_obj["series"])
                         fx_obj["series"][-1] = fx_live["price"]
                     indices_out["USDKRW"] = fx_obj
             except Exception:

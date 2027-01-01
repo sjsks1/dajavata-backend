@@ -242,6 +242,8 @@ def _build_context_payload(
         },
         "market": {
             "market": market_data.get("market"),
+            "asset_type": market_data.get("asset_type"),
+            "currency": market_data.get("currency"),
             "latest_trading_date": market_data.get("latest_trading_date"),
             "trading_days_count": market_data.get("trading_days_count"),
             "is_recent_ipo": market_data.get("is_recent_ipo"),
@@ -257,6 +259,11 @@ def _build_context_payload(
             "news": market_data.get("news", [])[:10],
             "naver_financials": market_data.get("naver_financials", {}),
             "themes_and_peers": market_data.get("themes_and_peers", {}),
+            **(
+                {"crypto_desk_snapshot": market_data["crypto_desk_snapshot"]}
+                if market_data.get("crypto_desk_snapshot")
+                else {}
+            ),
         },
     }
     if ict_summary:
@@ -287,6 +294,9 @@ def _build_context_payload(
                 "alphatrend_pack": ("alphatrend_pack",),
                 "kernel_bands": ("kernel_bands",),
                 "compare_timemachine": ("compare_overlay", "timemachine"),
+                "v3_ai_pack": ("v3_ai_pack",),
+                "v2_orderflow_regime": ("v2_orderflow_regime",),
+                "scorecard_5axis_oos": ("five_axis_scorecard",),
             }
             keep_keys = {
                 "bullish_signals",
@@ -297,6 +307,9 @@ def _build_context_payload(
                 "smc_structure",
                 "supertrend_squeeze",
                 "vrvp",
+                "v3_ai_pack",
+                "v2_orderflow_regime",
+                "five_axis_scorecard",
             }
             for ck in sel_charts:
                 keep_keys.update(chart_to_ql_keys.get(ck, ()))

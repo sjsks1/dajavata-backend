@@ -5322,11 +5322,49 @@
                         // [v241 UP241-05 / v242 S02+S27] 4-Light Pre-Trade Guardrail Gate (reads actual lockup_schedule schema & clears after reset)
                         const curSymUp = String(selectedStockCode || (isHandoffActive && initialParams && initialParams.code) || '').trim().toUpperCase();
                         let catHit = null;
+                        let catCachePending = false;
                         if (curSymUp) {
                             const todayIso = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
                             const tMs = Date.parse(todayIso + 'T00:00:00Z');
+                            const isUsSym = !curSymUp.startsWith('KRW-') && (typeof window.dajavataIsUsStock === 'function' ? window.dajavataIsUsStock(curSymUp) : (currentAsset === 'us'));
+                            const isKrSym = !curSymUp.startsWith('KRW-') && !isUsSym;
                             const mn = window._dajavataMarketNoteCache;
                             const lkNode = mn && (mn.lockup_schedule || mn.lockup);
+                            const calObj = window._dajavataQuantHubCache && window._dajavataQuantHubCache.calendar;
+                            const hasCalMonths = !!(calObj && calObj.months && Object.keys(calObj.months).length > 0);
+                            // [v243 Z26] Lazily hydrate lockup / calendar caches on direct Trader Calc entry so guardrail never stays stuck or false-green
+                            if (isKrSym && !lkNode) {
+                                catCachePending = true;
+                                if (!window._twMnHydrating) {
+                                    window._twMnHydrating = true;
+                                    const mnJob = (window.DajavataMarketNoteBus && typeof window.DajavataMarketNoteBus.getOrFetch === 'function')
+                                        ? window.DajavataMarketNoteBus.getOrFetch(5500)
+                                        : fetch(`data/market_note_cache.json?t=${Math.floor(Date.now() / 120000)}`, { cache: 'no-cache' }).then(r => (r.ok ? r.json() : null)).catch(() => null);
+                                    Promise.resolve(mnJob).then(d => {
+                                        if (d && typeof d === 'object') window._dajavataMarketNoteCache = d;
+                                    }).catch(() => {}).finally(() => {
+                                        window._twMnHydrating = false;
+                                        if (document.getElementById('tw-guardrail-4light')) { try { recalc(); } catch (e) {} }
+                                    });
+                                }
+                            } else if (isUsSym && !hasCalMonths) {
+                                catCachePending = true;
+                                if (!window._twCalHydrating) {
+                                    window._twCalHydrating = true;
+                                    fetch(`data/quant_hub_calendar.json?t=${Math.floor(Date.now() / 120000)}`, { cache: 'no-cache' })
+                                        .then(r => (r.ok ? r.json() : null))
+                                        .then(calD => {
+                                            if (calD && calD.calendar) {
+                                                window._dajavataQuantHubCache = (typeof window.dajavataMergeQuantSlices === 'function')
+                                                    ? window.dajavataMergeQuantSlices(window._dajavataQuantHubCache, calD)
+                                                    : Object.assign({}, window._dajavataQuantHubCache || {}, { calendar: calD.calendar });
+                                            }
+                                        }).catch(() => {}).finally(() => {
+                                            window._twCalHydrating = false;
+                                            if (document.getElementById('tw-guardrail-4light')) { try { recalc(); } catch (e) {} }
+                                        });
+                                }
+                            }
                             if (lkNode) {
                                 const lkAll = []
                                     .concat(Array.isArray(lkNode.items) ? lkNode.items : [])
@@ -5342,8 +5380,7 @@
                                     }
                                 }
                             }
-                            if (!catHit && window._dajavataQuantHubCache && window._dajavataQuantHubCache.calendar) {
-                                const calObj = window._dajavataQuantHubCache.calendar;
+                            if (!catHit && calObj) {
                                 const earnPool = Array.isArray(calObj.us_earnings) ? calObj.us_earnings.slice() : [];
                                 if (calObj.months && typeof calObj.months === 'object') {
                                     Object.values(calObj.months).forEach(m => {
@@ -5365,18 +5402,18 @@
                             { lbl: '일일 한도', ok: !dailyBreached, txt: dailyBreached ? '초과' : '안전' },
                             { lbl: '계좌 Heat', ok: !heatWarn, txt: heatWarn ? `${nextHeatPct.toFixed(1)}%` : '적정' },
                             { lbl: '연패 틸트', ok: ht.curLossStreak < 2, txt: ht.curLossStreak >= 2 ? `${ht.curLossStreak}연패` : '정상' },
-                            { lbl: 'D-14 일정', ok: !catHit, txt: catHit || '특이없음' }
+                            { lbl: 'D-14 일정', ok: !catHit, pending: (!catHit && catCachePending), txt: catHit || (catCachePending ? '확인중' : '특이없음') }
                         ];
                         const warnCount = gLights.filter(g => !g.ok).length;
                         const defHalfR = Number(Math.max(0.1, (ht.defaultRiskPercent || 1) * 0.5).toFixed(2));
                         htmlParts.push(`
                             <div id="tw-guardrail-4light" style="margin:8px 0;padding:8px 10px;border-radius:8px;border:1px solid ${warnCount > 0 ? 'rgba(245,158,11,0.38)' : 'rgba(16,185,129,0.28)'};background:${warnCount > 0 ? 'rgba(245,158,11,0.08)' : 'rgba(16,185,129,0.06)'};font-size:11.5px;">
                                 <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:6px;">
-                                    <strong>🚦 진입 전 4-신호등 가드레일 (${warnCount === 0 ? '전 항목 통과' : `주의 ${warnCount}건`})</strong>
+                                    <strong>🚦 진입 전 4-신호등 가드레일 (${warnCount === 0 ? (catCachePending ? '일정 확인중' : '전 항목 통과') : `주의 ${warnCount}건`})</strong>
                                     ${warnCount > 0 ? `<button type="button" class="tw-btn tw-btn-secondary tw-btn-sm" id="btn-guardrail-half-r" data-half-r="${defHalfR}" style="padding:2px 8px;font-size:11px;">🛡️ 0.5R 방어 사이징 (${defHalfR}%)</button>` : ''}
                                 </div>
                                 <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;">
-                                    ${gLights.map(g => `<div style="display:flex;justify-content:space-between;padding:3px 7px;border-radius:6px;background:rgba(148,163,184,0.09);"><span>${g.ok ? '🟢' : '🟠'} ${g.lbl}</span><strong>${escTwHtml(g.txt)}</strong></div>`).join('')}
+                                    ${gLights.map(g => `<div style="display:flex;justify-content:space-between;padding:3px 7px;border-radius:6px;background:rgba(148,163,184,0.09);"><span>${g.pending ? '⏳' : (g.ok ? '🟢' : '🟠')} ${g.lbl}</span><strong>${escTwHtml(g.txt)}</strong></div>`).join('')}
                                 </div>
                             </div>
                         `);

@@ -1399,6 +1399,8 @@ document.addEventListener('DOMContentLoaded', () => {
                     }
                 } catch (e) {}
             }
+            // [v243 Z12] Clear failed promise so transient network errors can retry later in session
+            themeDetailsStorePromise = null;
             return null;
         })();
         return themeDetailsStorePromise;
@@ -7899,24 +7901,34 @@ document.addEventListener('DOMContentLoaded', () => {
             });
         }
 
-        // 일봉 캔들의 외인소진율/거래량 기반 폴백 수급 표 (미국주식은 $ 기반 일별 시세·거래량 추이로 깔끔 렌더링)
+        // [v243 Z27] 일봉 캔들 폴백 표 (미국주식·업비트 원화 코인 모두 OHLCV 추이 + 소수 정밀도 지원)
         function renderChartFallbackFlowsIfNeeded(candles) {
             const tbodyEl = document.getElementById('sb-flow-tbody');
             if (!tbodyEl || tbodyEl.getAttribute('data-loaded') === 'true') return;
-            const isUs = !!(activeStock && window.dajavataIsUsStock(activeStock));
+            const codeUp = String((activeStock && activeStock.code) || '').trim().toUpperCase();
+            const isCryptoKrw = codeUp.startsWith('KRW-');
+            const isUs = !isCryptoKrw && !!(activeStock && window.dajavataIsUsStock(activeStock));
             const tableEl = tbodyEl.closest('table');
             const theadRow = tableEl && tableEl.querySelector('thead tr');
             const recent = candles.slice(-6).reverse();
             const fmtInt = (n) => new Intl.NumberFormat('ko-KR').format(Math.round(n || 0));
-            const fmtUsd = (n) => `$${Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+            const fmtPx = (n) => {
+                if (typeof window.dajavataFormatAssetPrice === 'function') {
+                    return window.dajavataFormatAssetPrice(n, { code: codeUp, isUs, isCryptoKrw });
+                }
+                return isUs
+                    ? `$${Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                    : `${fmtInt(n)}원`;
+            };
 
-            if (isUs) {
+            if (isUs || isCryptoKrw) {
+                const unitLbl = isUs ? '$' : '원';
                 if (theadRow) {
-                    theadRow.innerHTML = '<th>일자</th><th>종가 ($)</th><th>등락률</th><th>시가 ($)</th><th>고가 ($)</th><th>저가 ($)</th><th>거래량</th>';
+                    theadRow.innerHTML = `<th>일자</th><th>종가 (${unitLbl})</th><th>등락률</th><th>시가 (${unitLbl})</th><th>고가 (${unitLbl})</th><th>저가 (${unitLbl})</th><th>거래량</th>`;
                 }
                 const flowBadge = document.getElementById('sb-flow-summary-badge');
                 if (flowBadge) {
-                    flowBadge.textContent = '미국주식 일별 시세·거래량 추이';
+                    flowBadge.textContent = isCryptoKrw ? '업비트 원화 일별 시세·거래량 추이' : '미국주식 일별 시세·거래량 추이';
                     flowBadge.style.color = '';
                     flowBadge.classList.remove('sb-flow-neutral', 'sb-flow-both', 'sb-flow-frn', 'sb-flow-org', 'sb-flow-sell');
                     flowBadge.classList.add('sb-flow-frn');
@@ -7930,11 +7942,11 @@ document.addEventListener('DOMContentLoaded', () => {
                     return `
                         <tr>
                             <td>${dtFmt}</td>
-                            <td style="color:#fff; font-weight:700;">${fmtUsd(c.close)}</td>
+                            <td style="color:#fff; font-weight:700;">${fmtPx(c.close)}</td>
                             <td><span class="${chgCls}" style="font-weight:700;">${chgSign}${chgPct.toFixed(2)}%</span></td>
-                            <td>${fmtUsd(c.open)}</td>
-                            <td style="color:#f87171;">${fmtUsd(c.high)}</td>
-                            <td style="color:#60a5fa;">${fmtUsd(c.low)}</td>
+                            <td>${fmtPx(c.open)}</td>
+                            <td style="color:#f87171;">${fmtPx(c.high)}</td>
+                            <td style="color:#60a5fa;">${fmtPx(c.low)}</td>
                             <td>${fmtInt(c.volume)}</td>
                         </tr>
                     `;
@@ -7953,7 +7965,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 return `
                     <tr>
                         <td>${dtFmt}</td>
-                        <td style="color:#fff; font-weight:700;">${fmtInt(c.close)}원</td>
+                        <td style="color:#fff; font-weight:700;">${fmtPx(c.close)}</td>
                         <td>${frnDiffStr}</td>
                         <td style="color:#94a3b8;">집계중</td>
                         <td style="color:#94a3b8;">집계중</td>

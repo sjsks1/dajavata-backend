@@ -156,18 +156,25 @@ def overlay_naver_kr_index(idx_code, existing=None):
                     dt_day = datetime.datetime.fromtimestamp(pairs[0][0], KST)
                     s0 = int(dt_day.replace(hour=9, minute=0, second=0, microsecond=0).timestamp())
                     s1 = int(dt_day.replace(hour=15, minute=30, second=0, microsecond=0).timestamp())
-                    if len(pairs) > 16:
-                        idxs = [round(i * (len(pairs) - 1) / 15) for i in range(16)]
-                        seen_i = []
-                        for ix in idxs:
-                            if not seen_i or ix != seen_i[-1]:
-                                seen_i.append(ix)
-                        pairs = [pairs[ix] for ix in seen_i]
-                    cur_obj["series"] = [p[1] for p in pairs]
-                    cur_obj["seriesTs"] = [p[0] for p in pairs]
-                    cur_obj["sessionStart"] = s0
-                    cur_obj["sessionEnd"] = s1
-                    _still_prior_day = False
+                    # [v243 Z17] Reject lagging prior-session Naver intraday chart on new KRX open
+                    _chart_day = dt_day.strftime("%Y-%m-%d")
+                    _chart_is_prior = bool(
+                        (_naver_day and _chart_day < _naver_day)
+                        or (_mstat_chk == "OPEN" and _now_ep_chk > s1)
+                    )
+                    if not _chart_is_prior:
+                        if len(pairs) > 16:
+                            idxs = [round(i * (len(pairs) - 1) / 15) for i in range(16)]
+                            seen_i = []
+                            for ix in idxs:
+                                if not seen_i or ix != seen_i[-1]:
+                                    seen_i.append(ix)
+                            pairs = [pairs[ix] for ix in seen_i]
+                        cur_obj["series"] = [p[1] for p in pairs]
+                        cur_obj["seriesTs"] = [p[0] for p in pairs]
+                        cur_obj["sessionStart"] = s0
+                        cur_obj["sessionEnd"] = s1
+                        _still_prior_day = False
         except Exception:
             pass
 

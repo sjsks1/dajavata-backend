@@ -167,6 +167,8 @@
     // CS-01: Multi-Tab Strip & 4-Color Priority Flags
     // =========================================================================
     function syncActiveStockIntoTabs(stock) {
+        // [v243 Z08] Never persist secret blind drill stock into user's localStorage tab list
+        if (document.body && document.body.classList.contains('tv2-replay-blind')) return;
         const ux = getUx();
         if (!ux || !stock || !stock.code) return;
         const code = String(stock.code).trim().toUpperCase();
@@ -201,6 +203,12 @@
         }
         const ux = getUx();
         if (!ux) return;
+        // [v243 Z08] Keep multi-tab strip blind-safe across theme toggles / re-renders
+        if (document.body && document.body.classList.contains('tv2-replay-blind')) {
+            strip.style.display = 'flex';
+            strip.innerHTML = `<div class="cwp-tab-chip active" role="tab" aria-selected="true" title="블라인드 리플레이 훈련 중"><span>🙈 자산 A (블라인드)</span></div>`;
+            return;
+        }
         const tabs = ux.getTabs();
         const st = getScannerState();
         const activeCode = String((st && st.currentStock && st.currentStock.code) || (st && st.selectedStockCode) || '').trim().toUpperCase();
@@ -851,18 +859,19 @@
     }
 
     // Ratio Expression Candles (A / B)
-    function normDateKey(rawTime) {
+    function normDateKey(rawTime, tzOffsetMs = 9 * 3600000) {
         if (typeof rawTime === 'number') return String(rawTime);
         if (rawTime && typeof rawTime === 'object' && rawTime.year) {
             return `${rawTime.year}-${String(rawTime.month).padStart(2, '0')}-${String(rawTime.day).padStart(2, '0')}`;
         }
         const s = String(rawTime || '').trim();
-        // [v178 B-04] Normalize 14-digit KST intraday localDateTime to UTC epoch seconds so intraday A/B matches
-        if (/^\d{14}$/.test(s)) {
+        // [v178 B-04 / v243 Z02] Normalize 12- or 14-digit intraday localDateTime using authoritative TZ offset (KST -9h vs US UTC 0)
+        if (/^\d{12,14}$/.test(s)) {
+            const p = s.padEnd(14, '0');
             const ms = Date.UTC(
-                Number(s.slice(0, 4)), Number(s.slice(4, 6)) - 1, Number(s.slice(6, 8)),
-                Number(s.slice(8, 10)), Number(s.slice(10, 12)), Number(s.slice(12, 14))
-            ) - 9 * 3600000;
+                Number(p.slice(0, 4)), Number(p.slice(4, 6)) - 1, Number(p.slice(6, 8)),
+                Number(p.slice(8, 10)), Number(p.slice(10, 12)), Number(p.slice(12, 14))
+            ) - tzOffsetMs;
             if (Number.isFinite(ms)) return String(Math.floor(ms / 1000));
         }
         if (/^\d{8}$/.test(s)) return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
@@ -893,6 +902,8 @@
             syncUpbitCandleWs();
             try { requestAnimationFrame(() => { if (window.ChartScanner && typeof window.ChartScanner.redrawDrawings === 'function') window.ChartScanner.redrawDrawings(); }); } catch (e) {}
         }
+        // [v243 Z03] Notify Right Dock & observers AFTER ws.ratioActive transitions to false
+        try { window.dispatchEvent(new CustomEvent('dajavata:ratio-mode-changed', { detail: { active: false } })); } catch (e) {}
     }
 
     function applyRatioModeFromCompare(detail) {
@@ -909,10 +920,19 @@
         }
 
         st._cwpLastCompareRaw = cmpRaw;
+        if (detail && detail.localDateTimeTz !== undefined) st._cwpLastCompareTz = detail.localDateTimeTz;
+        if (detail && detail.isCompareOverseas !== undefined) st._cwpLastCompareOv = !!detail.isCompareOverseas;
+        const _cmpTz = String((detail && detail.localDateTimeTz) || st._cwpLastCompareTz || '').toUpperCase();
+        const _cmpIsOv = (detail && detail.isCompareOverseas !== undefined)
+            ? !!detail.isCompareOverseas
+            : (st._cwpLastCompareOv !== undefined
+                ? !!st._cwpLastCompareOv
+                : (typeof window.dajavataIsUsStock === 'function' ? window.dajavataIsUsStock(cmpSym) : false));
+        const _cmpTzOffMs = (_cmpTz === 'KST') ? (9 * 3600000) : (_cmpIsOv ? 0 : (9 * 3600000));
         const mapB = new Map();
         cmpRaw.forEach(item => {
             if (!item) return;
-            const k = normDateKey(item.localDateTime || item.localDate || item.time || item.date);
+            const k = normDateKey(item.localDateTime || item.localDate || item.time || item.date, _cmpTzOffMs);
             const o = Number(item.openPrice ?? item.open ?? item.closePrice ?? item.close);
             const h = Number(item.highPrice ?? item.high ?? o);
             const l = Number(item.lowPrice ?? item.low ?? o);
@@ -969,6 +989,8 @@
 
         applyChartTypeAndColors();
         try { requestAnimationFrame(() => { if (window.ChartScanner && typeof window.ChartScanner.redrawDrawings === 'function') window.ChartScanner.redrawDrawings(); }); } catch (e) {}
+        // [v243 Z03] Notify Right Dock & observers AFTER ws.ratioActive transitions to true
+        try { window.dispatchEvent(new CustomEvent('dajavata:ratio-mode-changed', { detail: { active: true, label: ws.ratioLabel } })); } catch (e) {}
 
         // Render ratio banner above legend bar
         const anchor = document.getElementById('cs-compare-duel-bar') || document.getElementById('cs-chart-legend-bar');
@@ -2947,7 +2969,12 @@
         });
         window.addEventListener('dajavata:theme-changed', () => {
             applyOledChartBg();
+            renderTabStrip();
             if (typeof scheduleVisibleHLDraw === 'function') scheduleVisibleHLDraw();
+        });
+        // [v243 Z08] Immediately mask/unmask Multi-Tab Strip when entering or exiting Blind Replay
+        window.addEventListener('dajavata:blind-changed', () => {
+            renderTabStrip();
         });
         window.addEventListener('dajavata:price-scale-changed', (ev) => {
             const det = (ev && ev.detail) || {};

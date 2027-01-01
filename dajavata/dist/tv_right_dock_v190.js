@@ -475,7 +475,7 @@
             ? enrichedAlerts.slice(0, 20).map(({ a, dist }) => {
                 const isImminent = dist != null && Math.abs(dist) <= 2.5;
                 const distHtml = dist != null
-                    ? `<span class="tvd-badge ${isImminent ? 'is-hit' : 'is-wait'}" style="margin-left:4px;${isImminent ? 'background:rgba(245,158,11,0.22);color:#f59e0b;' : ''}">${isImminent ? '🔥 ' : ''}${dist >= 0 ? '+' : ''}${dist.toFixed(1)}%${isImminent ? ' 임박' : ''}</span>`
+                    ? `<span class="tvd-badge ${isImminent ? 'is-hit tvd-al-imminent' : 'is-wait'}" style="margin-left:4px;">${isImminent ? '🔥 ' : ''}${dist >= 0 ? '+' : ''}${dist.toFixed(1)}%${isImminent ? ' 임박' : ''}</span>`
                     : '';
                 return `
                 <div class="tvd-alert-row ${a.triggered ? 'is-hit' : ''}">
@@ -1127,9 +1127,11 @@
                 const px = Number(btn.getAttribute('data-tvd-magnet-hline'));
                 const lbl = btn.getAttribute('data-tvd-magnet-lbl') || '합류 레벨';
                 if (Number.isFinite(px) && px > 0 && window.ChartScanner && typeof window.ChartScanner.addHorizontalLevel === 'function') {
-                    window.ChartScanner.addHorizontalLevel(px, lbl);
-                    btn.textContent = '✓ 추가됨';
-                    setTimeout(() => { btn.textContent = '➖ 선'; }, 1400);
+                    // [v243 Z23] Only mark button added when addHorizontalLevel actually succeeds
+                    if (window.ChartScanner.addHorizontalLevel(px, lbl) !== false) {
+                        btn.textContent = '✓ 추가됨';
+                        setTimeout(() => { btn.textContent = '➖ 선'; }, 1400);
+                    }
                 }
             });
         });
@@ -1509,9 +1511,22 @@
         window.addEventListener('dajavata:watchlist-changed', () => refreshIfOpen(['watch', 'calendar']));
         window.addEventListener('dajavata:chart-rendered', onScannerChartSync);
         window.addEventListener('dajavata:scanner-chart-rendered', onScannerChartSync);
-        window.addEventListener('dajavata:replay-step', () => refreshIfOpen(['gauge']));
+        let _lastDockReplayActive = false;
+        window.addEventListener('dajavata:replay-step', () => {
+            // [v243 Z10] Refresh Alerts tab whenever non-blind replay mode transitions (false <-> true) without flickering every bar step
+            const _stRp = (window.ChartScanner && typeof window.ChartScanner.getState === 'function') ? window.ChartScanner.getState() : null;
+            const _nowRp = !!(_stRp && _stRp.replayMode);
+            if (_nowRp !== _lastDockReplayActive) {
+                _lastDockReplayActive = _nowRp;
+                refreshIfOpen(['gauge', 'alerts']);
+            } else {
+                refreshIfOpen(['gauge']);
+            }
+        });
         window.addEventListener('dajavata:blind-changed', () => refreshIfOpen(['watch', 'gauge', 'alerts', 'notes']));
         window.addEventListener('dajavata:compare-updated', () => refreshIfOpen(['gauge', 'alerts']));
+        // [v243 Z03] Refresh after ChartWorkspacePro finishes updating ws.ratioActive (fixes eager/lazy FIFO order race)
+        window.addEventListener('dajavata:ratio-mode-changed', () => refreshIfOpen(['gauge', 'alerts']));
         window.addEventListener('dajavata:ql-updated', () => refreshIfOpen(['gauge']));
         // [v234 B14] Vault v3 복원 즉시 우측 독 숨김 상태·배지·열린 패널 재동기화
         window.addEventListener('dajavata:vault-restored', () => {

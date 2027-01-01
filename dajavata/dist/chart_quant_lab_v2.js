@@ -1110,7 +1110,8 @@
         // [v226 U10 / v230 P1-11 + UP-7] Calendar-Anchored Immutable Multi-Session Untested Naked POC (nPOC)
         const nakedPocs = [];
         const tfStrTpo = String(state.tf || '1D');
-        const isIntraTpo = /^(?:\d+[mh]|minute\d*)$/i.test(tfStrTpo);
+        // [v243 Z04] Case-sensitive minute/hour check so Monthly '1M' is never misclassified as intraday
+        const isIntraTpo = /^(?:\d+[mhH]|minute\d*)$/.test(tfStrTpo);
         const isMultiHourTpo = /^(?:[2-9]\d*h|1[2-9]\d*m|240m|480m|minute(?:120|240|480))$/i.test(tfStrTpo);
         const isOneHourTpo = /^(?:1h|60m|minute60)$/i.test(tfStrTpo);
         const isWeeklyTpo = /^(?:1W|week|weekCandle)$/i.test(tfStrTpo);
