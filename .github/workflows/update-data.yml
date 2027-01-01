@@ -212,17 +212,15 @@ jobs:
 
           # [v233 A11/U08 / v242 S11] If origin/main advanced during pipeline run, stash ONLY generated PUBLIC_FILES,
           # reset cleanly to origin/main (zero 3-way rebase conflict on sitemap.xml/rss.xml & zero staged remote CMS leak),
-          # restore PUBLIC_FILES across all 3 data dirs, and re-run generate_seo_pages.py directly on top of origin/main.
+          # [v233 U08 / v242 S11 / v243 Z18] Cleanly replay PUBLIC_FILES on latest origin/main (never clobber remote briefing_archive.json or CMS posts, and recover from 2nd-window CMS push conflicts)
           PUBLIC_FILES="theme_cache.json all_stocks.json theme_details.json rrg_history.json market_indices_cache.json daily_briefing.json quant_hub_cache.json quant_hub_kr.json quant_hub_us.json quant_hub_calendar.json market_note_cache.json news_wire_cache.json news_ticker.json us_candles.json crypto_desk_cache.json"
-          git fetch origin main
-          REMOTE_SHA="$(git rev-parse origin/main)"
-          if [ "$REMOTE_SHA" != "${START_SHA:-}" ]; then
-            echo "::notice::origin/main advanced ($START_SHA -> $REMOTE_SHA) during pipeline run; rebasing cleanly on origin/main while preserving remote CMS"
+
+          replay_on_origin_main() {
             rm -rf /tmp/pipeline_out && mkdir -p /tmp/pipeline_out
             for f in $PUBLIC_FILES; do
               [ -f "dajavata/dist/data/$f" ] && cp "dajavata/dist/data/$f" "/tmp/pipeline_out/$f" || true
             done
-            [ -f "dajavata/dist/data/briefing_archive.json" ] && cp "dajavata/dist/data/briefing_archive.json" "/tmp/pipeline_out/briefing_archive.json" || true
+            git fetch origin main
             git reset --hard origin/main
             for f in $PUBLIC_FILES; do
               if [ -f "/tmp/pipeline_out/$f" ]; then
@@ -231,15 +229,37 @@ jobs:
                 cp "/tmp/pipeline_out/$f" "dajavata/dist/data/$f"
               fi
             done
-            if [ -f "/tmp/pipeline_out/briefing_archive.json" ]; then
-              cp "/tmp/pipeline_out/briefing_archive.json" "data/briefing_archive.json"
-              cp "/tmp/pipeline_out/briefing_archive.json" "dajavata_backend/data/briefing_archive.json"
-              cp "/tmp/pipeline_out/briefing_archive.json" "dajavata/dist/data/briefing_archive.json"
-            fi
             rm -rf /tmp/pipeline_out
             if [ "${SEO_OK:-0}" = "1" ]; then
               python dajavata_backend/generate_seo_pages.py || { echo "::error::Re-run generate_seo_pages.py failed after remote CMS sync"; exit 1; }
+              python -c "import pathlib, xml.etree.ElementTree as ET; dist = pathlib.Path('dajavata/dist'); [ET.fromstring((dist / xf).read_text(encoding='utf-8')) for xf in ('sitemap.xml', 'rss.xml') if (dist / xf).exists()]"
             fi
+          }
+
+          stage_pipeline_outputs() {
+            for f in $PUBLIC_FILES; do
+              [ -f "data/$f" ] && git add "data/$f" || true
+              [ -f "dajavata_backend/data/$f" ] && git add "dajavata_backend/data/$f" || true
+              [ -f "dajavata/dist/data/$f" ] && git add "dajavata/dist/data/$f" || true
+            done
+            if [ "${SEO_OK:-0}" = "1" ]; then
+              for bp in "data/briefing_archive.json" "dajavata_backend/data/briefing_archive.json" "dajavata/dist/data/briefing_archive.json"; do
+                [ -f "$bp" ] && git add "$bp" || true
+              done
+              [ -d "dajavata/dist/themes" ] && git add "dajavata/dist/themes" || true
+              [ -d "dajavata/dist/briefing" ] && git add "dajavata/dist/briefing" || true
+              [ -f "dajavata/dist/sitemap.xml" ] && git add "dajavata/dist/sitemap.xml" || true
+              [ -f "dajavata/dist/llms.txt" ] && git add "dajavata/dist/llms.txt" || true
+              [ -f "dajavata/dist/llms-full.txt" ] && git add "dajavata/dist/llms-full.txt" || true
+              [ -f "dajavata/dist/rss.xml" ] && git add "dajavata/dist/rss.xml" || true
+            fi
+          }
+
+          git fetch origin main
+          REMOTE_SHA="$(git rev-parse origin/main)"
+          if [ "$REMOTE_SHA" != "${START_SHA:-}" ]; then
+            echo "::notice::origin/main advanced ($START_SHA -> $REMOTE_SHA) during pipeline run; rebasing cleanly on origin/main while preserving remote CMS"
+            replay_on_origin_main
           fi
 
           # Verify every remote CMS post ID still exists locally before staging
@@ -259,40 +279,27 @@ jobs:
           PY
 
           # Stage ONLY market pipeline JSONs + generated SEO artifacts (PUBLIC_FILES whitelist — never clobber concurrent CMS DB commits)
-          for f in $PUBLIC_FILES; do
-            [ -f "data/$f" ] && git add "data/$f" || true
-            [ -f "dajavata_backend/data/$f" ] && git add "dajavata_backend/data/$f" || true
-            [ -f "dajavata/dist/data/$f" ] && git add "dajavata/dist/data/$f" || true
-          done
-          if [ "${SEO_OK:-0}" = "1" ]; then
-            for bp in "data/briefing_archive.json" "dajavata_backend/data/briefing_archive.json" "dajavata/dist/data/briefing_archive.json"; do
-              [ -f "$bp" ] && git add "$bp" || true
-            done
-            [ -d "dajavata/dist/themes" ] && git add "dajavata/dist/themes" || true
-            [ -d "dajavata/dist/briefing" ] && git add "dajavata/dist/briefing" || true
-            [ -f "dajavata/dist/sitemap.xml" ] && git add "dajavata/dist/sitemap.xml" || true
-            [ -f "dajavata/dist/llms.txt" ] && git add "dajavata/dist/llms.txt" || true
-            [ -f "dajavata/dist/llms-full.txt" ] && git add "dajavata/dist/llms-full.txt" || true
-            [ -f "dajavata/dist/rss.xml" ] && git add "dajavata/dist/rss.xml" || true
-          fi
+          stage_pipeline_outputs
           if ! git diff --staged --quiet; then
             git commit -m "Auto-update theme data [skip ci]"
-            # [v237 R01] Discard unstaged/untracked temporary remote-CMS overlays before rebase so --autostash never aborts on new remote files
-            if [ "$REMOTE_SHA" != "${START_SHA:-}" ]; then
-              git checkout -- data/ dajavata_backend/data/ dajavata/dist/data/ dajavata/dist/books dajavata/dist/insights dajavata/dist/learning dajavata/dist/company 2>/dev/null || true
-              git clean -fd -- dajavata/dist/books dajavata/dist/insights dajavata/dist/learning dajavata/dist/company dajavata/dist/data/post_images dajavata/dist/data/company_images 2>/dev/null || true
-            fi
             PUSH_OK=0
             for _attempt in 1 2 3; do
-              if git pull --rebase --autostash origin main && git push origin HEAD:main; then
+              if git push origin HEAD:main; then
                 PUSH_OK=1
                 break
               fi
-              git rebase --abort || true
-              sleep $((_attempt * 4))
+              echo "::notice::Push attempt $_attempt rejected by concurrent origin/main update; replaying PUBLIC_FILES cleanly on origin/main"
+              replay_on_origin_main
+              stage_pipeline_outputs
+              if git diff --staged --quiet; then
+                PUSH_OK=1
+                break
+              fi
+              git commit -m "Auto-update theme data [skip ci]"
+              sleep $((_attempt * 3))
             done
             if [ "$PUSH_OK" != "1" ]; then
-              echo "::error::git pull --rebase / push failed after 3 attempts on Auto-update theme data"
+              echo "::error::git replay / push failed after 3 attempts on Auto-update theme data"
               exit 1
             fi
             echo "DATA_CHANGED=1" >> "$GITHUB_ENV"
