@@ -3568,7 +3568,7 @@
         'triangle_pattern': { count: 4, name: '삼각형 패턴', labels: ['A', 'B', 'C', 'D'] },
         'elliott_triangle': { count: 5, name: '엘리엇 삼각 파동', labels: ['(A)', '(B)', '(C)', '(D)', '(E)'] },
         'elliott_abc': { count: 3, name: '엘리엇 조정파', labels: ['(A)', '(B)', '(C)'] },
-        'fib_extension': { count: 3, name: '추세 기반 피보나치 확장', labels: ['시작', '고점', '되돌림'] },
+        'fib_extension': { count: 3, name: '추세 기반 피보나치 확장', labels: ['시작(1)', '추세끝(2)', '되돌림(3)'] },
         'fib_channel': { count: 3, name: '피보나치 채널', labels: ['기저1', '기저2', '채널폭'] },
         'cycle_lines': { count: 2, name: '주기선', labels: ['시작', '1주기'] },
         'time_cycles': { count: 2, name: '시간 주기', labels: ['시작', '1주기'] },
@@ -3792,22 +3792,27 @@
                     const lx = ts.logicalToCoordinate(anchor.logical);
                     if (lx != null && !isNaN(lx)) mappedX = lx;
                 }
-                if (mappedX == null && !allowLogicalFallback && anchor.time != null && state.currentCandles && state.currentCandles.length >= 2) {
-                    // 타 타임프레임(예: 일봉->15분봉) 전환 시 실제 차트 시간 범위 안에 있을 때만 가장 가까운 봉으로 안전 매핑
-                    const targetSec = anchorTimeToEpochSec(anchor.time);
-                    const firstSec = anchorTimeToEpochSec(state.currentCandles[0].time);
-                    const lastSec = anchorTimeToEpochSec(state.currentCandles[state.currentCandles.length - 1].time);
-                    if (targetSec != null && firstSec != null && lastSec != null && targetSec >= firstSec - 86400 && targetSec <= lastSec + 86400) {
-                        let bestIdx = 0, bestDiff = Infinity;
-                        for (let i = 0; i < state.currentCandles.length; i++) {
-                            const cs = anchorTimeToEpochSec(state.currentCandles[i].time);
-                            if (cs == null) continue;
-                            const d = Math.abs(cs - targetSec);
-                            if (d < bestDiff) { bestDiff = d; bestIdx = i; }
+                if (mappedX == null && !allowLogicalFallback) {
+                    if (anchor.time != null && state.currentCandles && state.currentCandles.length >= 2) {
+                        // 타 타임프레임(예: 일봉->15분봉) 전환 시 실제 차트 시간 범위 안에 있을 때만 가장 가까운 봉으로 안전 매핑
+                        const targetSec = anchorTimeToEpochSec(anchor.time);
+                        const firstSec = anchorTimeToEpochSec(state.currentCandles[0].time);
+                        const lastSec = anchorTimeToEpochSec(state.currentCandles[state.currentCandles.length - 1].time);
+                        if (targetSec != null && firstSec != null && lastSec != null && targetSec >= firstSec - 86400 && targetSec <= lastSec + 86400) {
+                            let bestIdx = 0, bestDiff = Infinity;
+                            for (let i = 0; i < state.currentCandles.length; i++) {
+                                const cs = anchorTimeToEpochSec(state.currentCandles[i].time);
+                                if (cs == null) continue;
+                                const d = Math.abs(cs - targetSec);
+                                if (d < bestDiff) { bestDiff = d; bestIdx = i; }
+                            }
+                            const bx = ts.timeToCoordinate(state.currentCandles[bestIdx].time);
+                            if (bx != null && !isNaN(bx)) mappedX = bx;
+                        } else {
+                            return { x: px, y: py, price: anchor.price != null ? anchor.price : null, logical: null, hidden: true };
                         }
-                        const bx = ts.timeToCoordinate(state.currentCandles[bestIdx].time);
-                        if (bx != null && !isNaN(bx)) mappedX = bx;
                     } else {
+                        // [v244] 미래 여백(time == null) 앵커는 원 타임프레임 전용 — 타 타임프레임에서 고정 픽셀 잔류 방지
                         return { x: px, y: py, price: anchor.price != null ? anchor.price : null, logical: null, hidden: true };
                     }
                 }
@@ -3892,6 +3897,77 @@
         ctx.arc(snap.x, snap.y, 2.5, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
+    }
+
+    // [v244] Trend-Based Fibonacci Extension (TradingView-standard price-space levels, linear & log)
+    const FIB_EXT_LEVELS = [
+        { ratio: 0,     label: '0',     darkColor: '#94a3b8', lightColor: '#475569', bg: null,                       major: true,  prio: 1 },
+        { ratio: 0.236, label: '0.236', darkColor: '#2dd4bf', lightColor: '#0f766e', bg: 'rgba(45, 212, 191, 0.05)', major: false, prio: 3 },
+        { ratio: 0.382, label: '0.382', darkColor: '#14b8a6', lightColor: '#0f766e', bg: 'rgba(20, 184, 166, 0.06)', major: false, prio: 2 },
+        { ratio: 0.5,   label: '0.5',   darkColor: '#38bdf8', lightColor: '#0369a1', bg: 'rgba(56, 189, 248, 0.07)', major: true,  prio: 2 },
+        { ratio: 0.618, label: '0.618', darkColor: '#f59e0b', lightColor: '#b45309', bg: 'rgba(245, 158, 11, 0.10)', major: true,  prio: 1 },
+        { ratio: 0.786, label: '0.786', darkColor: '#a78bfa', lightColor: '#6d28d9', bg: 'rgba(167, 139, 250, 0.06)', major: false, prio: 3 },
+        { ratio: 1.0,   label: '1',     darkColor: '#38bdf8', lightColor: '#0284c7', bg: 'rgba(56, 189, 248, 0.09)', major: true,  prio: 1 },
+        { ratio: 1.272, label: '1.272', darkColor: '#10b981', lightColor: '#047857', bg: 'rgba(16, 185, 129, 0.07)', major: false, prio: 2 },
+        { ratio: 1.618, label: '1.618', darkColor: '#ec4899', lightColor: '#be185d', bg: 'rgba(236, 72, 153, 0.09)', major: true,  prio: 1 },
+        { ratio: 2.0,   label: '2',     darkColor: '#fb7185', lightColor: '#be123c', bg: 'rgba(251, 113, 133, 0.05)', major: false, prio: 3 },
+        { ratio: 2.618, label: '2.618', darkColor: '#8b5cf6', lightColor: '#6d28d9', bg: 'rgba(139, 92, 246, 0.07)', major: true,  prio: 1 },
+        { ratio: 3.618, label: '3.618', darkColor: '#f97316', lightColor: '#c2410c', bg: 'rgba(249, 115, 22, 0.05)', major: false, prio: 3 },
+        { ratio: 4.236, label: '4.236', darkColor: '#ef4444', lightColor: '#b91c1c', bg: 'rgba(239, 68, 68, 0.05)',  major: false, prio: 3 }
+    ];
+
+    function computeFibExtensionLevels(p1Price, p2Price, p3Price, isLogScale = false) {
+        const a = Number(p1Price);
+        const b = Number(p2Price);
+        const c = Number(p3Price);
+        if (!Number.isFinite(a) || !Number.isFinite(b) || !Number.isFinite(c)) return [];
+        const useLog = Boolean(isLogScale && a > 0 && b > 0 && c > 0);
+        const out = [];
+        for (let i = 0; i < FIB_EXT_LEVELS.length; i++) {
+            const def = FIB_EXT_LEVELS[i];
+            const price = useLog
+                ? (c * Math.pow(b / a, def.ratio))
+                : (c + (b - a) * def.ratio);
+            if (!Number.isFinite(price) || price <= 0) continue;
+            out.push({
+                ratio: def.ratio,
+                label: def.label,
+                darkColor: def.darkColor,
+                lightColor: def.lightColor,
+                bg: def.bg,
+                major: def.major,
+                prio: def.prio,
+                price,
+                isLog: useLog
+            });
+        }
+        return out;
+    }
+
+    function resolveFibPointPrice(pt) {
+        if (!pt) return null;
+        if (pt.price != null && Number.isFinite(Number(pt.price))) return Number(pt.price);
+        if (state.candlestickSeries && typeof state.candlestickSeries.coordinateToPrice === 'function' && Number.isFinite(pt.y)) {
+            const cp = state.candlestickSeries.coordinateToPrice(pt.y);
+            if (cp != null && Number.isFinite(cp)) return Number(cp);
+        }
+        return null;
+    }
+
+    function getRightPriceScaleWidth() {
+        let w = 74;
+        if (state.chartInstance && typeof state.chartInstance.priceScale === 'function') {
+            try {
+                const ps = state.chartInstance.priceScale('right');
+                if (ps && typeof ps.width === 'function') {
+                    const pw = Number(ps.width());
+                    if (Number.isFinite(pw) && pw > 40) w = Math.ceil(pw) + 4;
+                }
+            } catch (e) {
+                return w;
+            }
+        }
+        return w;
     }
 
     function initDrawingEngine(container) {
@@ -4630,9 +4706,35 @@
                 } else if (s.type === 'text') {
                     if (Math.abs(x - s.x) <= 75 && Math.abs(y - s.y) <= 18) return { idx: i, mode: 'move' };
                 } else if (Array.isArray(s.points) && s.points.length >= 2) {
+                    if (s.type !== 'brush') {
+                        for (let k = 0; k < s.points.length; k++) {
+                            if (Math.hypot(x - s.points[k].x, y - s.points[k].y) <= 11) {
+                                return { idx: i, mode: 'pt', ptIdx: k };
+                            }
+                        }
+                    }
                     for (let k = 0; k < s.points.length - 1; k++) {
                         if (distToSegment(x, y, s.points[k].x, s.points[k].y, s.points[k + 1].x, s.points[k + 1].y) <= 10) {
                             return { idx: i, mode: 'move' };
+                        }
+                    }
+                    if (s.type === 'fib_extension' && s.points.length >= 3 && state.candlestickSeries && typeof state.candlestickSeries.priceToCoordinate === 'function') {
+                        const p1P = resolveFibPointPrice(s.points[0]);
+                        const p2P = resolveFibPointPrice(s.points[1]);
+                        const p3P = resolveFibPointPrice(s.points[2]);
+                        if (p1P != null && p2P != null && p3P != null) {
+                            const canvasW = (overlay && overlay.clientWidth) ? overlay.clientWidth : 900;
+                            const lineRight = Math.max(100, canvasW - getRightPriceScaleWidth());
+                            const lineStartX = Math.max(0, Math.min(s.points[2].x, lineRight - 40));
+                            if (s.points[2].x < lineRight - 4 && x >= lineStartX - 6 && x <= lineRight + 6) {
+                                const lvls = computeFibExtensionLevels(p1P, p2P, p3P, Boolean(state.logScale));
+                                for (let k = 0; k < lvls.length; k++) {
+                                    const ly = state.candlestickSeries.priceToCoordinate(lvls[k].price);
+                                    if (ly != null && Number.isFinite(ly) && Math.abs(y - ly) <= 8) {
+                                        return { idx: i, mode: 'move' };
+                                    }
+                                }
+                            }
                         }
                     }
                 } else if (s.type === 'long_pos' || s.type === 'short_pos') {
@@ -4677,7 +4779,13 @@
             const isText = raw.type === 'text';
             const swatches = ['#38bdf8', '#10b981', '#ef4444', '#f59e0b', '#a855f7', '#f8fafc'];
             const typeLabel = raw.type === 'long_pos' ? '롱 포지션 (3핸들)'
-                : (raw.type === 'short_pos' ? '숏 포지션 (3핸들)' : (raw.type === 'horizontal' ? '수평선' : (isAvwap ? '수동 앵커드 VWAP (드래그 이동)' : (raw.type === 'box' ? '매물대 박스' : (isText ? '텍스트 메모' : '선택 작도')))));
+                : (raw.type === 'short_pos' ? '숏 포지션 (3핸들)'
+                    : (raw.type === 'fib_extension' ? '추세 기반 피보나치 확장 (3핸들)'
+                        : (raw.type === 'horizontal' ? '수평선'
+                            : (isAvwap ? '수동 앵커드 VWAP (드래그 이동)'
+                                : (raw.type === 'box' ? '매물대 박스'
+                                    : (isText ? '텍스트 메모'
+                                        : ((MULTI_POINT_CONFIG[raw.type] && MULTI_POINT_CONFIG[raw.type].name) || '선택 작도')))))));
             bar.style.display = 'flex';
             bar.innerHTML = `
                 <span class="cs-dsb-tag">✏️ ${escCsHtml(typeLabel)}</span>
@@ -4699,6 +4807,7 @@
                 sw.addEventListener('click', () => {
                     pushDrawingHistory();
                     raw.color = sw.getAttribute('data-dsb-color');
+                    if (raw.type === 'fib_extension') raw.customColor = true;
                     persistCurrentDrawings();
                     updateDrawSelectionBar();
                     redrawDrawings();
@@ -4955,6 +5064,7 @@
                     dragSelectedInfo = {
                         idx: hit.idx,
                         mode: hit.mode,
+                        ptIdx: Number.isInteger(hit.ptIdx) ? hit.ptIdx : -1,
                         downX: rawX,
                         downY: rawY,
                         hasPushedHistory: false,
@@ -4993,7 +5103,8 @@
                     });
                     state.multiPoints = [];
                     persistCurrentDrawings();
-                    redrawDrawings();
+                    // [v244] TradingView UX: auto-return to cursor after multi-point drawing finishes so next click/drag won't spawn duplicates
+                    selectTool('cursor');
                 } else {
                     redrawDrawings();
                     const ctx = overlay.getContext('2d');
@@ -5094,7 +5205,13 @@
                         sh.x = nx; sh.y = ny;
                         sh.anchor = captureChartAnchor(nx, ny, true);
                     } else if (Array.isArray(sh.points) && Array.isArray(dragSelectedInfo.origPoints)) {
-                        sh.points = dragSelectedInfo.origPoints.map(pt => captureChartAnchor(pt.x + totalDx, pt.y + totalDy, true));
+                        if (dragSelectedInfo.mode === 'pt' && dragSelectedInfo.ptIdx >= 0 && dragSelectedInfo.ptIdx < sh.points.length) {
+                            const updatedPts = sh.points.slice();
+                            updatedPts[dragSelectedInfo.ptIdx] = captureChartAnchor(rawX, rawY, false);
+                            sh.points = updatedPts;
+                        } else {
+                            sh.points = dragSelectedInfo.origPoints.map(pt => captureChartAnchor(pt.x + totalDx, pt.y + totalDy, true));
+                        }
                     } else if (dragSelectedInfo.origStartX != null && dragSelectedInfo.origEndX != null) {
                         if (dragSelectedInfo.mode === 'p_stop' && (sh.type === 'long_pos' || sh.type === 'short_pos')) {
                             const stopA = captureChartAnchor(rawX, rawY, false);
@@ -5298,6 +5415,41 @@
             redrawDrawings();
         });
 
+        // [v244] 드로잉 모드 활성 중에도 마우스 휠 차트 확대·축소 및 가로 팬(Shift+휠/트랙패드) 정상 통과
+        overlay.addEventListener('wheel', (e) => {
+            if (state.activeTool === 'cursor' || e.ctrlKey || e.metaKey) return;
+            if (!state.chartInstance || !state.currentCandles || state.currentCandles.length < 3) return;
+            e.preventDefault();
+            try {
+                const ts = state.chartInstance.timeScale();
+                const lr = ts.getVisibleLogicalRange();
+                if (!lr || !Number.isFinite(lr.from) || !Number.isFinite(lr.to)) return;
+                const span = lr.to - lr.from;
+                if (!(span > 0)) return;
+                const rect = overlay.getBoundingClientRect();
+                const rawX = e.clientX - rect.left;
+                if (Math.abs(e.deltaX) > Math.abs(e.deltaY) || e.shiftKey) {
+                    const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+                    const shiftBars = (delta / Math.max(200, rect.width)) * span * 0.85;
+                    ts.setVisibleLogicalRange({ from: lr.from + shiftBars, to: lr.to + shiftBars });
+                } else {
+                    const factor = e.deltaY > 0 ? 1.14 : (1 / 1.14);
+                    const minSpan = 8;
+                    const maxSpan = Math.max(state.currentCandles.length + 120, 600);
+                    const nextSpan = Math.max(minSpan, Math.min(maxSpan, span * factor));
+                    const anchorFrac = rect.width > 0 ? Math.max(0.05, Math.min(0.95, rawX / rect.width)) : 0.5;
+                    const pivot = lr.from + span * anchorFrac;
+                    ts.setVisibleLogicalRange({
+                        from: pivot - nextSpan * anchorFrac,
+                        to: pivot + nextSpan * (1 - anchorFrac)
+                    });
+                }
+                schedulePostAutoscaleRedraw();
+            } catch (err) {
+                console.warn('[ChartScanner] overlay wheel passthrough skipped:', err);
+            }
+        }, { passive: false });
+
         // 캔버스 밖에서 마우스를 놓았을 때 드래그 고착 방지 (작도 생성 + select_draw 이동 공통)
         if (window._csDrawWindowMouseUp) {
             window.removeEventListener('mouseup', window._csDrawWindowMouseUp);
@@ -5327,6 +5479,22 @@
         return cv ? (cv.clientHeight || cv.height || 0) : 0;
     }
 
+    let _redrawPostRafId = 0;
+    let _redrawPostRafId2 = 0;
+    function schedulePostAutoscaleRedraw() {
+        redrawDrawings();
+        if (_redrawPostRafId) cancelAnimationFrame(_redrawPostRafId);
+        if (_redrawPostRafId2) cancelAnimationFrame(_redrawPostRafId2);
+        _redrawPostRafId = requestAnimationFrame(() => {
+            _redrawPostRafId = 0;
+            redrawDrawings();
+            _redrawPostRafId2 = requestAnimationFrame(() => {
+                _redrawPostRafId2 = 0;
+                redrawDrawings();
+            });
+        });
+    }
+
     function resizeDrawingOverlay() {
         const overlay = document.getElementById('cs-drawing-overlay');
         const box = document.getElementById('cs-chart-canvas-box');
@@ -5340,7 +5508,7 @@
         overlay.style.height = `${h}px`;
         overlay.width = Math.round(w * dpr);
         overlay.height = Math.round(h * dpr);
-        redrawDrawings();
+        schedulePostAutoscaleRedraw();
     }
 
     function redrawDrawings() {
@@ -7345,38 +7513,169 @@
             ctx.fillStyle = '#10b981';
             ctx.fillText('Gann Box 1x1', minX + 6, minY + 14);
         }
-        // 12. 추세 기반 피보나치 확장 (Fibonacci Extension)
+        // 12. 추세 기반 피보나치 확장 (Trend-Based Fibonacci Extension — v244 가격 공간 정밀 계산 · 선형/로그/Y축반전/라이트대비 완벽 대응)
         else if (shape.type === 'fib_extension') {
             const pts = shape.points || [{ x: shape.startX, y: shape.startY }, { x: shape.endX, y: shape.endY }];
-            ctx.strokeStyle = '#38bdf8';
+            if (pts.length < 2) { ctx.restore(); return; }
+
+            const logicalW = getCanvasLogicalW(ctx);
+            const logicalH = getCanvasLogicalH(ctx);
+            const rightScaleW = getRightPriceScaleWidth();
+            const lineRight = Math.max(100, logicalW - rightScaleW);
+            const guideClr = shape.color || (isLightTheme ? '#0284c7' : '#38bdf8');
+
+            // 1) 기준 파동 안내선 (P1 -> P2 -> P3 — 우측 가격축 침범 방지 클립)
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(0, 0, lineRight, logicalH);
+            ctx.clip();
+            ctx.strokeStyle = guideClr;
+            ctx.lineWidth = isSelected ? 2.2 : 1.7;
+            ctx.setLineDash([5, 4]);
             ctx.beginPath();
             ctx.moveTo(pts[0].x, pts[0].y);
             for (let i = 1; i < pts.length; i++) {
                 ctx.lineTo(pts[i].x, pts[i].y);
             }
             ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.restore();
 
-            if (pts.length >= 3) {
-                const diff = pts[0].y - pts[1].y;
-                const base = pts[2].y;
-                const extLevels = [0.618, 1.0, 1.272, 1.618, 2.618];
-                const colors = ['#f59e0b', '#38bdf8', '#10b981', '#ec4899', '#8b5cf6'];
+            // 2) 3점 확장 레벨 계산 및 렌더링 (실제 주가 기반 · 선형/로그 일치 · 음수 가격 자동 제외)
+            if (pts.length >= 3 && pts[2].x < lineRight - 4) {
+                const p1P = resolveFibPointPrice(pts[0]);
+                const p2P = resolveFibPointPrice(pts[1]);
+                const p3P = resolveFibPointPrice(pts[2]);
+                const ser = state.candlestickSeries;
+                const canPriceMap = Boolean(p1P != null && p2P != null && p3P != null && ser && typeof ser.priceToCoordinate === 'function');
+                const computed = canPriceMap ? computeFibExtensionLevels(p1P, p2P, p3P, Boolean(state.logScale)) : [];
 
-                extLevels.forEach((lvl, idx) => {
-                    const y = base - diff * lvl;
-                    ctx.strokeStyle = colors[idx] || '#38bdf8';
-                    ctx.setLineDash([4, 3]);
+                const rendered = [];
+                if (computed.length > 0) {
+                    for (let i = 0; i < computed.length; i++) {
+                        const lvl = computed[i];
+                        const ly = ser.priceToCoordinate(lvl.price);
+                        if (ly == null || !Number.isFinite(ly)) continue;
+                        rendered.push({ ...lvl, y: ly });
+                    }
+                } else {
+                    // Fallback when series API unavailable (unit mock): linear pixel interpolation
+                    const diffY = pts[0].y - pts[1].y;
+                    const baseY = pts[2].y;
+                    for (let i = 0; i < FIB_EXT_LEVELS.length; i++) {
+                        const def = FIB_EXT_LEVELS[i];
+                        const ly = baseY - diffY * def.ratio;
+                        if (!Number.isFinite(ly)) continue;
+                        rendered.push({ ...def, price: null, isLog: false, y: ly });
+                    }
+                }
+
+                const lineStartX = Math.max(0, Math.min(pts[2].x, lineRight - 40));
+                const bandW = Math.max(0, lineRight - lineStartX);
+
+                // 2-a) 레벨 사이 은은한 구간 음영 (Y축 반전 안전: Math.min/Math.abs)
+                if (bandW > 2 && rendered.length >= 2) {
+                    ctx.save();
                     ctx.beginPath();
-                    ctx.moveTo(pts[2].x, y);
-                    ctx.lineTo(getCanvasLogicalW(ctx) - 60, y);
+                    ctx.rect(lineStartX, 0, bandW, logicalH);
+                    ctx.clip();
+                    for (let i = 0; i < rendered.length - 1; i++) {
+                        const a = rendered[i];
+                        const b = rendered[i + 1];
+                        if (!b.bg) continue;
+                        const yTop = Math.min(a.y, b.y);
+                        const yBot = Math.max(a.y, b.y);
+                        if (yBot < 0 || yTop > logicalH) continue;
+                        ctx.fillStyle = b.bg;
+                        ctx.fillRect(lineStartX, Math.max(0, yTop), bandW, Math.min(logicalH, yBot) - Math.max(0, yTop));
+                    }
+                    ctx.restore();
+                }
+
+                // 2-b) 수평 확장선 그리기
+                const dashPattern = shape.dashed === false ? [] : [5, 3];
+                rendered.forEach((lvl) => {
+                    if (lvl.y < -30 || lvl.y > logicalH + 30) return;
+                    const clr = shape.customColor ? guideClr : (isLightTheme ? lvl.lightColor : lvl.darkColor);
+                    ctx.save();
+                    ctx.strokeStyle = clr;
+                    ctx.lineWidth = (lvl.ratio === 0.618 || lvl.ratio === 1.0 || lvl.ratio === 1.618) ? 1.6 : (lvl.major ? 1.3 : 1.0);
+                    ctx.setLineDash((lvl.ratio === 0 || lvl.ratio === 1.0 || lvl.ratio === 1.618) && shape.dashed !== true ? [] : dashPattern);
+                    ctx.beginPath();
+                    ctx.moveTo(lineStartX, lvl.y);
+                    ctx.lineTo(lineRight, lvl.y);
                     ctx.stroke();
                     ctx.setLineDash([]);
+                    ctx.restore();
+                });
 
-                    ctx.fillStyle = colors[idx] || '#38bdf8';
-                    ctx.font = '10px sans-serif';
-                    ctx.fillText(`Fib Ext ${lvl}`, pts[2].x + 8, y - 4);
+                // 2-c) 가독성 라벨 (비율 + 실제 목표가 · 중요 레벨 우선 · 겹침 자동 회피 · 좌우 경계 클램프)
+                const labelOrder = rendered
+                    .filter((lvl) => lvl.y >= 10 && lvl.y <= logicalH - 10)
+                    .slice()
+                    .sort((a, b) => (a.prio - b.prio) || (a.ratio - b.ratio));
+                const placedYs = [];
+                labelOrder.forEach((lvl) => {
+                    if (placedYs.some((py) => Math.abs(py - lvl.y) < 15)) return;
+                    placedYs.push(lvl.y);
+
+                    const clr = shape.customColor ? guideClr : (isLightTheme ? lvl.lightColor : lvl.darkColor);
+                    const star = (lvl.ratio === 0.618 || lvl.ratio === 1.618) ? ' ★' : '';
+                    const logTag = (lvl.ratio === 0 && lvl.isLog) ? ' [로그]' : '';
+                    const pxTxt = (lvl.price != null && Number.isFinite(lvl.price))
+                        ? ` (${formatPrice(lvl.price, isOverseas)})`
+                        : '';
+                    const lblTxt = `${lvl.label}${star}${logTag}${pxTxt}`;
+
+                    ctx.save();
+                    ctx.font = lvl.major ? '700 10.5px Pretendard, sans-serif' : '600 10px Pretendard, sans-serif';
+                    const tw = Math.ceil(ctx.measureText(lblTxt).width) + 10;
+                    const th = 16;
+                    const bx = Math.max(8, Math.min(lineRight - tw - 6, lineStartX + 8));
+                    const by = Math.max(2, Math.min(logicalH - th - 2, Math.round(lvl.y - th - 2)));
+
+                    ctx.fillStyle = isLightTheme ? 'rgba(255, 255, 255, 0.94)' : 'rgba(11, 18, 32, 0.88)';
+                    ctx.fillRect(bx, by, tw, th);
+                    ctx.strokeStyle = isLightTheme ? 'rgba(15, 23, 42, 0.14)' : 'rgba(148, 163, 184, 0.22)';
+                    ctx.lineWidth = 0.9;
+                    ctx.strokeRect(bx, by, tw, th);
+
+                    ctx.fillStyle = clr;
+                    ctx.textAlign = 'left';
+                    ctx.textBaseline = 'middle';
+                    ctx.fillText(lblTxt, bx + 5, by + th / 2);
+                    ctx.restore();
                 });
             }
+
+            // 3) 꼭짓점 핸들 & 번호 배지 (1, 2, 3 — 다크/라이트 고대비)
+            pts.forEach((pt, idx) => {
+                if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.y)) return;
+                if (pt.x < -30 || pt.x > logicalW + 30 || pt.y < -30 || pt.y > logicalH + 30) return;
+                ctx.save();
+                ctx.fillStyle = isLightTheme ? '#ffffff' : '#0f172a';
+                ctx.beginPath();
+                ctx.arc(pt.x, pt.y, 4.5, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.strokeStyle = guideClr;
+                ctx.lineWidth = 2;
+                ctx.stroke();
+
+                const badgeTxt = `${idx + 1}`;
+                ctx.font = 'bold 10.5px Pretendard, sans-serif';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                const tagY = pt.y < 28 ? pt.y + 15 : pt.y - 14;
+                const bx = Math.max(12, Math.min(lineRight - 12, pt.x));
+                ctx.fillStyle = isLightTheme ? 'rgba(255, 255, 255, 0.96)' : 'rgba(15, 23, 42, 0.92)';
+                ctx.fillRect(bx - 9, tagY - 8.5, 18, 17);
+                ctx.strokeStyle = guideClr;
+                ctx.lineWidth = 1.2;
+                ctx.strokeRect(bx - 9, tagY - 8.5, 18, 17);
+                ctx.fillStyle = isLightTheme ? '#0f172a' : '#f8fafc';
+                ctx.fillText(badgeTxt, bx, tagY);
+                ctx.restore();
+            });
         }
         // 13. 피보나치 시간대 (Fibonacci Timezone)
         else if (shape.type === 'fib_timezone') {
@@ -16479,6 +16778,30 @@
                         redrawDrawings();
                     });
                 };
+                let psDragging = false;
+                container.addEventListener('pointerdown', (ev) => {
+                    if (isInPriceScaleZone(ev)) {
+                        psDragging = true;
+                        scheduleOverlaySync();
+                    }
+                }, { passive: true });
+                if (window._csPsMoveSyncHandler) window.removeEventListener('pointermove', window._csPsMoveSyncHandler);
+                if (window._csPsUpSyncHandler) {
+                    window.removeEventListener('pointerup', window._csPsUpSyncHandler);
+                    window.removeEventListener('pointercancel', window._csPsUpSyncHandler);
+                }
+                window._csPsMoveSyncHandler = () => {
+                    if (psDragging) scheduleOverlaySync();
+                };
+                window._csPsUpSyncHandler = () => {
+                    if (psDragging) {
+                        psDragging = false;
+                        scheduleOverlaySync();
+                    }
+                };
+                window.addEventListener('pointermove', window._csPsMoveSyncHandler, { passive: true });
+                window.addEventListener('pointerup', window._csPsUpSyncHandler, { passive: true });
+                window.addEventListener('pointercancel', window._csPsUpSyncHandler, { passive: true });
                 container.addEventListener('pointerup', (ev) => {
                     if (isInPriceScaleZone(ev)) scheduleOverlaySync();
                 }, { passive: true });
@@ -16490,11 +16813,11 @@
                 }, { passive: true });
             }
 
-            // 줌 및 팬 이동 시 ICT 구름대 실시간 동기화 + 3년치 줌/팬 이동 시 마커 자동 갱신
+            // 줌 및 팬 이동 시 ICT 구름대·사용자 작도 실시간 동기화 (+ 1프레임 뒤 자동 Y축 재계산 보정) + 마커 자동 갱신
             let lastMarkerRangeKey = '';
             let lastCmpRebaseIdx = -1;
             chart.timeScale().subscribeVisibleLogicalRangeChange((lr) => {
-                redrawDrawings();
+                schedulePostAutoscaleRedraw();
                 // [v230 UP-6] TradingView-style Visible-Range Left-Edge 0% dynamic compare rebase
                 if (lr && Number.isFinite(lr.from) && state.compareSeries && state.compareBasis === 'daily_norm' && !state.replayMode && Array.isArray(state.compareMatchedRaw) && state.compareMatchedRaw.length >= 3) {
                     const visFrom = Math.max(0, Math.floor(lr.from));
@@ -16791,6 +17114,8 @@
                 visible: state.showSupportLine
             });
         }
+        // [v244] 마커/지지선 가시성 변경으로 자동 Y축 마진이 미세 조정된 뒤 캔버스 작도 좌표 0px 재동기화
+        schedulePostAutoscaleRedraw();
     }
     if (!window._csChartTypeMarkerBound) {
         window._csChartTypeMarkerBound = true;
@@ -17151,6 +17476,7 @@
         exportSummaryPng: (opts) => exportScannerSummaryPng(state.currentStock, opts),
         openShortcutsModal: openScannerShortcutsModal,
         checkPriceAlerts: (code, px, name) => checkLocalPriceAlerts(code, px, name),
+        redrawDrawings: () => schedulePostAutoscaleRedraw(),
         _alertsApi: {
             load: loadLocalPriceAlerts,
             save: saveLocalPriceAlerts,
@@ -17198,6 +17524,7 @@
             isBearishZone,
             computeHTSRSI,
             evaluateLastCandleFinality,
+            computeFibExtensionLevels,
             getState: () => state
         },
         show() {

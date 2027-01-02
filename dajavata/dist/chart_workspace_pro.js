@@ -23,13 +23,43 @@
         vertical: '수직선',
         ray: '반직선',
         channel: '평행채널',
-        fibonacci: '피보나치',
+        fibonacci: '피보나치 되돌림',
+        fib_extension: '추세 기반 피보나치 확장',
+        fib_channel: '피보나치 채널',
+        fib_time_trend: '추세 기반 피보나치 시간',
+        fib_timezone: '피보나치 시간대',
+        fib_fan: '피보나치 부채꼴',
+        fib_circles: '피보나치 원',
+        fib_spiral: '피보나치 나선',
+        fib_arcs: '피보나치 호',
+        fib_wedge: '피보나치 쐐기',
+        pitchfan: '피치팬',
+        gann_box: '간 박스',
+        gann_square: '간 정사각형',
+        gann_square_fixed: '간 정사각형(고정)',
+        gann_fan: '간 팬',
+        xabcd: 'XABCD 패턴',
+        cypher: '사이퍼 패턴',
+        abcd: 'ABCD 패턴',
+        head_shoulders: '헤드앤숄더',
+        triangle_pattern: '삼각형 패턴',
+        three_drives: '쓰리 드라이브',
+        elliott_15: '엘리엇 충격파',
+        elliott_abc: '엘리엇 조정파',
+        elliott_triangle: '엘리엇 삼각 파동',
+        elliott_double: '엘리엇 이중 조합',
+        elliott_triple: '엘리엇 삼중 조합',
+        cycle_lines: '주기선',
+        time_cycles: '시간 주기',
+        sine_line: '사인지선',
+        box: '매물대 박스',
         rect: '박스영역',
         circle: '원형',
         text: '텍스트 메모',
         brush: '자유 브러시',
         long_pos: '롱 포지션',
         short_pos: '숏 포지션',
+        ruler: '가격·기간 측정',
         measure: '가격·기간 측정',
         avwap_anchor: '앵커드 VWAP'
     };
@@ -613,7 +643,7 @@
         if (st && st.chartInstance) {
             try { st.chartInstance.priceScale('right').applyOptions({ mode: m }); } catch (e) {}
             if (m === 1) st.logScale = true;
-            else if (opts && opts.syncLogChk !== false) st.logScale = false;
+            else if (!opts || opts.syncLogChk !== false) st.logScale = false;
         }
         const lChk = document.getElementById('cs-chk-log-scale');
         if (lChk && (!opts || opts.syncLogChk !== false)) {

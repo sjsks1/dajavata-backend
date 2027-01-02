@@ -673,6 +673,41 @@ ann_garch = math.sqrt(h * 252) * 100
 assert 5.0 < ann_garch < 120.0, f"Unrealistic GARCH vol: {ann_garch}"
 print(f"[PASS] {'Real JS XIRR + GARCH(1,1)':34s} XIRR={dom['xirr10']:.2f}%, GARCH={ann_garch:.2f}%")
 
+# Verify real JS computeFibExtensionLevels (extracted directly from chart_scanner.js) — Linear, Log, Downtrend negative-guard & 5 Extremes
+cs_src_text = (DIST / "chart_scanner.js").read_text(encoding="utf-8")
+m_fib_lvls = cs_src_text.find("const FIB_EXT_LEVELS = [")
+m_fib_fn_end = cs_src_text.find("function resolveFibPointPrice(")
+assert m_fib_lvls > 0 and m_fib_fn_end > m_fib_lvls, "computeFibExtensionLevels block not found in chart_scanner.js"
+fib_js_snippet = cs_src_text[m_fib_lvls:m_fib_fn_end]
+fib_probe_js = fib_js_snippet + """
+const out = {
+    upLin: computeFibExtensionLevels(800000, 2400000, 1200000, false),
+    upLog: computeFibExtensionLevels(800000, 2400000, 1200000, true),
+    dnLin: computeFibExtensionLevels(2987000, 1500000, 2000000, false),
+    dnLog: computeFibExtensionLevels(2987000, 1500000, 2000000, true),
+    flat: computeFibExtensionLevels(50000, 50000, 50000, false),
+    spike: computeFibExtensionLevels(1000, 6000, 3000, false),
+    sub1: computeFibExtensionLevels(0.0045, 0.0090, 0.0060, false),
+    nanCase: computeFibExtensionLevels(NaN, 100, 50, false),
+    zeroLogFallback: computeFibExtensionLevels(0, 100, 50, true),
+};
+console.log(JSON.stringify(out));
+"""
+fib_proc = subprocess.run(["node", "-e", fib_probe_js], capture_output=True, text=True, check=True)
+fib_res = json.loads(fib_proc.stdout)
+up_lin_map = {x["ratio"]: x["price"] for x in fib_res["upLin"]}
+up_log_map = {x["ratio"]: x["price"] for x in fib_res["upLog"]}
+assert len(fib_res["upLin"]) == 13 and abs(up_lin_map[1.618] - (1200000 + 1600000 * 1.618)) < 1e-6, f"Fib Ext Linear mismatch: {up_lin_map}"
+assert len(fib_res["upLog"]) == 13 and abs(up_log_map[1.618] - (1200000 * ((2400000 / 800000) ** 1.618))) < 1e-4, f"Fib Ext Log mismatch: {up_log_map}"
+assert all(x["price"] > 0 for x in fib_res["dnLin"]) and all(x["ratio"] < 1.618 for x in fib_res["dnLin"]), f"Fib Ext Downtrend failed negative guard: {fib_res['dnLin']}"
+assert len(fib_res["dnLog"]) == 13 and all(x["price"] > 0 for x in fib_res["dnLog"]), f"Fib Ext Downtrend Log failed: {fib_res['dnLog']}"
+assert len(fib_res["flat"]) == 13 and all(abs(x["price"] - 50000.0) < 1e-9 for x in fib_res["flat"]), "Fib Ext flat failed"
+assert abs({x["ratio"]: x["price"] for x in fib_res["spike"]}[1.0] - 8000.0) < 1e-9, "Fib Ext spike failed"
+assert abs({x["ratio"]: x["price"] for x in fib_res["sub1"]}[0.618] - (0.0060 + 0.0045 * 0.618)) < 1e-12, "Fib Ext sub-1 KRW failed"
+assert fib_res["nanCase"] == [], "Fib Ext NaN failed"
+assert all(x["isLog"] is False and x["price"] > 0 for x in fib_res["zeroLogFallback"]), "Fib Ext zero-price log fallback failed"
+print(f"[PASS] {'Fib Extension (Lin/Log/Edge)':34s} 13 levels parity + negative-price guard + 5 extremes OK")
+
 
 # --- Part 5: Backend Timezone, Ticker Normalization & XSS Sanitizer Fuzzing ---
 print("\n=== Part 5: Backend Timezone, Ticker & XSS Security Invariants ===")
