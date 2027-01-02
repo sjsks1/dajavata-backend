@@ -708,6 +708,55 @@ assert fib_res["nanCase"] == [], "Fib Ext NaN failed"
 assert all(x["isLog"] is False and x["price"] > 0 for x in fib_res["zeroLogFallback"]), "Fib Ext zero-price log fallback failed"
 print(f"[PASS] {'Fib Extension (Lin/Log/Edge)':34s} 13 levels parity + negative-price guard + 5 extremes OK")
 
+# Verify real JS getFibExtLevelDash (3 states) & resolveAccessibleLabelStyle (exact alpha-composited WCAG >= 4.5:1)
+m_dash_start = cs_src_text.find("function getFibExtLevelDash(")
+m_dash_end = cs_src_text.find("function initDrawingEngine(")
+assert m_dash_start > 0 and m_dash_end > m_dash_start, "getFibExtLevelDash / resolveAccessibleLabelStyle block not found"
+v245_ui_probe = cs_src_text[m_dash_start:m_dash_end] + """
+function parseRgba(str) {
+  const m = str.match(/rgba?\\((\\d+)\\s*,\\s*(\\d+)\\s*,\\s*(\\d+)(?:\\s*,\\s*([\\d.]+))?\\)/);
+  return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] !== undefined ? Number(m[4]) : 1];
+}
+function compOver(fg, bg) {
+  const a = fg[3];
+  return [a * fg[0] + (1 - a) * bg[0], a * fg[1] + (1 - a) * bg[1], a * fg[2] + (1 - a) * bg[2]];
+}
+const dashOut = {
+  mix0: getFibExtLevelDash({}, 0),
+  mix618: getFibExtLevelDash({}, 0.618),
+  mix1: getFibExtLevelDash({}, 1.0),
+  mix1618: getFibExtLevelDash({}, 1.618),
+  mix2618: getFibExtLevelDash({}, 2.618),
+  allDash0: getFibExtLevelDash({ dashed: true }, 0),
+  allDash1618: getFibExtLevelDash({ dashed: true }, 1.618),
+  allSolid618: getFibExtLevelDash({ dashed: false }, 0.618),
+};
+const colors = ['#38bdf8','#f59e0b','#10b981','#ef4444','#a855f7','#f8fafc','#06b6d4','#ec4899','#fb7185','#f97316','#8b5cf6','#64748b','#94a3b8','#475569','#0284c7','#b45309','#047857','#be185d','#000000','#ffffff','#808080'];
+const themes = [['Light', true, false, [255,255,255]], ['Dark', false, false, [11,18,32]], ['OLED', false, true, [0,0,0]]];
+let minCr = 999;
+const bad = [];
+for (const [tn, isL, isO, baseBg] of themes) {
+  for (const c of colors) {
+    const st = resolveAccessibleLabelStyle(c, isL, isO);
+    const fg = _hexToRgb255(st.text);
+    const bg = compOver(parseRgba(st.bg), baseBg);
+    const cr = _contrastRatio(fg, bg);
+    if (cr < minCr) minCr = cr;
+    if (cr < 4.5) bad.push({ tn, c, cr });
+  }
+}
+console.log(JSON.stringify({ dashOut, minCr, bad, checked: colors.length * themes.length }));
+"""
+v245_ui_proc = subprocess.run(["node", "-e", v245_ui_probe], capture_output=True, text=True, check=True)
+v245_ui_res = json.loads(v245_ui_proc.stdout)
+d_out = v245_ui_res["dashOut"]
+assert d_out["mix0"] == [] and d_out["mix1"] == [] and d_out["mix1618"] == [], f"Mixed solid levels broken: {d_out}"
+assert d_out["mix618"] == [5, 3] and d_out["mix2618"] == [5, 3], f"Mixed dashed levels broken: {d_out}"
+assert d_out["allDash0"] == [5, 3] and d_out["allDash1618"] == [5, 3], f"Forced dashed broken: {d_out}"
+assert d_out["allSolid618"] == [], f"Forced solid broken: {d_out}"
+assert len(v245_ui_res["bad"]) == 0 and v245_ui_res["minCr"] >= 4.5, f"WCAG pill contrast failure: {v245_ui_res}"
+print(f"[PASS] {'Fib Ext Dash(3-st) + WCAG AA':34s} {v245_ui_res['checked']} theme×color pairs minCR={v245_ui_res['minCr']:.2f}:1 OK")
+
 
 # --- Part 5: Backend Timezone, Ticker Normalization & XSS Sanitizer Fuzzing ---
 print("\n=== Part 5: Backend Timezone, Ticker & XSS Security Invariants ===")

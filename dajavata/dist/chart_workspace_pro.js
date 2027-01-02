@@ -640,14 +640,24 @@
         const m = [0, 1, 2, 3].includes(Number(modeVal)) ? Number(modeVal) : 0;
         ws.priceScaleMode = m;
         const st = getScannerState();
+        const shouldSyncLog = !opts || opts.syncLogChk !== false;
+        const isLogNow = (m === 1);
         if (st && st.chartInstance) {
             try { st.chartInstance.priceScale('right').applyOptions({ mode: m }); } catch (e) {}
-            if (m === 1) st.logScale = true;
-            else if (!opts || opts.syncLogChk !== false) st.logScale = false;
+            if (isLogNow) st.logScale = true;
+            else if (shouldSyncLog) st.logScale = false;
         }
-        const lChk = document.getElementById('cs-chk-log-scale');
-        if (lChk && (!opts || opts.syncLogChk !== false)) {
-            lChk.checked = (m === 1);
+        if (shouldSyncLog) {
+            const lChk = document.getElementById('cs-chk-log-scale');
+            if (lChk) lChk.checked = isLogNow;
+            const lLbl = document.getElementById('cs-log-master-label');
+            if (lLbl) lLbl.classList.toggle('active', isLogNow);
+            // [v245 P2-01] Persist unified logScale preference (global + per-stock) so reload/stock switch never reverts to stale Log
+            try { localStorage.setItem('dajavata_log_scale_v1', isLogNow ? '1' : '0'); } catch (e) {}
+            const wsApi = window.ChartScanner && window.ChartScanner._workspaceApi;
+            if (wsApi && typeof wsApi.saveLogScalePref === 'function') {
+                wsApi.saveLogScalePref(isLogNow);
+            }
         }
         const sel = document.getElementById('cwp-scale-mode-sel');
         if (sel && String(sel.value) !== String(m)) sel.value = String(m);
@@ -1463,8 +1473,8 @@
                 return `
                     <div class="cwp-obj-row" style="${d.hidden ? 'opacity:0.55;' : ''}">
                         <span class="cwp-obj-label" title="${esc(nm + sub)}">${idx + 1}. ${esc(nm + sub)}</span>
-                        <button type="button" class="cwp-obj-btn" data-cwp-draw-eye="${idx}" title="${d.hidden ? '표시하기' : '숨기기'}">${d.hidden ? '🙈' : '👁️'}</button>
-                        <button type="button" class="cwp-obj-btn" data-cwp-draw-del="${idx}" title="삭제">🗑</button>
+                        <button type="button" class="cwp-obj-btn" data-cwp-draw-eye="${idx}" data-cwp-draw-id="${esc(d.id || '')}" title="${d.hidden ? '표시하기' : '숨기기'}">${d.hidden ? '🙈' : '👁️'}</button>
+                        <button type="button" class="cwp-obj-btn" data-cwp-draw-del="${idx}" data-cwp-draw-id="${esc(d.id || '')}" title="삭제">🗑</button>
                     </div>
                 `;
             }).join('')
@@ -1515,9 +1525,14 @@
         body.querySelectorAll('[data-cwp-draw-eye]').forEach(btn => {
             btn.addEventListener('click', () => {
                 const idx = Number(btn.getAttribute('data-cwp-draw-eye'));
-                if (!st || !Array.isArray(st.userDrawings) || !st.userDrawings[idx]) return;
-                st.userDrawings[idx].hidden = !st.userDrawings[idx].hidden;
-                if (api && typeof api.persistAndRedrawDrawings === 'function') api.persistAndRedrawDrawings();
+                const drawId = String(btn.getAttribute('data-cwp-draw-id') || '');
+                if (!st || !Array.isArray(st.userDrawings)) return;
+                if (api && typeof api.toggleDrawingHidden === 'function') {
+                    api.toggleDrawingHidden(idx, drawId);
+                } else if (st.userDrawings[idx]) {
+                    st.userDrawings[idx].hidden = !st.userDrawings[idx].hidden;
+                    if (api && typeof api.persistAndRedrawDrawings === 'function') api.persistAndRedrawDrawings();
+                }
                 renderDrawerBody();
             });
         });
@@ -1525,11 +1540,12 @@
         body.querySelectorAll('[data-cwp-draw-del]').forEach(btn => {
             btn.addEventListener('click', () => {
                 const idx = Number(btn.getAttribute('data-cwp-draw-del'));
-                if (!st || !Array.isArray(st.userDrawings) || !st.userDrawings[idx]) return;
-                // [v178 B-29] Route Object Tree deletion through ChartScanner undo-aware helper
+                const drawId = String(btn.getAttribute('data-cwp-draw-id') || '');
+                if (!st || !Array.isArray(st.userDrawings)) return;
+                // [v178 B-29 / v245 P1-01] Route Object Tree deletion through ID-verified undo-aware helper
                 if (api && typeof api.deleteDrawingAt === 'function') {
-                    api.deleteDrawingAt(idx);
-                } else {
+                    api.deleteDrawingAt(idx, drawId);
+                } else if (st.userDrawings[idx]) {
                     st.userDrawings.splice(idx, 1);
                     if (api && typeof api.persistAndRedrawDrawings === 'function') api.persistAndRedrawDrawings();
                 }

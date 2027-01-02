@@ -3590,6 +3590,119 @@
     };
 
     const USER_DRAWINGS_STORAGE_KEY = 'dajavata_user_drawings_v1';
+    let _drawingIdSeq = 0;
+
+    function ensureDrawingId(d) {
+        if (!d || typeof d !== 'object') return '';
+        if (typeof d.id === 'string' && d.id.trim()) return d.id;
+        _drawingIdSeq += 1;
+        d.id = `dr_${Date.now().toString(36)}_${_drawingIdSeq.toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+        return d.id;
+    }
+
+    function ensureAllDrawingIds(list) {
+        if (!Array.isArray(list)) return [];
+        for (let i = 0; i < list.length; i++) {
+            if (list[i] && typeof list[i] === 'object') ensureDrawingId(list[i]);
+        }
+        return list;
+    }
+
+    function findDrawingIndexByKey(stockCode, drawingId) {
+        const curCode = String(state.selectedStockCode || '').trim().toUpperCase();
+        const reqCode = String(stockCode || '').trim().toUpperCase();
+        if (!reqCode || curCode !== reqCode || !drawingId || !Array.isArray(state.userDrawings)) return -1;
+        let found = -1;
+        let matches = 0;
+        for (let i = 0; i < state.userDrawings.length; i++) {
+            const item = state.userDrawings[i];
+            if (item && item.id === drawingId) {
+                found = i;
+                matches += 1;
+            }
+        }
+        return matches === 1 ? found : -1;
+    }
+
+    function setSelectedDrawingByIndex(idx) {
+        if (idx != null && idx >= 0 && Array.isArray(state.userDrawings) && state.userDrawings[idx]) {
+            state.selectedDrawingIdx = idx;
+            state.selectedDrawingId = ensureDrawingId(state.userDrawings[idx]);
+        } else {
+            state.selectedDrawingIdx = -1;
+            state.selectedDrawingId = '';
+        }
+    }
+
+    function syncSelectedDrawingFromId() {
+        if (!state.selectedDrawingId) {
+            state.selectedDrawingIdx = -1;
+            return -1;
+        }
+        const curCode = String(state.selectedStockCode || '').trim().toUpperCase();
+        const liveIdx = findDrawingIndexByKey(curCode, state.selectedDrawingId);
+        if (liveIdx < 0) {
+            state.selectedDrawingIdx = -1;
+            state.selectedDrawingId = '';
+        } else {
+            state.selectedDrawingIdx = liveIdx;
+        }
+        return liveIdx;
+    }
+
+    function isRatioModeActive() {
+        return Boolean(window.ChartWorkspacePro && typeof window.ChartWorkspacePro.isRatioMode === 'function' && window.ChartWorkspacePro.isRatioMode());
+    }
+
+    function getCurrentDrawSessionKey() {
+        const curCode = String(state.selectedStockCode || '').trim().toUpperCase();
+        return `${curCode}|${state.activeTimeframe || '1D'}|${isRatioModeActive() ? 'R' : 'P'}|${state._datasetGen || 0}`;
+    }
+
+    function isDrawingAllowedInReplay(raw) {
+        if (!state.replayMode) return true;
+        if (!raw || typeof raw !== 'object') return false;
+        // Drawings authored inside the active replay/blind training session are allowed
+        if (raw._replaySessionId && state._replaySessionId && raw._replaySessionId === state._replaySessionId) {
+            return true;
+        }
+        // Blind Replay hides all pre-existing saved annotations (restored intact upon exit)
+        if (document.body && document.body.classList.contains('tv2-replay-blind')) {
+            return false;
+        }
+        const candles = Array.isArray(state.currentCandles) ? state.currentCandles : [];
+        const lastC = candles.length ? candles[candles.length - 1] : null;
+        const cutoffSec = lastC ? anchorTimeToEpochSec(lastC.time) : null;
+        if (cutoffSec == null) return false;
+        const checkAnchorPast = (pt) => {
+            if (!pt || pt.time == null) return false;
+            const sec = anchorTimeToEpochSec(pt.time);
+            return sec != null && sec <= cutoffSec;
+        };
+        if (Array.isArray(raw.points) && raw.points.length > 0) {
+            for (let i = 0; i < raw.points.length; i++) {
+                if (!checkAnchorPast(raw.points[i])) return false;
+            }
+            return true;
+        }
+        if (raw.p1 || raw.p2) {
+            if (raw.p1 && !checkAnchorPast(raw.p1)) return false;
+            if (raw.p2 && !checkAnchorPast(raw.p2)) return false;
+            return true;
+        }
+        if (raw.anchor) {
+            return checkAnchorPast(raw.anchor);
+        }
+        return true;
+    }
+
+    function isDrawingVisible(raw, projected = null) {
+        if (!raw || raw.hidden) return false;
+        if (isRatioModeActive()) return false;
+        if (!isDrawingAllowedInReplay(raw)) return false;
+        if (projected && projected._hiddenOnTf) return false;
+        return true;
+    }
 
     function readUserDrawingsStore() {
         if (window.DajavataDrawingsVault && typeof window.DajavataDrawingsVault.exportAllSync === 'function') {
@@ -3613,11 +3726,11 @@
         const key = String(code || '').trim().toUpperCase();
         if (!key) return [];
         if (window.DajavataDrawingsVault && typeof window.DajavataDrawingsVault.getForStock === 'function') {
-            return window.DajavataDrawingsVault.getForStock(key);
+            return ensureAllDrawingIds(window.DajavataDrawingsVault.getForStock(key));
         }
         const store = readUserDrawingsStore();
         const arr = store.items[key];
-        return Array.isArray(arr) ? arr.slice() : [];
+        return Array.isArray(arr) ? ensureAllDrawingIds(arr.slice()) : [];
     }
 
     function saveUserDrawingsForStock(code, list) {
@@ -3970,6 +4083,124 @@
         return w;
     }
 
+    function getChartPlotBounds(overlayEl) {
+        const w = (overlayEl && overlayEl.clientWidth) ? overlayEl.clientWidth : 0;
+        const h = (overlayEl && overlayEl.clientHeight) ? overlayEl.clientHeight : 0;
+        const rightW = getRightPriceScaleWidth();
+        let bottomH = 28;
+        if (state.chartInstance && typeof state.chartInstance.timeScale === 'function') {
+            try {
+                const ts = state.chartInstance.timeScale();
+                if (ts && typeof ts.height === 'function') {
+                    const th = Number(ts.height());
+                    if (Number.isFinite(th) && th >= 14 && th <= 80) bottomH = Math.ceil(th);
+                }
+            } catch (e) {
+                bottomH = 28;
+            }
+        }
+        return {
+            xMin: 0,
+            xMax: Math.max(80, w - rightW),
+            yMin: 0,
+            yMax: Math.max(80, h - bottomH),
+            width: w,
+            height: h
+        };
+    }
+
+    function getOverlayCssPoint(overlayEl, clientX, clientY) {
+        if (!overlayEl) return null;
+        const rect = overlayEl.getBoundingClientRect();
+        if (!(rect.width > 0 && rect.height > 0)) return null;
+        const w = overlayEl.clientWidth || rect.width;
+        const h = overlayEl.clientHeight || rect.height;
+        return {
+            x: (clientX - rect.left) * (w / rect.width),
+            y: (clientY - rect.top) * (h / rect.height)
+        };
+    }
+
+    function getFibExtLevelDash(shape, ratio) {
+        if (shape && shape.dashed === true) return [5, 3];
+        if (shape && shape.dashed === false) return [];
+        return (ratio === 0 || ratio === 1.0 || ratio === 1.618) ? [] : [5, 3];
+    }
+
+    const _fibLabelStyleCache = new Map();
+    function _hexToRgb255(hex) {
+        const s = String(hex || '').trim().replace(/^#/, '');
+        if (s.length === 3) {
+            return [parseInt(s[0] + s[0], 16), parseInt(s[1] + s[1], 16), parseInt(s[2] + s[2], 16)];
+        }
+        if (s.length === 6) {
+            return [parseInt(s.slice(0, 2), 16), parseInt(s.slice(2, 4), 16), parseInt(s.slice(4, 6), 16)];
+        }
+        return null;
+    }
+    function _relLuminance(r, g, b) {
+        const lin = (c) => {
+            const v = Math.max(0, Math.min(255, c)) / 255;
+            return v <= 0.04045 ? (v / 12.92) : Math.pow((v + 0.055) / 1.055, 2.4);
+        };
+        return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+    }
+    function _contrastRatio(rgb1, rgb2) {
+        const l1 = _relLuminance(rgb1[0], rgb1[1], rgb1[2]);
+        const l2 = _relLuminance(rgb2[0], rgb2[1], rgb2[2]);
+        return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+    }
+    function resolveAccessibleLabelStyle(strokeColor, isLightTheme, isOledTheme) {
+        const themeKey = isLightTheme ? 'L' : (isOledTheme ? 'O' : 'D');
+        const cacheKey = `${strokeColor}|${themeKey}`;
+        const cached = _fibLabelStyleCache.get(cacheKey);
+        if (cached) return cached;
+
+        const baseBgRgb = isLightTheme ? [255, 255, 255] : (isOledTheme ? [0, 0, 0] : [11, 18, 32]);
+        const pillRgb = isLightTheme ? [255, 255, 255] : [11, 18, 32];
+        const pillAlpha = isLightTheme ? 0.94 : 0.88;
+        const compBg = [
+            pillAlpha * pillRgb[0] + (1 - pillAlpha) * baseBgRgb[0],
+            pillAlpha * pillRgb[1] + (1 - pillAlpha) * baseBgRgb[1],
+            pillAlpha * pillRgb[2] + (1 - pillAlpha) * baseBgRgb[2]
+        ];
+        const defaultStyle = {
+            text: strokeColor,
+            bg: isLightTheme ? 'rgba(255, 255, 255, 0.94)' : 'rgba(11, 18, 32, 0.88)',
+            border: isLightTheme ? 'rgba(15, 23, 42, 0.14)' : 'rgba(148, 163, 184, 0.22)',
+            accent: strokeColor
+        };
+        const rgb = _hexToRgb255(strokeColor);
+        if (!rgb) {
+            _fibLabelStyleCache.set(cacheKey, defaultStyle);
+            return defaultStyle;
+        }
+        const cr = _contrastRatio(rgb, compBg);
+        let out = defaultStyle;
+        if (cr < 4.5) {
+            // [v245 P2-07] Preserve user stroke color on line; evaluate exact alpha-composited pill WCAG AA >= 4.5:1
+            const compOver = (fg, a) => [
+                a * fg[0] + (1 - a) * baseBgRgb[0],
+                a * fg[1] + (1 - a) * baseBgRgb[1],
+                a * fg[2] + (1 - a) * baseBgRgb[2]
+            ];
+            const crOnDark = _contrastRatio(rgb, compOver([15, 23, 42], 0.96));
+            const crOnLight = _contrastRatio(rgb, compOver([255, 255, 255], 0.97));
+            if (crOnDark >= 4.5 && crOnDark >= crOnLight) {
+                out = { text: strokeColor, bg: 'rgba(15, 23, 42, 0.96)', border: strokeColor, accent: strokeColor };
+            } else if (crOnLight >= 4.5) {
+                out = { text: strokeColor, bg: 'rgba(255, 255, 255, 0.97)', border: strokeColor, accent: strokeColor };
+            } else if (isLightTheme) {
+                out = { text: '#0f172a', bg: 'rgba(255, 255, 255, 0.97)', border: strokeColor, accent: strokeColor };
+            } else {
+                out = { text: '#f8fafc', bg: 'rgba(15, 23, 42, 0.96)', border: strokeColor, accent: strokeColor };
+            }
+        }
+        if (_fibLabelStyleCache.size > 128) _fibLabelStyleCache.clear();
+        _fibLabelStyleCache.set(cacheKey, out);
+        return out;
+    }
+
     function initDrawingEngine(container) {
         const toolbar = container.querySelector('#cs-drawing-toolbar');
         const overlay = container.querySelector('#cs-drawing-overlay');
@@ -4118,7 +4349,116 @@
                 }
                 const tol = ev.pointerType === 'touch' ? 11 : 7;
                 const hit = hitTestPosLine(ev.clientX, ev.clientY, tol);
-                if (!hit) return;
+                if (!hit) {
+                    // [v245 Sec 6.2] In cursor mode, allow direct vertex-handle drag on the currently selected drawing without blocking chart pan/zoom/context-menu
+                    if (state.activeTool === 'cursor' && state.selectedDrawingId && !isRatioModeActive() && ev.isPrimary !== false) {
+                        const liveIdx = syncSelectedDrawingFromId();
+                        const selRaw = liveIdx >= 0 ? state.userDrawings[liveIdx] : null;
+                        const selProj = selRaw ? projectShapeToPixels(selRaw) : null;
+                        const ptCss = getOverlayCssPoint(overlay, ev.clientX, ev.clientY);
+                        if (selRaw && selProj && ptCss && isDrawingVisible(selRaw, selProj) && Array.isArray(selProj.points) && selRaw.type !== 'brush') {
+                            const rHit = ev.pointerType === 'touch' ? 22 : 11;
+                            const r2 = rHit * rHit;
+                            let bestK = -1;
+                            let bestD2 = Infinity;
+                            for (let k = 0; k < selProj.points.length; k++) {
+                                const dx = ptCss.x - selProj.points[k].x;
+                                const dy = ptCss.y - selProj.points[k].y;
+                                const d2 = dx * dx + dy * dy;
+                                if (d2 <= r2 && d2 < bestD2) {
+                                    bestD2 = d2;
+                                    bestK = k;
+                                }
+                            }
+                            if (bestK >= 0) {
+                                ev.preventDefault();
+                                ev.stopPropagation();
+                                const activePid = ev.pointerId;
+                                const preSnap = JSON.parse(JSON.stringify(selRaw.points));
+                                const targetStock = String(state.selectedStockCode || '').trim().toUpperCase();
+                                const targetId = selRaw.id;
+                                let moved = false;
+                                let pushedHist = false;
+                                const downX = ptCss.x;
+                                const downY = ptCss.y;
+                                try { chartWrapForPos.setPointerCapture(activePid); } catch (err) {}
+                                const onHMove = (mv) => {
+                                    if (mv.pointerId !== activePid) return;
+                                    const curIdx = findDrawingIndexByKey(targetStock, targetId);
+                                    if (curIdx < 0) return;
+                                    const pNow = getOverlayCssPoint(overlay, mv.clientX, mv.clientY);
+                                    if (!pNow) return;
+                                    const thresh = mv.pointerType === 'touch' ? 4 : 2;
+                                    if (!moved && Math.hypot(pNow.x - downX, pNow.y - downY) <= thresh) return;
+                                    const bounds = getChartPlotBounds(overlay);
+                                    const cx = Math.max(bounds.xMin, Math.min(bounds.xMax - 1, pNow.x));
+                                    const cy = Math.max(bounds.yMin, Math.min(bounds.yMax - 1, pNow.y));
+                                    if (!pushedHist) {
+                                        pushDrawingHistory();
+                                        pushedHist = true;
+                                    }
+                                    moved = true;
+                                    const shCur = state.userDrawings[curIdx];
+                                    const upd = shCur.points.slice();
+                                    upd[bestK] = captureChartAnchor(cx, cy, false);
+                                    shCur.points = upd;
+                                    redrawDrawings();
+                                };
+                                const cleanupH = () => {
+                                    try { chartWrapForPos.releasePointerCapture(activePid); } catch (err) {}
+                                    window.removeEventListener('pointermove', onHMove);
+                                    window.removeEventListener('pointerup', onHUp);
+                                    window.removeEventListener('pointercancel', onHCancel);
+                                    state._cancelDirectHandleDrag = null;
+                                };
+                                const onHCancel = () => {
+                                    cleanupH();
+                                    const curIdx = findDrawingIndexByKey(targetStock, targetId);
+                                    if (curIdx >= 0 && moved) {
+                                        state.userDrawings[curIdx].points = preSnap;
+                                    }
+                                    redrawDrawings();
+                                };
+                                const onHUp = (upEv) => {
+                                    if (upEv && upEv.pointerId !== activePid) return;
+                                    cleanupH();
+                                    if (moved) {
+                                        persistCurrentDrawings();
+                                        updateDrawSelectionBar();
+                                        redrawDrawings();
+                                    }
+                                };
+                                state._cancelDirectHandleDrag = onHCancel;
+                                window.addEventListener('pointermove', onHMove);
+                                window.addEventListener('pointerup', onHUp);
+                                window.addEventListener('pointercancel', onHCancel);
+                                return;
+                            }
+                            // Empty-space click (not drag) in cursor mode clears selection without blocking chart pan
+                            const downClientX = ev.clientX;
+                            const downClientY = ev.clientY;
+                            const downPid = ev.pointerId;
+                            const onEmptyUp = (upEv) => {
+                                if (upEv.pointerId !== downPid) return;
+                                window.removeEventListener('pointerup', onEmptyUp);
+                                window.removeEventListener('pointercancel', onEmptyCancel);
+                                if (Math.hypot(upEv.clientX - downClientX, upEv.clientY - downClientY) <= 4) {
+                                    if (state.activeTool === 'cursor' && state.selectedDrawingId) {
+                                        clearDrawSelection();
+                                        redrawDrawings();
+                                    }
+                                }
+                            };
+                            const onEmptyCancel = () => {
+                                window.removeEventListener('pointerup', onEmptyUp);
+                                window.removeEventListener('pointercancel', onEmptyCancel);
+                            };
+                            window.addEventListener('pointerup', onEmptyUp, { passive: true });
+                            window.addEventListener('pointercancel', onEmptyCancel, { passive: true });
+                        }
+                    }
+                    return;
+                }
                 ev.preventDefault();
                 ev.stopPropagation();
                 const activePid = ev.pointerId;
@@ -4218,16 +4558,24 @@
 
         function clearDrawSelection() {
             state.selectedDrawingIdx = -1;
+            state.selectedDrawingId = '';
             dragSelectedInfo = null;
             updateDrawSelectionBar();
         }
 
-        function selectTool(toolName, btnElement) {
-            state.activeTool = toolName;
+        function cancelActiveMultiDraft() {
             state.multiPoints = [];
+            state._multiPointSessionKey = '';
+            state._lastPreviewCssPos = null;
+        }
+
+        function selectTool(toolName, btnElement, opts = null) {
+            state.activeTool = toolName;
+            cancelActiveMultiDraft();
             state.isDrawingNow = false;
             state.drawStartPoint = null;
-            if (toolName !== 'select_draw') {
+            const keepSelection = Boolean(opts && opts.keepSelection);
+            if (toolName !== 'select_draw' && !keepSelection) {
                 clearDrawSelection();
             }
 
@@ -4609,8 +4957,18 @@
                     applyReplayStep(state.replayIdx);
                     return;
                 }
+                if (typeof state._cancelDirectHandleDrag === 'function') {
+                    e.preventDefault();
+                    state._cancelDirectHandleDrag();
+                    return;
+                }
+                if (dragSelectedInfo && typeof revertActiveSelectDrag === 'function') {
+                    e.preventDefault();
+                    revertActiveSelectDrag();
+                    return;
+                }
                 if (state.multiPoints && state.multiPoints.length > 0) {
-                    state.multiPoints = [];
+                    cancelActiveMultiDraft();
                     redrawDrawings();
                 } else if (state.selectedDrawingIdx != null && state.selectedDrawingIdx >= 0) {
                     clearDrawSelection();
@@ -4622,14 +4980,14 @@
             }
             if (e.key === 'Delete' || e.key === 'Backspace') {
                 if (isTyping) return;
-                // 선택된 작도가 있을 때만 삭제 (빈 상태에서 Backspace 오삭제 방지)
-                if (state.selectedDrawingIdx != null && state.selectedDrawingIdx >= 0 && state.selectedDrawingIdx < state.userDrawings.length) {
+                // [v245 P1-01] Verify (stockCode, drawingId) before Delete/Backspace removal
+                const delIdx = syncSelectedDrawingFromId();
+                if (delIdx >= 0 && delIdx < state.userDrawings.length) {
                     e.preventDefault();
                     pushDrawingHistory();
-                    state.userDrawings.splice(state.selectedDrawingIdx, 1);
-                    state.selectedDrawingIdx = -1;
+                    state.userDrawings.splice(delIdx, 1);
+                    clearDrawSelection();
                     persistCurrentDrawings();
-                    updateDrawSelectionBar();
                     redrawDrawings();
                 }
             }
@@ -4645,8 +5003,9 @@
                     hist.redo.push({ code: curCode, drawings: JSON.parse(JSON.stringify(state.userDrawings)) });
                     if (hist.redo.length > 20) hist.redo.shift();
                     state.userDrawings.pop();
-                    clearDrawSelection();
+                    syncSelectedDrawingFromId();
                     persistCurrentDrawings();
+                    updateDrawSelectionBar();
                     redrawDrawings();
                 }
                 return;
@@ -4655,8 +5014,8 @@
             if (!entry || entry.code !== curCode) return;
             hist.redo.push({ code: curCode, drawings: JSON.parse(JSON.stringify(state.userDrawings || [])) });
             if (hist.redo.length > 20) hist.redo.shift();
-            state.userDrawings = Array.isArray(entry.drawings) ? entry.drawings : [];
-            if (state.selectedDrawingIdx >= state.userDrawings.length) clearDrawSelection();
+            state.userDrawings = ensureAllDrawingIds(Array.isArray(entry.drawings) ? entry.drawings : []);
+            syncSelectedDrawingFromId();
             persistCurrentDrawings();
             updateDrawSelectionBar();
             redrawDrawings();
@@ -4669,8 +5028,8 @@
             if (!entry || entry.code !== curCode) return;
             hist.undo.push({ code: curCode, drawings: JSON.parse(JSON.stringify(state.userDrawings || [])) });
             if (hist.undo.length > 20) hist.undo.shift();
-            state.userDrawings = Array.isArray(entry.drawings) ? entry.drawings : [];
-            if (state.selectedDrawingIdx >= state.userDrawings.length) clearDrawSelection();
+            state.userDrawings = ensureAllDrawingIds(Array.isArray(entry.drawings) ? entry.drawings : []);
+            syncSelectedDrawingFromId();
             persistCurrentDrawings();
             updateDrawSelectionBar();
             redrawDrawings();
@@ -4687,35 +5046,79 @@
             return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
         }
 
-        function hitTestUserDrawing(x, y) {
+        function hitTestUserDrawing(x, y, isTouch = false) {
+            const rVert = isTouch ? 22 : 11;
+            const rVert2 = rVert * rVert;
+            const rSeg = isTouch ? 16 : 10;
+            const rHline = isTouch ? 14 : 8;
+            const bounds = getChartPlotBounds(overlay);
+
+            // [v245 P1-03 / P1-08] Pass 1: Nearest-vertex hit across ALL visible shapes (selected shape prioritized on tie)
+            let bestPtHit = null;
             for (let i = state.userDrawings.length - 1; i >= 0; i--) {
-                const s = projectShapeToPixels(state.userDrawings[i]);
-                if (!s || s._hiddenOnTf) continue;
+                const raw = state.userDrawings[i];
+                if (!raw || !isDrawingVisible(raw, null)) continue;
+                const s = projectShapeToPixels(raw);
+                if (!s || !isDrawingVisible(raw, s)) continue;
+                const isSel = Boolean(state.selectedDrawingId && raw.id === state.selectedDrawingId);
+                const considerVertex = (vx, vy, mode, ptIdx) => {
+                    if (!Number.isFinite(vx) || !Number.isFinite(vy)) return;
+                    const dx = x - vx;
+                    const dy = y - vy;
+                    const d2 = dx * dx + dy * dy;
+                    if (d2 > rVert2) return;
+                    if (!bestPtHit
+                        || (isSel && !bestPtHit.isSel)
+                        || (isSel === bestPtHit.isSel && d2 < bestPtHit.d2)) {
+                        bestPtHit = { idx: i, id: ensureDrawingId(raw), mode, ptIdx, d2, isSel };
+                    }
+                };
+                if (Array.isArray(s.points) && s.points.length >= 2 && s.type !== 'brush') {
+                    for (let k = 0; k < s.points.length; k++) {
+                        considerVertex(s.points[k].x, s.points[k].y, 'pt', k);
+                    }
+                } else if (s.type === 'long_pos' || s.type === 'short_pos') {
+                    const g = getPosBoxGeometry(s);
+                    const midX = g.xMin + g.w / 2;
+                    considerVertex(midX, g.yStop, 'p_stop', -1);
+                    considerVertex(midX, g.yTgt, 'p2', -1);
+                    considerVertex(g.xMin + g.w, g.yTgt, 'p2', -1);
+                    considerVertex(g.xMin, g.yEntry, 'p1', -1);
+                    considerVertex(midX, g.yEntry, 'p1', -1);
+                } else if (s.type !== 'horizontal' && s.type !== 'text' && s.type !== 'avwap_anchor' && s.startX != null && s.endX != null) {
+                    considerVertex(s.startX, s.startY, 'p1', -1);
+                    considerVertex(s.endX, s.endY, 'p2', -1);
+                }
+            }
+            if (bestPtHit) {
+                return { idx: bestPtHit.idx, id: bestPtHit.id, mode: bestPtHit.mode, ptIdx: bestPtHit.ptIdx };
+            }
+
+            // Pass 2: Segments, boxes, horizontal lines, and fib_extension levels (topmost visible first)
+            for (let i = state.userDrawings.length - 1; i >= 0; i--) {
+                const raw = state.userDrawings[i];
+                if (!raw || !isDrawingVisible(raw, null)) continue;
+                const s = projectShapeToPixels(raw);
+                if (!s || !isDrawingVisible(raw, s)) continue;
+                const rid = ensureDrawingId(raw);
                 if (s.type === 'horizontal') {
-                    if (Math.abs(y - s.y) <= 10) return { idx: i, mode: 'move' };
+                    if (Math.abs(y - s.y) <= rSeg) return { idx: i, id: rid, mode: 'move' };
                 } else if (s.type === 'avwap_anchor') {
-                    const avPts = computeManualAvwapPoints(state.userDrawings[i]);
+                    const avPts = computeManualAvwapPoints(raw);
                     if (avPts && avPts.points.length >= 2) {
-                        if (Math.hypot(x - avPts.points[0].x, y - avPts.points[0].y) <= 13) return { idx: i, mode: 'move' };
+                        if (Math.hypot(x - avPts.points[0].x, y - avPts.points[0].y) <= Math.max(13, rVert)) return { idx: i, id: rid, mode: 'move' };
                         for (let k = 0; k < avPts.points.length - 1; k++) {
-                            if (distToSegment(x, y, avPts.points[k].x, avPts.points[k].y, avPts.points[k + 1].x, avPts.points[k + 1].y) <= 10) {
-                                return { idx: i, mode: 'move' };
+                            if (distToSegment(x, y, avPts.points[k].x, avPts.points[k].y, avPts.points[k + 1].x, avPts.points[k + 1].y) <= rSeg) {
+                                return { idx: i, id: rid, mode: 'move' };
                             }
                         }
                     }
                 } else if (s.type === 'text') {
-                    if (Math.abs(x - s.x) <= 75 && Math.abs(y - s.y) <= 18) return { idx: i, mode: 'move' };
+                    if (Math.abs(x - s.x) <= 75 && Math.abs(y - s.y) <= 18) return { idx: i, id: rid, mode: 'move' };
                 } else if (Array.isArray(s.points) && s.points.length >= 2) {
-                    if (s.type !== 'brush') {
-                        for (let k = 0; k < s.points.length; k++) {
-                            if (Math.hypot(x - s.points[k].x, y - s.points[k].y) <= 11) {
-                                return { idx: i, mode: 'pt', ptIdx: k };
-                            }
-                        }
-                    }
                     for (let k = 0; k < s.points.length - 1; k++) {
-                        if (distToSegment(x, y, s.points[k].x, s.points[k].y, s.points[k + 1].x, s.points[k + 1].y) <= 10) {
-                            return { idx: i, mode: 'move' };
+                        if (distToSegment(x, y, s.points[k].x, s.points[k].y, s.points[k + 1].x, s.points[k + 1].y) <= rSeg) {
+                            return { idx: i, id: rid, mode: 'move' };
                         }
                     }
                     if (s.type === 'fib_extension' && s.points.length >= 3 && state.candlestickSeries && typeof state.candlestickSeries.priceToCoordinate === 'function') {
@@ -4723,15 +5126,14 @@
                         const p2P = resolveFibPointPrice(s.points[1]);
                         const p3P = resolveFibPointPrice(s.points[2]);
                         if (p1P != null && p2P != null && p3P != null) {
-                            const canvasW = (overlay && overlay.clientWidth) ? overlay.clientWidth : 900;
-                            const lineRight = Math.max(100, canvasW - getRightPriceScaleWidth());
+                            const lineRight = bounds.xMax;
                             const lineStartX = Math.max(0, Math.min(s.points[2].x, lineRight - 40));
-                            if (s.points[2].x < lineRight - 4 && x >= lineStartX - 6 && x <= lineRight + 6) {
+                            if (s.points[2].x < lineRight - 4 && x >= lineStartX - 6 && x <= lineRight + 6 && y >= 0 && y <= bounds.yMax) {
                                 const lvls = computeFibExtensionLevels(p1P, p2P, p3P, Boolean(state.logScale));
                                 for (let k = 0; k < lvls.length; k++) {
                                     const ly = state.candlestickSeries.priceToCoordinate(lvls[k].price);
-                                    if (ly != null && Number.isFinite(ly) && Math.abs(y - ly) <= 8) {
-                                        return { idx: i, mode: 'move' };
+                                    if (ly != null && Number.isFinite(ly) && ly >= 0 && ly <= bounds.yMax && Math.abs(y - ly) <= rHline) {
+                                        return { idx: i, id: rid, mode: 'move' };
                                     }
                                 }
                             }
@@ -4739,58 +5141,156 @@
                     }
                 } else if (s.type === 'long_pos' || s.type === 'short_pos') {
                     const g = getPosBoxGeometry(s);
-                    const midX = g.xMin + g.w / 2;
-                    if (Math.hypot(x - midX, y - g.yStop) <= 11) return { idx: i, mode: 'p_stop' };
-                    if (Math.hypot(x - midX, y - g.yTgt) <= 11 || Math.hypot(x - (g.xMin + g.w), y - g.yTgt) <= 11) return { idx: i, mode: 'p2' };
-                    if (Math.hypot(x - g.xMin, y - g.yEntry) <= 11 || Math.hypot(x - midX, y - g.yEntry) <= 11) return { idx: i, mode: 'p1' };
                     const yMin = Math.min(g.yEntry, g.yTgt, g.yStop) - 8;
                     const yMax = Math.max(g.yEntry, g.yTgt, g.yStop) + 8;
-                    if (x >= g.xMin - 6 && x <= g.xMin + g.w + 6 && y >= yMin && y <= yMax) return { idx: i, mode: 'move' };
+                    if (x >= g.xMin - 6 && x <= g.xMin + g.w + 6 && y >= yMin && y <= yMax) return { idx: i, id: rid, mode: 'move' };
                 } else if (s.startX != null && s.endX != null) {
-                    if (Math.hypot(x - s.startX, y - s.startY) <= 10) return { idx: i, mode: 'p1' };
-                    if (Math.hypot(x - s.endX, y - s.endY) <= 10) return { idx: i, mode: 'p2' };
                     if (s.type === 'box' || s.type === 'ruler') {
                         const xMin = Math.min(s.startX, s.endX) - 6;
                         const xMax = Math.max(s.startX, s.endX) + 6;
                         const yMin = Math.min(s.startY, s.endY) - 6;
                         const yMax = Math.max(s.startY, s.endY) + 6;
-                        if (x >= xMin && x <= xMax && y >= yMin && y <= yMax) return { idx: i, mode: 'move' };
-                    } else if (distToSegment(x, y, s.startX, s.startY, s.endX, s.endY) <= 10) {
-                        return { idx: i, mode: 'move' };
+                        if (x >= xMin && x <= xMax && y >= yMin && y <= yMax) return { idx: i, id: rid, mode: 'move' };
+                    } else if (distToSegment(x, y, s.startX, s.startY, s.endX, s.endY) <= rSeg) {
+                        return { idx: i, id: rid, mode: 'move' };
                     }
                 }
             }
             return null;
         }
 
+        function _rectOverlapArea(a, b) {
+            const ox = Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left));
+            const oy = Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+            return ox * oy;
+        }
+
+        function positionDrawSelectionBar(bar, raw) {
+            if (!bar || !raw) return;
+            const ovRect = overlay.getBoundingClientRect();
+            const proj = projectShapeToPixels(raw);
+            const hitBoxes = [];
+            const rPad = window.innerWidth <= 768 ? 28 : 20;
+            const pushPt = (px, py) => {
+                if (!Number.isFinite(px) || !Number.isFinite(py)) return;
+                const vx = ovRect.left + px;
+                const vy = ovRect.top + py;
+                hitBoxes.push({ left: vx - rPad, right: vx + rPad, top: vy - rPad, bottom: vy + rPad });
+            };
+            if (proj && Array.isArray(proj.points)) {
+                proj.points.forEach(p => pushPt(p.x, p.y));
+            } else if (proj && proj.startX != null && proj.endX != null) {
+                pushPt(proj.startX, proj.startY);
+                pushPt(proj.endX, proj.endY);
+            } else if (proj && Number.isFinite(proj.y)) {
+                pushPt(ovRect.width * 0.5, proj.y);
+            }
+
+            const isMob = window.innerWidth <= 768;
+            const candidates = isMob
+                ? [
+                    { mobileFixed: true, top: '56px', bottom: 'auto', left: '8px', right: '8px', transform: 'none' },
+                    { mobileFixed: true, top: 'auto', bottom: '62px', left: '8px', right: '8px', transform: 'none' },
+                    { mobileFixed: false, top: '6px', bottom: 'auto', left: '50%', right: 'auto', transform: 'translateX(-50%)' },
+                    { mobileFixed: false, top: 'auto', bottom: '32px', left: '50%', right: 'auto', transform: 'translateX(-50%)' }
+                ]
+                : [
+                    { mobileFixed: false, top: '10px', bottom: 'auto', left: '50%', right: 'auto', transform: 'translateX(-50%)' },
+                    { mobileFixed: false, top: 'auto', bottom: '34px', left: '50%', right: 'auto', transform: 'translateX(-50%)' },
+                    { mobileFixed: false, top: '10px', bottom: 'auto', left: '10px', right: 'auto', transform: 'none' },
+                    { mobileFixed: false, top: 'auto', bottom: '34px', left: '10px', right: 'auto', transform: 'none' },
+                    { mobileFixed: false, top: '10px', bottom: 'auto', left: 'auto', right: '84px', transform: 'none' },
+                    { mobileFixed: false, top: 'auto', bottom: '34px', left: 'auto', right: '84px', transform: 'none' }
+                ];
+
+            const delBtn = bar.querySelector('#cs-dsb-del');
+            const applyCand = (c) => {
+                bar.classList.toggle('cs-dsb-mobile-fixed', !!c.mobileFixed);
+                bar.style.top = c.top;
+                bar.style.bottom = c.bottom;
+                bar.style.left = c.left;
+                bar.style.right = c.right;
+                bar.style.transform = c.transform;
+            };
+
+            let bestCand = candidates[0];
+            let bestDelArea = Infinity;
+            let bestTotalArea = Infinity;
+            for (let i = 0; i < candidates.length; i++) {
+                const c = candidates[i];
+                applyCand(c);
+                const br = bar.getBoundingClientRect();
+                const dr = delBtn ? delBtn.getBoundingClientRect() : null;
+                let delArea = 0;
+                let totArea = 0;
+                for (let k = 0; k < hitBoxes.length; k++) {
+                    totArea += _rectOverlapArea(br, hitBoxes[k]);
+                    if (dr) delArea += _rectOverlapArea(dr, hitBoxes[k]);
+                }
+                const betterDel = (delArea === 0 && bestDelArea > 0) || (delArea < bestDelArea && bestDelArea > 0);
+                const sameDelBetterTot = (delArea === bestDelArea && totArea < bestTotalArea);
+                if (betterDel || sameDelBetterTot) {
+                    bestDelArea = delArea;
+                    bestTotalArea = totArea;
+                    bestCand = c;
+                }
+                if (delArea === 0 && totArea === 0) break;
+            }
+            applyCand(bestCand);
+        }
+
         function updateDrawSelectionBar() {
             const bar = document.getElementById('cs-draw-sel-bar');
             if (!bar) return;
-            const idx = state.selectedDrawingIdx;
-            if (idx == null || idx < 0 || idx >= state.userDrawings.length) {
+            const idx = syncSelectedDrawingFromId();
+            const raw = (idx >= 0 && idx < state.userDrawings.length) ? state.userDrawings[idx] : null;
+            if (!raw || !isDrawingVisible(raw, projectShapeToPixels(raw))) {
                 bar.style.display = 'none';
                 bar.innerHTML = '';
+                bar.classList.remove('cs-dsb-mobile-fixed');
                 return;
             }
-            const raw = state.userDrawings[idx];
+            // [v245 P1-01] Capture immutable (stockCode, drawingId) instead of mutable array index
+            const targetStock = String(state.selectedStockCode || '').trim().toUpperCase();
+            const targetId = ensureDrawingId(raw);
+            const resolveLive = () => {
+                const liveIdx = findDrawingIndexByKey(targetStock, targetId);
+                if (liveIdx < 0) {
+                    syncSelectedDrawingFromId();
+                    updateDrawSelectionBar();
+                    redrawDrawings();
+                    return null;
+                }
+                return { idx: liveIdx, raw: state.userDrawings[liveIdx] };
+            };
+
             const isRR = raw.type === 'long_pos' || raw.type === 'short_pos';
+            const isFibExt = raw.type === 'fib_extension';
             const isAvwap = raw.type === 'avwap_anchor';
             const canAlert = raw.type === 'horizontal' || isRR || isAvwap;
             const isText = raw.type === 'text';
             const swatches = ['#38bdf8', '#10b981', '#ef4444', '#f59e0b', '#a855f7', '#f8fafc'];
             const typeLabel = raw.type === 'long_pos' ? '롱 포지션 (3핸들)'
                 : (raw.type === 'short_pos' ? '숏 포지션 (3핸들)'
-                    : (raw.type === 'fib_extension' ? '추세 기반 피보나치 확장 (3핸들)'
+                    : (isFibExt ? '추세 기반 피보나치 확장 (3핸들)'
                         : (raw.type === 'horizontal' ? '수평선'
                             : (isAvwap ? '수동 앵커드 VWAP (드래그 이동)'
                                 : (raw.type === 'box' ? '매물대 박스'
                                     : (isText ? '텍스트 메모'
                                         : ((MULTI_POINT_CONFIG[raw.type] && MULTI_POINT_CONFIG[raw.type].name) || '선택 작도')))))));
+
+            // [v245 P2-06] Exact 3-state dash label for fib_extension matching getFibExtLevelDash()
+            const dashBtnLabel = isFibExt
+                ? (raw.dashed === true ? '┄ 점선' : (raw.dashed === false ? '━ 실선' : '┞ 혼합(기본)'))
+                : (raw.dashed ? '┄ 점선' : '━ 실선');
+            const dashBtnActive = isFibExt ? (raw.dashed === true) : !!raw.dashed;
+
             bar.style.display = 'flex';
+            state._selBarShownAt = performance.now();
             bar.innerHTML = `
                 <span class="cs-dsb-tag">✏️ ${escCsHtml(typeLabel)}</span>
                 <span class="cs-dsb-swatches">${swatches.map(c => `<button type="button" class="cs-dsb-swatch${raw.color === c ? ' active' : ''}" data-dsb-color="${c}" style="background:${c};" title="색상 ${c}"></button>`).join('')}</span>
-                ${!isText ? `<button type="button" class="cs-dsb-btn${raw.dashed ? ' active' : ''}" id="cs-dsb-dash" title="실선/점선 전환">${raw.dashed ? '┄ 점선' : '━ 실선'}</button>` : ''}
+                ${!isText ? `<button type="button" class="cs-dsb-btn${dashBtnActive ? ' active' : ''}" id="cs-dsb-dash" title="선 스타일 전환">${dashBtnLabel}</button>` : ''}
                 ${isText ? `<button type="button" class="cs-dsb-btn" id="cs-dsb-edit-txt">✎ 문구 수정</button>` : ''}
                 ${canAlert ? `<button type="button" class="cs-dsb-btn" id="cs-dsb-alert" title="이 가격선 도달 시 로컬 알림 발생">🔔 가격 알림</button>` : ''}
                 ${isRR ? `<button type="button" class="cs-dsb-btn" id="cs-dsb-snap-atr" title="현재 종목 14봉 ATR × 1.5 거리로 손절가 자동 스냅">⚡1.5ATR</button>` : ''}
@@ -4803,11 +5303,15 @@
                 <button type="button" class="cs-dsb-btn danger" id="cs-dsb-del">🗑 삭제</button>
                 <button type="button" class="cs-dsb-btn" id="cs-dsb-close" aria-label="선택 해제">✕</button>
             `;
+            positionDrawSelectionBar(bar, raw);
+
             bar.querySelectorAll('[data-dsb-color]').forEach(sw => {
                 sw.addEventListener('click', () => {
+                    const live = resolveLive();
+                    if (!live) return;
                     pushDrawingHistory();
-                    raw.color = sw.getAttribute('data-dsb-color');
-                    if (raw.type === 'fib_extension') raw.customColor = true;
+                    live.raw.color = sw.getAttribute('data-dsb-color');
+                    if (live.raw.type === 'fib_extension') live.raw.customColor = true;
                     persistCurrentDrawings();
                     updateDrawSelectionBar();
                     redrawDrawings();
@@ -4816,8 +5320,16 @@
             const dashBtn = bar.querySelector('#cs-dsb-dash');
             if (dashBtn) {
                 dashBtn.addEventListener('click', () => {
+                    const live = resolveLive();
+                    if (!live) return;
                     pushDrawingHistory();
-                    raw.dashed = !raw.dashed;
+                    if (live.raw.type === 'fib_extension') {
+                        if (live.raw.dashed === undefined) live.raw.dashed = true;
+                        else if (live.raw.dashed === true) live.raw.dashed = false;
+                        else delete live.raw.dashed;
+                    } else {
+                        live.raw.dashed = !live.raw.dashed;
+                    }
                     persistCurrentDrawings();
                     updateDrawSelectionBar();
                     redrawDrawings();
@@ -4826,10 +5338,12 @@
             const editTxtBtn = bar.querySelector('#cs-dsb-edit-txt');
             if (editTxtBtn) {
                 editTxtBtn.addEventListener('click', () => {
-                    const next = prompt('차트 메모 문구를 수정하세요:', raw.text || '');
+                    const live = resolveLive();
+                    if (!live) return;
+                    const next = prompt('차트 메모 문구를 수정하세요:', live.raw.text || '');
                     if (next != null && next.trim()) {
                         pushDrawingHistory();
-                        raw.text = next.trim();
+                        live.raw.text = next.trim();
                         persistCurrentDrawings();
                         redrawDrawings();
                     }
@@ -4838,23 +5352,24 @@
             const alertBtn = bar.querySelector('#cs-dsb-alert');
             if (alertBtn && canAlert) {
                 alertBtn.addEventListener('click', () => {
-                    // [v241 V12] Block drawing-bar price alert creation in Blind Replay, Replay, or Ratio Mode
+                    const live = resolveLive();
+                    if (!live) return;
                     if (document.body && document.body.classList.contains('tv2-replay-blind')) {
                         showScannerToast('🙈 블라인드 리플레이 중에는 가격 알림 생성이 잠겨 있습니다.');
                         return;
                     }
-                    if (state.replayMode || (window.ChartWorkspacePro && typeof window.ChartWorkspacePro.isRatioMode === 'function' && window.ChartWorkspacePro.isRatioMode())) {
+                    if (state.replayMode || isRatioModeActive()) {
                         showScannerToast('⚠️ 리플레이 또는 비율(Ratio) 비교 모드에서는 원시 가격 알림을 등록할 수 없습니다.');
                         return;
                     }
                     const st = state.currentStock;
                     if (!st) return;
-                    const s = projectShapeToPixels(raw);
+                    const s = projectShapeToPixels(live.raw);
                     let targetPx = 0;
-                    if (raw.type === 'horizontal') {
-                        targetPx = Number(s._price || raw.price || (state.candlestickSeries ? state.candlestickSeries.coordinateToPrice(s.y) : 0));
-                    } else if (raw.type === 'avwap_anchor') {
-                        const avRes = computeManualAvwapPoints(raw);
+                    if (live.raw.type === 'horizontal') {
+                        targetPx = Number(s._price || live.raw.price || (state.candlestickSeries ? state.candlestickSeries.coordinateToPrice(s.y) : 0));
+                    } else if (live.raw.type === 'avwap_anchor') {
+                        const avRes = computeManualAvwapPoints(live.raw);
                         targetPx = Number((avRes && avRes.lastPrice) || 0);
                     } else {
                         const g = getPosBoxGeometry(s);
@@ -4872,7 +5387,7 @@
                             ? window.dajavataRoundAssetPrice(targetPx, st.code, st.market)
                             : (isOverseasStock(st.code, st.market) ? Number(targetPx.toFixed(2)) : Math.round(targetPx)),
                         dir,
-                        note: raw.type === 'horizontal' ? '수평선 도달' : (raw.type === 'avwap_anchor' ? '수동 AVWAP 도달' : `${raw.type === 'short_pos' ? '숏' : '롱'} 진입가 도달`)
+                        note: live.raw.type === 'horizontal' ? '수평선 도달' : (live.raw.type === 'avwap_anchor' ? '수동 AVWAP 도달' : `${live.raw.type === 'short_pos' ? '숏' : '롱'} 진입가 도달`)
                     });
                 });
             }
@@ -4882,24 +5397,32 @@
             if (redoBtn) redoBtn.addEventListener('click', redoDrawing);
             const delBtn = bar.querySelector('#cs-dsb-del');
             if (delBtn) {
-                delBtn.addEventListener('click', () => {
+                let delDownArmed = false;
+                delBtn.addEventListener('pointerdown', () => { delDownArmed = true; });
+                delBtn.addEventListener('click', (ev) => {
+                    // [v245 P1-02] Guard synthetic tap-through right after selection bar appears
+                    const sinceShow = performance.now() - (state._selBarShownAt || 0);
+                    if (ev.isTrusted && ev.detail > 0 && !delDownArmed && sinceShow < 320) {
+                        return;
+                    }
+                    delDownArmed = false;
+                    // [v245 P1-01] Re-verify (stockCode, drawingId) uniqueness immediately before deleting
+                    const live = resolveLive();
+                    if (!live) return;
                     pushDrawingHistory();
-                    state.userDrawings.splice(idx, 1);
-                    state.selectedDrawingIdx = -1;
+                    state.userDrawings.splice(live.idx, 1);
+                    clearDrawSelection();
                     persistCurrentDrawings();
-                    updateDrawSelectionBar();
                     redrawDrawings();
                 });
             }
             const clsBtn = bar.querySelector('#cs-dsb-close');
             if (clsBtn) {
                 clsBtn.addEventListener('click', () => {
-                    state.selectedDrawingIdx = -1;
-                    updateDrawSelectionBar();
+                    clearDrawSelection();
                     redrawDrawings();
                 });
             }
-            // [v241 UP241-04] 1-Click 1.5×ATR Stop & 2R/3R Target Snaps for Long/Short Position Boxes
             const snapRoundPx = (v) => {
                 const st = state.currentStock;
                 if (st && typeof window.dajavataRoundAssetPrice === 'function') {
@@ -4911,7 +5434,9 @@
             const snapAtrBtn = bar.querySelector('#cs-dsb-snap-atr');
             if (snapAtrBtn && isRR) {
                 snapAtrBtn.addEventListener('click', () => {
-                    if (window.ChartWorkspacePro && typeof window.ChartWorkspacePro.isRatioMode === 'function' && window.ChartWorkspacePro.isRatioMode()) {
+                    const live = resolveLive();
+                    if (!live) return;
+                    if (isRatioModeActive()) {
                         showScannerToast('⚠️ 비율(Ratio) 비교 모드에서는 ATR 손절 스냅을 사용할 수 없습니다.');
                         return;
                     }
@@ -4929,7 +5454,7 @@
                         trSum += Number.isFinite(tr) ? tr : 0;
                     }
                     const atr14 = trSum / 14;
-                    const s = projectShapeToPixels(raw);
+                    const s = projectShapeToPixels(live.raw);
                     const g = getPosBoxGeometry(s);
                     if (!(g.entryP > 0) || !(atr14 > 0)) return;
                     const minPx = Math.min(0.01, Math.max(1e-8, g.entryP * 0.001));
@@ -4939,7 +5464,7 @@
                     }
                     if (!(nextStop > 0) || (g.isShort ? nextStop <= g.entryP : nextStop >= g.entryP)) return;
                     pushDrawingHistory();
-                    raw.stopPrice = nextStop;
+                    live.raw.stopPrice = nextStop;
                     persistCurrentDrawings();
                     updateDrawSelectionBar();
                     redrawDrawings();
@@ -4950,11 +5475,13 @@
                 const btn = bar.querySelector(btnId);
                 if (!btn || !isRR) return;
                 btn.addEventListener('click', () => {
-                    if (window.ChartWorkspacePro && typeof window.ChartWorkspacePro.isRatioMode === 'function' && window.ChartWorkspacePro.isRatioMode()) {
+                    const live = resolveLive();
+                    if (!live) return;
+                    if (isRatioModeActive()) {
                         showScannerToast('⚠️ 비율(Ratio) 비교 모드에서는 R 배수 스냅을 사용할 수 없습니다.');
                         return;
                     }
-                    const s = projectShapeToPixels(raw);
+                    const s = projectShapeToPixels(live.raw);
                     const g = getPosBoxGeometry(s);
                     const risk = (g.entryP > 0 && g.stopP > 0) ? Math.abs(g.entryP - g.stopP) : 0;
                     if (!(risk > 0)) return;
@@ -4962,17 +5489,16 @@
                     const nextTgt = snapRoundPx(g.isShort ? Math.max(minPx, g.entryP - risk * mult) : (g.entryP + risk * mult));
                     if (!(nextTgt > 0)) return;
                     pushDrawingHistory();
-                    // [v242 S18] Persist derived stopPrice alongside target so R:R never drifts back to 2.0R on redraw
                     const persistedStop = snapRoundPx(g.stopP);
                     if (persistedStop > 0 && (g.isShort ? persistedStop > g.entryP : persistedStop < g.entryP)) {
-                        raw.stopPrice = persistedStop;
+                        live.raw.stopPrice = persistedStop;
                     } else {
-                        raw.stopPrice = g.stopP;
+                        live.raw.stopPrice = g.stopP;
                     }
-                    raw.p2 = Object.assign({}, raw.p2 || {}, { price: nextTgt });
+                    live.raw.p2 = Object.assign({}, live.raw.p2 || {}, { price: nextTgt });
                     if (state.candlestickSeries && typeof state.candlestickSeries.priceToCoordinate === 'function') {
                         const ty = state.candlestickSeries.priceToCoordinate(nextTgt);
-                        if (ty != null && Number.isFinite(ty)) raw.endY = ty;
+                        if (ty != null && Number.isFinite(ty)) live.raw.endY = ty;
                     }
                     persistCurrentDrawings();
                     updateDrawSelectionBar();
@@ -4986,18 +5512,19 @@
             const calcBtn = bar.querySelector('#cs-dsb-send-calc');
             if (calcBtn && isRR) {
                 calcBtn.addEventListener('click', () => {
+                    const live = resolveLive();
+                    if (!live) return;
                     if (document.body && document.body.classList.contains('tv2-replay-blind')) {
                         showScannerToast('🙈 블라인드 리플레이 중에는 계산기 전송이 잠겨 있습니다.');
                         return;
                     }
-                    // [v243 Z05] Block sending distorted ratio coordinates to 1R Risk Calculator
-                    if (window.ChartWorkspacePro && typeof window.ChartWorkspacePro.isRatioMode === 'function' && window.ChartWorkspacePro.isRatioMode()) {
+                    if (isRatioModeActive()) {
                         showScannerToast('📐 비율(Ratio) 비교 모드에서는 1R 계산기 전송이 잠겨 있습니다.');
                         return;
                     }
                     const st = state.currentStock;
                     if (!st || !window.TraderRoom || typeof window.TraderRoom.navigate !== 'function') return;
-                    const s = projectShapeToPixels(raw);
+                    const s = projectShapeToPixels(live.raw);
                     const isOv = isOverseasStock(st.code, st.market);
                     const g = getPosBoxGeometry(s);
                     if (!(g.entryP > 0) || !(g.targetP > 0) || !(g.stopP > 0)) return;
@@ -5023,9 +5550,11 @@
             const jrnBtn = bar.querySelector('#cs-dsb-save-journal');
             if (jrnBtn && isRR) {
                 jrnBtn.addEventListener('click', () => {
+                    const live = resolveLive();
+                    if (!live) return;
                     const st = state.currentStock;
                     if (!st) return;
-                    const s = projectShapeToPixels(raw);
+                    const s = projectShapeToPixels(live.raw);
                     const isOv = isOverseasStock(st.code, st.market);
                     const g = getPosBoxGeometry(s);
                     const rPx = (v) => (typeof window.dajavataRoundAssetPrice === 'function'
@@ -5041,48 +5570,183 @@
                 });
             }
         }
+        state._refreshSelectionBar = updateDrawSelectionBar;
 
-        // 캔버스 마우스 다운 이벤트 (작도 선택·드래그 이동 + 차트 가격·시간 좌표 고정 + OHLC 자석 스냅)
-        overlay.addEventListener('mousedown', (e) => {
+        // [v245 P1-04] Chart-space anchor helpers so mid-drag wheel zoom/pan NEVER distorts bar spacing or dates
+        function resolvePointChartCoords(rawPt, projPt) {
+            let logical = (rawPt && rawPt.logical != null && Number.isFinite(Number(rawPt.logical))) ? Number(rawPt.logical) : null;
+            if (logical == null && state.chartInstance && projPt && Number.isFinite(projPt.x)) {
+                try {
+                    const l = state.chartInstance.timeScale().coordinateToLogical(projPt.x);
+                    if (l != null && Number.isFinite(l)) logical = Number(l);
+                } catch (e) {
+                    logical = null;
+                }
+            }
+            let price = (rawPt && rawPt.price != null && Number.isFinite(Number(rawPt.price))) ? Number(rawPt.price) : null;
+            if (price == null && state.candlestickSeries && projPt && Number.isFinite(projPt.y)) {
+                try {
+                    const p = state.candlestickSeries.coordinateToPrice(projPt.y);
+                    if (p != null && Number.isFinite(p)) price = Number(p);
+                } catch (e) {
+                    price = null;
+                }
+            }
+            return {
+                logical,
+                price,
+                time: rawPt ? (rawPt.time ?? null) : null,
+                x: projPt ? projPt.x : (rawPt ? rawPt.x : 0),
+                y: projPt ? projPt.y : (rawPt ? rawPt.y : 0)
+            };
+        }
+
+        function buildChartAnchorFromLogicalPrice(nextLogical, nextPrice, fallbackX, fallbackY) {
+            let time = null;
+            let px = fallbackX;
+            let py = fallbackY;
+            const candles = Array.isArray(state.currentCandles) ? state.currentCandles : [];
+            if (nextLogical != null && Number.isFinite(nextLogical)) {
+                const roundedIdx = Math.round(nextLogical);
+                if (roundedIdx >= 0 && roundedIdx < candles.length && candles[roundedIdx]) {
+                    time = candles[roundedIdx].time;
+                }
+                if (state.chartInstance && typeof state.chartInstance.timeScale === 'function') {
+                    try {
+                        const ts = state.chartInstance.timeScale();
+                        const lx = (time != null && typeof ts.timeToCoordinate === 'function')
+                            ? ts.timeToCoordinate(time)
+                            : null;
+                        const cx = (lx != null && Number.isFinite(lx))
+                            ? lx
+                            : (typeof ts.logicalToCoordinate === 'function' ? ts.logicalToCoordinate(nextLogical) : null);
+                        if (cx != null && Number.isFinite(cx)) px = cx;
+                    } catch (e) {}
+                }
+            }
+            if (nextPrice != null && Number.isFinite(nextPrice) && state.candlestickSeries && typeof state.candlestickSeries.priceToCoordinate === 'function') {
+                try {
+                    const cy = state.candlestickSeries.priceToCoordinate(nextPrice);
+                    if (cy != null && Number.isFinite(cy)) py = cy;
+                } catch (e) {}
+            }
+            return {
+                x: px,
+                y: py,
+                price: nextPrice,
+                time,
+                logical: nextLogical,
+                snapped: false,
+                ohlcKey: ''
+            };
+        }
+
+        function captureDragOriginInCurrentViewport(sh, dragRef, cssX, cssY) {
+            const proj = sh ? projectShapeToPixels(sh) : null;
+            const downA = captureChartAnchor(cssX, cssY, true);
+            dragRef.downX = cssX;
+            dragRef.downY = cssY;
+            dragRef.lastCssX = cssX;
+            dragRef.lastCssY = cssY;
+            dragRef.downLogical = downA.logical;
+            dragRef.downPrice = downA.price;
+            dragRef.isLogAtDown = Boolean(state.logScale);
+            dragRef.origY = proj ? proj.y : cssY;
+            dragRef.origX = proj ? proj.x : cssX;
+            dragRef.origPriceSingle = sh && sh.price != null ? Number(sh.price) : (downA.price != null ? downA.price : null);
+            dragRef.origAnchorData = (sh && sh.anchor) ? resolvePointChartCoords(sh.anchor, { x: proj ? proj.x : cssX, y: proj ? proj.y : cssY }) : null;
+            dragRef.origStartX = proj ? proj.startX : cssX;
+            dragRef.origStartY = proj ? proj.startY : cssY;
+            dragRef.origEndX = proj ? proj.endX : cssX;
+            dragRef.origEndY = proj ? proj.endY : cssY;
+            dragRef.origP1Data = (sh && sh.p1) ? resolvePointChartCoords(sh.p1, { x: dragRef.origStartX, y: dragRef.origStartY }) : null;
+            dragRef.origP2Data = (sh && sh.p2) ? resolvePointChartCoords(sh.p2, { x: dragRef.origEndX, y: dragRef.origEndY }) : null;
+            dragRef.origStopPrice = sh && sh.stopPrice > 0 ? Number(sh.stopPrice) : null;
+            dragRef.origPointsData = (sh && Array.isArray(sh.points) && proj && Array.isArray(proj.points))
+                ? sh.points.map((rp, k) => resolvePointChartCoords(rp, proj.points[k] || rp))
+                : null;
+        }
+
+        function revertActiveSelectDrag() {
+            if (!dragSelectedInfo) return;
+            const info = dragSelectedInfo;
+            dragSelectedInfo = null;
+            if (info.hasMutated && info.preDragSnapshot) {
+                const liveIdx = findDrawingIndexByKey(info.stockCode, info.drawingId);
+                if (liveIdx >= 0) {
+                    state.userDrawings[liveIdx] = JSON.parse(info.preDragSnapshot);
+                }
+                if (info.hasPushedHistory) {
+                    const hist = getDrawingHistory(info.stockCode);
+                    if (hist && hist.undo.length > 0) hist.undo.pop();
+                }
+            }
+            updateDrawSelectionBar();
+            redrawDrawings();
+        }
+        state._cancelActiveDrag = revertActiveSelectDrag;
+
+        const activePointers = new Map();
+
+        // [v245 P1-07 / P2-04 / P2-05] 통합 포인터 다운 (마우스 + 모바일 터치 드래그 · 우클릭 차단 · 플롯 내부 검증 · 2손가락 핀치 양보)
+        overlay.addEventListener('pointerdown', (e) => {
             if (state.activeTool === 'cursor') return;
-            // [v243 Z05] Never allow drawing or hit-testing hidden drawings in Ratio Mode (prevents ratio values corrupting localStorage)
-            if (window.ChartWorkspacePro && typeof window.ChartWorkspacePro.isRatioMode === 'function' && window.ChartWorkspacePro.isRatioMode()) {
+            if (e.pointerType === 'mouse' && e.button !== 0) return;
+
+            activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY, type: e.pointerType });
+            if (e.pointerType === 'touch' && activePointers.size >= 2) {
+                // 2nd finger landed -> revert single-finger draft/drag cleanly and yield to 2-finger pinch zoom
+                revertActiveSelectDrag();
+                state.isDrawingNow = false;
+                state.drawStartPoint = null;
+                activeBrushPoints = [];
+                redrawDrawings();
+                return;
+            }
+            if (e.isPrimary === false) return;
+
+            if (isRatioModeActive()) {
                 showScannerToast('📐 비율(Ratio) 비교 모드에서는 차트 작도/선택이 잠겨 있습니다.');
                 return;
             }
 
-            const rect = overlay.getBoundingClientRect();
-            const rawX = e.clientX - rect.left;
-            const rawY = e.clientY - rect.top;
+            const ptCss = getOverlayCssPoint(overlay, e.clientX, e.clientY);
+            if (!ptCss) return;
+            const rawX = ptCss.x;
+            const rawY = ptCss.y;
+            const isTouch = e.pointerType === 'touch';
 
             if (state.activeTool === 'select_draw') {
-                const hit = hitTestUserDrawing(rawX, rawY);
+                const hit = hitTestUserDrawing(rawX, rawY, isTouch);
                 if (hit) {
-                    state.selectedDrawingIdx = hit.idx;
+                    setSelectedDrawingByIndex(hit.idx);
                     const sh0 = state.userDrawings[hit.idx];
-                    const proj0 = sh0 ? projectShapeToPixels(sh0) : null;
+                    const targetStock = String(state.selectedStockCode || '').trim().toUpperCase();
+                    const targetId = ensureDrawingId(sh0);
                     dragSelectedInfo = {
-                        idx: hit.idx,
+                        pointerId: e.pointerId,
+                        isTouch,
+                        stockCode: targetStock,
+                        drawingId: targetId,
                         mode: hit.mode,
                         ptIdx: Number.isInteger(hit.ptIdx) ? hit.ptIdx : -1,
-                        downX: rawX,
-                        downY: rawY,
                         hasPushedHistory: false,
-                        origY: proj0 ? proj0.y : rawY,
-                        origX: proj0 ? proj0.x : rawX,
-                        origStartX: proj0 ? proj0.startX : rawX,
-                        origStartY: proj0 ? proj0.startY : rawY,
-                        origEndX: proj0 ? proj0.endX : rawX,
-                        origEndY: proj0 ? proj0.endY : rawY,
-                        origStopPrice: sh0 && sh0.stopPrice > 0 ? Number(sh0.stopPrice) : null,
-                        origPoints: (proj0 && Array.isArray(proj0.points)) ? proj0.points.map(pt => ({ x: pt.x, y: pt.y })) : null,
+                        hasMutated: false,
+                        preDragSnapshot: sh0 ? JSON.stringify(sh0) : null
                     };
+                    captureDragOriginInCurrentViewport(sh0, dragSelectedInfo, rawX, rawY);
+                    try { overlay.setPointerCapture(e.pointerId); } catch (err) {}
                 } else {
-                    state.selectedDrawingIdx = -1;
-                    dragSelectedInfo = null;
+                    clearDrawSelection();
                 }
                 updateDrawSelectionBar();
                 redrawDrawings();
+                return;
+            }
+
+            // [v245 P2-05] Reject drawing placement clicks inside the right price-scale or bottom time-scale axis gutters
+            const bounds = getChartPlotBounds(overlay);
+            if (rawX < bounds.xMin || rawX >= bounds.xMax || rawY < bounds.yMin || rawY >= bounds.yMax) {
                 return;
             }
 
@@ -5092,34 +5756,56 @@
 
             const multiCfg = MULTI_POINT_CONFIG[state.activeTool];
             if (multiCfg) {
+                // [v245 P1-05] Enforce strict session isolation across TF/stock/ratio/dataset changes
+                const curSess = getCurrentDrawSessionKey();
+                if (state.multiPoints.length > 0 && state._multiPointSessionKey !== curSess) {
+                    cancelActiveMultiDraft();
+                }
+                if (state.multiPoints.length === 0) {
+                    state._multiPointSessionKey = curSess;
+                }
                 state.multiPoints.push(anchor);
+                state._lastPreviewCssPos = { x: rawX, y: rawY };
                 if (state.multiPoints.length === multiCfg.count) {
+                    if (state._multiPointSessionKey !== getCurrentDrawSessionKey()) {
+                        cancelActiveMultiDraft();
+                        redrawDrawings();
+                        return;
+                    }
                     pushDrawingHistory();
-                    state.userDrawings.push({
+                    const newMulti = {
+                        id: ensureDrawingId({}),
                         type: state.activeTool,
                         tf: state.activeTimeframe,
                         points: [...state.multiPoints],
                         color: '#38bdf8'
-                    });
-                    state.multiPoints = [];
+                    };
+                    if (state.replayMode && state._replaySessionId) {
+                        newMulti._replaySessionId = state._replaySessionId;
+                    }
+                    state.userDrawings.push(newMulti);
+                    const createdIdx = state.userDrawings.length - 1;
+                    cancelActiveMultiDraft();
                     persistCurrentDrawings();
-                    // [v244] TradingView UX: auto-return to cursor after multi-point drawing finishes so next click/drag won't spawn duplicates
-                    selectTool('cursor');
+                    // [v244/v245 Sec 6.2] Auto-return to cursor and select newly created fib_extension for instant non-blocking handle edit
+                    if (newMulti.type === 'fib_extension') {
+                        setSelectedDrawingByIndex(createdIdx);
+                        selectTool('cursor', null, { keepSelection: true });
+                        updateDrawSelectionBar();
+                        redrawDrawings();
+                    } else {
+                        selectTool('cursor');
+                    }
                 } else {
                     redrawDrawings();
-                    const ctx = overlay.getContext('2d');
-                    drawSingleShape(ctx, {
-                        type: state.activeTool,
-                        tf: state.activeTimeframe,
-                        points: [...state.multiPoints, anchor],
-                        color: '#38bdf8'
-                    }, true);
                 }
                 return;
             }
 
             state.isDrawingNow = true;
+            state._drawPointerId = e.pointerId;
             state.drawStartPoint = anchor;
+            try { overlay.setPointerCapture(e.pointerId); } catch (err) {}
 
             if (state.activeTool === 'brush') {
                 activeBrushPoints = [anchor];
@@ -5128,18 +5814,22 @@
 
             if (state.activeTool === 'horizontal') {
                 pushDrawingHistory();
-                state.userDrawings.push({
+                const hShape = {
+                    id: ensureDrawingId({}),
                     type: 'horizontal',
                     y: y,
                     price: anchor.price,
                     color: '#38bdf8'
-                });
+                };
+                if (state.replayMode && state._replaySessionId) hShape._replaySessionId = state._replaySessionId;
+                state.userDrawings.push(hShape);
                 state.isDrawingNow = false;
                 persistCurrentDrawings();
                 redrawDrawings();
             } else if (state.activeTool === 'avwap_anchor') {
                 pushDrawingHistory();
-                state.userDrawings.push({
+                const avShape = {
+                    id: ensureDrawingId({}),
                     type: 'avwap_anchor',
                     tf: state.activeTimeframe,
                     x: x,
@@ -5147,8 +5837,10 @@
                     anchor: anchor,
                     color: '#10b981',
                     dashed: false
-                });
-                state.selectedDrawingIdx = state.userDrawings.length - 1;
+                };
+                if (state.replayMode && state._replaySessionId) avShape._replaySessionId = state._replaySessionId;
+                state.userDrawings.push(avShape);
+                setSelectedDrawingByIndex(state.userDrawings.length - 1);
                 state.isDrawingNow = false;
                 persistCurrentDrawings();
                 updateDrawSelectionBar();
@@ -5158,7 +5850,8 @@
                 const text = prompt('차트에 남길 메모를 입력하세요:', '주요 매물대 체크');
                 if (text) {
                     pushDrawingHistory();
-                    state.userDrawings.push({
+                    const tShape = {
+                        id: ensureDrawingId({}),
                         type: 'text',
                         tf: state.activeTimeframe,
                         x: x,
@@ -5166,7 +5859,9 @@
                         anchor: anchor,
                         text: text,
                         color: '#f8fafc'
-                    });
+                    };
+                    if (state.replayMode && state._replaySessionId) tShape._replaySessionId = state._replaySessionId;
+                    state.userDrawings.push(tShape);
                     persistCurrentDrawings();
                 }
                 state.isDrawingNow = false;
@@ -5174,43 +5869,101 @@
             }
         });
 
-        // 캔버스 마우스 이동 (선택 작도 드래그 이동 & 실시간 작도 프리뷰 & OHLC 자석 하이라이트)
-        overlay.addEventListener('mousemove', (e) => {
-            const rect = overlay.getBoundingClientRect();
-            const rawX = e.clientX - rect.left;
-            const rawY = e.clientY - rect.top;
+        // 통합 포인터 이동 (차트 좌표계 기반 드래그 · 실시간 프리뷰 · 자석 하이라이트)
+        overlay.addEventListener('pointermove', (e) => {
+            if (activePointers.has(e.pointerId)) {
+                activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY, type: e.pointerType });
+            }
+            if (e.pointerType === 'touch' && activePointers.size >= 2) return;
+            if (isRatioModeActive()) return;
 
-            if (state.activeTool === 'select_draw' && dragSelectedInfo) {
+            const ptCss = getOverlayCssPoint(overlay, e.clientX, e.clientY);
+            if (!ptCss) return;
+            const rawX = ptCss.x;
+            const rawY = ptCss.y;
+
+            if (state.activeTool === 'select_draw' && dragSelectedInfo && e.pointerId === dragSelectedInfo.pointerId) {
+                dragSelectedInfo.lastCssX = rawX;
+                dragSelectedInfo.lastCssY = rawY;
                 const totalDx = rawX - dragSelectedInfo.downX;
                 const totalDy = rawY - dragSelectedInfo.downY;
+                const dragThresh = dragSelectedInfo.isTouch ? 4 : 2;
                 if (!dragSelectedInfo.hasPushedHistory) {
-                    if (Math.hypot(totalDx, totalDy) <= 2) return;
+                    if (Math.hypot(totalDx, totalDy) <= dragThresh) return;
                     pushDrawingHistory();
                     dragSelectedInfo.hasPushedHistory = true;
                 }
-                const sh = state.userDrawings[dragSelectedInfo.idx];
+                const liveIdx = findDrawingIndexByKey(dragSelectedInfo.stockCode, dragSelectedInfo.drawingId);
+                const sh = liveIdx >= 0 ? state.userDrawings[liveIdx] : null;
                 if (sh) {
+                    const bounds = getChartPlotBounds(overlay);
+                    const curA = captureChartAnchor(rawX, rawY, true);
+                    const useLog = Boolean(state.logScale && curA.price > 0 && dragSelectedInfo.downPrice > 0);
+                    const dLogicalInt = (curA.logical != null && dragSelectedInfo.downLogical != null)
+                        ? Math.round(curA.logical - dragSelectedInfo.downLogical)
+                        : 0;
+                    const dPriceLin = (curA.price != null && dragSelectedInfo.downPrice != null)
+                        ? (curA.price - dragSelectedInfo.downPrice)
+                        : 0;
+                    const priceRatioLog = useLog ? (curA.price / dragSelectedInfo.downPrice) : 1;
+
                     if (sh.type === 'horizontal') {
-                        const ny = dragSelectedInfo.origY + totalDy;
-                        const na = captureChartAnchor(rawX, ny, true);
-                        sh.y = ny;
-                        if (na.price != null) sh.price = na.price;
+                        const baseP = dragSelectedInfo.origPriceSingle;
+                        if (baseP != null && Number.isFinite(baseP)) {
+                            const nextP = useLog ? (baseP * priceRatioLog) : (baseP + dPriceLin);
+                            if (Number.isFinite(nextP) && (!useLog || nextP > 0)) {
+                                sh.price = nextP;
+                                const cy = state.candlestickSeries ? state.candlestickSeries.priceToCoordinate(nextP) : null;
+                                if (cy != null && Number.isFinite(cy)) sh.y = cy;
+                            }
+                        } else {
+                            const ny = dragSelectedInfo.origY + totalDy;
+                            const na = captureChartAnchor(rawX, ny, true);
+                            sh.y = ny;
+                            if (na.price != null) sh.price = na.price;
+                        }
                     } else if (sh.type === 'avwap_anchor') {
-                        const na = captureChartAnchor(rawX, rawY, false);
+                        const cx = Math.max(bounds.xMin, Math.min(bounds.xMax - 1, rawX));
+                        const cy = Math.max(bounds.yMin, Math.min(bounds.yMax - 1, rawY));
+                        const na = captureChartAnchor(cx, cy, false);
                         sh.x = na.x; sh.y = na.y;
                         sh.anchor = na;
                     } else if (sh.type === 'text') {
-                        const nx = dragSelectedInfo.origX + totalDx;
-                        const ny = dragSelectedInfo.origY + totalDy;
-                        sh.x = nx; sh.y = ny;
-                        sh.anchor = captureChartAnchor(nx, ny, true);
-                    } else if (Array.isArray(sh.points) && Array.isArray(dragSelectedInfo.origPoints)) {
+                        if (dragSelectedInfo.origAnchorData && dragSelectedInfo.origAnchorData.price != null) {
+                            const nextL = dragSelectedInfo.origAnchorData.logical != null ? (dragSelectedInfo.origAnchorData.logical + dLogicalInt) : null;
+                            const nextP = useLog ? (dragSelectedInfo.origAnchorData.price * priceRatioLog) : (dragSelectedInfo.origAnchorData.price + dPriceLin);
+                            if (Number.isFinite(nextP) && (!useLog || nextP > 0)) {
+                                const moved = buildChartAnchorFromLogicalPrice(nextL, nextP, dragSelectedInfo.origX + totalDx, dragSelectedInfo.origY + totalDy);
+                                sh.x = moved.x; sh.y = moved.y; sh.anchor = moved;
+                            }
+                        } else {
+                            const nx = dragSelectedInfo.origX + totalDx;
+                            const ny = dragSelectedInfo.origY + totalDy;
+                            sh.x = nx; sh.y = ny;
+                            sh.anchor = captureChartAnchor(nx, ny, true);
+                        }
+                    } else if (Array.isArray(sh.points) && Array.isArray(dragSelectedInfo.origPointsData)) {
                         if (dragSelectedInfo.mode === 'pt' && dragSelectedInfo.ptIdx >= 0 && dragSelectedInfo.ptIdx < sh.points.length) {
+                            const cx = Math.max(bounds.xMin, Math.min(bounds.xMax - 1, rawX));
+                            const cy = Math.max(bounds.yMin, Math.min(bounds.yMax - 1, rawY));
                             const updatedPts = sh.points.slice();
-                            updatedPts[dragSelectedInfo.ptIdx] = captureChartAnchor(rawX, rawY, false);
+                            updatedPts[dragSelectedInfo.ptIdx] = captureChartAnchor(cx, cy, false);
                             sh.points = updatedPts;
                         } else {
-                            sh.points = dragSelectedInfo.origPoints.map(pt => captureChartAnchor(pt.x + totalDx, pt.y + totalDy, true));
+                            // [v245 P1-04] Pure chart-space whole-shape translation preserving exact (u_j - u_i) & (p_j - p_i) / (p_j / p_i)
+                            let allValid = true;
+                            const nextPts = dragSelectedInfo.origPointsData.map((op) => {
+                                const nextL = op.logical != null ? (op.logical + dLogicalInt) : null;
+                                const nextP = (op.price != null && Number.isFinite(op.price))
+                                    ? (useLog ? (op.price * priceRatioLog) : (op.price + dPriceLin))
+                                    : null;
+                                if (nextP == null || !Number.isFinite(nextP) || (useLog && nextP <= 0)) {
+                                    allValid = false;
+                                    return null;
+                                }
+                                return buildChartAnchorFromLogicalPrice(nextL, nextP, op.x + totalDx, op.y + totalDy);
+                            });
+                            if (allValid) sh.points = nextPts;
                         }
                     } else if (dragSelectedInfo.origStartX != null && dragSelectedInfo.origEndX != null) {
                         if (dragSelectedInfo.mode === 'p_stop' && (sh.type === 'long_pos' || sh.type === 'short_pos')) {
@@ -5226,58 +5979,51 @@
                         } else if (dragSelectedInfo.mode === 'p2') {
                             const na2 = captureChartAnchor(rawX, rawY, false);
                             sh.endX = na2.x; sh.endY = na2.y; sh.p2 = na2;
+                        } else if (dragSelectedInfo.origP1Data && dragSelectedInfo.origP2Data && dragSelectedInfo.origP1Data.price != null && dragSelectedInfo.origP2Data.price != null) {
+                            const p1NextP = useLog ? (dragSelectedInfo.origP1Data.price * priceRatioLog) : (dragSelectedInfo.origP1Data.price + dPriceLin);
+                            const p2NextP = useLog ? (dragSelectedInfo.origP2Data.price * priceRatioLog) : (dragSelectedInfo.origP2Data.price + dPriceLin);
+                            if (Number.isFinite(p1NextP) && Number.isFinite(p2NextP) && (!useLog || (p1NextP > 0 && p2NextP > 0))) {
+                                const na1 = buildChartAnchorFromLogicalPrice(
+                                    dragSelectedInfo.origP1Data.logical != null ? (dragSelectedInfo.origP1Data.logical + dLogicalInt) : null,
+                                    p1NextP, dragSelectedInfo.origStartX + totalDx, dragSelectedInfo.origStartY + totalDy
+                                );
+                                const na2 = buildChartAnchorFromLogicalPrice(
+                                    dragSelectedInfo.origP2Data.logical != null ? (dragSelectedInfo.origP2Data.logical + dLogicalInt) : null,
+                                    p2NextP, dragSelectedInfo.origEndX + totalDx, dragSelectedInfo.origEndY + totalDy
+                                );
+                                if ((sh.type === 'long_pos' || sh.type === 'short_pos') && dragSelectedInfo.origStopPrice > 0 && na1.price > 0) {
+                                    const _minDragPx = Math.min(0.01, Math.max(1e-8, na1.price * 0.001));
+                                    const nextStop = useLog
+                                        ? (dragSelectedInfo.origStopPrice * priceRatioLog)
+                                        : (dragSelectedInfo.origStopPrice + (na1.price - dragSelectedInfo.origP1Data.price));
+                                    if (Number.isFinite(nextStop)) sh.stopPrice = Math.max(_minDragPx, nextStop);
+                                }
+                                sh.startX = na1.x; sh.startY = na1.y; sh.p1 = na1;
+                                sh.endX = na2.x; sh.endY = na2.y; sh.p2 = na2;
+                            }
                         } else {
                             const na1 = captureChartAnchor(dragSelectedInfo.origStartX + totalDx, dragSelectedInfo.origStartY + totalDy, true);
                             const na2 = captureChartAnchor(dragSelectedInfo.origEndX + totalDx, dragSelectedInfo.origEndY + totalDy, true);
-                            if ((sh.type === 'long_pos' || sh.type === 'short_pos') && dragSelectedInfo.origStopPrice > 0 && na1.price > 0) {
-                                const origEP = state.candlestickSeries ? state.candlestickSeries.coordinateToPrice(dragSelectedInfo.origStartY) : null;
-                                const _minDragPx = Math.min(0.01, Math.max(1e-8, na1.price * 0.001));
-                                if (origEP > 0) sh.stopPrice = Math.max(_minDragPx, dragSelectedInfo.origStopPrice + (na1.price - origEP));
-                            }
                             sh.startX = na1.x; sh.startY = na1.y; sh.p1 = na1;
                             sh.endX = na2.x; sh.endY = na2.y; sh.p2 = na2;
                         }
                     }
+                    dragSelectedInfo.hasMutated = true;
                     redrawDrawings();
                 }
+                return;
+            }
+
+            const multiCfg = MULTI_POINT_CONFIG[state.activeTool];
+            if (multiCfg && state.multiPoints.length > 0) {
+                state._lastPreviewCssPos = { x: rawX, y: rawY };
+                redrawDrawings();
                 return;
             }
 
             const curAnchor = captureChartAnchor(rawX, rawY);
             const currentX = curAnchor.x;
             const currentY = curAnchor.y;
-
-            const multiCfg = MULTI_POINT_CONFIG[state.activeTool];
-            if (multiCfg && state.multiPoints.length > 0) {
-                redrawDrawings();
-                const ctx = overlay.getContext('2d');
-                drawSingleShape(ctx, {
-                    type: state.activeTool,
-                    tf: state.activeTimeframe,
-                    points: [...state.multiPoints, curAnchor],
-                    color: '#38bdf8'
-                }, true);
-                drawMagnetIndicator(ctx, curAnchor);
-
-                const stepIdx = state.multiPoints.length;
-                const stepLabel = multiCfg.labels[stepIdx] || `${stepIdx + 1}`;
-                const guideText = `[${multiCfg.name}] Point ${stepLabel} 클릭 (${stepIdx + 1}/${multiCfg.count}) · ESC 취소`;
-
-                ctx.save();
-                ctx.font = 'bold 11px sans-serif';
-                const gw = ctx.measureText(guideText).width + 16;
-                const gx = Math.min(getCanvasLogicalW(ctx) - gw - 10, Math.max(10, currentX + 14));
-                const gy = Math.max(24, Math.min(getCanvasLogicalH(ctx) - 30, currentY + 16));
-                ctx.fillStyle = 'rgba(13, 22, 40, 0.92)';
-                ctx.fillRect(gx, gy - 12, gw, 24);
-                ctx.strokeStyle = '#38bdf8';
-                ctx.lineWidth = 1;
-                ctx.strokeRect(gx, gy - 12, gw, 24);
-                ctx.fillStyle = '#38bdf8';
-                ctx.fillText(guideText, gx + 8, gy + 4);
-                ctx.restore();
-                return;
-            }
 
             if (!state.isDrawingNow || !state.drawStartPoint) {
                 if (state.isMagnet && state.activeTool !== 'cursor') {
@@ -5318,11 +6064,13 @@
             drawMagnetIndicator(ctx, curAnchor);
         });
 
-        // 캔버스 마우스 업 (자유 브러시 / 2점 드래그 작도 완료 / 선택 작도 드래그 확정)
-        overlay.addEventListener('mouseup', (e) => {
+        const finishPointerUp = (e) => {
+            activePointers.delete(e.pointerId);
+            try { if (overlay.hasPointerCapture && overlay.hasPointerCapture(e.pointerId)) overlay.releasePointerCapture(e.pointerId); } catch (err) {}
+
             if (state.activeTool === 'select_draw') {
-                if (dragSelectedInfo) {
-                    const didDrag = !!dragSelectedInfo.hasPushedHistory;
+                if (dragSelectedInfo && e.pointerId === dragSelectedInfo.pointerId) {
+                    const didDrag = !!dragSelectedInfo.hasMutated;
                     dragSelectedInfo = null;
                     if (didDrag) persistCurrentDrawings();
                     updateDrawSelectionBar();
@@ -5335,9 +6083,9 @@
 
             if (!state.isDrawingNow || !state.drawStartPoint) return;
 
-            const rect = overlay.getBoundingClientRect();
-            const rawX = e.clientX - rect.left;
-            const rawY = e.clientY - rect.top;
+            const ptCss = getOverlayCssPoint(overlay, e.clientX, e.clientY);
+            const rawX = ptCss ? ptCss.x : state.drawStartPoint.x;
+            const rawY = ptCss ? ptCss.y : state.drawStartPoint.y;
             const endAnchor = captureChartAnchor(rawX, rawY);
             const endX = endAnchor.x;
             const endY = endAnchor.y;
@@ -5349,12 +6097,15 @@
                 }
                 if (activeBrushPoints.length >= 2) {
                     pushDrawingHistory();
-                    state.userDrawings.push({
+                    const bShape = {
+                        id: ensureDrawingId({}),
                         type: 'brush',
                         tf: state.activeTimeframe,
                         points: [...activeBrushPoints],
                         color: '#38bdf8'
-                    });
+                    };
+                    if (state.replayMode && state._replaySessionId) bShape._replaySessionId = state._replaySessionId;
+                    state.userDrawings.push(bShape);
                     persistCurrentDrawings();
                 }
                 activeBrushPoints = [];
@@ -5366,7 +6117,6 @@
 
             const dist = Math.hypot(endX - state.drawStartPoint.x, endY - state.drawStartPoint.y);
             if (state.activeTool === 'zoom') {
-                // 돋보기 줌 도구는 유령 작도를 저장하지 않고 선택 구간으로 타임스케일 확대만 수행
                 if (dist > 15 && state.chartInstance && state.drawStartPoint.logical != null && endAnchor.logical != null) {
                     const fromL = Math.min(state.drawStartPoint.logical, endAnchor.logical);
                     const toL = Math.max(state.drawStartPoint.logical, endAnchor.logical);
@@ -5377,6 +6127,7 @@
             } else if (dist > 3) {
                 pushDrawingHistory();
                 const newShape = {
+                    id: ensureDrawingId({}),
                     type: state.activeTool,
                     tf: state.activeTimeframe,
                     startX: state.drawStartPoint.x,
@@ -5387,6 +6138,7 @@
                     p2: endAnchor,
                     color: state.activeTool === 'box' ? 'rgba(56, 189, 248, 0.25)' : '#38bdf8'
                 };
+                if (state.replayMode && state._replaySessionId) newShape._replaySessionId = state._replaySessionId;
                 if ((state.activeTool === 'long_pos' || state.activeTool === 'short_pos') && state.drawStartPoint.price > 0 && endAnchor.price > 0) {
                     const isS = state.activeTool === 'short_pos';
                     const eP = Number(state.drawStartPoint.price);
@@ -5405,7 +6157,7 @@
                 state.userDrawings.push(newShape);
                 persistCurrentDrawings();
                 if (state.activeTool === 'long_pos' || state.activeTool === 'short_pos') {
-                    state.selectedDrawingIdx = state.userDrawings.length - 1;
+                    setSelectedDrawingByIndex(state.userDrawings.length - 1);
                     updateDrawSelectionBar();
                 }
             }
@@ -5413,9 +6165,23 @@
             state.isDrawingNow = false;
             state.drawStartPoint = null;
             redrawDrawings();
+        };
+
+        overlay.addEventListener('pointerup', finishPointerUp);
+        overlay.addEventListener('pointercancel', (e) => {
+            activePointers.delete(e.pointerId);
+            if (dragSelectedInfo && e.pointerId === dragSelectedInfo.pointerId) {
+                revertActiveSelectDrag();
+            }
+            if (state.isDrawingNow) {
+                state.isDrawingNow = false;
+                state.drawStartPoint = null;
+                activeBrushPoints = [];
+                redrawDrawings();
+            }
         });
 
-        // [v244] 드로잉 모드 활성 중에도 마우스 휠 차트 확대·축소 및 가로 팬(Shift+휠/트랙패드) 정상 통과
+        // [v244/v245 P1-04 / P2-03] 드로잉 모드 활성 중 휠 줌/팬 통과 + 드래그 중 축 재기준 보정(원본 불변) + 프리뷰 유지
         overlay.addEventListener('wheel', (e) => {
             if (state.activeTool === 'cursor' || e.ctrlKey || e.metaKey) return;
             if (!state.chartInstance || !state.currentCandles || state.currentCandles.length < 3) return;
@@ -5426,8 +6192,9 @@
                 if (!lr || !Number.isFinite(lr.from) || !Number.isFinite(lr.to)) return;
                 const span = lr.to - lr.from;
                 if (!(span > 0)) return;
+                const ptCss = getOverlayCssPoint(overlay, e.clientX, e.clientY);
+                const rawX = ptCss ? ptCss.x : 0;
                 const rect = overlay.getBoundingClientRect();
-                const rawX = e.clientX - rect.left;
                 if (Math.abs(e.deltaX) > Math.abs(e.deltaY) || e.shiftKey) {
                     const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
                     const shiftBars = (delta / Math.max(200, rect.width)) * span * 0.85;
@@ -5444,20 +6211,54 @@
                         to: pivot + nextSpan * (1 - anchorFrac)
                     });
                 }
+                // Re-anchor active drag origin in the new viewport with 0 mutation, 0 history, 0 save
+                if (dragSelectedInfo) {
+                    const liveIdx = findDrawingIndexByKey(dragSelectedInfo.stockCode, dragSelectedInfo.drawingId);
+                    const shLive = liveIdx >= 0 ? state.userDrawings[liveIdx] : null;
+                    if (shLive) {
+                        const reCssX = dragSelectedInfo.lastCssX != null ? dragSelectedInfo.lastCssX : rawX;
+                        const reCssY = dragSelectedInfo.lastCssY != null ? dragSelectedInfo.lastCssY : (ptCss ? ptCss.y : 0);
+                        captureDragOriginInCurrentViewport(shLive, dragSelectedInfo, reCssX, reCssY);
+                        requestAnimationFrame(() => {
+                            if (!dragSelectedInfo) return;
+                            const idx2 = findDrawingIndexByKey(dragSelectedInfo.stockCode, dragSelectedInfo.drawingId);
+                            const sh2 = idx2 >= 0 ? state.userDrawings[idx2] : null;
+                            if (sh2) captureDragOriginInCurrentViewport(sh2, dragSelectedInfo, dragSelectedInfo.lastCssX, dragSelectedInfo.lastCssY);
+                        });
+                    }
+                }
                 schedulePostAutoscaleRedraw();
             } catch (err) {
                 console.warn('[ChartScanner] overlay wheel passthrough skipped:', err);
             }
         }, { passive: false });
 
-        // 캔버스 밖에서 마우스를 놓았을 때 드래그 고착 방지 (작도 생성 + select_draw 이동 공통)
+        // [v245 P2-02] Clear active drafts/selection immediately when entering Ratio Mode
+        if (window._csRatioDrawResetHandler) {
+            window.removeEventListener('dajavata:ratio-mode-changed', window._csRatioDrawResetHandler);
+        }
+        window._csRatioDrawResetHandler = (ev) => {
+            const active = Boolean(ev && ev.detail && ev.detail.active);
+            if (active) {
+                cancelActiveMultiDraft();
+                revertActiveSelectDrag();
+                clearDrawSelection();
+                redrawDrawings();
+            }
+        };
+        window.addEventListener('dajavata:ratio-mode-changed', window._csRatioDrawResetHandler);
+
+        // 캔버스 밖에서 포인터를 놓았을 때 드래그 고착 방지
         if (window._csDrawWindowMouseUp) {
-            window.removeEventListener('mouseup', window._csDrawWindowMouseUp);
+            window.removeEventListener('pointerup', window._csDrawWindowMouseUp);
         }
         window._csDrawWindowMouseUp = (e) => {
-            if (dragSelectedInfo) {
+            activePointers.delete(e.pointerId);
+            if (dragSelectedInfo && e.pointerId === dragSelectedInfo.pointerId) {
+                const didDrag = !!dragSelectedInfo.hasMutated;
                 dragSelectedInfo = null;
-                persistCurrentDrawings();
+                if (didDrag) persistCurrentDrawings();
+                updateDrawSelectionBar();
                 redrawDrawings();
             }
             if (!state.isDrawingNow) return;
@@ -5467,7 +6268,7 @@
             activeBrushPoints = [];
             redrawDrawings();
         };
-        window.addEventListener('mouseup', window._csDrawWindowMouseUp);
+        window.addEventListener('pointerup', window._csDrawWindowMouseUp);
     }
 
     function getCanvasLogicalW(ctx) {
@@ -5561,11 +6362,44 @@
             window.ChartFormulaStudio.drawOnCanvas(ctx, state.chartInstance, state.candlestickSeries);
         }
 
-        // 2. 사용자 인터랙티브 드로잉 렌더링
+        // 2. 사용자 인터랙티브 드로잉 렌더링 (v245: 숨김/리플레이 미래컷/비율모드 통합 가드)
+        const activeSelId = state.selectedDrawingId || '';
         state.userDrawings.forEach((shape, idx) => {
-            if (shape && shape.hidden) return;
-            drawSingleShape(ctx, shape, false, idx === state.selectedDrawingIdx);
+            if (!isDrawingVisible(shape, null)) return;
+            const isSel = activeSelId ? (shape.id === activeSelId) : (idx === state.selectedDrawingIdx);
+            drawSingleShape(ctx, shape, false, isSel);
         });
+        // [v245 P2-02 / P2-03] 줌·팬 직후에도 미완성 다점 프리뷰·자석·안내 배지를 동일 경로에서 지속 렌더링 (비율모드/세션불일치 차단)
+        const activeMultiCfg = MULTI_POINT_CONFIG[state.activeTool];
+        if (activeMultiCfg && state.multiPoints && state.multiPoints.length > 0 && state._lastPreviewCssPos && !isRatioModeActive()) {
+            if (state._multiPointSessionKey === getCurrentDrawSessionKey()) {
+                const pvAnchor = captureChartAnchor(state._lastPreviewCssPos.x, state._lastPreviewCssPos.y);
+                drawSingleShape(ctx, {
+                    type: state.activeTool,
+                    tf: state.activeTimeframe,
+                    points: [...state.multiPoints, pvAnchor],
+                    color: '#38bdf8'
+                }, true, false);
+                drawMagnetIndicator(ctx, pvAnchor);
+
+                const stepIdx = state.multiPoints.length;
+                const stepLabel = activeMultiCfg.labels[stepIdx] || `${stepIdx + 1}`;
+                const guideText = `[${activeMultiCfg.name}] Point ${stepLabel} 클릭 (${stepIdx + 1}/${activeMultiCfg.count}) · ESC 취소`;
+                ctx.save();
+                ctx.font = 'bold 11px sans-serif';
+                const gw = ctx.measureText(guideText).width + 16;
+                const gx = Math.min(getCanvasLogicalW(ctx) - gw - 10, Math.max(10, pvAnchor.x + 14));
+                const gy = Math.max(24, Math.min(getCanvasLogicalH(ctx) - 30, pvAnchor.y + 16));
+                ctx.fillStyle = 'rgba(13, 22, 40, 0.92)';
+                ctx.fillRect(gx, gy - 12, gw, 24);
+                ctx.strokeStyle = '#38bdf8';
+                ctx.lineWidth = 1;
+                ctx.strokeRect(gx, gy - 12, gw, 24);
+                ctx.fillStyle = '#38bdf8';
+                ctx.fillText(guideText, gx + 8, gy + 4);
+                ctx.restore();
+            }
+        }
         if (state.splitMtfEnabled && state.splitMtfSeries) {
             syncSplitMtfHorizontalLines();
         }
@@ -6768,6 +7602,7 @@
     // -------------------------------------------------------------
     function drawSingleShape(ctx, rawShape, isPreview = false, isSelected = false) {
         const shape = projectShapeToPixels(rawShape);
+        if (shape && shape.hidden) return;
         if (!shape || shape._hiddenOnTf) return;
         const isLightTheme = document.body.classList.contains('light-theme');
         ctx.save();
@@ -7592,15 +8427,15 @@
                     ctx.restore();
                 }
 
-                // 2-b) 수평 확장선 그리기
-                const dashPattern = shape.dashed === false ? [] : [5, 3];
+                // 2-b) 수평 확장선 그리기 ([v245 P2-06] getFibExtLevelDash 단일 규칙)
                 rendered.forEach((lvl) => {
                     if (lvl.y < -30 || lvl.y > logicalH + 30) return;
                     const clr = shape.customColor ? guideClr : (isLightTheme ? lvl.lightColor : lvl.darkColor);
+                    const lvlDash = getFibExtLevelDash(shape, lvl.ratio);
                     ctx.save();
                     ctx.strokeStyle = clr;
                     ctx.lineWidth = (lvl.ratio === 0.618 || lvl.ratio === 1.0 || lvl.ratio === 1.618) ? 1.6 : (lvl.major ? 1.3 : 1.0);
-                    ctx.setLineDash((lvl.ratio === 0 || lvl.ratio === 1.0 || lvl.ratio === 1.618) && shape.dashed !== true ? [] : dashPattern);
+                    ctx.setLineDash(lvlDash);
                     ctx.beginPath();
                     ctx.moveTo(lineStartX, lvl.y);
                     ctx.lineTo(lineRight, lvl.y);
@@ -7609,7 +8444,8 @@
                     ctx.restore();
                 });
 
-                // 2-c) 가독성 라벨 (비율 + 실제 목표가 · 중요 레벨 우선 · 겹침 자동 회피 · 좌우 경계 클램프)
+                // 2-c) 가독성 라벨 ([v245 P2-07] WCAG 4.5:1 자동 대비 보정 · 중요 레벨 우선 · 겹침 회피 · 좌우 경계 클램프)
+                const isOledTheme = document.body.classList.contains('oled-black-theme');
                 const labelOrder = rendered
                     .filter((lvl) => lvl.y >= 10 && lvl.y <= logicalH - 10)
                     .slice()
@@ -7620,6 +8456,7 @@
                     placedYs.push(lvl.y);
 
                     const clr = shape.customColor ? guideClr : (isLightTheme ? lvl.lightColor : lvl.darkColor);
+                    const lblStyle = resolveAccessibleLabelStyle(clr, isLightTheme, isOledTheme);
                     const star = (lvl.ratio === 0.618 || lvl.ratio === 1.618) ? ' ★' : '';
                     const logTag = (lvl.ratio === 0 && lvl.isLog) ? ' [로그]' : '';
                     const pxTxt = (lvl.price != null && Number.isFinite(lvl.price))
@@ -7634,13 +8471,13 @@
                     const bx = Math.max(8, Math.min(lineRight - tw - 6, lineStartX + 8));
                     const by = Math.max(2, Math.min(logicalH - th - 2, Math.round(lvl.y - th - 2)));
 
-                    ctx.fillStyle = isLightTheme ? 'rgba(255, 255, 255, 0.94)' : 'rgba(11, 18, 32, 0.88)';
+                    ctx.fillStyle = lblStyle.bg;
                     ctx.fillRect(bx, by, tw, th);
-                    ctx.strokeStyle = isLightTheme ? 'rgba(15, 23, 42, 0.14)' : 'rgba(148, 163, 184, 0.22)';
+                    ctx.strokeStyle = lblStyle.border;
                     ctx.lineWidth = 0.9;
                     ctx.strokeRect(bx, by, tw, th);
 
-                    ctx.fillStyle = clr;
+                    ctx.fillStyle = lblStyle.text;
                     ctx.textAlign = 'left';
                     ctx.textBaseline = 'middle';
                     ctx.fillText(lblTxt, bx + 5, by + th / 2);
@@ -11405,8 +12242,14 @@
     function setTimeframe(tf, shouldReload = true) {
         const norm = normalizeTfParam(tf) || '1D';
         const prevTf = state.activeTimeframe;
-        // [P1-08] 주기 전환 시 진행 중인 비교 오버레이 요청 즉시 무효화
-        if (norm !== prevTf) compareReqSeq++;
+        // [P1-08 / v245 P1-05] 주기 전환 시 진행 중인 비교 오버레이·미완성 다점 초안·드래그 즉시 초기화
+        if (norm !== prevTf) {
+            compareReqSeq++;
+            state.multiPoints = [];
+            state._multiPointSessionKey = '';
+            state._lastPreviewCssPos = null;
+            if (typeof state._cancelActiveDrag === 'function') state._cancelActiveDrag();
+        }
         state.activeTimeframe = norm;
         state._urlTfOverride = false;
         syncTimeframeUi(norm);
@@ -12992,6 +13835,10 @@
         }
         const selBarEl = document.getElementById('cs-draw-sel-bar');
         if (selBarEl) selBarEl.style.display = 'none';
+        state.selectedDrawingId = '';
+        state._multiPointSessionKey = '';
+        state._lastPreviewCssPos = null;
+        if (typeof state._cancelActiveDrag === 'function') state._cancelActiveDrag();
         const prevLoadedCode = state._drawingsLoadedFor || '';
         if (prevLoadedCode && prevLoadedCode !== cleanCode) {
             saveUserDrawingsForStock(prevLoadedCode, state.userDrawings);
@@ -14828,7 +15675,7 @@
         // (b) User manual drawings
         lines.push('');
         lines.push('## 2. 사용자 수동 작도 (Manual Drawings)');
-        const drawings = Array.isArray(state.userDrawings) ? state.userDrawings : [];
+        const drawings = Array.isArray(state.userDrawings) ? state.userDrawings.filter(d => isDrawingVisible(d, null)) : [];
         const DRAW_NAMES = {
             trendline: '추세선',
             ray: '반직선',
@@ -16553,6 +17400,7 @@
         state.compareSeries = null;
         container.innerHTML = '';
 
+        state._datasetGen = (state._datasetGen || 0) + 1;
         try {
             const chartWrapper = document.getElementById('cs-chart-wrapper');
             const chartHeight = chartWrapper ? chartWrapper.clientHeight : 600;
@@ -16952,7 +17800,7 @@
                             const nextTo = nextFrom + newSpan;
                             try {
                                 state.chartInstance.timeScale().setVisibleLogicalRange({ from: nextFrom, to: nextTo });
-                                redrawDrawings();
+                                schedulePostAutoscaleRedraw();
                             } catch (err) {}
                         }
                     }
@@ -17127,7 +17975,17 @@
             try { if (state.splitMtfEnabled) { state._splitMtfHorizSig = ''; syncSplitMtfHorizontalLines(); } } catch (e) {}
         });
         window.addEventListener('dajavata:blind-changed', () => {
-            try { if (state.currentStock) renderBriefingAndTables(state.currentStock); } catch (e) {}
+            try {
+                if (typeof state._cancelActiveDrag === 'function') state._cancelActiveDrag();
+                const selBIdx = syncSelectedDrawingFromId();
+                if (selBIdx >= 0 && !isDrawingVisible(state.userDrawings[selBIdx], null)) {
+                    state.selectedDrawingIdx = -1;
+                    state.selectedDrawingId = '';
+                }
+                if (typeof state._refreshSelectionBar === 'function') state._refreshSelectionBar();
+                redrawDrawings();
+                if (state.currentStock) renderBriefingAndTables(state.currentStock);
+            } catch (e) {}
         });
     }
 
@@ -17500,20 +18358,57 @@
                 persistCurrentDrawings();
                 redrawDrawings();
             },
-            // [v178 B-29] Undo-aware drawing deletion for Object Tree
-            deleteDrawingAt(idx) {
-                const i = Number(idx);
-                if (!Array.isArray(state.userDrawings) || i < 0 || i >= state.userDrawings.length) return;
-                pushDrawingHistory();
-                state.userDrawings.splice(i, 1);
-                if (state.selectedDrawingIdx === i) {
+            saveLogScalePref(isLog) {
+                if (state.selectedStockCode) {
+                    saveStockWorkspace(state.selectedStockCode, { logScale: Boolean(isLog) });
+                }
+            },
+            // [v245 P1-03] ID-verified Object Tree hide/show toggle clearing selection/drag if hidden
+            toggleDrawingHidden(idx, expectedId = '') {
+                if (!Array.isArray(state.userDrawings)) return;
+                let i = -1;
+                if (expectedId) {
+                    i = findDrawingIndexByKey(state.selectedStockCode, expectedId);
+                }
+                if (i < 0) {
+                    const nIdx = Number(idx);
+                    if (Number.isInteger(nIdx) && nIdx >= 0 && nIdx < state.userDrawings.length) i = nIdx;
+                }
+                if (i < 0) return;
+                const item = state.userDrawings[i];
+                if (!item) return;
+                ensureDrawingId(item);
+                item.hidden = !item.hidden;
+                if (item.hidden && state.selectedDrawingId === item.id) {
+                    if (typeof state._cancelActiveDrag === 'function') state._cancelActiveDrag();
                     state.selectedDrawingIdx = -1;
-                    const selBar = document.getElementById('cs-draw-sel-bar');
-                    if (selBar) selBar.style.display = 'none';
-                } else if (state.selectedDrawingIdx > i) {
-                    state.selectedDrawingIdx -= 1;
+                    state.selectedDrawingId = '';
                 }
                 persistCurrentDrawings();
+                if (typeof state._refreshSelectionBar === 'function') state._refreshSelectionBar();
+                redrawDrawings();
+            },
+            // [v178 B-29 / v245 P1-01] ID-verified Undo-aware drawing deletion syncing Selection Bar
+            deleteDrawingAt(idx, expectedId = '') {
+                if (!Array.isArray(state.userDrawings)) return;
+                let i = -1;
+                if (expectedId) {
+                    i = findDrawingIndexByKey(state.selectedStockCode, expectedId);
+                }
+                if (i < 0) {
+                    const nIdx = Number(idx);
+                    if (Number.isInteger(nIdx) && nIdx >= 0 && nIdx < state.userDrawings.length) i = nIdx;
+                }
+                if (i < 0) return;
+                const removed = state.userDrawings[i];
+                if (removed && state.selectedDrawingId && removed.id === state.selectedDrawingId) {
+                    if (typeof state._cancelActiveDrag === 'function') state._cancelActiveDrag();
+                }
+                pushDrawingHistory();
+                state.userDrawings.splice(i, 1);
+                syncSelectedDrawingFromId();
+                persistCurrentDrawings();
+                if (typeof state._refreshSelectionBar === 'function') state._refreshSelectionBar();
                 redrawDrawings();
             }
         },
@@ -17525,6 +18420,9 @@
             computeHTSRSI,
             evaluateLastCandleFinality,
             computeFibExtensionLevels,
+            getFibExtLevelDash,
+            resolveAccessibleLabelStyle,
+            isDrawingVisible,
             getState: () => state
         },
         show() {
@@ -18930,6 +19828,11 @@
         }
         state.replayMode = true;
         state.replayPickStartMode = false;
+        state._replaySessionId = `rp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+        state.multiPoints = [];
+        state._multiPointSessionKey = '';
+        state._lastPreviewCssPos = null;
+        if (typeof state._cancelActiveDrag === 'function') state._cancelActiveDrag();
         if (!reuseFull) {
             state.replayFullCandles = full.slice();
         }
@@ -18999,7 +19902,11 @@
         }
         state.replayMode = false;
         state.replayPickStartMode = false;
+        state._replaySessionId = '';
         state.replayFullCandles = null;
+        state.multiPoints = [];
+        state._multiPointSessionKey = '';
+        state._lastPreviewCssPos = null;
         const btn = document.getElementById('cs-btn-bar-replay');
         if (btn) btn.classList.remove('active');
         const deck = document.getElementById('cs-replay-deck');
@@ -19190,6 +20097,13 @@
         if (state.currentStock) {
             renderStockHeader(state.currentStock, { candles: slice, lastCandleClose: lastC ? lastC.close : null, isOverseas: isUsStockSafe(state.currentStock) });
             renderBriefingAndTables(state.currentStock);
+        }
+        // [v245 P1-06] Deselect any drawing hidden by current replay cutoff
+        const selRpIdx = syncSelectedDrawingFromId();
+        if (selRpIdx >= 0 && !isDrawingVisible(state.userDrawings[selRpIdx], null)) {
+            state.selectedDrawingIdx = -1;
+            state.selectedDrawingId = '';
+            if (typeof state._refreshSelectionBar === 'function') state._refreshSelectionBar();
         }
         refreshMarkersAndSeries();
         redrawDrawings();
@@ -21850,7 +22764,10 @@
                 state.userDrawings = loadUserDrawingsForStock(state.selectedStockCode);
                 state._drawingsLoadedFor = state.selectedStockCode;
                 state.selectedDrawingIdx = -1;
+                state.selectedDrawingId = '';
                 state.multiPoints = [];
+                state._multiPointSessionKey = '';
+                state._lastPreviewCssPos = null;
                 const selBar = document.getElementById('cs-draw-sel-bar');
                 if (selBar) { selBar.style.display = 'none'; selBar.innerHTML = ''; }
                 syncDrawingCountBadge();

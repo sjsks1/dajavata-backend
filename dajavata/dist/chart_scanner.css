@@ -1112,6 +1112,7 @@ body.light-theme .cs-draw-flyout {
 .cs-drawing-overlay.drawing-active {
     pointer-events: auto;
     cursor: crosshair;
+    touch-action: none;
 }
 
 /* 좌우 스플리터 (종목 패널과 차트 패널 사이 리사이저) */
@@ -3635,6 +3636,14 @@ body.light-theme .cql-tm-sub {
     border: 1px solid rgba(56, 189, 248, 0.45);
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
     backdrop-filter: blur(8px);
+}
+.cs-draw-sel-bar.cs-dsb-mobile-fixed {
+    position: fixed;
+    left: 8px;
+    right: 8px;
+    transform: none;
+    max-width: calc(100vw - 16px);
+    z-index: 95;
 }
 .cs-dsb-tag {
     font-size: 11.5px;
