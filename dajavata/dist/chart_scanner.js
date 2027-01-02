@@ -1585,10 +1585,10 @@
     }
 
     function syncGlobalKrUniverseIfNeeded(shouldRefresh = false) {
+        if (state._inSyncGlobalKrUniverse) return false;
         const gList = Array.isArray(window.allStocks) ? window.allStocks : [];
         if (gList.length === 0) return false;
-        const curLen = Array.isArray(state.universeStocks) ? state.universeStocks.length : 0;
-        if (curLen >= gList.length && state._syncedAllStocksRef === gList) return false;
+        if (state._syncedAllStocksRef === gList && state._syncedAllStocksLen === gList.length) return false;
         // Deduplicate by normalized uppercase code preserving first valid entry
         const seen = new Set();
         const dedup = [];
@@ -1601,11 +1601,16 @@
             dedup.push(it);
         }
         if (dedup.length === 0) return false;
-        state._syncedAllStocksRef = gList;
-        state.universeStocks = dedup;
-        integrateUniverseStocks(dedup);
-        if (shouldRefresh) updateStockList();
-        return true;
+        state._inSyncGlobalKrUniverse = true;
+        try {
+            state._syncedAllStocksRef = gList;
+            state._syncedAllStocksLen = gList.length;
+            state.universeStocks = dedup;
+            integrateUniverseStocks(dedup, { skipUpdateList: !shouldRefresh });
+            return true;
+        } finally {
+            state._inSyncGlobalKrUniverse = false;
+        }
     }
     if (typeof window !== 'undefined' && !window._csAllStocksReadyBound) {
         window._csAllStocksReadyBound = true;
@@ -1654,7 +1659,7 @@
     }
 
     // 전 종목을 다자바타 시그널 스캐너에 연동 & 분류
-    function integrateUniverseStocks(rawStocks) {
+    function integrateUniverseStocks(rawStocks, opts = {}) {
         const rawMap = new Map(rawStocks.map(s => [s.code, s]));
 
         // 1. 대표 종목(INITIAL_FEATURED_STOCKS)의 가격/등락률/시총/전략을 최신 실시간 데이터로 즉시 동기화 (고정 해설 배제)
@@ -1814,7 +1819,9 @@
         }
 
         refreshMarketTabCounts();
-        updateStockList();
+        if (!opts || !opts.skipUpdateList) {
+            updateStockList();
+        }
     }
 
     // -------------------------------------------------------------
@@ -3753,21 +3760,36 @@
         }
     }
 
+    function stripLegacyFibCache(shape) {
+        if (!shape || typeof shape !== 'object' || shape.type !== 'fib_extension'
+            || !Object.prototype.hasOwnProperty.call(shape, '_fibExtCache')) {
+            return shape;
+        }
+        const copy = Object.assign({}, shape);
+        delete copy._fibExtCache;
+        return copy;
+    }
+
+    function sanitizeDrawingsListForPersistence(list) {
+        if (!Array.isArray(list)) return [];
+        return list.map(stripLegacyFibCache);
+    }
+
     function loadUserDrawingsForStock(code) {
         const key = String(code || '').trim().toUpperCase();
         if (!key) return [];
         if (window.DajavataDrawingsVault && typeof window.DajavataDrawingsVault.getForStock === 'function') {
-            return ensureAllDrawingIds(window.DajavataDrawingsVault.getForStock(key));
+            return ensureAllDrawingIds(sanitizeDrawingsListForPersistence(window.DajavataDrawingsVault.getForStock(key)));
         }
         const store = readUserDrawingsStore();
         const arr = store.items[key];
-        return Array.isArray(arr) ? ensureAllDrawingIds(arr.slice()) : [];
+        return Array.isArray(arr) ? ensureAllDrawingIds(sanitizeDrawingsListForPersistence(arr)) : [];
     }
 
     function saveUserDrawingsForStock(code, list) {
         const key = String(code || '').trim().toUpperCase();
         if (!key) return;
-        const cleanList = Array.isArray(list) ? list.slice() : [];
+        const cleanList = sanitizeDrawingsListForPersistence(list);
         if (window.DajavataDrawingsVault && typeof window.DajavataDrawingsVault.saveForStock === 'function') {
             window.DajavataDrawingsVault.saveForStock(key, cleanList, {
                 onError: (errMsg) => {
@@ -4189,11 +4211,15 @@
         return { x1, y1, x2, y2, lineLeft, lineRight, levels: FIB_RET_LEVELS };
     }
 
+    function isGannShapeType(t) {
+        return t === 'gann_box' || t === 'gann_square' || t === 'gann_square_fixed';
+    }
+
     function computeGannRect(shape) {
-        const x1 = shape.startX !== undefined ? shape.startX : (shape.points ? shape.points[0].x : 0);
-        const y1 = shape.startY !== undefined ? shape.startY : (shape.points ? shape.points[0].y : 0);
-        const x2 = shape.endX !== undefined ? shape.endX : (shape.points ? shape.points[1].x : 0);
-        const y2 = shape.endY !== undefined ? shape.endY : (shape.points ? shape.points[1].y : 0);
+        const x1 = shape.startX !== undefined ? shape.startX : (shape.points && shape.points[0] ? shape.points[0].x : 0);
+        const y1 = shape.startY !== undefined ? shape.startY : (shape.points && shape.points[0] ? shape.points[0].y : 0);
+        const x2 = shape.endX !== undefined ? shape.endX : (shape.points && shape.points[1] ? shape.points[1].x : 0);
+        const y2 = shape.endY !== undefined ? shape.endY : (shape.points && shape.points[1] ? shape.points[1].y : 0);
         if (shape.type === 'gann_square_fixed') {
             const dx = x2 - x1;
             const dy = y2 - y1;
@@ -4216,9 +4242,86 @@
         return { x1, y1, x2, y2, minX, maxX, minY, maxY, w: maxX - minX, h: maxY - minY };
     }
 
-    // [v246 Sec 6] Lossless memoization caches for high-count drawing rendering (0 quality/feature reduction)
+    // [v247 Item 03] Single-source-of-truth Gann handles (A, B') & rendered hit segments (4 sides + both diagonals)
+    function getGannEffectiveHandles(shape) {
+        const gr = computeGannRect(shape);
+        return [
+            { x: gr.x1, y: gr.y1 },
+            { x: gr.x2, y: gr.y2 }
+        ];
+    }
+
+    function getGannHitSegments(shape) {
+        const gr = computeGannRect(shape);
+        const L = gr.minX, R = gr.maxX, U = gr.minY, D = gr.maxY;
+        return [
+            [L, U, R, U],
+            [R, U, R, D],
+            [R, D, L, D],
+            [L, D, L, U],
+            [L, U, R, D],
+            [L, D, R, U]
+        ];
+    }
+
+    // [v247 Item 03] Apply zero-jump handle drag for Gann shapes (enforces 1:1 fixed ratio without independent axis clamping)
+    function applyGannHandleDrag(sh, handleIdx, origHandles, totalDx, totalDy) {
+        if (!sh || !Array.isArray(origHandles) || origHandles.length < 2) return false;
+        const hIdx = handleIdx === 0 ? 0 : 1;
+        const origH = origHandles[hIdx];
+        const otherH = origHandles[1 - hIdx];
+        const candX = origH.x + totalDx;
+        const candY = origH.y + totalDy;
+
+        let next0 = null;
+        let next1 = null;
+        if (sh.type === 'gann_square_fixed') {
+            if (hIdx === 1) {
+                const dx = candX - otherH.x;
+                const dy = candY - otherH.y;
+                const side = Math.max(20, Math.abs(dx), Math.abs(dy));
+                const sx = dx >= 0 ? 1 : -1;
+                const sy = dy >= 0 ? 1 : -1;
+                next1 = captureChartAnchor(otherH.x + sx * side, otherH.y + sy * side, true);
+            } else {
+                const dx = otherH.x - candX;
+                const dy = otherH.y - candY;
+                const side = Math.max(20, Math.abs(dx), Math.abs(dy));
+                const sx = dx >= 0 ? 1 : -1;
+                const sy = dy >= 0 ? 1 : -1;
+                next0 = captureChartAnchor(otherH.x - sx * side, otherH.y - sy * side, true);
+                next1 = captureChartAnchor(otherH.x, otherH.y, true);
+            }
+        } else {
+            const na = captureChartAnchor(candX, candY, false);
+            if (hIdx === 0) next0 = na;
+            else next1 = na;
+        }
+
+        if (Array.isArray(sh.points) && sh.points.length >= 2) {
+            const upd = sh.points.slice();
+            if (next0) upd[0] = next0;
+            if (next1) upd[1] = next1;
+            sh.points = upd;
+            return true;
+        }
+        if (next0) {
+            sh.startX = next0.x;
+            sh.startY = next0.y;
+            sh.p1 = next0;
+        }
+        if (next1) {
+            sh.endX = next1.x;
+            sh.endY = next1.y;
+            sh.p2 = next1;
+        }
+        return true;
+    }
+
+    // [v246 Sec 6 / v247 Item 04] Lossless external WeakMap/Map memoization caches (0 property mutation on drawing objects)
     const _fibTextWidthCache = new Map();
     const _fibPriceFmtCache = new Map();
+    const _fibExtLevelsWeakCache = new WeakMap();
     let _activeFrameRenderCtx = null;
     function getCachedTextWidth(ctx, font, txt) {
         const key = `${font}|${txt}`;
@@ -4240,13 +4343,18 @@
         return txt;
     }
     function getMemoizedFibExtLevels(rawShape, p1P, p2P, p3P, isLog) {
-        const key = `${p1P}|${p2P}|${p3P}|${isLog ? 1 : 0}`;
-        if (rawShape && rawShape._fibExtCache && rawShape._fibExtCache.key === key) {
-            return rawShape._fibExtCache.levels;
+        const levelVer = FIB_EXT_LEVELS.length;
+        const useCache = Boolean(rawShape && typeof rawShape === 'object');
+        if (useCache) {
+            const hit = _fibExtLevelsWeakCache.get(rawShape);
+            if (hit && hit.a === p1P && hit.b === p2P && hit.c === p3P
+                && hit.isLog === isLog && hit.levelVer === levelVer) {
+                return hit.levels;
+            }
         }
         const levels = computeFibExtensionLevels(p1P, p2P, p3P, isLog);
-        if (rawShape && typeof rawShape === 'object') {
-            rawShape._fibExtCache = { key, levels };
+        if (useCache) {
+            _fibExtLevelsWeakCache.set(rawShape, { a: p1P, b: p2P, c: p3P, isLog, levelVer, levels });
         }
         return levels;
     }
@@ -4480,14 +4588,19 @@
                         const selRaw = liveIdx >= 0 ? state.userDrawings[liveIdx] : null;
                         const selProj = selRaw ? projectShapeToPixels(selRaw) : null;
                         const ptCss = getOverlayCssPoint(overlay, ev.clientX, ev.clientY);
-                        if (selRaw && selProj && ptCss && isDrawingVisible(selRaw, selProj) && Array.isArray(selProj.points) && selRaw.type !== 'brush') {
+                        const isSelGann = Boolean(selRaw && isGannShapeType(selRaw.type));
+                        const handlePtsForDirect = (selRaw && selProj && isDrawingVisible(selRaw, selProj))
+                            ? (isSelGann ? getGannEffectiveHandles(selProj)
+                                : (Array.isArray(selProj.points) && selRaw.type !== 'brush' ? selProj.points : null))
+                            : null;
+                        if (selRaw && selProj && ptCss && Array.isArray(handlePtsForDirect) && handlePtsForDirect.length >= 2) {
                             const rHit = ev.pointerType === 'touch' ? 22 : 11;
                             const r2 = rHit * rHit;
                             let bestK = -1;
                             let bestD2 = Infinity;
-                            for (let k = 0; k < selProj.points.length; k++) {
-                                const dx = ptCss.x - selProj.points[k].x;
-                                const dy = ptCss.y - selProj.points[k].y;
+                            for (let k = 0; k < handlePtsForDirect.length; k++) {
+                                const dx = ptCss.x - handlePtsForDirect[k].x;
+                                const dy = ptCss.y - handlePtsForDirect[k].y;
                                 const d2 = dx * dx + dy * dy;
                                 if (d2 <= r2 && d2 < bestD2) {
                                     bestD2 = d2;
@@ -4498,7 +4611,8 @@
                                 ev.preventDefault();
                                 ev.stopPropagation();
                                 const activePid = ev.pointerId;
-                                const preSnap = JSON.parse(JSON.stringify(selRaw.points));
+                                const preSnapShape = JSON.stringify(stripLegacyFibCache(selRaw));
+                                const origGannHandlesDirect = isSelGann ? handlePtsForDirect.map(p => ({ x: p.x, y: p.y })) : null;
                                 const targetStock = String(state.selectedStockCode || '').trim().toUpperCase();
                                 const targetId = selRaw.id;
                                 let moved = false;
@@ -4514,18 +4628,22 @@
                                     if (!pNow) return;
                                     const thresh = mv.pointerType === 'touch' ? 4 : 2;
                                     if (!moved && Math.hypot(pNow.x - downX, pNow.y - downY) <= thresh) return;
-                                    const bounds = getChartPlotBounds(overlay);
-                                    const cx = Math.max(bounds.xMin, Math.min(bounds.xMax - 1, pNow.x));
-                                    const cy = Math.max(bounds.yMin, Math.min(bounds.yMax - 1, pNow.y));
                                     if (!pushedHist) {
                                         pushDrawingHistory();
                                         pushedHist = true;
                                     }
                                     moved = true;
                                     const shCur = state.userDrawings[curIdx];
-                                    const upd = shCur.points.slice();
-                                    upd[bestK] = captureChartAnchor(cx, cy, false);
-                                    shCur.points = upd;
+                                    if (isSelGann && origGannHandlesDirect) {
+                                        applyGannHandleDrag(shCur, bestK, origGannHandlesDirect, pNow.x - downX, pNow.y - downY);
+                                    } else {
+                                        const bounds = getChartPlotBounds(overlay);
+                                        const cx = Math.max(bounds.xMin, Math.min(bounds.xMax - 1, pNow.x));
+                                        const cy = Math.max(bounds.yMin, Math.min(bounds.yMax - 1, pNow.y));
+                                        const upd = shCur.points.slice();
+                                        upd[bestK] = captureChartAnchor(cx, cy, false);
+                                        shCur.points = upd;
+                                    }
                                     redrawDrawings();
                                 };
                                 const cleanupH = () => {
@@ -4539,7 +4657,11 @@
                                     cleanupH();
                                     const curIdx = findDrawingIndexByKey(targetStock, targetId);
                                     if (curIdx >= 0 && moved) {
-                                        state.userDrawings[curIdx].points = preSnap;
+                                        state.userDrawings[curIdx] = JSON.parse(preSnapShape);
+                                        if (pushedHist) {
+                                            const hist = getDrawingHistory(targetStock);
+                                            if (hist && hist.undo.length > 0) hist.undo.pop();
+                                        }
                                     }
                                     redrawDrawings();
                                 };
@@ -5129,9 +5251,9 @@
             }
             const entry = hist.undo.pop();
             if (!entry || entry.code !== curCode) return;
-            hist.redo.push({ code: curCode, drawings: JSON.parse(JSON.stringify(state.userDrawings || [])) });
+            hist.redo.push({ code: curCode, drawings: JSON.parse(JSON.stringify(sanitizeDrawingsListForPersistence(state.userDrawings || []))) });
             if (hist.redo.length > 20) hist.redo.shift();
-            state.userDrawings = ensureAllDrawingIds(Array.isArray(entry.drawings) ? entry.drawings : []);
+            state.userDrawings = ensureAllDrawingIds(sanitizeDrawingsListForPersistence(Array.isArray(entry.drawings) ? entry.drawings : []));
             syncSelectedDrawingFromId();
             persistCurrentDrawings();
             updateDrawSelectionBar();
@@ -5143,9 +5265,9 @@
             if (!hist.redo.length) return;
             const entry = hist.redo.pop();
             if (!entry || entry.code !== curCode) return;
-            hist.undo.push({ code: curCode, drawings: JSON.parse(JSON.stringify(state.userDrawings || [])) });
+            hist.undo.push({ code: curCode, drawings: JSON.parse(JSON.stringify(sanitizeDrawingsListForPersistence(state.userDrawings || []))) });
             if (hist.undo.length > 20) hist.undo.shift();
-            state.userDrawings = ensureAllDrawingIds(Array.isArray(entry.drawings) ? entry.drawings : []);
+            state.userDrawings = ensureAllDrawingIds(sanitizeDrawingsListForPersistence(Array.isArray(entry.drawings) ? entry.drawings : []));
             syncSelectedDrawingFromId();
             persistCurrentDrawings();
             updateDrawSelectionBar();
@@ -5190,7 +5312,12 @@
                         bestPtHit = { idx: i, id: ensureDrawingId(raw), mode, ptIdx, d2, isSel };
                     }
                 };
-                if (Array.isArray(s.points) && s.points.length >= 2 && s.type !== 'brush') {
+                if (isGannShapeType(s.type)) {
+                    const gHandles = getGannEffectiveHandles(s);
+                    const usePts = Array.isArray(s.points) && s.points.length >= 2;
+                    considerVertex(gHandles[0].x, gHandles[0].y, usePts ? 'pt' : 'p1', usePts ? 0 : -1);
+                    considerVertex(gHandles[1].x, gHandles[1].y, usePts ? 'pt' : 'p2', usePts ? 1 : -1);
+                } else if (Array.isArray(s.points) && s.points.length >= 2 && s.type !== 'brush') {
                     for (let k = 0; k < s.points.length; k++) {
                         considerVertex(s.points[k].x, s.points[k].y, 'pt', k);
                     }
@@ -5232,6 +5359,15 @@
                     }
                 } else if (s.type === 'text') {
                     if (Math.abs(x - s.x) <= 75 && Math.abs(y - s.y) <= 18) return { idx: i, id: rid, mode: 'move' };
+                } else if (isGannShapeType(s.type)) {
+                    // [v247 Item 03] Test ALL 4 edges + BOTH diagonals using computeGannRect (works for both points[] and startX/endX)
+                    const gSegs = getGannHitSegments(s);
+                    for (let k = 0; k < gSegs.length; k++) {
+                        const seg = gSegs[k];
+                        if (distToSegment(x, y, seg[0], seg[1], seg[2], seg[3]) <= rSeg) {
+                            return { idx: i, id: rid, mode: 'move' };
+                        }
+                    }
                 } else if (Array.isArray(s.points) && s.points.length >= 2) {
                     for (let k = 0; k < s.points.length - 1; k++) {
                         if (distToSegment(x, y, s.points[k].x, s.points[k].y, s.points[k + 1].x, s.points[k + 1].y) <= rSeg) {
@@ -5246,7 +5382,7 @@
                             const lineRight = bounds.xMax;
                             const lineStartX = Math.max(0, Math.min(s.points[2].x, lineRight - 40));
                             if (s.points[2].x < lineRight - 4 && x >= lineStartX - 6 && x <= lineRight + 6 && y >= 0 && y <= bounds.yMax) {
-                                const lvls = computeFibExtensionLevels(p1P, p2P, p3P, Boolean(state.logScale));
+                                const lvls = getMemoizedFibExtLevels(raw, p1P, p2P, p3P, Boolean(state.logScale));
                                 for (let k = 0; k < lvls.length; k++) {
                                     const ly = state.candlestickSeries.priceToCoordinate(lvls[k].price);
                                     if (ly != null && Number.isFinite(ly) && ly >= 0 && ly <= bounds.yMax && Math.abs(y - ly) <= rHline) {
@@ -5279,15 +5415,6 @@
                         if (distToSegment(x, y, fg.x1, fg.y1, fg.x2, fg.y2) <= rSeg) {
                             return { idx: i, id: rid, mode: 'move' };
                         }
-                    } else if (s.type === 'gann_box' || s.type === 'gann_square' || s.type === 'gann_square_fixed') {
-                        const gr = computeGannRect(s);
-                        const onEdge =
-                            distToSegment(x, y, gr.minX, gr.minY, gr.maxX, gr.minY) <= rSeg
-                            || distToSegment(x, y, gr.maxX, gr.minY, gr.maxX, gr.maxY) <= rSeg
-                            || distToSegment(x, y, gr.maxX, gr.maxY, gr.minX, gr.maxY) <= rSeg
-                            || distToSegment(x, y, gr.minX, gr.maxY, gr.minX, gr.minY) <= rSeg
-                            || distToSegment(x, y, gr.minX, gr.minY, gr.maxX, gr.maxY) <= rSeg;
-                        if (onEdge) return { idx: i, id: rid, mode: 'move' };
                     } else if (s.type === 'box' || s.type === 'ruler') {
                         const xMin = Math.min(s.startX, s.endX) - 6;
                         const xMax = Math.max(s.startX, s.endX) + 6;
@@ -5320,7 +5447,9 @@
                 const vy = ovRect.top + py;
                 hitBoxes.push({ left: vx - rPad, right: vx + rPad, top: vy - rPad, bottom: vy + rPad });
             };
-            if (proj && Array.isArray(proj.points)) {
+            if (proj && isGannShapeType(proj.type)) {
+                getGannEffectiveHandles(proj).forEach(p => pushPt(p.x, p.y));
+            } else if (proj && Array.isArray(proj.points)) {
                 proj.points.forEach(p => pushPt(p.x, p.y));
             } else if (proj && proj.startX != null && proj.endX != null) {
                 pushPt(proj.startX, proj.startY);
@@ -5809,6 +5938,9 @@
             dragRef.origPointsData = (sh && Array.isArray(sh.points) && proj && Array.isArray(proj.points))
                 ? sh.points.map((rp, k) => resolvePointChartCoords(rp, proj.points[k] || rp))
                 : null;
+            dragRef.origGannHandles = (sh && proj && isGannShapeType(sh.type))
+                ? getGannEffectiveHandles(proj).map(p => ({ x: p.x, y: p.y }))
+                : null;
         }
 
         function revertActiveSelectDrag() {
@@ -5876,7 +6008,7 @@
                         ptIdx: Number.isInteger(hit.ptIdx) ? hit.ptIdx : -1,
                         hasPushedHistory: false,
                         hasMutated: false,
-                        preDragSnapshot: sh0 ? JSON.stringify(sh0) : null
+                        preDragSnapshot: sh0 ? JSON.stringify(stripLegacyFibCache(sh0)) : null
                     };
                     captureDragOriginInCurrentViewport(sh0, dragSelectedInfo, rawX, rawY);
                     try { overlay.setPointerCapture(e.pointerId); } catch (err) {}
@@ -6086,6 +6218,10 @@
                             sh.x = nx; sh.y = ny;
                             sh.anchor = captureChartAnchor(nx, ny, true);
                         }
+                    } else if (isGannShapeType(sh.type) && Array.isArray(dragSelectedInfo.origGannHandles)
+                        && (dragSelectedInfo.mode === 'pt' || dragSelectedInfo.mode === 'p1' || dragSelectedInfo.mode === 'p2')) {
+                        const gIdx = dragSelectedInfo.mode === 'pt' ? dragSelectedInfo.ptIdx : (dragSelectedInfo.mode === 'p1' ? 0 : 1);
+                        applyGannHandleDrag(sh, gIdx, dragSelectedInfo.origGannHandles, totalDx, totalDy);
                     } else if (Array.isArray(sh.points) && Array.isArray(dragSelectedInfo.origPointsData)) {
                         if (dragSelectedInfo.mode === 'pt' && dragSelectedInfo.ptIdx >= 0 && dragSelectedInfo.ptIdx < sh.points.length) {
                             const cx = Math.max(bounds.xMin, Math.min(bounds.xMax - 1, rawX));
@@ -8597,7 +8733,7 @@
                 const p3P = resolveFibPointPrice(pts[2]);
                 const ser = state.candlestickSeries;
                 const canPriceMap = Boolean(p1P != null && p2P != null && p3P != null && ser && typeof ser.priceToCoordinate === 'function');
-                const computed = canPriceMap ? getMemoizedFibExtLevels(rawShape, p1P, p2P, p3P, Boolean(state.logScale)) : [];
+                const computed = canPriceMap ? getMemoizedFibExtLevels(isPreview ? null : rawShape, p1P, p2P, p3P, Boolean(state.logScale)) : [];
 
                 const rendered = [];
                 if (computed.length > 0) {
@@ -9528,6 +9664,10 @@
                 handles.push({ x: g.xMin, y: g.yEntry, clr: '#38bdf8' });
                 handles.push({ x: midX, y: g.yTgt, clr: '#10b981' });
                 handles.push({ x: midX, y: g.yStop, clr: '#ef4444' });
+            } else if (isGannShapeType(shape.type)) {
+                getGannEffectiveHandles(shape).forEach(pt => {
+                    if (pt && Number.isFinite(pt.x) && Number.isFinite(pt.y)) handles.push(pt);
+                });
             } else if (Array.isArray(shape.points) && shape.points.length > 0) {
                 shape.points.forEach(pt => {
                     if (pt && Number.isFinite(pt.x) && Number.isFinite(pt.y)) handles.push(pt);
@@ -10538,8 +10678,10 @@
                         return;
                     }
                 }
-                // Do not jump to a hidden filtered-out item when active list has 0 visible matches
-                if (allItems.length > 0) return;
+                // Do not jump to a hidden or filtered-out item when active list has 0 visible matches
+                const listElRef = container.querySelector('#cs-stock-list');
+                const filteredOutCnt = listElRef ? Number(listElRef.dataset.cwpFilteredOutCount || 0) : 0;
+                if (allItems.length > 0 || filteredOutCnt > 0) return;
                 const raw = searchInput.value.trim().toUpperCase();
                 if (/^[A-Z0-9.\-]{1,10}$/.test(raw)) {
                     window.ChartScanner.selectStock(raw);
@@ -11764,7 +11906,7 @@
         try {
             const curCode = String(state.selectedStockCode || '').trim().toUpperCase();
             const hist = getDrawingHistory(curCode);
-            hist.undo.push({ code: curCode, drawings: JSON.parse(JSON.stringify(state.userDrawings || [])) });
+            hist.undo.push({ code: curCode, drawings: JSON.parse(JSON.stringify(sanitizeDrawingsListForPersistence(state.userDrawings || []))) });
             if (hist.undo.length > 20) hist.undo.shift();
             hist.redo = [];
         } catch (e) {}
@@ -13800,13 +13942,36 @@
         let viewFiltered = (state._wlOnlyHitsFilter && wlHitsMap && wlHitsMap.size > 0)
             ? filtered.filter(s => wlHitsMap.has(String(s.code || '').toUpperCase()))
             : filtered;
-        // [v246 P2-03 / P2-04] Apply Workspace Flag & Quick Filters BEFORE captured count & display slice
+        // [v246 P2-03 / P2-04 / v247 Item 01] Single-source-of-truth filter evaluation on full stock objects
         if (cwpHasListFilter && window.ChartWorkspacePro && typeof window.ChartWorkspacePro.matchesListFilters === 'function') {
             viewFiltered = viewFiltered.filter(s => window.ChartWorkspacePro.matchesListFilters(s));
+        }
+        listContainer.dataset.cwpPreFiltered = '1';
+        listContainer.dataset.cwpFilteredOutCount = String(Math.max(0, filtered.length - viewFiltered.length));
+
+        // [v247 Item 02] Invalidate any in-flight batch scan if user list criteria changed (never cancel on harmless quote ticks)
+        const getCurrentListCriteriaKey = () => {
+            const cwpSig = (window.ChartWorkspacePro && typeof window.ChartWorkspacePro.getActiveFilterSignature === 'function')
+                ? window.ChartWorkspacePro.getActiveFilterSignature()
+                : 'all|all';
+            return [
+                String(state.marketFilter || 'all'),
+                String(state.selectedStrategy || 'all'),
+                String(state.searchQuery || '').trim().toLowerCase(),
+                String(state.stockSort || 'default'),
+                cwpSig,
+                state._wlOnlyHitsFilter ? '1' : '0'
+            ].join('\u001f');
+        };
+        const curListCriteriaKey = getCurrentListCriteriaKey();
+        if (state._wlActiveScanCriteriaKey && state._wlActiveScanCriteriaKey !== curListCriteriaKey) {
+            state._wlScanSeq = (state._wlScanSeq || 0) + 1;
+            state._wlActiveScanCriteriaKey = '';
         }
 
         // 렌더링 성능을 위해 화면에는 상위 250개 렌더링 (검색 시 상위 120개)
         const displayList = state.searchQuery ? viewFiltered.slice(0, 120) : viewFiltered.slice(0, 250);
+        state._lastDisplayCodes = displayList.map(s => String(s && s.code != null ? s.code : '').trim().toUpperCase());
 
         if (countSpan) countSpan.textContent = viewFiltered.length.toLocaleString();
         const metaWrap = document.getElementById('cs-filtered-meta-wrap');
@@ -13817,10 +13982,25 @@
             const countHtml = viewFiltered.length > displayList.length
                 ? `포착 <strong id="cs-filtered-count">${viewFiltered.length.toLocaleString()}</strong>개 <span style="opacity:0.75; font-size:10.5px;">(상위 ${displayList.length} 표시)</span>`
                 : `포착 종목 <strong id="cs-filtered-count">${viewFiltered.length.toLocaleString()}</strong>개`;
-            // [v136 U-04 / v138 P0-03/U-03 / v162 U-01] Universal Batch Strategy Scan (Watchlist up to 40, Theme/List up to 24) + 1-click Top 4/6 MultiChart
+            // [v136 U-04 / v162 U-01 / v247 Item 02] Deduplicated batch scan targets built strictly from final viewFiltered (preserving exact order)
             const isWlMode = state.marketFilter === 'watchlist';
             const scanCap = isWlMode ? 40 : 24;
-            const scanTargetsAll = filtered.slice(0, scanCap);
+            const scanTargetsAll = [];
+            const _seenScanKeys = new Set();
+            for (let i = 0; i < viewFiltered.length && scanTargetsAll.length < scanCap; i++) {
+                const stItem = viewFiltered[i];
+                if (!stItem || stItem.code == null) continue;
+                const codeStr = String(stItem.code).trim();
+                const codeUp = codeStr.toUpperCase();
+                if (!codeUp) continue;
+                const mktKind = (stItem.isCrypto || codeUp.startsWith('KRW-'))
+                    ? 'UPBIT'
+                    : (isUsStockSafe(stItem) ? 'US' : 'KR');
+                const dedupKey = `${mktKind}|${codeUp}`;
+                if (_seenScanKeys.has(dedupKey)) continue;
+                _seenScanKeys.add(dedupKey);
+                scanTargetsAll.push(stItem);
+            }
             const scanLabel = (wlHitsMap && state._wlLastScannedCount)
                 ? `⚡ 포착 ${wlHitsMap.size}/${state._wlLastScannedCount}`
                 : (isWlMode ? '⚡ 신호 스캔' : '⚡ 전략 배치스캔');
@@ -13841,6 +14021,7 @@
             if (resetScanBtn) {
                 resetScanBtn.addEventListener('click', () => {
                     state._wlScanSeq = (state._wlScanSeq || 0) + 1;
+                    state._wlActiveScanCriteriaKey = '';
                     state._wlSignalHits = null;
                     state._wlSignalNames = null;
                     state._wlScanMarket = null;
@@ -13863,7 +14044,9 @@
                     const ranked = [];
                     wlHitsMap.forEach((info, codeKey) => {
                         const upK = String(codeKey).toUpperCase();
-                        const found = filtered.find(s => String(s.code || '').toUpperCase() === upK) || findStockObjectByCode(upK);
+                        const found = viewFiltered.find(s => String(s.code || '').toUpperCase() === upK)
+                            || filtered.find(s => String(s.code || '').toUpperCase() === upK)
+                            || findStockObjectByCode(upK);
                         const sigCnt = (state._wlSignalCounts && Number(state._wlSignalCounts.get(upK))) || 1;
                         const savedNm = state._wlSignalNames && state._wlSignalNames.get(upK);
                         ranked.push({
@@ -13885,11 +14068,32 @@
             const scanBtn = metaWrap.querySelector('#cs-wl-signal-scan-btn');
             if (scanBtn) {
                 scanBtn.addEventListener('click', async () => {
-                    if (scanBtn.disabled) return;
+                    if (scanBtn.disabled || scanTargetsAll.length === 0) return;
                     const myScanSeq = (state._wlScanSeq || 0) + 1;
                     state._wlScanSeq = myScanSeq;
+                    const scanCriteriaKey = getCurrentListCriteriaKey();
+                    state._wlActiveScanCriteriaKey = scanCriteriaKey;
                     scanBtn.disabled = true;
-                    const targets = scanTargetsAll.slice(0, 40);
+                    // Freeze minimal target records at click time (no full deep-clone overhead)
+                    const targets = scanTargetsAll.slice(0, scanCap).map(stItem => ({
+                        code: String(stItem.code ?? '').trim(),
+                        name: String(stItem.name || stItem.code || ''),
+                        market: String(stItem.market || ''),
+                        isCrypto: Boolean(stItem.isCrypto || String(stItem.code || '').trim().toUpperCase().startsWith('KRW-'))
+                    }));
+                    const scanStats = {
+                        seq: myScanSeq,
+                        criteriaKey: scanCriteriaKey,
+                        planned: targets.length,
+                        plannedCodes: targets.map(t => t.code),
+                        succeeded: 0,
+                        failed: 0,
+                        cancelled: 0,
+                        remaining: targets.length,
+                        status: 'running'
+                    };
+                    state._wlLastScanStats = scanStats;
+                    const isScanStillValid = () => (state._wlScanSeq === myScanSeq && getCurrentListCriteriaKey() === scanCriteriaKey);
                     const hitMap = new Map();
                     const hitCountMap = new Map();
                     const hitNameMap = new Map();
@@ -13900,14 +14104,25 @@
                         ? window.ChartQuantLabV3.getActiveKeys() : [];
                     const userFns = (window.ChartFormulaVault && typeof window.ChartFormulaVault.getUserFunctions === 'function')
                         ? window.ChartFormulaVault.getUserFunctions() : [];
-                    let completed = 0;
                     const scanOne = async (stItem) => {
+                        if (!isScanStillValid()) {
+                            scanStats.cancelled++;
+                            scanStats.remaining = Math.max(0, scanStats.remaining - 1);
+                            return;
+                        }
                         try {
-                            const stockObj = { ...stItem };
+                            const stockObj = { code: stItem.code, name: stItem.name, market: stItem.market, isCrypto: stItem.isCrypto };
                             const isOv = isUsStockSafe(stockObj);
                             const ds = await fetchLiveChartDataset(stockObj, '1D');
-                            if (state._wlScanSeq !== myScanSeq) return;
-                            const csArr = (ds && Array.isArray(ds.candles)) ? ds.candles : [];
+                            if (!isScanStillValid()) {
+                                scanStats.cancelled++;
+                                return;
+                            }
+                            if (!ds || ds.isUnavailable || !Array.isArray(ds.candles) || ds.candles.length === 0) {
+                                scanStats.failed++;
+                                return;
+                            }
+                            const csArr = ds.candles;
                             if (csArr.length >= 25) {
                                 const fin = (typeof evaluateLastCandleFinality === 'function')
                                     ? evaluateLastCandleFinality(csArr, '1D', false, isOv)
@@ -13985,26 +14200,45 @@
                                     hitNameMap.set(upC, stItem.name || upC);
                                 }
                             }
-                        } catch (e) {} finally {
-                            completed++;
-                            if (state._wlScanSeq === myScanSeq && scanBtn.isConnected) {
-                                scanBtn.textContent = `⏳ 스캔 ${completed}/${targets.length}`;
+                            scanStats.succeeded++;
+                        } catch (e) {
+                            if (!isScanStillValid()) scanStats.cancelled++;
+                            else scanStats.failed++;
+                        } finally {
+                            scanStats.remaining = Math.max(0, scanStats.remaining - 1);
+                            if (isScanStillValid() && scanBtn.isConnected) {
+                                scanBtn.textContent = `⏳ 스캔 ${scanStats.succeeded + scanStats.failed}/${targets.length}`;
                             }
                         }
                     };
                     // 4-way bounded concurrency
                     for (let b = 0; b < targets.length; b += 4) {
-                        if (state._wlScanSeq !== myScanSeq) return;
+                        if (!isScanStillValid()) {
+                            const unstarted = targets.length - b;
+                            scanStats.cancelled += unstarted;
+                            scanStats.remaining = Math.max(0, scanStats.remaining - unstarted);
+                            scanStats.status = 'cancelled';
+                            if (state._wlActiveScanCriteriaKey === scanCriteriaKey) state._wlActiveScanCriteriaKey = '';
+                            return;
+                        }
                         await Promise.all(targets.slice(b, b + 4).map(scanOne));
                     }
-                    if (state._wlScanSeq !== myScanSeq) return;
+                    if (!isScanStillValid()) {
+                        scanStats.status = 'cancelled';
+                        if (state._wlActiveScanCriteriaKey === scanCriteriaKey) state._wlActiveScanCriteriaKey = '';
+                        return;
+                    }
+                    state._wlActiveScanCriteriaKey = '';
+                    scanStats.status = scanStats.failed > 0 ? 'partial' : 'done';
                     state._wlSignalHits = hitMap;
                     state._wlSignalCounts = hitCountMap;
                     state._wlSignalNames = hitNameMap;
                     state._wlScanMarket = state.marketFilter;
                     state._wlLastScannedCount = targets.length;
                     updateStockList({ skipAutoSelect: true });
-                    showScannerToast(`⚡ 관심종목 ${targets.length}개 확정봉 스캔 완료 — ${hitMap.size}개 종목 신호 포착`);
+                    const failNote = scanStats.failed > 0 ? ` (조회 실패 ${scanStats.failed}건 제외)` : '';
+                    const scopeLbl = isWlMode ? '관심종목' : '현재 목록';
+                    showScannerToast(`⚡ ${scopeLbl} ${targets.length}개 중 ${scanStats.succeeded}개 확정봉 스캔 완료${failNote} — ${hitMap.size}개 종목 신호 포착`);
                 });
             }
         }
@@ -14021,7 +14255,7 @@
             return;
         }
 
-        const hasSelected = filtered.some(s => s.code === state.selectedStockCode);
+        const hasSelected = viewFiltered.some(s => s.code === state.selectedStockCode);
         // 검색 입력 중이거나 URL 딥링크·외부 호출로 특정 종목이 이미 지정된 상태에서는 첫 번째 종목으로 강제 덮어쓰지 않음
         if (!hasSelected && !opts.skipAutoSelect && !state.searchQuery && !state.selectedStockCode && displayList.length > 0) {
             state.selectedStockCode = displayList[0].code;
@@ -14048,6 +14282,10 @@
                     : '<span class="cs-verify-pill is-candidate">후보</span>');
             const wlHitTxt = (wlHitsMap && wlHitsMap.get(String(stock.code || '').toUpperCase())) || '';
             const wlHitPillHtml = wlHitTxt ? `<div class="cs-wl-hit-pill">🔥 오늘 포착: ${escCsHtml(wlHitTxt)}</div>` : '';
+            const qfTip = (cwpHasListFilter && window.ChartWorkspacePro && typeof window.ChartWorkspacePro.getQuickFilterReason === 'function')
+                ? window.ChartWorkspacePro.getQuickFilterReason(stock.code, stock)
+                : '';
+            const sigTitleAttr = qfTip ? ` title="${escCsHtml(qfTip)}"` : '';
 
             return `
                 <div class="cs-stock-item ${isActive}" data-code="${escCsHtml(stock.code)}" role="button" tabindex="0" aria-label="${escCsHtml(ariaLabel)}">
@@ -14069,7 +14307,7 @@
                         </div>
                     </div>
                     <div class="cs-stock-item-bottom">
-                        <span class="cs-signal-badge ${escCsHtml(isPending ? 'pending' : stock.signalStatus)}">
+                        <span class="cs-signal-badge ${escCsHtml(isPending ? 'pending' : stock.signalStatus)}"${sigTitleAttr}>
                             <i class="ph-fill ${isPending ? 'ph-hourglass' : 'ph-check-circle'}"></i> ${escCsHtml(isPending ? '분석 대기' : stock.signalText)}
                         </span>
                         <span class="cs-stock-item-bottom-meta" style="display:inline-flex; align-items:center; gap:5px;">
@@ -18773,6 +19011,11 @@
             buildAiAnalysisPrompt,
             runSignalBacktestOnCandles,
             recomputeReplayPaperAt,
+            computeGannRect,
+            getGannEffectiveHandles,
+            getGannHitSegments,
+            stripLegacyFibCache,
+            projectShapeToPixels,
             getState: () => state
         },
         show() {

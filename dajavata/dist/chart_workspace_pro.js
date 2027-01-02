@@ -465,6 +465,24 @@
         return true;
     }
 
+    function getQuickFilterReason(code, stockHint = null) {
+        const qf = ws.activeQuickFilter || 'all';
+        if (qf === 'all') return '';
+        if (qf === 'dual_buy') {
+            const sig = String((stockHint && stockHint.signalText) || '');
+            const strat = String((stockHint && stockHint.strategyName) || '');
+            const name = String((stockHint && stockHint.name) || '');
+            const theme = String((stockHint && stockHint.theme) || '');
+            const rx = /쌍끌이|외인|기관|강세|매수|돌파/;
+            if (rx.test(sig)) return `수급·강세 통과: 신호 문구(${sig.slice(0, 32)})`;
+            if (rx.test(strat)) return `수급·강세 통과: 전략명(${strat})`;
+            if (rx.test(theme)) return `수급·강세 통과: 테마(${theme})`;
+            if (rx.test(name)) return `수급·강세 통과: 종목명(${name})`;
+            return '수급·강세 필터 통과';
+        }
+        return '';
+    }
+
     function matchesListFiltersForStock(stock) {
         if (!stock || !stock.code) return true;
         const code = String(stock.code).trim().toUpperCase();
@@ -496,6 +514,7 @@
     function decorateStockListFlags() {
         const listEl = document.getElementById('cs-stock-list');
         if (!listEl) return;
+        const isPreFiltered = listEl.dataset.cwpPreFiltered === '1';
         const ux = getUx();
         const flags = ux ? ux.getFlags() : {};
         const items = listEl.querySelectorAll('.cs-stock-item');
@@ -537,9 +556,15 @@
                 });
             }
 
-            const flagOk = (ws.activeFlagFilter === 'all') || (flag === ws.activeFlagFilter);
-            const qfOk = matchesQuickFilter(code, item);
-            item.style.display = (flagOk && qfOk) ? '' : 'none';
+            // [v247 Item 01] When ChartScanner.updateStockList() already filtered using full stock objects
+            // (including strategyName), NEVER re-evaluate against stripped DOM textContent and hide rows.
+            if (isPreFiltered) {
+                if (item.style.display !== '') item.style.display = '';
+            } else {
+                const flagOk = (ws.activeFlagFilter === 'all') || (flag === ws.activeFlagFilter);
+                const qfOk = matchesQuickFilter(code, item);
+                item.style.display = (flagOk && qfOk) ? '' : 'none';
+            }
         });
     }
 
@@ -3286,6 +3311,9 @@
         },
         isRatioMode: () => !!ws.ratioActive,
         hasActiveListFilters: () => (ws.activeFlagFilter !== 'all' || ws.activeQuickFilter !== 'all'),
+        getActiveFilterSignature: () => `${ws.activeFlagFilter || 'all'}|${ws.activeQuickFilter || 'all'}`,
+        getActiveQuickFilter: () => ws.activeQuickFilter || 'all',
+        getQuickFilterReason: (code, stock) => getQuickFilterReason(code, stock),
         matchesListFilters: (stock) => matchesListFiltersForStock(stock),
         computeRenkoCandles,
         toggleLaser() {

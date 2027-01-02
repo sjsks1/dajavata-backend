@@ -40,12 +40,24 @@
             return String(code || '').trim().toUpperCase();
         }
 
+        // [v247 Item 04] Strip runtime-only _fibExtCache from fib_extension shapes across load/save/backup/restore/sync
+        function stripLegacyFibCache(shape) {
+            if (!shape || typeof shape !== 'object' || shape.type !== 'fib_extension'
+                || !Object.prototype.hasOwnProperty.call(shape, '_fibExtCache')) {
+                return shape;
+            }
+            const copy = Object.assign({}, shape);
+            delete copy._fibExtCache;
+            return copy;
+        }
+
         function cloneShapes(list) {
             if (!Array.isArray(list)) return [];
+            const sanitized = list.map(stripLegacyFibCache);
             try {
-                return JSON.parse(JSON.stringify(list));
+                return JSON.parse(JSON.stringify(sanitized));
             } catch (e) {
-                return list.slice();
+                return sanitized.slice();
             }
         }
 

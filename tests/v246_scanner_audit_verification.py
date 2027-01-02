@@ -242,75 +242,86 @@ def main() -> int:
             # 2. P1-04, P1-05, P1-06: Same-bar MFE/MAE = 0%, Rewind removes future trades, Exact un-clamped MDD
             # ------------------------------------------------------------------
             p104_106 = page.evaluate("""() => new Promise((resolve) => {
-                const st = window.ChartScanner._p0TestHooks.getState();
-                const full = st.replayFullCandles;
-                const b215 = Math.min(215, full.length - 40);
-                const setBar = (idx) => {
-                    const sl = document.getElementById('cs-rp-slider');
-                    sl.value = String(idx);
-                    sl.dispatchEvent(new Event('input', { bubbles: true }));
+                const runStep = (fn) => {
+                    try { fn(); } catch (err) { resolve({ __err: String(err && err.stack || err) }); }
                 };
-                // P1-05: Same-bar close buy -> immediate close => MFE=0, MAE=0
-                setBar(b215);
-                document.getElementById('cs-rp-buy').click();
-                document.getElementById('cs-rp-close-pos').click();
-                const sameH = st.replayPaper.history[0];
+                runStep(() => {
+                    const st = window.ChartScanner._p0TestHooks.getState();
+                    const full = st.replayFullCandles;
+                    const b215 = Math.min(215, full.length - 40);
+                    const setBar = (idx) => {
+                        const sl = document.getElementById('cs-rp-slider');
+                        sl.value = String(idx);
+                        sl.dispatchEvent(new Event('input', { bubbles: true }));
+                    };
+                    // P1-05: Same-bar close buy -> immediate close => MFE=0, MAE=0
+                    setBar(b215);
+                    document.getElementById('cs-rp-buy').click();
+                    document.getElementById('cs-rp-close-pos').click();
+                    const sameH = st.replayPaper.history[0];
 
-                // Reset replay cleanly for P1-04 rewind test
-                document.getElementById('cs-btn-bar-replay').click();
-                setTimeout(() => {
+                    // Reset replay cleanly for P1-04 rewind test
                     document.getElementById('cs-btn-bar-replay').click();
-                    setTimeout(() => {
-                        setBar(b215);
-                        document.getElementById('cs-rp-buy').click();
-                        setBar(b215 + 1);
-                        document.getElementById('cs-rp-close-pos').click();
-                        const at216 = { trades: st.replayPaper.trades, histLen: st.replayPaper.history.length };
-                        // Rewind 2 bars to b215 - 1 (before entry!)
-                        document.getElementById('cs-rp-prev').click();
-                        document.getElementById('cs-rp-prev').click();
-                        const at214 = {
-                            idx: st.replayIdx,
-                            trades: st.replayPaper.trades,
-                            realized: st.replayPaper.realizedPct,
-                            histLen: st.replayPaper.history.length,
-                            hasPos: !!st.replayPaper.pos,
-                        };
-                        // Step back forward to b215 -> open pos restored; b215+1 -> 1 closed trade restored!
-                        document.getElementById('cs-rp-next').click();
-                        const restored215 = { hasPos: !!st.replayPaper.pos, trades: st.replayPaper.trades };
-                        document.getElementById('cs-rp-next').click();
-                        const restored216 = { hasPos: !!st.replayPaper.pos, trades: st.replayPaper.trades };
-
-                        // P1-06: Find peak bar & trough/end bar with >50% drop (or inject extreme bar in replayFullCandles if live drop < 50%)
+                    setTimeout(() => runStep(() => {
                         document.getElementById('cs-btn-bar-replay').click();
-                        setTimeout(() => {
+                        setTimeout(() => runStep(() => {
+                            const slIn0 = document.getElementById('cs-rp-sl');
+                            const tpIn0 = document.getElementById('cs-rp-tp');
+                            if (slIn0) { slIn0.value = '0'; slIn0.dispatchEvent(new Event('change')); }
+                            if (tpIn0) { tpIn0.value = '0'; tpIn0.dispatchEvent(new Event('change')); }
+                            setBar(b215);
+                            document.getElementById('cs-rp-buy').click();
+                            setBar(b215 + 1);
+                            const clBtn = document.getElementById('cs-rp-close-pos');
+                            if (clBtn) clBtn.click();
+                            const at216 = { trades: st.replayPaper.trades, histLen: st.replayPaper.history.length };
+                            // Rewind 2 bars to b215 - 1 (before entry!)
+                            document.getElementById('cs-rp-prev').click();
+                            document.getElementById('cs-rp-prev').click();
+                            const at214 = {
+                                idx: st.replayIdx,
+                                trades: st.replayPaper.trades,
+                                realized: st.replayPaper.realizedPct,
+                                histLen: st.replayPaper.history.length,
+                                hasPos: !!st.replayPaper.pos,
+                            };
+                            // Step back forward to b215 -> open pos restored; b215+1 -> 1 closed trade restored!
+                            document.getElementById('cs-rp-next').click();
+                            const restored215 = { hasPos: !!st.replayPaper.pos, trades: st.replayPaper.trades };
+                            document.getElementById('cs-rp-next').click();
+                            const restored216 = { hasPos: !!st.replayPaper.pos, trades: st.replayPaper.trades };
+
+                            // P1-06: Find peak bar & set end bar to -62.09% for exact un-clamped equity/MDD check
                             document.getElementById('cs-btn-bar-replay').click();
-                            setTimeout(() => {
-                                const f2 = st.replayFullCandles;
-                                const peakIdx = f2.reduce((best, c, i) => (c.close > f2[best].close && i < f2.length - 5) ? i : best, 20);
-                                const origEndClose = f2[f2.length - 1].close;
-                                // Ensure at least -62.09% drop for exact P1-06 audit formula verification
-                                const forcedEndClose = Math.round(f2[peakIdx].close * (1 - 0.6209));
-                                f2[f2.length - 1].close = forcedEndClose;
-                                const slIn = document.getElementById('cs-rp-sl');
-                                const tpIn = document.getElementById('cs-rp-tp');
-                                if (slIn) { slIn.value = '0'; slIn.dispatchEvent(new Event('change')); }
-                                if (tpIn) { tpIn.value = '0'; tpIn.dispatchEvent(new Event('change')); }
-                                setBar(peakIdx);
-                                document.getElementById('cs-rp-buy').click();
-                                setBar(f2.length - 1);
-                                const p106 = { eq: st.replayPaper.eq, maxDd: st.replayPaper.maxDd, trades: st.replayPaper.trades };
-                                f2[f2.length - 1].close = origEndClose;
-                                const repClose = document.getElementById('cs-rprep-close');
-                                if (repClose) repClose.click();
-                                if (st.replayMode) document.getElementById('cs-btn-bar-replay').click();
-                                resolve({ sameH, at216, at214, restored215, restored216, p106 });
-                            }, 200);
-                        }, 200);
-                    }, 200);
-                }, 200);
+                            setTimeout(() => runStep(() => {
+                                document.getElementById('cs-btn-bar-replay').click();
+                                setTimeout(() => runStep(() => {
+                                    const f2 = st.replayFullCandles;
+                                    const peakIdx = f2.reduce((best, c, i) => (c.close > f2[best].close && i < f2.length - 5) ? i : best, 20);
+                                    const origEndClose = f2[f2.length - 1].close;
+                                    const forcedEndClose = Math.round(f2[peakIdx].close * (1 - 0.6209));
+                                    f2[f2.length - 1].close = forcedEndClose;
+                                    const slIn = document.getElementById('cs-rp-sl');
+                                    const tpIn = document.getElementById('cs-rp-tp');
+                                    if (slIn) { slIn.value = '0'; slIn.dispatchEvent(new Event('change')); }
+                                    if (tpIn) { tpIn.value = '0'; tpIn.dispatchEvent(new Event('change')); }
+                                    setBar(peakIdx);
+                                    document.getElementById('cs-rp-buy').click();
+                                    setBar(f2.length - 1);
+                                    const p106 = { eq: st.replayPaper.eq, maxDd: st.replayPaper.maxDd, trades: st.replayPaper.trades };
+                                    f2[f2.length - 1].close = origEndClose;
+                                    const repClose = document.getElementById('cs-rprep-close');
+                                    if (repClose) repClose.click();
+                                    if (st.replayMode) document.getElementById('cs-btn-bar-replay').click();
+                                    resolve({ sameH, at216, at214, restored215, restored216, p106 });
+                                }), 200);
+                            }), 200);
+                        }), 200);
+                    }), 200);
+                });
             })""")
+            if "__err" in p104_106:
+                raise RuntimeError("p104_106 JS error: " + p104_106["__err"])
             check(
                 "P1-05: Same-close entry & exit produces exact 0% MFE and 0% MAE",
                 p104_106["sameH"]["mfePct"] == 0 and p104_106["sameH"]["maePct"] == 0,

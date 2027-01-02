@@ -799,6 +799,49 @@ assert abs(v246_m["ppEq"] - 37.91) < 0.02 and abs(v246_m["ppMdd"] - 62.09) < 0.0
 assert v246_m["retDash"] == {"mix5": [4, 3], "mix618": [], "allD": [4, 3], "allS": []}, f"P2-09 Fib Ret dash failed: {v246_m['retDash']}"
 print(f"[PASS] {'v246 Ruin/MFE/MDD/FibRetDash':34s} ruin=0(-100%), sameClose=0/0%, loss=37.91/MDD 62.09% OK")
 
+# Verify v247 Item 03 & Item 04 pure functions extracted directly from chart_scanner.js
+m_gn_s = cs_src_text.find("function isGannShapeType(")
+m_gn_e = cs_src_text.find("function applyGannHandleDrag(")
+m_st_s = cs_src_text.find("function stripLegacyFibCache(")
+m_st_e = cs_src_text.find("function loadUserDrawingsForStock(")
+assert m_gn_s > 0 and m_gn_e > m_gn_s and m_st_s > 0 and m_st_e > m_st_s, "v247 helpers not found in chart_scanner.js"
+v247_math_probe = cs_src_text[m_gn_s:m_gn_e] + "\n" + cs_src_text[m_st_s:m_st_e] + """
+const dirs = [
+  { name: 'UR', p1: {x: 181.21, y: 350}, p2: {x: 470.70, y: 210}, expX2: 470.70, expY2: 60.51 },
+  { name: 'DR', p1: {x: 100, y: 100}, p2: {x: 220, y: 150}, expX2: 220, expY2: 220 },
+  { name: 'DL', p1: {x: 300, y: 100}, p2: {x: 260, y: 250}, expX2: 150, expY2: 250 },
+  { name: 'UL', p1: {x: 300, y: 300}, p2: {x: 295, y: 290}, expX2: 280, expY2: 280 },
+];
+const gannOut = dirs.map(d => {
+  const sh = { type: 'gann_square_fixed', points: [d.p1, d.p2] };
+  const h = getGannEffectiveHandles(sh);
+  const segs = getGannHitSegments(sh);
+  return { name: d.name, h0: h[0], h1: h[1], expX2: d.expX2, expY2: d.expY2, segCount: segs.length };
+});
+const legShape = {
+  id: 'd1', type: 'fib_extension', tf: '1D', color: '#38bdf8', dashed: true, hidden: false,
+  points: [{x:1,y:2,price:100},{x:3,y:4,price:200},{x:5,y:6,price:150}],
+  _fibExtCache: { key: 'old', levels: [{ ratio: 1, price: 250 }] }
+};
+const s1 = stripLegacyFibCache(legShape);
+const s2 = stripLegacyFibCache(s1);
+const nonFib = { id: 'd2', type: 'trendline', _fibExtCache: { keep: 1 } };
+console.log(JSON.stringify({
+  gannOut,
+  hasCache1: '_fibExtCache' in s1,
+  idempotent: JSON.stringify(s1) === JSON.stringify(s2),
+  keptFields: s1.id === 'd1' && s1.dashed === true && s1.points.length === 3 && s1.color === '#38bdf8',
+  nonFibUntouched: stripLegacyFibCache(nonFib) === nonFib
+}));
+"""
+v247_proc = subprocess.run(["node", "-e", v247_math_probe], capture_output=True, text=True, check=True)
+v247_m = json.loads(v247_proc.stdout)
+for row in v247_m["gannOut"]:
+    assert abs(row["h1"]["x"] - row["expX2"]) < 1e-6 and abs(row["h1"]["y"] - row["expY2"]) < 1e-6, f"Gann {row['name']} mismatch: {row}"
+    assert row["segCount"] == 6, f"Gann segCount expected 6, got {row['segCount']}"
+assert not v247_m["hasCache1"] and v247_m["idempotent"] and v247_m["keptFields"] and v247_m["nonFibUntouched"], f"stripLegacyFibCache failed: {v247_m}"
+print(f"[PASS] {'v247 Gann4Dir/StripCacheIdemp':34s} 4 dirs exact (incl. 470.70,60.51), 6 segs, strip idempotent OK")
+
 
 # --- Part 5: Backend Timezone, Ticker Normalization & XSS Sanitizer Fuzzing ---
 print("\n=== Part 5: Backend Timezone, Ticker & XSS Security Invariants ===")
