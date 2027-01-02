@@ -1584,6 +1584,36 @@
         }
     }
 
+    function syncGlobalKrUniverseIfNeeded(shouldRefresh = false) {
+        const gList = Array.isArray(window.allStocks) ? window.allStocks : [];
+        if (gList.length === 0) return false;
+        const curLen = Array.isArray(state.universeStocks) ? state.universeStocks.length : 0;
+        if (curLen >= gList.length && state._syncedAllStocksRef === gList) return false;
+        // Deduplicate by normalized uppercase code preserving first valid entry
+        const seen = new Set();
+        const dedup = [];
+        for (let i = 0; i < gList.length; i++) {
+            const it = gList[i];
+            if (!it || !it.code) continue;
+            const c = String(it.code).trim().toUpperCase();
+            if (!c || seen.has(c)) continue;
+            seen.add(c);
+            dedup.push(it);
+        }
+        if (dedup.length === 0) return false;
+        state._syncedAllStocksRef = gList;
+        state.universeStocks = dedup;
+        integrateUniverseStocks(dedup);
+        if (shouldRefresh) updateStockList();
+        return true;
+    }
+    if (typeof window !== 'undefined' && !window._csAllStocksReadyBound) {
+        window._csAllStocksReadyBound = true;
+        window.addEventListener('dajavata:all-stocks-ready', () => {
+            syncGlobalKrUniverseIfNeeded(true);
+        });
+    }
+
     async function loadUniverseStocks() {
         // 미국 전 종목 유니버스도 병렬로 즉시 로드
         loadOverseasUniverseStocks();
@@ -2442,7 +2472,7 @@
                     high: highP,
                     low: lowP,
                     close: closeP,
-                    volume: (Number.isFinite(volNum) && volNum > 0) ? volNum : null
+                    volume: (Number.isFinite(volNum) && volNum >= 0) ? volNum : null
                 });
             }
         });
@@ -3053,6 +3083,7 @@
             return `
                                             <button type="button" 
                                                     class="cs-cloud-chip ${isActive ? 'active' : ''}" 
+                                                    aria-pressed="${isActive ? 'true' : 'false'}"
                                                     data-cloud-type="${def.type}"
                                                     style="--chip-color: ${def.color};"
                                                     title="${def.label} (${def.type}) On/Off">
@@ -4127,6 +4158,99 @@
         return (ratio === 0 || ratio === 1.0 || ratio === 1.618) ? [] : [5, 3];
     }
 
+    function getFibRetLevelDash(shape, ratio) {
+        if (shape && shape.dashed === true) return [4, 3];
+        if (shape && shape.dashed === false) return [];
+        return ratio === 0.618 ? [] : [4, 3];
+    }
+
+    const FIB_RET_LEVELS = [
+        { ratio: 0, color: '#94a3b8', bg: null, label: '0' },
+        { ratio: 0.236, color: '#10b981', bg: 'rgba(16, 185, 129, 0.08)', label: '0.236' },
+        { ratio: 0.382, color: '#14b8a6', bg: 'rgba(20, 184, 166, 0.10)', label: '0.382' },
+        { ratio: 0.5, color: '#0ea5e9', bg: 'rgba(14, 165, 233, 0.12)', label: '0.5' },
+        { ratio: 0.618, color: '#f59e0b', bg: 'rgba(245, 158, 11, 0.16)', label: '0.618 ★ 골든포켓' },
+        { ratio: 0.786, color: '#8b5cf6', bg: 'rgba(139, 92, 246, 0.10)', label: '0.786' },
+        { ratio: 1.0, color: '#ef4444', bg: 'rgba(239, 68, 68, 0.08)', label: '1.0' },
+        { ratio: 1.618, color: '#ec4899', bg: null, label: '1.618' }
+    ];
+
+    function getFibRetracementGeometry(shape, logicalW, rightScaleW = null) {
+        const x1 = shape.startX !== undefined ? shape.startX : (shape.points ? shape.points[0].x : 0);
+        const y1 = shape.startY !== undefined ? shape.startY : (shape.points ? shape.points[0].y : 0);
+        const x2 = shape.endX !== undefined ? shape.endX : (shape.points ? shape.points[1].x : 0);
+        const y2 = shape.endY !== undefined ? shape.endY : (shape.points ? shape.points[1].y : 0);
+        const minX = Math.min(x1, x2);
+        const maxX = Math.max(x1, x2);
+        const rW = rightScaleW != null ? rightScaleW : getRightPriceScaleWidth();
+        const plotMaxX = Math.max(100, logicalW - rW);
+        const lineLeft = Math.max(0, minX - 20);
+        const lineRight = Math.min(plotMaxX, Math.max(logicalW - 60, maxX + 180));
+        return { x1, y1, x2, y2, lineLeft, lineRight, levels: FIB_RET_LEVELS };
+    }
+
+    function computeGannRect(shape) {
+        const x1 = shape.startX !== undefined ? shape.startX : (shape.points ? shape.points[0].x : 0);
+        const y1 = shape.startY !== undefined ? shape.startY : (shape.points ? shape.points[0].y : 0);
+        const x2 = shape.endX !== undefined ? shape.endX : (shape.points ? shape.points[1].x : 0);
+        const y2 = shape.endY !== undefined ? shape.endY : (shape.points ? shape.points[1].y : 0);
+        if (shape.type === 'gann_square_fixed') {
+            const dx = x2 - x1;
+            const dy = y2 - y1;
+            const side = Math.max(20, Math.max(Math.abs(dx), Math.abs(dy)));
+            const sx = dx >= 0 ? 1 : -1;
+            const sy = dy >= 0 ? 1 : -1;
+            const fx2 = x1 + sx * side;
+            const fy2 = y1 + sy * side;
+            return {
+                x1, y1, x2: fx2, y2: fy2,
+                minX: Math.min(x1, fx2), maxX: Math.max(x1, fx2),
+                minY: Math.min(y1, fy2), maxY: Math.max(y1, fy2),
+                w: side, h: side
+            };
+        }
+        const minX = Math.min(x1, x2);
+        const maxX = Math.max(x1, x2);
+        const minY = Math.min(y1, y2);
+        const maxY = Math.max(y1, y2);
+        return { x1, y1, x2, y2, minX, maxX, minY, maxY, w: maxX - minX, h: maxY - minY };
+    }
+
+    // [v246 Sec 6] Lossless memoization caches for high-count drawing rendering (0 quality/feature reduction)
+    const _fibTextWidthCache = new Map();
+    const _fibPriceFmtCache = new Map();
+    let _activeFrameRenderCtx = null;
+    function getCachedTextWidth(ctx, font, txt) {
+        const key = `${font}|${txt}`;
+        const hit = _fibTextWidthCache.get(key);
+        if (hit !== undefined) return hit;
+        ctx.font = font;
+        const w = Math.ceil(ctx.measureText(txt).width);
+        if (_fibTextWidthCache.size > 512) _fibTextWidthCache.clear();
+        _fibTextWidthCache.set(key, w);
+        return w;
+    }
+    function getCachedFibPriceText(price, isOv) {
+        const key = `${isOv ? 'U' : 'K'}|${price}`;
+        const hit = _fibPriceFmtCache.get(key);
+        if (hit !== undefined) return hit;
+        const txt = ` (${formatPrice(price, isOv)})`;
+        if (_fibPriceFmtCache.size > 512) _fibPriceFmtCache.clear();
+        _fibPriceFmtCache.set(key, txt);
+        return txt;
+    }
+    function getMemoizedFibExtLevels(rawShape, p1P, p2P, p3P, isLog) {
+        const key = `${p1P}|${p2P}|${p3P}|${isLog ? 1 : 0}`;
+        if (rawShape && rawShape._fibExtCache && rawShape._fibExtCache.key === key) {
+            return rawShape._fibExtCache.levels;
+        }
+        const levels = computeFibExtensionLevels(p1P, p2P, p3P, isLog);
+        if (rawShape && typeof rawShape === 'object') {
+            rawShape._fibExtCache = { key, levels };
+        }
+        return levels;
+    }
+
     const _fibLabelStyleCache = new Map();
     function _hexToRgb255(hex) {
         const s = String(hex || '').trim().replace(/^#/, '');
@@ -4998,16 +5122,9 @@
         function undoDrawing() {
             const curCode = String(state.selectedStockCode || '').trim().toUpperCase();
             const hist = getDrawingHistory(curCode);
+            // [v246 P1-13] Empty undo stack must NEVER pop persisted drawings or invoke storage writes
             if (!hist.undo.length) {
-                if (state.userDrawings && state.userDrawings.length > 0) {
-                    hist.redo.push({ code: curCode, drawings: JSON.parse(JSON.stringify(state.userDrawings)) });
-                    if (hist.redo.length > 20) hist.redo.shift();
-                    state.userDrawings.pop();
-                    syncSelectedDrawingFromId();
-                    persistCurrentDrawings();
-                    updateDrawSelectionBar();
-                    redrawDrawings();
-                }
+                showScannerToast('되돌릴 편집 내역이 없습니다.');
                 return;
             }
             const entry = hist.undo.pop();
@@ -5145,7 +5262,33 @@
                     const yMax = Math.max(g.yEntry, g.yTgt, g.yStop) + 8;
                     if (x >= g.xMin - 6 && x <= g.xMin + g.w + 6 && y >= yMin && y <= yMax) return { idx: i, id: rid, mode: 'move' };
                 } else if (s.startX != null && s.endX != null) {
-                    if (s.type === 'box' || s.type === 'ruler') {
+                    if (s.type === 'fibonacci') {
+                        // [v246 P2-08] Hit-test visible horizontal retracement levels [L, R] + diagonal leg
+                        const fg = getFibRetracementGeometry(s, bounds.width);
+                        const clampedX = Math.max(fg.lineLeft, Math.min(fg.lineRight, x));
+                        const dxL = x - clampedX;
+                        const rH2 = rHline * rHline;
+                        for (let k = 0; k < fg.levels.length; k++) {
+                            const yr = fg.y1 + (fg.y2 - fg.y1) * fg.levels[k].ratio;
+                            if (!Number.isFinite(yr) || yr < 0 || yr > bounds.yMax) continue;
+                            const dyL = y - yr;
+                            if (dxL * dxL + dyL * dyL <= rH2) {
+                                return { idx: i, id: rid, mode: 'move' };
+                            }
+                        }
+                        if (distToSegment(x, y, fg.x1, fg.y1, fg.x2, fg.y2) <= rSeg) {
+                            return { idx: i, id: rid, mode: 'move' };
+                        }
+                    } else if (s.type === 'gann_box' || s.type === 'gann_square' || s.type === 'gann_square_fixed') {
+                        const gr = computeGannRect(s);
+                        const onEdge =
+                            distToSegment(x, y, gr.minX, gr.minY, gr.maxX, gr.minY) <= rSeg
+                            || distToSegment(x, y, gr.maxX, gr.minY, gr.maxX, gr.maxY) <= rSeg
+                            || distToSegment(x, y, gr.maxX, gr.maxY, gr.minX, gr.maxY) <= rSeg
+                            || distToSegment(x, y, gr.minX, gr.maxY, gr.minX, gr.minY) <= rSeg
+                            || distToSegment(x, y, gr.minX, gr.minY, gr.maxX, gr.maxY) <= rSeg;
+                        if (onEdge) return { idx: i, id: rid, mode: 'move' };
+                    } else if (s.type === 'box' || s.type === 'ruler') {
                         const xMin = Math.min(s.startX, s.endX) - 6;
                         const xMax = Math.max(s.startX, s.endX) + 6;
                         const yMin = Math.min(s.startY, s.endY) - 6;
@@ -5279,11 +5422,12 @@
                                     : (isText ? '텍스트 메모'
                                         : ((MULTI_POINT_CONFIG[raw.type] && MULTI_POINT_CONFIG[raw.type].name) || '선택 작도')))))));
 
-            // [v245 P2-06] Exact 3-state dash label for fib_extension matching getFibExtLevelDash()
-            const dashBtnLabel = isFibExt
+            // [v245 P2-06 / v246 P2-09] Exact 3-state dash label for fib_extension & fibonacci retracement
+            const isFibMultiStyle = isFibExt || raw.type === 'fibonacci';
+            const dashBtnLabel = isFibMultiStyle
                 ? (raw.dashed === true ? '┄ 점선' : (raw.dashed === false ? '━ 실선' : '┞ 혼합(기본)'))
                 : (raw.dashed ? '┄ 점선' : '━ 실선');
-            const dashBtnActive = isFibExt ? (raw.dashed === true) : !!raw.dashed;
+            const dashBtnActive = isFibMultiStyle ? (raw.dashed === true) : !!raw.dashed;
 
             bar.style.display = 'flex';
             state._selBarShownAt = performance.now();
@@ -5311,7 +5455,7 @@
                     if (!live) return;
                     pushDrawingHistory();
                     live.raw.color = sw.getAttribute('data-dsb-color');
-                    if (live.raw.type === 'fib_extension') live.raw.customColor = true;
+                    if (live.raw.type === 'fib_extension' || live.raw.type === 'fibonacci') live.raw.customColor = true;
                     persistCurrentDrawings();
                     updateDrawSelectionBar();
                     redrawDrawings();
@@ -5323,7 +5467,7 @@
                     const live = resolveLive();
                     if (!live) return;
                     pushDrawingHistory();
-                    if (live.raw.type === 'fib_extension') {
+                    if (live.raw.type === 'fib_extension' || live.raw.type === 'fibonacci') {
                         if (live.raw.dashed === undefined) live.raw.dashed = true;
                         else if (live.raw.dashed === true) live.raw.dashed = false;
                         else delete live.raw.dashed;
@@ -6322,8 +6466,19 @@
 
         // [v241 V04 / E08] Skip raw-price canvas overlays while Ratio Mode (A / B dimensionless Y-axis) is active
         if (window.ChartWorkspacePro && typeof window.ChartWorkspacePro.isRatioMode === 'function' && window.ChartWorkspacePro.isRatioMode()) {
+            _activeFrameRenderCtx = null;
             return;
         }
+
+        // [v246 Sec 6] Compute frame-invariant theme & right scale width once per redraw pass
+        const _bodyCl = document.body ? document.body.classList : null;
+        _activeFrameRenderCtx = {
+            isLightTheme: !!(_bodyCl && _bodyCl.contains('light-theme')),
+            isOledTheme: !!(_bodyCl && _bodyCl.contains('oled-black-theme')),
+            rightScaleW: getRightPriceScaleWidth(),
+            logicalW: getCanvasLogicalW(ctx),
+            logicalH: getCanvasLogicalH(ctx)
+        };
 
         // -1. 커스텀 수식 강세/약세 패턴 배경 수직 음영 (최하단 레이어 · 다중 투명도 자동 보정)
         if (window.ChartFormulaStudio && typeof window.ChartFormulaStudio.drawBackground === 'function' && state.chartInstance && state.candlestickSeries) {
@@ -6675,6 +6830,8 @@
                 }
             }
         }
+
+        _activeFrameRenderCtx = null;
 
         // 3. [v114 C-2] 타임라인·타점 표 행 클릭 시 발광 스포트라이트 + 펄스 링 + 가격/날짜 캡슐 하이라이트
         if (state.jumpHighlight && state.chartInstance && state.candlestickSeries) {
@@ -7672,7 +7829,33 @@
         // 2-B. 수동 앵커드 VWAP (사용자 지정 캔들 기준 실시간 거래량 가중 평균선)
         else if (shape.type === 'avwap_anchor') {
             const avRes = computeManualAvwapPoints(shape);
-            if (avRes && avRes.points.length >= 2) {
+            if (avRes && avRes.noVolume && avRes.anchorPt) {
+                const p0 = avRes.anchorPt;
+                const lineClr = shape.color || (isLightTheme ? '#0f172a' : '#10b981');
+                ctx.save();
+                ctx.fillStyle = lineClr;
+                ctx.beginPath();
+                ctx.arc(p0.x, p0.y, 5, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.strokeStyle = isLightTheme ? '#ffffff' : '#020617';
+                ctx.lineWidth = 1.5;
+                ctx.stroke();
+                const lbl = '⚓ AVWAP 거래량 없음';
+                ctx.font = '700 10.5px Pretendard, sans-serif';
+                const tw = ctx.measureText(lbl).width + 12;
+                const lineRight = Math.max(80, getCanvasLogicalW(ctx) - getRightPriceScaleWidth());
+                const bx = Math.max(8, Math.min(lineRight - tw - 4, p0.x + 8));
+                const by = Math.max(6, Math.min(getCanvasLogicalH(ctx) - 24, p0.y - 20));
+                ctx.fillStyle = isLightTheme ? 'rgba(241, 245, 249, 0.96)' : 'rgba(15, 23, 42, 0.92)';
+                ctx.fillRect(bx, by, tw, 18);
+                ctx.strokeStyle = isLightTheme ? '#64748b' : '#94a3b8';
+                ctx.lineWidth = 1;
+                ctx.strokeRect(bx, by, tw, 18);
+                ctx.fillStyle = isLightTheme ? '#334155' : '#e2e8f0';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(lbl, bx + 6, by + 9);
+                ctx.restore();
+            } else if (avRes && avRes.points.length >= 2) {
                 const lineClr = shape.color || (isLightTheme ? '#0f172a' : '#10b981');
                 const hexM = /^#([0-9a-f]{6})$/i.exec(String(lineClr || '').trim());
                 const isLightSwatch = hexM ? ((0.299 * ((parseInt(hexM[1], 16) >> 16) & 255) + 0.587 * ((parseInt(hexM[1], 16) >> 8) & 255) + 0.114 * (parseInt(hexM[1], 16) & 255)) > 180) : false;
@@ -7938,26 +8121,13 @@
         }
         // 6. 피보나치 되돌림 (Fibonacci Retracement - Alt+F)
         else if (shape.type === 'fibonacci') {
-            const x1 = shape.startX !== undefined ? shape.startX : (shape.points ? shape.points[0].x : 0);
-            const y1 = shape.startY !== undefined ? shape.startY : (shape.points ? shape.points[0].y : 0);
-            const x2 = shape.endX !== undefined ? shape.endX : (shape.points ? shape.points[1].x : 0);
-            const y2 = shape.endY !== undefined ? shape.endY : (shape.points ? shape.points[1].y : 0);
-
-            const levels = [
-                { ratio: 0, color: '#94a3b8', bg: null, label: '0' },
-                { ratio: 0.236, color: '#10b981', bg: 'rgba(16, 185, 129, 0.08)', label: '0.236' },
-                { ratio: 0.382, color: '#14b8a6', bg: 'rgba(20, 184, 166, 0.10)', label: '0.382' },
-                { ratio: 0.5, color: '#0ea5e9', bg: 'rgba(14, 165, 233, 0.12)', label: '0.5' },
-                { ratio: 0.618, color: '#f59e0b', bg: 'rgba(245, 158, 11, 0.16)', label: '0.618 ★ 골든포켓' },
-                { ratio: 0.786, color: '#8b5cf6', bg: 'rgba(139, 92, 246, 0.10)', label: '0.786' },
-                { ratio: 1.0, color: '#ef4444', bg: 'rgba(239, 68, 68, 0.08)', label: '1.0' },
-                { ratio: 1.618, color: '#ec4899', bg: null, label: '1.618' }
-            ];
-
-            const minX = Math.min(x1, x2);
-            const maxX = Math.max(x1, x2);
-            const lineLeft = Math.max(0, minX - 20);
-            const lineRight = Math.max(getCanvasLogicalW(ctx) - 60, maxX + 180);
+            const logicalW = _activeFrameRenderCtx ? _activeFrameRenderCtx.logicalW : getCanvasLogicalW(ctx);
+            const logicalH = _activeFrameRenderCtx ? _activeFrameRenderCtx.logicalH : getCanvasLogicalH(ctx);
+            const rightScaleW = _activeFrameRenderCtx ? _activeFrameRenderCtx.rightScaleW : getRightPriceScaleWidth();
+            const isOledTheme = _activeFrameRenderCtx ? _activeFrameRenderCtx.isOledTheme : document.body.classList.contains('oled-black-theme');
+            const fg = getFibRetracementGeometry(shape, logicalW, rightScaleW);
+            const { x1, y1, x2, y2, lineLeft, lineRight, levels } = fg;
+            const userClr = (shape.customColor && shape.color) ? shape.color : null;
 
             // 레벨 사이 영역 투명 색상 밴드 채우기
             for (let i = 0; i < levels.length - 1; i++) {
@@ -7967,16 +8137,19 @@
                     const yTop = y1 + (y2 - y1) * l1.ratio;
                     const yBot = y1 + (y2 - y1) * l2.ratio;
                     ctx.fillStyle = l2.bg;
-                    ctx.fillRect(lineLeft, Math.min(yTop, yBot), lineRight - lineLeft, Math.abs(yBot - yTop));
+                    ctx.fillRect(lineLeft, Math.min(yTop, yBot), Math.max(0, lineRight - lineLeft), Math.abs(yBot - yTop));
                 }
             }
 
-            // 각 레벨 가로선 & 실시간 주가 라벨
+            // [v246 P2-09] 각 레벨 가로선 & 실시간 주가 라벨 (개별 -> 사용자 전체 색상/점선 -> 기본 팔레트)
             levels.forEach(lvl => {
                 const y = y1 + (y2 - y1) * lvl.ratio;
-                ctx.strokeStyle = lvl.color;
+                if (!Number.isFinite(y) || y < -30 || y > logicalH + 30) return;
+                const strokeClr = (shape.levelColors && shape.levelColors[lvl.label]) || userClr || lvl.color;
+                const dashPattern = getFibRetLevelDash(shape, lvl.ratio);
+                ctx.strokeStyle = strokeClr;
                 ctx.lineWidth = (lvl.ratio === 0.618 || lvl.ratio === 0.5 || lvl.ratio === 0 || lvl.ratio === 1) ? 1.5 : 1;
-                ctx.setLineDash(lvl.ratio === 0.618 ? [] : [4, 3]);
+                ctx.setLineDash(dashPattern);
                 ctx.beginPath();
                 ctx.moveTo(lineLeft, y);
                 ctx.lineTo(lineRight, y);
@@ -7991,13 +8164,28 @@
                     }
                 }
 
-                ctx.fillStyle = lvl.color;
-                ctx.font = lvl.ratio === 0.618 ? 'bold 11px sans-serif' : '10px sans-serif';
-                ctx.fillText(`${lvl.label}${priceText}`, lineLeft + 8, y - 4);
+                const lblTxt = `${lvl.label}${priceText}`;
+                const lblStyle = resolveAccessibleLabelStyle(strokeClr, isLightTheme, isOledTheme);
+                const fontStr = lvl.ratio === 0.618 ? '700 10.5px Pretendard, sans-serif' : '600 10px Pretendard, sans-serif';
+                const tw = getCachedTextWidth(ctx, fontStr, lblTxt) + 10;
+                const th = 16;
+                const bx = Math.max(6, Math.min(lineRight - tw - 4, lineLeft + 8));
+                const by = Math.max(2, Math.min(logicalH - th - 2, Math.round(y - th - 2)));
+                ctx.fillStyle = lblStyle.bg;
+                ctx.fillRect(bx, by, tw, th);
+                ctx.strokeStyle = lblStyle.border;
+                ctx.lineWidth = 0.85;
+                ctx.strokeRect(bx, by, tw, th);
+                ctx.font = fontStr;
+                ctx.fillStyle = lblStyle.text;
+                ctx.textAlign = 'left';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(lblTxt, bx + 5, by + th / 2);
             });
 
             // 기준 대각 점선 & 양 끝점 핸들
-            ctx.strokeStyle = 'rgba(255, 255, 255, 0.4)';
+            ctx.strokeStyle = userClr || (isLightTheme ? 'rgba(15, 23, 42, 0.45)' : 'rgba(255, 255, 255, 0.4)');
+            ctx.lineWidth = 1.2;
             ctx.setLineDash([3, 3]);
             ctx.beginPath();
             ctx.moveTo(x1, y1);
@@ -8005,12 +8193,13 @@
             ctx.stroke();
             ctx.setLineDash([]);
 
+            const handleClr = userClr || '#38bdf8';
             [{ x: x1, y: y1 }, { x: x2, y: y2 }].forEach(pt => {
-                ctx.fillStyle = '#38bdf8';
+                ctx.fillStyle = handleClr;
                 ctx.beginPath();
                 ctx.arc(pt.x, pt.y, 4, 0, Math.PI * 2);
                 ctx.fill();
-                ctx.strokeStyle = '#ffffff';
+                ctx.strokeStyle = isLightTheme ? '#0f172a' : '#ffffff';
                 ctx.lineWidth = 1.5;
                 ctx.stroke();
             });
@@ -8304,22 +8493,17 @@
                 ctx.restore();
             });
         }
-        // 11. 간 박스 (Gann Box)
+        // 11. 간 박스 / 간 정사각형 / 간 정사각형(고정) ([v246 P2-07] 3종 기하학 명확 분리)
         else if (shape.type === 'gann_box' || shape.type === 'gann_square' || shape.type === 'gann_square_fixed') {
-            const x1 = shape.startX !== undefined ? shape.startX : (shape.points ? shape.points[0].x : 0);
-            const y1 = shape.startY !== undefined ? shape.startY : (shape.points ? shape.points[0].y : 0);
-            const x2 = shape.endX !== undefined ? shape.endX : (shape.points ? shape.points[1].x : 0);
-            const y2 = shape.endY !== undefined ? shape.endY : (shape.points ? shape.points[1].y : 0);
+            const gr = computeGannRect(shape);
+            const { minX, maxX, minY, maxY, w, h } = gr;
+            const midX = minX + w / 2;
+            const midY = minY + h / 2;
+            const gClr = shape.color || (shape.type === 'gann_square_fixed' ? '#38bdf8' : (shape.type === 'gann_square' ? '#f59e0b' : '#10b981'));
 
-            const minX = Math.min(x1, x2);
-            const maxX = Math.max(x1, x2);
-            const minY = Math.min(y1, y2);
-            const maxY = Math.max(y1, y2);
-            const w = maxX - minX;
-            const h = maxY - minY;
-
-            ctx.strokeStyle = '#10b981';
-            ctx.lineWidth = 1.5;
+            ctx.strokeStyle = gClr;
+            ctx.lineWidth = isSelected ? 2 : 1.5;
+            ctx.setLineDash(shape.dashed ? [5, 3] : []);
             ctx.strokeRect(minX, minY, w, h);
 
             // 대각 X선
@@ -8331,31 +8515,61 @@
             ctx.lineTo(maxX, minY);
             ctx.stroke();
 
-            // 간 비율 선 (0.25, 0.382, 0.5, 0.618, 0.75)
-            const gannLevels = [0.25, 0.382, 0.5, 0.618, 0.75];
-            gannLevels.forEach(lvl => {
-                const y = minY + h * lvl;
-                const x = minX + w * lvl;
+            if (shape.type === 'gann_box') {
+                // 자유 비율 간 박스: 0.25 / 0.382 / 0.5 / 0.618 / 0.75 격자
+                const gannLevels = [0.25, 0.382, 0.5, 0.618, 0.75];
+                gannLevels.forEach(lvl => {
+                    const y = minY + h * lvl;
+                    const x = minX + w * lvl;
+                    ctx.beginPath();
+                    ctx.moveTo(minX, y); ctx.lineTo(maxX, y);
+                    ctx.moveTo(x, minY); ctx.lineTo(x, maxY);
+                    ctx.stroke();
+                });
+                ctx.setLineDash([]);
+                ctx.font = 'bold 10px monospace';
+                ctx.fillStyle = gClr;
+                ctx.fillText('Gann Box', minX + 6, minY + 14);
+            } else {
+                // 간 정사각형(자유 비율) vs 간 정사각형(고정 1:1 |Δy|=|Δx|): 중앙 십자 + 내접 마름모 + 내접 원/타원 + 2x1/1x2 부채꼴
                 ctx.beginPath();
-                ctx.moveTo(minX, y);
-                ctx.lineTo(maxX, y);
-                ctx.moveTo(x, minY);
-                ctx.lineTo(x, maxY);
+                // 중앙 십자
+                ctx.moveTo(midX, minY); ctx.lineTo(midX, maxY);
+                ctx.moveTo(minX, midY); ctx.lineTo(maxX, midY);
+                // 내접 마름모
+                ctx.moveTo(midX, minY); ctx.lineTo(maxX, midY);
+                ctx.lineTo(midX, maxY); ctx.lineTo(minX, midY);
+                ctx.closePath();
+                // 원점(x1,y1) 기준 2x1 · 1x2 간 각도선
+                ctx.moveTo(gr.x1, gr.y1); ctx.lineTo(gr.x1 + (gr.x2 - gr.x1) * 0.5, gr.y2);
+                ctx.moveTo(gr.x1, gr.y1); ctx.lineTo(gr.x2, gr.y1 + (gr.y2 - gr.y1) * 0.5);
                 ctx.stroke();
-            });
-            ctx.setLineDash([]);
-            ctx.font = '10px monospace';
-            ctx.fillStyle = '#10b981';
-            ctx.fillText('Gann Box 1x1', minX + 6, minY + 14);
+
+                if (w > 4 && h > 4) {
+                    ctx.beginPath();
+                    if (shape.type === 'gann_square_fixed') {
+                        ctx.arc(midX, midY, w / 2, 0, Math.PI * 2);
+                    } else if (typeof ctx.ellipse === 'function') {
+                        ctx.ellipse(midX, midY, w / 2, h / 2, 0, 0, Math.PI * 2);
+                    }
+                    ctx.stroke();
+                }
+                ctx.setLineDash([]);
+                ctx.font = 'bold 10px monospace';
+                ctx.fillStyle = gClr;
+                ctx.fillText(shape.type === 'gann_square_fixed' ? 'Gann Square 1:1 (Fixed)' : 'Gann Square', minX + 6, minY + 14);
+            }
         }
         // 12. 추세 기반 피보나치 확장 (Trend-Based Fibonacci Extension — v244 가격 공간 정밀 계산 · 선형/로그/Y축반전/라이트대비 완벽 대응)
         else if (shape.type === 'fib_extension') {
             const pts = shape.points || [{ x: shape.startX, y: shape.startY }, { x: shape.endX, y: shape.endY }];
             if (pts.length < 2) { ctx.restore(); return; }
 
-            const logicalW = getCanvasLogicalW(ctx);
-            const logicalH = getCanvasLogicalH(ctx);
-            const rightScaleW = getRightPriceScaleWidth();
+            const fCtx = _activeFrameRenderCtx;
+            const logicalW = fCtx ? fCtx.logicalW : getCanvasLogicalW(ctx);
+            const logicalH = fCtx ? fCtx.logicalH : getCanvasLogicalH(ctx);
+            const rightScaleW = fCtx ? fCtx.rightScaleW : getRightPriceScaleWidth();
+            const isOledTheme = fCtx ? fCtx.isOledTheme : document.body.classList.contains('oled-black-theme');
             const lineRight = Math.max(100, logicalW - rightScaleW);
             const guideClr = shape.color || (isLightTheme ? '#0284c7' : '#38bdf8');
 
@@ -8376,14 +8590,14 @@
             ctx.setLineDash([]);
             ctx.restore();
 
-            // 2) 3점 확장 레벨 계산 및 렌더링 (실제 주가 기반 · 선형/로그 일치 · 음수 가격 자동 제외)
+            // 2) 3점 확장 레벨 계산 및 렌더링 ([v246 Sec 6] 무손실 레벨 메모이제이션 + 배치 패스)
             if (pts.length >= 3 && pts[2].x < lineRight - 4) {
                 const p1P = resolveFibPointPrice(pts[0]);
                 const p2P = resolveFibPointPrice(pts[1]);
                 const p3P = resolveFibPointPrice(pts[2]);
                 const ser = state.candlestickSeries;
                 const canPriceMap = Boolean(p1P != null && p2P != null && p3P != null && ser && typeof ser.priceToCoordinate === 'function');
-                const computed = canPriceMap ? computeFibExtensionLevels(p1P, p2P, p3P, Boolean(state.logScale)) : [];
+                const computed = canPriceMap ? getMemoizedFibExtLevels(rawShape, p1P, p2P, p3P, Boolean(state.logScale)) : [];
 
                 const rendered = [];
                 if (computed.length > 0) {
@@ -8391,24 +8605,23 @@
                         const lvl = computed[i];
                         const ly = ser.priceToCoordinate(lvl.price);
                         if (ly == null || !Number.isFinite(ly)) continue;
-                        rendered.push({ ...lvl, y: ly });
+                        rendered.push({ lvl, y: ly });
                     }
                 } else {
-                    // Fallback when series API unavailable (unit mock): linear pixel interpolation
                     const diffY = pts[0].y - pts[1].y;
                     const baseY = pts[2].y;
                     for (let i = 0; i < FIB_EXT_LEVELS.length; i++) {
                         const def = FIB_EXT_LEVELS[i];
                         const ly = baseY - diffY * def.ratio;
                         if (!Number.isFinite(ly)) continue;
-                        rendered.push({ ...def, price: null, isLog: false, y: ly });
+                        rendered.push({ lvl: { ...def, price: null, isLog: false }, y: ly });
                     }
                 }
 
                 const lineStartX = Math.max(0, Math.min(pts[2].x, lineRight - 40));
                 const bandW = Math.max(0, lineRight - lineStartX);
 
-                // 2-a) 레벨 사이 은은한 구간 음영 (Y축 반전 안전: Math.min/Math.abs)
+                // 2-a) 레벨 사이 은은한 구간 음영 (Y축 반전 안전)
                 if (bandW > 2 && rendered.length >= 2) {
                     ctx.save();
                     ctx.beginPath();
@@ -8417,80 +8630,97 @@
                     for (let i = 0; i < rendered.length - 1; i++) {
                         const a = rendered[i];
                         const b = rendered[i + 1];
-                        if (!b.bg) continue;
+                        if (!b.lvl.bg) continue;
                         const yTop = Math.min(a.y, b.y);
                         const yBot = Math.max(a.y, b.y);
                         if (yBot < 0 || yTop > logicalH) continue;
-                        ctx.fillStyle = b.bg;
+                        ctx.fillStyle = b.lvl.bg;
                         ctx.fillRect(lineStartX, Math.max(0, yTop), bandW, Math.min(logicalH, yBot) - Math.max(0, yTop));
                     }
                     ctx.restore();
                 }
 
-                // 2-b) 수평 확장선 그리기 ([v245 P2-06] getFibExtLevelDash 단일 규칙)
-                rendered.forEach((lvl) => {
-                    if (lvl.y < -30 || lvl.y > logicalH + 30) return;
+                // 2-b) 수평 확장선 배치 패스 (단일 save/restore)
+                ctx.save();
+                for (let i = 0; i < rendered.length; i++) {
+                    const item = rendered[i];
+                    const lvl = item.lvl;
+                    const ly = item.y;
+                    if (ly < -30 || ly > logicalH + 30) continue;
                     const clr = shape.customColor ? guideClr : (isLightTheme ? lvl.lightColor : lvl.darkColor);
                     const lvlDash = getFibExtLevelDash(shape, lvl.ratio);
-                    ctx.save();
                     ctx.strokeStyle = clr;
                     ctx.lineWidth = (lvl.ratio === 0.618 || lvl.ratio === 1.0 || lvl.ratio === 1.618) ? 1.6 : (lvl.major ? 1.3 : 1.0);
                     ctx.setLineDash(lvlDash);
                     ctx.beginPath();
-                    ctx.moveTo(lineStartX, lvl.y);
-                    ctx.lineTo(lineRight, lvl.y);
+                    ctx.moveTo(lineStartX, ly);
+                    ctx.lineTo(lineRight, ly);
                     ctx.stroke();
-                    ctx.setLineDash([]);
-                    ctx.restore();
-                });
+                }
+                ctx.setLineDash([]);
+                ctx.restore();
 
-                // 2-c) 가독성 라벨 ([v245 P2-07] WCAG 4.5:1 자동 대비 보정 · 중요 레벨 우선 · 겹침 회피 · 좌우 경계 클램프)
-                const isOledTheme = document.body.classList.contains('oled-black-theme');
-                const labelOrder = rendered
-                    .filter((lvl) => lvl.y >= 10 && lvl.y <= logicalH - 10)
-                    .slice()
-                    .sort((a, b) => (a.prio - b.prio) || (a.ratio - b.ratio));
+                // 2-c) 가독성 라벨 배치 패스 (WCAG 4.5:1 · 캐시된 텍스트 폭 · 단일 save/restore)
+                const labelOrder = [];
+                for (let i = 0; i < rendered.length; i++) {
+                    if (rendered[i].y >= 10 && rendered[i].y <= logicalH - 10) labelOrder.push(rendered[i]);
+                }
+                labelOrder.sort((a, b) => (a.lvl.prio - b.lvl.prio) || (a.lvl.ratio - b.lvl.ratio));
                 const placedYs = [];
-                labelOrder.forEach((lvl) => {
-                    if (placedYs.some((py) => Math.abs(py - lvl.y) < 15)) return;
-                    placedYs.push(lvl.y);
+                ctx.save();
+                ctx.lineWidth = 0.9;
+                ctx.textAlign = 'left';
+                ctx.textBaseline = 'middle';
+                for (let i = 0; i < labelOrder.length; i++) {
+                    const item = labelOrder[i];
+                    const lvl = item.lvl;
+                    const ly = item.y;
+                    let clash = false;
+                    for (let j = 0; j < placedYs.length; j++) {
+                        if (Math.abs(placedYs[j] - ly) < 15) { clash = true; break; }
+                    }
+                    if (clash) continue;
+                    placedYs.push(ly);
 
                     const clr = shape.customColor ? guideClr : (isLightTheme ? lvl.lightColor : lvl.darkColor);
                     const lblStyle = resolveAccessibleLabelStyle(clr, isLightTheme, isOledTheme);
                     const star = (lvl.ratio === 0.618 || lvl.ratio === 1.618) ? ' ★' : '';
                     const logTag = (lvl.ratio === 0 && lvl.isLog) ? ' [로그]' : '';
                     const pxTxt = (lvl.price != null && Number.isFinite(lvl.price))
-                        ? ` (${formatPrice(lvl.price, isOverseas)})`
+                        ? getCachedFibPriceText(lvl.price, isOverseas)
                         : '';
                     const lblTxt = `${lvl.label}${star}${logTag}${pxTxt}`;
-
-                    ctx.save();
-                    ctx.font = lvl.major ? '700 10.5px Pretendard, sans-serif' : '600 10px Pretendard, sans-serif';
-                    const tw = Math.ceil(ctx.measureText(lblTxt).width) + 10;
+                    const fontStr = lvl.major ? '700 10.5px Pretendard, sans-serif' : '600 10px Pretendard, sans-serif';
+                    const tw = getCachedTextWidth(ctx, fontStr, lblTxt) + 10;
                     const th = 16;
                     const bx = Math.max(8, Math.min(lineRight - tw - 6, lineStartX + 8));
-                    const by = Math.max(2, Math.min(logicalH - th - 2, Math.round(lvl.y - th - 2)));
+                    const by = Math.max(2, Math.min(logicalH - th - 2, Math.round(ly - th - 2)));
 
                     ctx.fillStyle = lblStyle.bg;
                     ctx.fillRect(bx, by, tw, th);
                     ctx.strokeStyle = lblStyle.border;
-                    ctx.lineWidth = 0.9;
                     ctx.strokeRect(bx, by, tw, th);
 
+                    ctx.font = fontStr;
                     ctx.fillStyle = lblStyle.text;
-                    ctx.textAlign = 'left';
-                    ctx.textBaseline = 'middle';
                     ctx.fillText(lblTxt, bx + 5, by + th / 2);
-                    ctx.restore();
-                });
+                }
+                ctx.restore();
             }
 
-            // 3) 꼭짓점 핸들 & 번호 배지 (1, 2, 3 — 다크/라이트 고대비)
-            pts.forEach((pt, idx) => {
-                if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.y)) return;
-                if (pt.x < -30 || pt.x > logicalW + 30 || pt.y < -30 || pt.y > logicalH + 30) return;
-                ctx.save();
-                ctx.fillStyle = isLightTheme ? '#ffffff' : '#0f172a';
+            // 3) 꼭짓점 핸들 & 번호 배지 배치 패스 (단일 save/restore)
+            ctx.save();
+            ctx.font = 'bold 10.5px Pretendard, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            const fillDot = isLightTheme ? '#ffffff' : '#0f172a';
+            const fillTag = isLightTheme ? 'rgba(255, 255, 255, 0.96)' : 'rgba(15, 23, 42, 0.92)';
+            const txtTag = isLightTheme ? '#0f172a' : '#f8fafc';
+            for (let idx = 0; idx < pts.length; idx++) {
+                const pt = pts[idx];
+                if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.y)) continue;
+                if (pt.x < -30 || pt.x > logicalW + 30 || pt.y < -30 || pt.y > logicalH + 30) continue;
+                ctx.fillStyle = fillDot;
                 ctx.beginPath();
                 ctx.arc(pt.x, pt.y, 4.5, 0, Math.PI * 2);
                 ctx.fill();
@@ -8498,21 +8728,17 @@
                 ctx.lineWidth = 2;
                 ctx.stroke();
 
-                const badgeTxt = `${idx + 1}`;
-                ctx.font = 'bold 10.5px Pretendard, sans-serif';
-                ctx.textAlign = 'center';
-                ctx.textBaseline = 'middle';
                 const tagY = pt.y < 28 ? pt.y + 15 : pt.y - 14;
                 const bx = Math.max(12, Math.min(lineRight - 12, pt.x));
-                ctx.fillStyle = isLightTheme ? 'rgba(255, 255, 255, 0.96)' : 'rgba(15, 23, 42, 0.92)';
+                ctx.fillStyle = fillTag;
                 ctx.fillRect(bx - 9, tagY - 8.5, 18, 17);
                 ctx.strokeStyle = guideClr;
                 ctx.lineWidth = 1.2;
                 ctx.strokeRect(bx - 9, tagY - 8.5, 18, 17);
-                ctx.fillStyle = isLightTheme ? '#0f172a' : '#f8fafc';
-                ctx.fillText(badgeTxt, bx, tagY);
-                ctx.restore();
-            });
+                ctx.fillStyle = txtTag;
+                ctx.fillText(`${idx + 1}`, bx, tagY);
+            }
+            ctx.restore();
         }
         // 13. 피보나치 시간대 (Fibonacci Timezone)
         else if (shape.type === 'fib_timezone') {
@@ -9365,14 +9591,28 @@
 
         const ts = state.chartInstance.timeScale();
         const pts = [];
-        let pv = 0, vv = 0, lastPrice = 0;
+        let pv = 0, vv = 0, lastPrice = null;
+        let anchorPt = null;
+        try {
+            const ac = candles[startIdx];
+            if (ac) {
+                const ax = ts.timeToCoordinate(ac.time);
+                const ay = state.candlestickSeries.priceToCoordinate(Number(ac.close || ac.open || 0));
+                if (ax != null && ay != null && Number.isFinite(ax) && Number.isFinite(ay)) {
+                    anchorPt = { x: ax, y: ay };
+                }
+            }
+        } catch (e) {}
         for (let i = startIdx; i < candles.length; i++) {
             const c = candles[i];
             const typ = ((Number(c.high) || 0) + (Number(c.low) || 0) + (Number(c.close) || 0)) / 3;
-            const vol = Number(c.volume) > 0 ? Number(c.volume) : 1;
+            // [v246 P1-09] Never fabricate volume=1 when volume is 0 or missing
+            const rawV = (c.volume !== null && c.volume !== undefined) ? Number(c.volume) : NaN;
+            const vol = (Number.isFinite(rawV) && rawV > 0) ? rawV : 0;
             pv += typ * vol;
             vv += vol;
-            const val = vv > 0 ? pv / vv : typ;
+            if (!(vv > 0)) continue;
+            const val = pv / vv;
             lastPrice = val;
             try {
                 const px = ts.timeToCoordinate(c.time);
@@ -9382,7 +9622,10 @@
                 }
             } catch (e) {}
         }
-        return { startIdx, points: pts, lastPrice };
+        if (!(vv > 0)) {
+            return { startIdx, points: [], lastPrice: null, noVolume: true, anchorPt };
+        }
+        return { startIdx, points: pts, lastPrice, noVolume: false, anchorPt };
     }
 
     function getPosBoxGeometry(shape) {
@@ -10065,13 +10308,15 @@
         });
 
         // 8대 구름대 개별 선택 칩 클릭 이벤트
+        const syncCloudChipsDom = () => syncCloudZoneChipsUi(container);
+        syncCloudChipsDom();
         const cloudChips = container.querySelectorAll('.cs-cloud-chip');
         cloudChips.forEach(chip => {
             chip.addEventListener('click', () => {
                 const type = chip.getAttribute('data-cloud-type');
                 const current = state.cloudZoneTypes[type] !== false;
                 state.cloudZoneTypes[type] = !current;
-                chip.classList.toggle('active', state.cloudZoneTypes[type]);
+                syncCloudChipsDom();
                 try {
                     localStorage.setItem('dajavata_cloud_types_v1', JSON.stringify(state.cloudZoneTypes));
                 } catch (e) { }
@@ -10101,7 +10346,7 @@
                 CLOUD_ZONE_DEFINITIONS.forEach(def => {
                     state.cloudZoneTypes[def.type] = true;
                 });
-                container.querySelectorAll('.cs-cloud-chip').forEach(ch => ch.classList.add('active'));
+                syncCloudZoneChipsUi(container);
                 try {
                     localStorage.setItem('dajavata_cloud_types_v1', JSON.stringify(state.cloudZoneTypes));
                 } catch (e) { }
@@ -10117,7 +10362,7 @@
                 CLOUD_ZONE_DEFINITIONS.forEach(def => {
                     state.cloudZoneTypes[def.type] = false;
                 });
-                container.querySelectorAll('.cs-cloud-chip').forEach(ch => ch.classList.remove('active'));
+                syncCloudZoneChipsUi(container);
                 try {
                     localStorage.setItem('dajavata_cloud_types_v1', JSON.stringify(state.cloudZoneTypes));
                 } catch (e) { }
@@ -10282,15 +10527,19 @@
             searchInput.addEventListener('keydown', (e) => {
                 if (e.key !== 'Enter' || isComposingSearch || e.isComposing || e.keyCode === 229) return;
                 e.preventDefault();
-                const firstItem = container.querySelector('#cs-stock-list .cs-stock-item');
-                if (firstItem) {
-                    const code = firstItem.getAttribute('data-code');
+                // [v246 P2-04] Pick ONLY the first actually visible filtered stock row (never display:none hidden rows)
+                const allItems = Array.from(container.querySelectorAll('#cs-stock-list .cs-stock-item'));
+                const visibleItem = allItems.find(el => el.style.display !== 'none' && el.offsetParent !== null);
+                if (visibleItem) {
+                    const code = visibleItem.getAttribute('data-code');
                     if (code) {
                         selectStock(code);
                         searchInput.blur();
                         return;
                     }
                 }
+                // Do not jump to a hidden filtered-out item when active list has 0 visible matches
+                if (allItems.length > 0) return;
                 const raw = searchInput.value.trim().toUpperCase();
                 if (/^[A-Z0-9.\-]{1,10}$/.test(raw)) {
                     window.ChartScanner.selectStock(raw);
@@ -11579,12 +11828,29 @@
             const res = await fetch(`${apiHost}/api/chart/${encodeURIComponent(compareSym)}?periodType=${periodType}${cmpRangeQ}`, { signal: ctrl.signal });
             clearTimeout(tid);
             if (myCompareSeq !== compareReqSeq) return;
+            const clearStaleRatioOnCompareFail = () => {
+                state._cwpLastCompareRaw = null;
+                state.compareMatchedRaw = [];
+                state._cmpLastMeta = null;
+                if (Number.isFinite(state._prevScaleModeBeforeCmp) && window.ChartWorkspacePro && typeof window.ChartWorkspacePro.setPriceScaleMode === 'function') {
+                    const prevM = state._prevScaleModeBeforeCmp;
+                    state._prevScaleModeBeforeCmp = null;
+                    try { window.ChartWorkspacePro.setPriceScaleMode(prevM); } catch (e) {}
+                }
+                try {
+                    window.dispatchEvent(new CustomEvent('dajavata:compare-updated', {
+                        detail: { symbol: compareSym, label: niceLabel, basis: state.compareBasis || 'abs', raw: [], failed: true, reqSeq: myCompareSeq }
+                    }));
+                } catch (e) {}
+                renderDevilsAdvocateCard(state.currentStock);
+            };
             if (!res.ok) {
                 if (badge) {
                     badge.className = 'cs-compare-alpha-badge is-warn';
                     badge.textContent = `${niceLabel} 비교 조회 실패`;
                 }
                 if (duelBar) duelBar.style.display = 'none';
+                clearStaleRatioOnCompareFail();
                 return;
             }
             const data = await res.json();
@@ -11600,6 +11866,7 @@
                     badge.textContent = `${niceLabel} 비교 봉 부족 (${raw.length}/5봉)`;
                 }
                 if (duelBar) duelBar.style.display = 'none';
+                clearStaleRatioOnCompareFail();
                 return;
             }
 
@@ -11749,6 +12016,7 @@
                     badge.textContent = `${niceLabel} 공통 봉 부족 (${matched.length}/${baseCandles.length}봉)`;
                 }
                 if (duelBar) duelBar.style.display = 'none';
+                clearStaleRatioOnCompareFail();
                 return;
             }
 
@@ -11859,15 +12127,19 @@
                 lastCompDate: state._cmpLastMeta.lastCompDate
             });
             state._cwpLastCompareRaw = raw;
-            try { window.dispatchEvent(new CustomEvent('dajavata:compare-updated', { detail: { symbol: compareSym, label: niceLabel, basis: state.compareBasis || 'abs', raw, localDateTimeTz: (data && data.localDateTimeTz) || '', isCompareOverseas: !!isCompareOverseas } })); } catch (e) {}
+            try { window.dispatchEvent(new CustomEvent('dajavata:compare-updated', { detail: { symbol: compareSym, label: niceLabel, basis: state.compareBasis || 'abs', raw, reqSeq: myCompareSeq, localDateTimeTz: (data && data.localDateTimeTz) || '', isCompareOverseas: !!isCompareOverseas } })); } catch (e) {}
             renderDevilsAdvocateCard(state.currentStock);
         } catch (e) {
-            // [P1-08] 구요청 취소/오류가 신규 비교 오버레이 배지를 덮어쓰지 않도록 시퀀스 가드
+            // [P1-08] 구요청 취소/오류가 신규 비교 오버레이 배지를 덮어쓰지 않도록 시퀀스 가드 + 실패 시 구 비율 상태 해제
             if (myCompareSeq !== compareReqSeq) return;
             state.lastCompareAlpha = null;
             state.lastCompareLabel = '';
+            state._cwpLastCompareRaw = null;
+            state.compareMatchedRaw = [];
+            state._cmpLastMeta = null;
             if (badge) badge.style.display = 'none';
             if (duelBar) duelBar.style.display = 'none';
+            try { window.dispatchEvent(new CustomEvent('dajavata:compare-updated', { detail: { symbol: compareSym, label: niceLabel, basis: state.compareBasis || 'abs', raw: [], failed: true, reqSeq: myCompareSeq } })); } catch (err) {}
             renderDevilsAdvocateCard(state.currentStock);
         }
     }
@@ -12075,11 +12347,37 @@
 
         const crypto24x7 = isCrypto === true || (isCrypto === null && !nowDate && !isOverseas && String(state.selectedStockCode || '').toUpperCase().startsWith('KRW-'));
         if (crypto24x7) {
+            const nowMs = nowDate instanceof Date ? nowDate.getTime() : Date.now();
+            const nowUtcYmd = new Date(nowMs).toISOString().slice(0, 10);
             if (isIntraday) {
-                return { status: 'forming', isForming: true, reason: '24시간 크립토 진행 중 분봉 (마감 전)' };
+                // [v246 P1-14] Exact bar boundary check: forming <=> start <= now < start + duration
+                const mTf = /^(\d+)([mh])$/.exec(String(tf || '').trim());
+                const durMs = mTf ? (Number(mTf[1]) * (mTf[2] === 'h' ? 3600000 : 60000)) : 0;
+                let barStartMs = NaN;
+                if (typeof last.time === 'number' && Number.isFinite(last.time)) {
+                    barStartMs = last.time > 1e11 ? last.time : (last.time * 1000);
+                } else if (typeof last.time === 'string' && last.time.trim()) {
+                    barStartMs = Date.parse(last.time);
+                }
+                if (Number.isFinite(barStartMs) && durMs > 0) {
+                    const nextBoundaryMs = barStartMs + durMs;
+                    if (nowMs >= barStartMs && nowMs < nextBoundaryMs) {
+                        return { status: 'forming', isForming: true, reason: '24시간 크립토 진행 중 분봉 (마감 전)' };
+                    }
+                    if (nowMs >= nextBoundaryMs) {
+                        return { status: 'confirmed', isForming: false, reason: '24시간 크립토 마감 확정 분봉' };
+                    }
+                    return { status: 'unknown', isForming: false, reason: '24시간 크립토 분봉 시각 검증 필요' };
+                }
+                return { status: 'unknown', isForming: false, reason: '24시간 크립토 분봉 시각 해석 불가' };
             }
-            const nowUtcYmd = new Date(nowDate instanceof Date ? nowDate.getTime() : Date.now()).toISOString().slice(0, 10);
-            const lastStr = typeof last.time === 'string' ? last.time.slice(0, 10) : '';
+            const lastStr = typeof last.time === 'string'
+                ? last.time.slice(0, 10)
+                : ((last.time && typeof last.time === 'object' && last.time.year)
+                    ? `${last.time.year}-${String(last.time.month).padStart(2, '0')}-${String(last.time.day).padStart(2, '0')}`
+                    : (typeof last.time === 'number' && Number.isFinite(last.time)
+                        ? new Date(last.time > 1e11 ? last.time : last.time * 1000).toISOString().slice(0, 10)
+                        : ''));
             if (tf === '1D' && lastStr === nowUtcYmd) {
                 return { status: 'forming', isForming: true, reason: '24시간 크립토 당일 일봉 진행 중 (UTC 00:00 마감)' };
             }
@@ -12088,6 +12386,9 @@
             }
             if (tf === '1M' && lastStr && lastStr.slice(0, 7) === nowUtcYmd.slice(0, 7)) {
                 return { status: 'forming', isForming: true, reason: '24시간 크립토 진행 중 월봉' };
+            }
+            if (tf === '1Y' && lastStr && lastStr.slice(0, 4) === nowUtcYmd.slice(0, 4)) {
+                return { status: 'forming', isForming: true, reason: '24시간 크립토 진행 중 연봉 (UTC 연말 마감)' };
             }
             return { status: 'confirmed', isForming: false, reason: '24시간 크립토 마감 확정 봉' };
         }
@@ -13312,21 +13613,25 @@
         // [P2-02] 리스트 갱신 시 기존 스크롤 위치 보존
         const _savedListScrollTop = (!state.searchQuery) ? (listContainer.scrollTop || 0) : 0;
 
+        // [v246 P2-01] Late global KR DB hydration (if initial fundamentals fetch failed)
+        syncGlobalKrUniverseIfNeeded(false);
+
         // 시장 필터별 소스 데이터 선택
         const usPool = (state.overseasUniverse && state.overseasUniverse.length > 0) ? state.overseasUniverse : OVERSEAS_STOCKS;
         let source = getCurrentMarketSourceList();
+        const cwpHasListFilter = !!(window.ChartWorkspacePro && typeof window.ChartWorkspacePro.hasActiveListFilters === 'function' && window.ChartWorkspacePro.hasActiveListFilters());
 
         // 검색어가 있을 경우 국내 4,292개 + 미국 전 종목 유니버스 + 자유 티커 검색 적극 탐색
         if (state.searchQuery) {
             const query = state.searchQuery;
             const upperQ = query.toUpperCase();
 
-            // 1. 국내 4,200개 풀 검색
+            // 1. 국내 4,200개 풀 검색 ([v246 P2-03] 퀵/깃발 필터 활성 시 조기 절단하지 않고 전수 필터 후 표시 한도 적용)
             let universeMatches = [];
             if (state.universeStocks && state.universeStocks.length > 0) {
-                universeMatches = state.universeStocks
-                    .filter(s => String(s.name || '').toLowerCase().includes(query) || String(s.code || '').toLowerCase().includes(query))
-                    .slice(0, 35)
+                const rawKrMatched = state.universeStocks
+                    .filter(s => String(s.name || '').toLowerCase().includes(query) || String(s.code || '').toLowerCase().includes(query));
+                universeMatches = (cwpHasListFilter ? rawKrMatched : rawKrMatched.slice(0, 120))
                     .map(s => {
                         const rawPx = Number(s.current_price);
                         const hasPx = Number.isFinite(rawPx) && rawPx > 0;
@@ -13492,9 +13797,13 @@
         const wlScanMatchesTab = !state._wlScanMarket || state._wlScanMarket === state.marketFilter;
         const wlHitsMap = (wlScanMatchesTab && state._wlSignalHits instanceof Map) ? state._wlSignalHits : null;
         if (!wlHitsMap || wlHitsMap.size === 0) state._wlOnlyHitsFilter = false;
-        const viewFiltered = (state._wlOnlyHitsFilter && wlHitsMap && wlHitsMap.size > 0)
+        let viewFiltered = (state._wlOnlyHitsFilter && wlHitsMap && wlHitsMap.size > 0)
             ? filtered.filter(s => wlHitsMap.has(String(s.code || '').toUpperCase()))
             : filtered;
+        // [v246 P2-03 / P2-04] Apply Workspace Flag & Quick Filters BEFORE captured count & display slice
+        if (cwpHasListFilter && window.ChartWorkspacePro && typeof window.ChartWorkspacePro.matchesListFilters === 'function') {
+            viewFiltered = viewFiltered.filter(s => window.ChartWorkspacePro.matchesListFilters(s));
+        }
 
         // 렌더링 성능을 위해 화면에는 상위 250개 렌더링 (검색 시 상위 120개)
         const displayList = state.searchQuery ? viewFiltered.slice(0, 120) : viewFiltered.slice(0, 250);
@@ -14853,18 +15162,23 @@
 
         const isOverseas = isUsStockSafe(stock);
         const isCrypto = !!(stock.isCrypto || String(stock.code || '').toUpperCase().startsWith('KRW-'));
-        const liveCandleClose = (state.currentCandles && state.currentCandles.length)
-            ? Number(state.currentCandles[state.currentCandles.length - 1].close)
-            : 0;
-        const price = (stock.quoteStatus !== 'pending' && Number.isFinite(Number(stock.price)) && Number(stock.price) > 0)
-            ? Number(stock.price)
-            : (Number.isFinite(liveCandleClose) && liveCandleClose > 0 ? liveCandleClose : 0);
+        const lastBarCalc = (state.currentCandles && state.currentCandles.length)
+            ? state.currentCandles[state.currentCandles.length - 1]
+            : null;
+        const liveCandleClose = lastBarCalc ? Number(lastBarCalc.close) : 0;
+        const isReplayNow = Boolean(state.replayMode && Number.isFinite(liveCandleClose) && liveCandleClose > 0);
+        // [v246 P1-02] During Bar Replay, strictly use replay cursor close C_t (never future stock.price)
+        const price = isReplayNow
+            ? liveCandleClose
+            : ((stock.quoteStatus !== 'pending' && Number.isFinite(Number(stock.price)) && Number(stock.price) > 0)
+                ? Number(stock.price)
+                : (Number.isFinite(liveCandleClose) && liveCandleClose > 0 ? liveCandleClose : 0));
         if (!(price > 0)) {
             showScannerToast('실시간 시세 확인 후 리스크 계산기로 전송할 수 있습니다.');
             return;
         }
-        let stopP = parseFloat(stock.stopPrice) || 0;
-        let targetP = parseFloat(stock.targetPrice) || 0;
+        let stopP = isReplayNow ? 0 : (parseFloat(stock.stopPrice) || 0);
+        let targetP = isReplayNow ? 0 : (parseFloat(stock.targetPrice) || 0);
         const roundTargetPx = (v) => {
             if (isOverseas || (isCrypto && price < 1000)) {
                 return Number(v.toFixed(price < 0.1 ? 5 : (price < 10 ? 4 : 2)));
@@ -14894,7 +15208,9 @@
             market: isCrypto ? 'UPBIT' : (stock.market || (isOverseas ? 'NASDAQ' : 'KOSPI')),
             currency: isOverseas ? 'USD' : 'KRW',
             timeframe: dsMetaForCalc.actualTf || state.activeTimeframe || '1D',
-            source: isCrypto ? 'AI 차트 스캐너 (업비트 코인)' : 'AI 차트 스캐너',
+            asOfTime: lastBarCalc ? lastBarCalc.time : null,
+            isReplay: isReplayNow,
+            source: isReplayNow ? 'AI 차트 스캐너 (바 리플레이)' : (isCrypto ? 'AI 차트 스캐너 (업비트 코인)' : 'AI 차트 스캐너'),
             entryPrice: price,
             stopPrice: stopP,
             targetPrice: targetP
@@ -15570,10 +15886,17 @@
         const tf = state.activeTimeframe || '1D';
         const candles = Array.isArray(state.currentCandles) ? state.currentCandles : [];
         const lastBar = candles.length ? candles[candles.length - 1] : null;
-        const curPrice = Number(stock.price) > 0 ? Number(stock.price) : (lastBar ? Number(lastBar.close || 0) : 0);
-        const rawChg = (stock.dailyChangeRate !== undefined && stock.dailyChangeRate !== null && stock.dailyChangeRate !== '')
-            ? Number(stock.dailyChangeRate)
-            : ((stock.changeRate !== undefined && stock.changeRate !== null && stock.changeRate !== '') ? Number(stock.changeRate) : NaN);
+        const prevBar = candles.length >= 2 ? candles[candles.length - 2] : null;
+        const isReplayPrompt = Boolean(state.replayMode && lastBar && Number(lastBar.close) > 0);
+        // [v246 P1-01] Strictly restrict replay prompt to causal slice D_t (C_t & prev-bar R_t; never live future stock.price)
+        const curPrice = isReplayPrompt
+            ? Number(lastBar.close)
+            : (Number(stock.price) > 0 ? Number(stock.price) : (lastBar ? Number(lastBar.close || 0) : 0));
+        const rawChg = isReplayPrompt
+            ? ((prevBar && Number(prevBar.close) > 0) ? (((curPrice - Number(prevBar.close)) / Number(prevBar.close)) * 100) : NaN)
+            : ((stock.dailyChangeRate !== undefined && stock.dailyChangeRate !== null && stock.dailyChangeRate !== '')
+                ? Number(stock.dailyChangeRate)
+                : ((stock.changeRate !== undefined && stock.changeRate !== null && stock.changeRate !== '') ? Number(stock.changeRate) : NaN));
         const chgStr = Number.isFinite(rawChg) ? `${rawChg >= 0 ? '+' : ''}${rawChg.toFixed(2)}%` : 'N/A';
 
         const mtfEl = document.getElementById('cs-mtf-trend-strip');
@@ -15602,9 +15925,9 @@
                 .sort((a, b) => Math.abs(curPrice - (a.bottom + a.top) / 2) - Math.abs(curPrice - (b.bottom + b.top) / 2))[0] || null
             : null;
 
-        // Foreign / Inst estimated avg price summary (when computed)
+        // Foreign / Inst estimated avg price summary (omitted in Bar Replay to prevent future cumulative leak)
         const accumSummaryParts = [];
-        const acc = state.currentInvestorAccum;
+        const acc = isReplayPrompt ? null : state.currentInvestorAccum;
         if (acc) {
             if (acc.mode === 'US_VPVR' && acc.vpvr && acc.vpvr.avgPrice > 0) {
                 const g = acc.vpvr.gapPct != null ? ` (${acc.vpvr.gapPct >= 0 ? '+' : ''}${acc.vpvr.gapPct.toFixed(1)}%)` : '';
@@ -15621,16 +15944,27 @@
             }
         }
 
-        const savedPos = getSavedPositionLevels(cleanCode);
-        const daFlags = evaluateDevilsAdvocateFlags(stock);
+        const savedPos = isReplayPrompt ? null : getSavedPositionLevels(cleanCode);
+        const stockForDa = isReplayPrompt
+            ? { ...stock, price: curPrice, dailyChangeRate: rawChg, changeRate: rawChg }
+            : stock;
+        const daFlags = evaluateDevilsAdvocateFlags(stockForDa);
+        const fmtZoneDist = (z) => {
+            if (!z || !(curPrice > 0)) return '';
+            const mid = (Number(z.bottom) + Number(z.top)) / 2;
+            if (!Number.isFinite(mid)) return '';
+            const dPct = ((mid / curPrice) - 1) * 100;
+            return ` (${dPct >= 0 ? '+' : ''}${dPct.toFixed(1)}%)`;
+        };
+        const replayHeaderTag = isReplayPrompt ? ` [바 리플레이 기준 ${fmtDt(lastBar.time)} · ${candles.length}봉]` : '';
 
         if (mode === 'brief') {
             const briefLines = [];
-            briefLines.push(`⚡ [DAJAVATA 3줄 핵심 요약 브리핑] ${stockName} (${cleanCode} · ${mktTag}/${tf})`);
-            briefLines.push(`1) 현재 시세: ${fmtP(curPrice)} (${chgStr})${mtfText ? ` | 3-TF ${mtfText}` : ''}${state.compareSymbol && Number.isFinite(state.lastCompareAlpha) ? ` | RS Alpha ${state.lastCompareAlpha >= 0 ? '+' : ''}${state.lastCompareAlpha.toFixed(1)}%p` : ''}`);
+            briefLines.push(`⚡ [DAJAVATA 3줄 핵심 요약 브리핑] ${stockName} (${cleanCode} · ${mktTag}/${tf})${replayHeaderTag}`);
+            briefLines.push(`1) ${isReplayPrompt ? '리플레이 시세' : '현재 시세'}: ${fmtP(curPrice)} (${chgStr})${!isReplayPrompt && mtfText ? ` | 3-TF ${mtfText}` : ''}${!isReplayPrompt && state.compareSymbol && Number.isFinite(state.lastCompareAlpha) ? ` | RS Alpha ${state.lastCompareAlpha >= 0 ? '+' : ''}${state.lastCompareAlpha.toFixed(1)}%p` : ''}`);
             const keyZonesTxt = [
-                nearestSupZone ? `근접 지지(${nearestSupZone.type}) ${fmtP(nearestSupZone.bottom)}~${fmtP(nearestSupZone.top)}` : '',
-                nearestResZone ? `근접 저항(${nearestResZone.type}) ${fmtP(nearestResZone.bottom)}~${fmtP(nearestResZone.top)}` : '',
+                nearestSupZone ? `근접 지지(${nearestSupZone.type}) ${fmtP(nearestSupZone.bottom)}~${fmtP(nearestSupZone.top)}${fmtZoneDist(nearestSupZone)}` : '',
+                nearestResZone ? `근접 저항(${nearestResZone.type}) ${fmtP(nearestResZone.bottom)}~${fmtP(nearestResZone.top)}${fmtZoneDist(nearestResZone)}` : '',
                 accumSummaryParts.length ? accumSummaryParts.join(' · ') : ''
             ].filter(Boolean).join(' | ');
             briefLines.push(`2) 핵심 가격대·수급: ${keyZonesTxt || '활성 구름대/수급 평단 미산출'}${savedPos && savedPos.entry > 0 ? ` | 내 포지션 진입 ${fmtP(savedPos.entry)} / TP ${fmtP(savedPos.tp)} / SL ${fmtP(savedPos.sl)}` : ''}`);
@@ -15646,16 +15980,16 @@
         lines.push('');
         lines.push('## 1. 종목 및 차트 요약');
         lines.push(`- 종목명 / 코드: ${stockName} (${cleanCode})`);
-        lines.push(`- 시장 / 타임프레임: ${mktTag}${stock.market ? ` (${stock.market})` : ''} / ${tf}`);
-        lines.push(`- 현재가 / 등락률: ${fmtP(curPrice)} (${chgStr})`);
-        if (mtfText) lines.push(`- 3-TF 추세 정렬: ${mtfText}`);
-        if (state.compareSymbol && Number.isFinite(state.lastCompareAlpha)) {
+        lines.push(`- 시장 / 타임프레임: ${mktTag}${stock.market ? ` (${stock.market})` : ''} / ${tf}${replayHeaderTag}`);
+        lines.push(`- ${isReplayPrompt ? '리플레이 기준가 / 직전봉 대비' : '현재가 / 등락률'}: ${fmtP(curPrice)} (${chgStr})`);
+        if (!isReplayPrompt && mtfText) lines.push(`- 3-TF 추세 정렬: ${mtfText}`);
+        if (!isReplayPrompt && state.compareSymbol && Number.isFinite(state.lastCompareAlpha)) {
             lines.push(`- 비교 오버레이(${state.lastCompareLabel || state.compareSymbol}): RS Alpha ${state.lastCompareAlpha >= 0 ? '+' : ''}${state.lastCompareAlpha.toFixed(1)}%p`);
         }
         if (nearestSupZone || nearestResZone) {
             const zParts = [];
-            if (nearestSupZone) zParts.push(`근접 지지 [${nearestSupZone.type}] ${fmtP(nearestSupZone.bottom)} ~ ${fmtP(nearestSupZone.top)}`);
-            if (nearestResZone) zParts.push(`근접 저항 [${nearestResZone.type}] ${fmtP(nearestResZone.bottom)} ~ ${fmtP(nearestResZone.top)}`);
+            if (nearestSupZone) zParts.push(`근접 지지 [${nearestSupZone.type}] ${fmtP(nearestSupZone.bottom)} ~ ${fmtP(nearestSupZone.top)}${fmtZoneDist(nearestSupZone)}`);
+            if (nearestResZone) zParts.push(`근접 저항 [${nearestResZone.type}] ${fmtP(nearestResZone.bottom)} ~ ${fmtP(nearestResZone.top)}${fmtZoneDist(nearestResZone)}`);
             lines.push(`- 활성 ICT FVG/OB 근접 구간: ${zParts.join(' | ')}`);
         }
         if (accumSummaryParts.length > 0) {
@@ -15713,7 +16047,7 @@
                 } else if (d.type === 'avwap_anchor') {
                     const a = d.anchor || {};
                     const avInfo = computeManualAvwapPoints(d);
-                    const liveAvTxt = (avInfo && avInfo.lastPrice > 0) ? ` · 현재 AVWAP ${fmtP(avInfo.lastPrice)}` : '';
+                    const liveAvTxt = (avInfo && avInfo.noVolume) ? ' · 거래량 없음' : ((avInfo && avInfo.lastPrice > 0) ? ` · 현재 AVWAP ${fmtP(avInfo.lastPrice)}` : '');
                     lines.push(`- #${idx + 1} ${tName}${tfSuffix}: 기준 시점 ${fmtDt(a.time)} · 기준가 ${fmtP(a.price)}${liveAvTxt}`);
                 } else if (d.type === 'long_pos' || d.type === 'short_pos') {
                     const ePx = Number(d.p1 && d.p1.price);
@@ -15860,8 +16194,13 @@
         // [추가 04 / v135 P2-02] 체결 가정 선택: 기본 'signal_close'(신호 봉 종가) vs 'next_open'(다음 봉 시가 체결 검증)
         const fillMode = (opts && opts.fillMode === 'next_open') ? 'next_open' : 'signal_close';
         let blownUp = false;
+        let unfundedSignalsCount = 0;
         for (const idx of sortedIdx) {
             if (idx < nextAllowedIdx || idx < 0 || idx >= candles.length - 1) continue;
+            if (blownUp || equity <= 0) {
+                unfundedSignalsCount += 1;
+                continue;
+            }
             const entryBarIdx = fillMode === 'next_open' ? (idx + 1) : idx;
             const firstCheckIdx = fillMode === 'next_open' ? entryBarIdx : (idx + 1);
             if (entryBarIdx >= candles.length || firstCheckIdx >= candles.length) continue;
@@ -15949,9 +16288,12 @@
                 lossCnt += 1;
                 totalLoss += Math.abs(ret);
             }
-            if (ret <= -100) blownUp = true;
-            const clampedRet = Math.max(-99, ret);
-            equity = equity * (1 + clampedRet / 100);
+            // [v246 P1-07] Full-account ruin model: record raw return (-120% etc.), floor equity at 0, stop subsequent funded trades
+            equity = Math.max(0, equity * (1 + ret / 100));
+            if (ret <= -100 || equity <= 0) {
+                equity = 0;
+                blownUp = true;
+            }
             if (equity > peak) peak = equity;
             const dd = peak > 0 ? ((peak - equity) / peak) * 100 : 0;
             if (dd > maxDd) maxDd = dd;
@@ -15983,6 +16325,7 @@
             profitFactor,
             mdd: maxDd,
             blownUp,
+            unfundedSignalsCount,
             eqSeries,
             tradeLog: (opts && opts.fullTradeLog) ? tradeLog : tradeLog.slice(-40)
         };
@@ -17599,7 +17942,7 @@
                     state.replayPickStartMode = false;
                     const minIdx = Math.min(12, Math.max(0, state.replayFullCandles.length - 2));
                     const startIdx = Math.max(minIdx, Math.min(state.replayFullCandles.length - 2, clickedIdx));
-                    state.replayPaper = { pos: null, realizedPct: 0, trades: 0, wins: 0, eq: 100, peakEq: 100, maxDd: 0, history: [] };
+                    state.replayPaper = { pos: null, realizedPct: 0, trades: 0, wins: 0, eq: 100, peakEq: 100, maxDd: 0, history: [], events: [], branches: [] };
                     applyReplayStep(startIdx);
                     showScannerToast(`✂️ 바 리플레이 시작봉을 ${startIdx + 1}번째 캔들로 설정했습니다`);
                 }
@@ -18412,6 +18755,9 @@
                 redrawDrawings();
             }
         },
+        refreshStockList() {
+            updateStockList();
+        },
         _p0TestHooks: {
             calculateICTSignals,
             calculateICTConcepts,
@@ -18421,8 +18767,12 @@
             evaluateLastCandleFinality,
             computeFibExtensionLevels,
             getFibExtLevelDash,
+            getFibRetLevelDash,
             resolveAccessibleLabelStyle,
             isDrawingVisible,
+            buildAiAnalysisPrompt,
+            runSignalBacktestOnCandles,
+            recomputeReplayPaperAt,
             getState: () => state
         },
         show() {
@@ -18934,14 +19284,13 @@
                 ? Number(state.currentCandles[state.currentCandles.length - 1].close || 0)
                 : Number(state.currentStock.price || 0);
             const dir = (curClose > 0 && px < curClose) ? 'below' : 'above';
-            addLocalPriceAlert({
+            return addLocalPriceAlert({
                 code: state.currentStock.code,
                 name: state.currentStock.name || state.currentStock.code,
                 price: px,
                 dir,
                 note: note || '컨센서스 합류 구간'
             });
-            return true;
         }
     };
 
@@ -18950,11 +19299,54 @@
     // =========================================================================
     const USER_PRESETS_KEY = 'dajavata_ql_user_presets_v1';
     const PRICE_ALERTS_KEY = 'dajavata_price_alerts_v1';
+    const MAX_ACTIVE_PRICE_ALERTS = 40;
+    let _csSeqUidCounter = 0;
+
+    function syncCloudZoneChipsUi(rootEl = null) {
+        const scope = rootEl || document.getElementById('chart-scanner-container') || document;
+        const chips = scope.querySelectorAll('.cs-cloud-chip');
+        chips.forEach(ch => {
+            const t = ch.getAttribute('data-cloud-type');
+            if (!t) return;
+            const on = state.cloudZoneTypes[t] !== false;
+            ch.classList.toggle('active', on);
+            ch.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+    }
+
+    // [v246 P1-11] Verified localStorage write + read-back integrity guard
+    function safeWriteLocalStorageJson(key, payload, verifyFn = null) {
+        try {
+            const serialized = JSON.stringify(payload);
+            localStorage.setItem(key, serialized);
+            const readBack = localStorage.getItem(key);
+            if (readBack === null) return { ok: false, reason: 'null-readback' };
+            if (typeof verifyFn === 'function') {
+                const parsed = JSON.parse(readBack);
+                if (!verifyFn(parsed)) return { ok: false, reason: 'verify-mismatch' };
+            } else if (readBack !== serialized) {
+                return { ok: false, reason: 'content-mismatch' };
+            }
+            return { ok: true };
+        } catch (err) {
+            return { ok: false, error: err };
+        }
+    }
 
     function loadUserPresets() {
         try {
             const arr = JSON.parse(localStorage.getItem(USER_PRESETS_KEY) || '[]');
-            return Array.isArray(arr) ? arr.slice(0, 8) : [];
+            if (!Array.isArray(arr)) return [];
+            const seenIds = new Set();
+            return arr.slice(0, 8).map((p, idx) => {
+                if (!p || typeof p !== 'object') return null;
+                let id = String(p.id || '').trim();
+                if (!id || seenIds.has(id)) {
+                    id = `up-mig-${idx}-${Math.random().toString(36).slice(2, 6)}`;
+                }
+                seenIds.add(id);
+                return { ...p, id };
+            }).filter(Boolean);
         } catch (e) { return []; }
     }
     function refreshUserPresetOptions() {
@@ -18978,15 +19370,40 @@
     function saveCurrentUserPreset() {
         const list = loadUserPresets();
         if (list.length >= 8) {
-            const delName = prompt(`내 프리셋은 최대 8개까지 저장됩니다. 삭제할 프리셋 이름을 입력하거나 취소하세요:\n${list.map((p, i) => `${i + 1}. ${p.name}`).join('\n')}`);
-            if (!delName) return;
-            const filtered = list.filter(p => p.name !== delName.trim());
-            try { localStorage.setItem(USER_PRESETS_KEY, JSON.stringify(filtered)); } catch (e) {}
+            // [v246 P1-10] Delete strictly 1 selected preset by unique ID / row index (never filter all duplicate names)
+            const menuLines = list.map((p, i) => {
+                const ts = p.savedAt ? ` · ${p.savedAt}` : '';
+                const bCnt = p.basicIndicators ? Object.values(p.basicIndicators).filter(Boolean).length : 0;
+                const qCnt = (Array.isArray(p.ql2) ? p.ql2.length : 0) + (Array.isArray(p.ql3) ? p.ql3.length : 0);
+                return `${i + 1}. ${p.name}${ts} (기본${bCnt}/확장${qCnt}) [${p.id}]`;
+            }).join('\n');
+            const delInput = prompt(`내 프리셋은 최대 8개까지 저장됩니다. 삭제할 1개의 번호(1~${list.length}) 또는 ID/이름을 입력하거나 취소하세요:\n${menuLines}`);
+            if (!delInput || !delInput.trim()) return false;
+            const raw = delInput.trim();
+            let removeIdx = -1;
+            if (/^\d+$/.test(raw)) {
+                const n = parseInt(raw, 10);
+                if (n >= 1 && n <= list.length) removeIdx = n - 1;
+            }
+            if (removeIdx < 0) removeIdx = list.findIndex(p => p.id === raw);
+            if (removeIdx < 0) removeIdx = list.findIndex(p => p.name === raw);
+            if (removeIdx < 0) {
+                showScannerToast('일치하는 프리셋을 찾지 못했습니다. 번호(1~8)를 입력해 주세요.');
+                return false;
+            }
+            const removed = list[removeIdx];
+            const nextList = list.filter((p) => p.id !== removed.id);
+            const wrDel = safeWriteLocalStorageJson(USER_PRESETS_KEY, nextList, (arr) => Array.isArray(arr) && arr.length === nextList.length && !arr.some(x => x && x.id === removed.id));
+            if (!wrDel.ok) {
+                showScannerToast('⚠️ 브라우저 저장 실패로 프리셋을 삭제하지 못했습니다.');
+                return false;
+            }
             refreshUserPresetOptions();
-            return;
+            showScannerToast(`🗑 프리셋 "${removed.name}" 1건 삭제 완료 (${nextList.length}/8)`);
+            return true;
         }
         const name = prompt('현재 차트 지표·구름대·로그 설정을 저장할 프리셋 이름을 입력하세요 (예: 내 단타 셋업):');
-        if (!name || !name.trim()) return;
+        if (!name || !name.trim()) return false;
         const qlSnap = (window.ChartQuantLab && typeof window.ChartQuantLab.exportPresetSnapshot === 'function')
             ? window.ChartQuantLab.exportPresetSnapshot() : {};
         const ql2Keys = (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.getActiveKeys === 'function')
@@ -19003,9 +19420,12 @@
             }
         });
         const hollowCandles = !!(window.ChartFormulaVault && typeof window.ChartFormulaVault.getUiPrefs === 'function' && window.ChartFormulaVault.getUiPrefs().hollowCandles);
+        const newId = `up-${Date.now()}-${++_csSeqUidCounter}-${Math.random().toString(36).slice(2, 5)}`;
         const entry = {
-            id: 'up-' + Date.now(),
+            version: 2,
+            id: newId,
             name: name.trim().slice(0, 24),
+            savedAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
             ql: qlSnap,
             ql2: ql2Keys,
             ql3: ql3Keys,
@@ -19015,16 +19435,31 @@
             logScale: !!state.logScale,
             invertPriceScale: !!state.invertPriceScale,
             showICTZones: !!state.showICTZones,
+            // [v246 P2-06] Save all 6 basic indicators alongside existing QuantLab/Formula/Cloud/Scale prefs
+            basicIndicators: {
+                showICTSignals: !!state.showICTSignals,
+                showHTSSignals: !!state.showHTSSignals,
+                showWilderRSI: !!state.showWilderRSI,
+                showSupportLine: !!state.showSupportLine,
+                strictMode: !!state.strictMode,
+                showVrvp: !!state.showVrvp
+            },
             cloudZoneTypes: { ...(state.cloudZoneTypes || {}) }
         };
-        list.unshift(entry);
-        try { localStorage.setItem(USER_PRESETS_KEY, JSON.stringify(list.slice(0, 8))); } catch (e) {}
+        const nextList = [entry, ...list].slice(0, 8);
+        const wr = safeWriteLocalStorageJson(USER_PRESETS_KEY, nextList, (arr) => Array.isArray(arr) && arr.some(x => x && x.id === entry.id && x.name === entry.name));
+        if (!wr.ok) {
+            showScannerToast('⚠️ 브라우저 저장 공간 부족 또는 저장 차단으로 프리셋 저장에 실패했습니다.');
+            return false;
+        }
         refreshUserPresetOptions();
         showScannerToast(`⭐ 내 프리셋 "${entry.name}" 저장 완료!`);
+        return true;
     }
     function applyUserPreset(id) {
         const p = loadUserPresets().find(x => x.id === id);
         if (!p) return;
+        const scannerRoot = document.getElementById('chart-scanner-container') || document;
         if (window.ChartQuantLab && typeof window.ChartQuantLab.applyPresetSnapshot === 'function' && p.ql) {
             window.ChartQuantLab.applyPresetSnapshot(p.ql);
         }
@@ -19036,8 +19471,42 @@
         }
         if (typeof p.showICTZones === 'boolean') {
             state.showICTZones = p.showICTZones;
-            const ictBtn = document.querySelector('button.cs-ind-btn[data-ind="ict-zones"]');
+            const ictBtn = scannerRoot.querySelector('button.cs-ind-btn[data-ind="ict-zones"]');
             if (ictBtn) ictBtn.classList.toggle('active', state.showICTZones);
+            const selectorBar = scannerRoot.querySelector('#cs-cloud-selector-bar');
+            if (selectorBar) {
+                selectorBar.style.opacity = state.showICTZones ? '1' : '0.45';
+                selectorBar.style.pointerEvents = state.showICTZones ? 'auto' : 'none';
+            }
+        }
+        // [v246 P2-06] Restore 6 basic indicators cleanly (preserving user state on v1 legacy presets where fields are absent)
+        let strictChanged = false;
+        if (p.basicIndicators && typeof p.basicIndicators === 'object') {
+            const bi = p.basicIndicators;
+            const syncIndBtn = (attrVal, flagVal) => {
+                const b = scannerRoot.querySelector(`button.cs-ind-btn[data-ind="${attrVal}"]`);
+                if (b) b.classList.toggle('active', !!flagVal);
+            };
+            if (typeof bi.showICTSignals === 'boolean') { state.showICTSignals = bi.showICTSignals; syncIndBtn('ict-signals', bi.showICTSignals); }
+            if (typeof bi.showHTSSignals === 'boolean') { state.showHTSSignals = bi.showHTSSignals; syncIndBtn('hts-signals', bi.showHTSSignals); }
+            if (typeof bi.showWilderRSI === 'boolean') { state.showWilderRSI = bi.showWilderRSI; syncIndBtn('wilder-rsi', bi.showWilderRSI); }
+            if (typeof bi.showSupportLine === 'boolean') { state.showSupportLine = bi.showSupportLine; syncIndBtn('support-line', bi.showSupportLine); }
+            if (typeof bi.strictMode === 'boolean') {
+                if (state.strictMode !== bi.strictMode) strictChanged = true;
+                state.strictMode = bi.strictMode;
+                syncIndBtn('high-prob', bi.strictMode);
+            }
+            if (typeof bi.showVrvp === 'boolean') {
+                state.showVrvp = bi.showVrvp;
+                const vChk = document.getElementById('cs-chk-vrvp');
+                const vLbl = document.getElementById('cs-lbl-vrvp');
+                if (vChk) vChk.checked = bi.showVrvp;
+                if (vLbl) vLbl.classList.toggle('active', bi.showVrvp);
+                try { localStorage.setItem('dajavata_show_vrvp_v1', bi.showVrvp ? '1' : '0'); } catch (e) {}
+            }
+        }
+        if (strictChanged && state.currentCandles && state.currentCandles.length > 0) {
+            state.currentICTZones = calculateICTConcepts(state.currentCandles, state.strictMode);
         }
         if (Array.isArray(p.cfActiveIds) && window.ChartFormulaVault) {
             const cfV = window.ChartFormulaVault;
@@ -19068,8 +19537,12 @@
         if (p.cloudZoneTypes && typeof p.cloudZoneTypes === 'object') {
             state.cloudZoneTypes = { ...state.cloudZoneTypes, ...p.cloudZoneTypes };
             try { localStorage.setItem('dajavata_cloud_types_v1', JSON.stringify(state.cloudZoneTypes)); } catch (e) {}
+            // [v246 P2-05] Sync every .cs-cloud-chip active class & aria-pressed immediately
+            syncCloudZoneChipsUi(scannerRoot);
         }
+        refreshMarkersAndSeries();
         redrawDrawings();
+        if (state.currentStock) renderBriefingAndTables(state.currentStock);
         showScannerToast(`⭐ "${p.name}" 프리셋 적용 완료`);
     }
 
@@ -19079,11 +19552,17 @@
             return Array.isArray(arr) ? arr : [];
         } catch (e) { return []; }
     }
-    function saveLocalPriceAlerts(list) {
-        try { localStorage.setItem(PRICE_ALERTS_KEY, JSON.stringify(list.slice(0, 40))); } catch (e) {}
+    function saveLocalPriceAlerts(list, verifyId = '') {
+        const wr = safeWriteLocalStorageJson(
+            PRICE_ALERTS_KEY,
+            list,
+            (arr) => Array.isArray(arr) && arr.length === list.length && (!verifyId || arr.some(a => a && a.id === verifyId))
+        );
+        if (!wr.ok) return false;
         refreshAlertBadgeCount();
         redrawDrawings();
         try { window.dispatchEvent(new CustomEvent('dajavata:alerts-changed')); } catch (e) {}
+        return true;
     }
     function refreshAlertBadgeCount() {
         const el = document.getElementById('cs-alert-cnt-badge');
@@ -19093,8 +19572,15 @@
     }
     function addLocalPriceAlert({ code, name, price, dir, note }) {
         const list = loadLocalPriceAlerts();
-        list.unshift({
-            id: 'al-' + Date.now(),
+        // [v246 P1-12] Never silently evict existing active untriggered alerts when cap (40) is reached
+        const activeCount = list.filter(a => a && !a.triggered).length;
+        if (activeCount >= MAX_ACTIVE_PRICE_ALERTS) {
+            showScannerToast(`⚠️ 활성 가격 알림 한도(${MAX_ACTIVE_PRICE_ALERTS}건)에 도달했습니다. 알림 관리에서 기존 알림을 정리한 뒤 추가해 주세요.`);
+            return false;
+        }
+        const newId = `al-${Date.now()}-${++_csSeqUidCounter}-${Math.random().toString(36).slice(2, 5)}`;
+        const entry = {
+            id: newId,
             code: String(code || '').toUpperCase(),
             name: String(name || code || ''),
             price: Number(price),
@@ -19102,9 +19588,15 @@
             note: note || '가격 도달',
             triggered: false,
             createdAt: new Date().toISOString().slice(0, 16).replace('T', ' ')
-        });
-        saveLocalPriceAlerts(list);
+        };
+        const nextList = [entry, ...list];
+        // [v246 P1-11] Verify persistence before announcing success or broadcasting change
+        if (!saveLocalPriceAlerts(nextList, newId)) {
+            showScannerToast('⚠️ 브라우저 저장 공간 부족 또는 저장 차단으로 가격 알림을 저장하지 못했습니다.');
+            return false;
+        }
         showScannerToast(`🔔 알림 등록: ${name} ${formatPrice(price, isOverseasStock(code))} ${dir === 'above' ? '이상 돌파' : '이하 이탈'}`);
+        return true;
     }
     function playAlertBeep() {
         try {
@@ -19233,15 +19725,28 @@
                     </div>
                 ` : (st ? `<div style="margin:10px 0 12px; padding:8px 10px; border-radius:7px; border:1px solid ${rowBr}; background:${rowBg}; color:${mutedFg}; font-size:12px;">${isBlindAl ? '🙈 블라인드 리플레이' : (isRatioAl ? '📐 비율(Ratio) 모드' : '⏪ 바 리플레이')} 중에는 현재 종목 알림 추가가 잠겨 있습니다.</div>` : '')}
                 <div style="max-height:260px; overflow-y:auto; display:flex; flex-direction:column; gap:6px;">
-                    ${list.length ? list.map(a => `
-                        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px 10px; border-radius:8px; background:${rowBg}; border:1px solid ${rowBr};">
-                            <div>
-                                <strong>${escCsHtml(a.name)}</strong> <span style="font-size:11px; color:${mutedFg};">${escCsHtml(a.code)}</span>
-                                <div style="font-size:12px;">${a.dir === 'above' ? '▲ 돌파' : '▼ 이탈'} <b>${formatPrice(a.price, isOverseasStock(a.code))}</b> · ${escCsHtml(a.note)} ${a.triggered ? '<span style="color:#10b981;font-weight:800;">✓ 도달완료</span>' : ''}</div>
+                    ${isBlindAl
+                        ? (list.length
+                            ? `<div style="padding:8px 10px; border-radius:8px; background:${rowBg}; border:1px dashed ${rowBr}; font-size:12px; color:${mutedFg};">🙈 블라인드 리플레이 보호 모드: 종목명·코드·가격·메모가 마스킹되며, 리플레이 종료 시 원본 알림 ${list.length}건이 그대로 복원됩니다.</div>`
+                              + list.map((a, idx) => `
+                                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px 10px; border-radius:8px; background:${rowBg}; border:1px solid ${rowBr};">
+                                    <div>
+                                        <strong>🙈 블라인드 알림 #${idx + 1}</strong> <span style="font-size:11px; color:${mutedFg};">BLIND</span>
+                                        <div style="font-size:12px; color:${mutedFg};">${a.triggered ? '<span style="color:#10b981;font-weight:800;">✓ 도달완료</span>' : '대기중 (종목·가격 비공개)'}</div>
+                                    </div>
+                                    <span style="font-size:11px; color:${mutedFg};">보호됨</span>
+                                </div>
+                            `).join('')
+                            : `<div style="padding:18px; text-align:center; color:${mutedFg}; font-size:12.5px;">등록된 알림이 없습니다.</div>`)
+                        : (list.length ? list.map(a => `
+                            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px 10px; border-radius:8px; background:${rowBg}; border:1px solid ${rowBr};">
+                                <div>
+                                    <strong>${escCsHtml(a.name)}</strong> <span style="font-size:11px; color:${mutedFg};">${escCsHtml(a.code)}</span>
+                                    <div style="font-size:12px;">${a.dir === 'above' ? '▲ 돌파' : '▼ 이탈'} <b>${formatPrice(a.price, isOverseasStock(a.code))}</b> · ${escCsHtml(a.note)} ${a.triggered ? '<span style="color:#10b981;font-weight:800;">✓ 도달완료</span>' : ''}</div>
+                                </div>
+                                <button type="button" class="cs-dsb-btn danger" data-al-del="${escCsHtml(a.id)}">삭제</button>
                             </div>
-                            <button type="button" class="cs-dsb-btn danger" data-al-del="${escCsHtml(a.id)}">삭제</button>
-                        </div>
-                    `).join('') : `<div style="padding:18px; text-align:center; color:${mutedFg}; font-size:12.5px;">등록된 알림이 없습니다. 차트 위에서 <b>Alt+A</b>를 누르거나 수평선·롱/숏 박스에서 [🔔 가격 알림]으로 등록할 수 있습니다.</div>`}
+                        `).join('') : `<div style="padding:18px; text-align:center; color:${mutedFg}; font-size:12.5px;">등록된 알림이 없습니다. 차트 위에서 <b>Alt+A</b>를 누르거나 수평선·롱/숏 박스에서 [🔔 가격 알림]으로 등록할 수 있습니다.</div>`)}
                 </div>
             </div>
         `;
@@ -19494,7 +19999,7 @@
         const targetStart = idx - 1;
         if (state.replayMode) {
             if (state.replayTimer) { clearInterval(state.replayTimer); state.replayTimer = null; }
-            state.replayPaper = { pos: null, realizedPct: 0, trades: 0, wins: 0, eq: 100, peakEq: 100, maxDd: 0, history: [] };
+            state.replayPaper = { pos: null, realizedPct: 0, trades: 0, wins: 0, eq: 100, peakEq: 100, maxDd: 0, history: [], events: [], branches: [] };
             const minStart = Math.min(15, Math.max(0, baseCandles.length - 2));
             const clampedStart = Math.max(minStart, Math.min(baseCandles.length - 2, targetStart));
             state.replayIdx = clampedStart;
@@ -19508,51 +20013,141 @@
         return true;
     }
 
+    // [v246 P1-05] Causal post-entry price exposure MFE/MAE (excludes pre-close entry bar H/L & post-open gap-exit H/L)
+    function computeCausalReplayMfeMae(full, side, entry, exitPx, entryIdx, exitIdx, reason) {
+        const s = side === 'short' ? -1 : 1;
+        const calcR = (p) => 100 * s * (p / entry - 1);
+        const pct = calcR(exitPx);
+        let mfe = Math.max(0, pct);
+        let mae = Math.max(0, -pct);
+        if (!Array.isArray(full) || full.length === 0 || !Number.isFinite(entryIdx) || !Number.isFinite(exitIdx) || exitIdx <= entryIdx) {
+            // Same-bar close entry -> close exit: exposed set Q = {entry, exitPx} => 0% when equal
+            return { pct, mfePct: mfe, maePct: mae };
+        }
+        const isGapExit = String(reason || '').includes('갭');
+        const isAutoBracket = String(reason || '').includes('자동');
+        const startB = Math.max(0, entryIdx + 1);
+        const endB = Math.min(full.length - 1, exitIdx);
+        for (let b = startB; b <= endB; b++) {
+            const bar = full[b];
+            if (!bar) continue;
+            const prices = [];
+            if (b === endB && isGapExit) {
+                prices.push(exitPx);
+            } else if (b === endB && isAutoBracket) {
+                if (Number(bar.open) > 0) prices.push(Number(bar.open));
+                prices.push(exitPx);
+            } else {
+                if (Number(bar.open) > 0) prices.push(Number(bar.open));
+                if (Number(bar.high) > 0) prices.push(Number(bar.high));
+                if (Number(bar.low) > 0) prices.push(Number(bar.low));
+                if (Number(bar.close) > 0) prices.push(Number(bar.close));
+            }
+            for (let k = 0; k < prices.length; k++) {
+                const r = calcR(prices[k]);
+                if (r > mfe) mfe = r;
+                if (-r > mae) mae = -r;
+            }
+        }
+        return { pct, mfePct: mfe, maePct: mae };
+    }
+
+    // [v246 P1-04 / P1-05 / P1-06] Time-reversible event-sourced paper ledger with exact un-clamped equity & MDD
+    function recomputeReplayPaperAt(pp, full, cursorIdx) {
+        if (!pp) return;
+        const events = Array.isArray(pp.events) ? pp.events : [];
+        let pos = null;
+        let eqRaw = 100;
+        let peakRaw = 100;
+        let maxDdRaw = 0;
+        let realizedRaw = 0;
+        let trades = 0;
+        let wins = 0;
+        const history = [];
+        for (let i = 0; i < events.length; i++) {
+            const ev = events[i];
+            if (!ev || ev.barIdx > cursorIdx) continue;
+            if (ev.type === 'open') {
+                pos = {
+                    side: ev.side,
+                    entry: ev.entry,
+                    slPrice: ev.slPrice || 0,
+                    tpPrice: ev.tpPrice || 0,
+                    entryTime: ev.entryTime,
+                    entryIdx: ev.barIdx
+                };
+            } else if (ev.type === 'close') {
+                const side = ev.side || (pos && pos.side) || 'long';
+                const entry = ev.entry || (pos && pos.entry) || 0;
+                const entryIdx = Number.isFinite(ev.entryIdx) ? ev.entryIdx : ((pos && Number.isFinite(pos.entryIdx)) ? pos.entryIdx : ev.barIdx);
+                const exitPx = ev.exitPx;
+                if (entry > 0 && exitPx > 0) {
+                    const m = computeCausalReplayMfeMae(full, side, entry, exitPx, entryIdx, ev.barIdx, ev.reason);
+                    realizedRaw += m.pct;
+                    trades += 1;
+                    if (m.pct > 0) wins += 1;
+                    eqRaw = Math.max(0, eqRaw * (1 + m.pct / 100));
+                    if (eqRaw > peakRaw) peakRaw = eqRaw;
+                    const dd = peakRaw > 0 ? ((peakRaw - eqRaw) / peakRaw) * 100 : 0;
+                    if (dd > maxDdRaw) maxDdRaw = dd;
+                    history.unshift({
+                        side,
+                        entry,
+                        exitPx,
+                        rawPct: m.pct,
+                        pct: Number(m.pct.toFixed(2)),
+                        mfePct: Number(m.mfePct.toFixed(2)),
+                        maePct: Number(m.maePct.toFixed(2)),
+                        entryIdx,
+                        exitIdx: ev.barIdx,
+                        reason: ev.reason || '청산',
+                        timeStr: ev.timeStr || ''
+                    });
+                }
+                pos = null;
+            }
+        }
+        pp.pos = pos;
+        pp.trades = trades;
+        pp.wins = wins;
+        pp.realizedPct = Number(realizedRaw.toFixed(2));
+        pp.eq = Number(eqRaw.toFixed(2));
+        pp.peakEq = Number(peakRaw.toFixed(2));
+        pp.maxDd = Number(maxDdRaw.toFixed(2));
+        pp.history = history;
+    }
+
+    function appendReplayPaperEvent(pp, ev, cursorIdx) {
+        if (!pp) return;
+        pp.events = Array.isArray(pp.events) ? pp.events : [];
+        pp.branches = Array.isArray(pp.branches) ? pp.branches : [];
+        const futureEvs = pp.events.filter(x => x && x.barIdx > cursorIdx);
+        if (futureEvs.length > 0) {
+            pp.branches.push({ branchedAtBar: cursorIdx, ts: Date.now(), events: futureEvs });
+            pp.events = pp.events.filter(x => x && x.barIdx <= cursorIdx);
+        }
+        pp.events.push(ev);
+    }
+
     function recordReplayTrade(side, entry, exitPx, reason, timeStr, exitIdxOverride = null) {
         const pp = state.replayPaper;
         if (!pp || !(entry > 0) || !(exitPx > 0)) return 0;
-        const pct = ((exitPx - entry) / entry) * 100 * (side === 'short' ? -1 : 1);
-        const entryIdx = (pp.pos && Number.isFinite(pp.pos.entryIdx)) ? pp.pos.entryIdx : -1;
+        const entryIdx = (pp.pos && Number.isFinite(pp.pos.entryIdx)) ? pp.pos.entryIdx : (Number.isFinite(state.replayIdx) ? state.replayIdx : -1);
         const exitIdx = Number.isFinite(exitIdxOverride) ? exitIdxOverride : (Number.isFinite(state.replayIdx) ? state.replayIdx : -1);
-        let mfePct = Math.max(0, pct);
-        let maePct = Math.max(0, -pct);
         const full = Array.isArray(state.replayFullCandles) ? state.replayFullCandles : [];
-        if (full.length > 0 && entryIdx >= 0 && exitIdx >= entryIdx) {
-            const fromB = Math.max(0, entryIdx);
-            const toB = Math.min(full.length - 1, exitIdx);
-            for (let b = fromB; b <= toB; b++) {
-                const bar = full[b];
-                if (!bar) continue;
-                const hi = Number(bar.high) || entry;
-                const lo = Number(bar.low) || entry;
-                const fav = side === 'short' ? ((entry - lo) / entry) * 100 : ((hi - entry) / entry) * 100;
-                const adv = side === 'short' ? ((hi - entry) / entry) * 100 : ((entry - lo) / entry) * 100;
-                if (fav > mfePct) mfePct = fav;
-                if (adv > maePct) maePct = adv;
+        const isAutoForward = exitIdxOverride !== null;
+        if (isAutoForward) {
+            pp.events = Array.isArray(pp.events) ? pp.events : [];
+            const alreadyRecorded = pp.events.some(x => x && x.type === 'close' && x.barIdx === exitIdx && x.entryIdx === entryIdx);
+            if (!alreadyRecorded) {
+                pp.events.push({ type: 'close', barIdx: exitIdx, entryIdx, side, entry, exitPx, reason, timeStr });
+                pp.events.sort((a, b) => a.barIdx - b.barIdx);
             }
+        } else {
+            appendReplayPaperEvent(pp, { type: 'close', barIdx: exitIdx, entryIdx, side, entry, exitPx, reason, timeStr }, exitIdx);
         }
-        pp.realizedPct = Number((pp.realizedPct + pct).toFixed(2));
-        pp.trades += 1;
-        if (pct > 0) pp.wins = (pp.wins || 0) + 1;
-        pp.eq = Number(((pp.eq || 100) * (1 + Math.max(-50, Math.min(100, pct)) / 100)).toFixed(2));
-        pp.peakEq = Math.max(pp.peakEq || 100, pp.eq);
-        const dd = pp.peakEq > 0 ? ((pp.peakEq - pp.eq) / pp.peakEq) * 100 : 0;
-        pp.maxDd = Number(Math.max(pp.maxDd || 0, dd).toFixed(2));
-        pp.history = pp.history || [];
-        pp.history.unshift({
-            side,
-            entry,
-            exitPx,
-            pct: Number(pct.toFixed(2)),
-            mfePct: Number(mfePct.toFixed(2)),
-            maePct: Number(maePct.toFixed(2)),
-            entryIdx,
-            exitIdx,
-            reason,
-            timeStr
-        });
-        pp.pos = null;
-        return pct;
+        recomputeReplayPaperAt(pp, full, Number.isFinite(state.replayIdx) ? state.replayIdx : exitIdx);
+        return ((exitPx - entry) / entry) * 100 * (side === 'short' ? -1 : 1);
     }
 
     function openReplaySessionReport(pp, stock, auditSnap = null) {
@@ -19844,7 +20439,7 @@
         } else {
             state.replayIdx = Math.max(minDefault, Math.floor(full.length * 0.65));
         }
-        state.replayPaper = { pos: null, realizedPct: 0, trades: 0, wins: 0, eq: 100, peakEq: 100, maxDd: 0, history: [] };
+        state.replayPaper = { pos: null, realizedPct: 0, trades: 0, wins: 0, eq: 100, peakEq: 100, maxDd: 0, history: [], events: [], branches: [] };
         const btn = document.getElementById('cs-btn-bar-replay');
         if (btn) btn.classList.add('active');
         applyReplayStep(state.replayIdx);
@@ -19988,12 +20583,12 @@
         };
         const lastTs = lastC ? toTs(lastC.time) : Infinity;
 
-        // Backward slider scrub: drop open paper position entered after the new cursor bar (prevents negative-time trade)
-        if (clamped < prevIdx && state.replayPaper && state.replayPaper.pos) {
-            const posRef = state.replayPaper.pos;
-            const entTs = posRef.entryTime ? toTs(posRef.entryTime) : -Infinity;
-            if ((Number.isFinite(posRef.entryIdx) && clamped < posRef.entryIdx) || entTs > lastTs) {
-                state.replayPaper.pos = null;
+        // [v246 P1-04] Time-reversible replay scrub: recompute paper ledger strictly from events with barIdx <= clamped
+        if (state.replayPaper && Array.isArray(state.replayPaper.events)) {
+            if (clamped < prevIdx) {
+                recomputeReplayPaperAt(state.replayPaper, full, clamped);
+            } else if (clamped > prevIdx && state.replayPaper.events.some(ev => ev && ev.barIdx > prevIdx && ev.barIdx <= clamped)) {
+                recomputeReplayPaperAt(state.replayPaper, full, clamped);
             }
         }
         // Forward step bracket SL/TP check across ALL intermediate bars (prevIdx + 1 .. clamped) with open-gap slippage
@@ -20001,6 +20596,7 @@
             for (let b = prevIdx + 1; b <= clamped; b++) {
                 const pos = state.replayPaper.pos;
                 if (!pos) break;
+                if (Number.isFinite(pos.entryIdx) && b <= pos.entryIdx) continue;
                 const bar = full[b];
                 if (!bar) continue;
                 const isShort = pos.side === 'short';
@@ -20197,13 +20793,13 @@
                 const eqPts = [100];
                 let eq = 100;
                 hist.slice().reverse().forEach(h => {
-                    const rawPct = h && (h.pct != null ? h.pct : h.pnlPct);
+                    const rawPct = h && (h.rawPct != null ? h.rawPct : (h.pct != null ? h.pct : h.pnlPct));
                     const r = Number.isFinite(Number(rawPct)) ? Number(rawPct) : 0;
-                    eq *= (1 + r / 100);
+                    eq = Math.max(0, eq * (1 + r / 100));
                     eqPts.push(eq);
                 });
                 if (pp.pos && Number.isFinite(openPct)) {
-                    eqPts.push(eq * (1 + openPct / 100));
+                    eqPts.push(Math.max(0, eq * (1 + openPct / 100)));
                 }
                 let peak = 100, maxDd = 0;
                 eqPts.forEach(v => {
@@ -20291,7 +20887,16 @@
         const openPos = (side) => {
             const slP = state.replaySlPct > 0 ? (side === 'short' ? curC.close * (1 + state.replaySlPct / 100) : curC.close * (1 - state.replaySlPct / 100)) : 0;
             const tpP = state.replayTpPct > 0 ? (side === 'short' ? curC.close * (1 - state.replayTpPct / 100) : curC.close * (1 + state.replayTpPct / 100)) : 0;
-            pp.pos = { side, entry: curC.close, slPrice: slP, tpPrice: tpP, entryTime: curC.time, entryIdx: state.replayIdx };
+            appendReplayPaperEvent(pp, {
+                type: 'open',
+                barIdx: state.replayIdx,
+                side,
+                entry: curC.close,
+                slPrice: slP,
+                tpPrice: tpP,
+                entryTime: curC.time
+            }, state.replayIdx);
+            recomputeReplayPaperAt(pp, full, state.replayIdx);
             renderReplayDeck();
         };
         const buyBtn = deck.querySelector('#cs-rp-buy');
@@ -20343,7 +20948,10 @@
         let totalVol = 0;
         for (let i = fromIdx; i <= toIdx; i++) {
             const c = candles[i];
-            const v = Number(c.volume) > 0 ? Number(c.volume) : 1;
+            // [v246 P1-09] Never fabricate volume=1 when volume is 0 or missing (Σ B_j === Σ V_i)
+            const rawV = (c.volume !== null && c.volume !== undefined) ? Number(c.volume) : NaN;
+            const v = (Number.isFinite(rawV) && rawV > 0) ? rawV : 0;
+            if (!(v > 0)) continue;
             const isUp = Number(c.close) >= Number(c.open);
             const bStart = Math.max(0, Math.min(NUM_BINS - 1, Math.floor((c.low - minLo) / step)));
             const bEnd = Math.max(0, Math.min(NUM_BINS - 1, Math.floor((c.high - minLo) / step)));
@@ -20356,7 +20964,27 @@
             }
             totalVol += v;
         }
-        if (!(totalVol > 0)) return;
+        if (!(totalVol > 0)) {
+            const isLightNv = document.body && document.body.classList.contains('light-theme');
+            const rightEdgeNv = Math.max(120, W - getRightPriceScaleWidth());
+            ctx.save();
+            const nvLbl = 'VRVP 거래량 없음';
+            ctx.font = '700 10px Pretendard, sans-serif';
+            const tw = ctx.measureText(nvLbl).width + 12;
+            const bx = Math.max(48, rightEdgeNv - tw - 6);
+            const by = 12;
+            ctx.fillStyle = isLightNv ? 'rgba(241, 245, 249, 0.94)' : 'rgba(15, 23, 42, 0.88)';
+            ctx.fillRect(bx, by, tw, 18);
+            ctx.strokeStyle = isLightNv ? '#94a3b8' : 'rgba(148, 163, 184, 0.35)';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(bx, by, tw, 18);
+            ctx.fillStyle = isLightNv ? '#475569' : '#cbd5e1';
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(nvLbl, bx + 6, by + 9);
+            ctx.restore();
+            return;
+        }
 
         let pocIdx = 0, maxBinVol = 0;
         bins.forEach((b, idx) => {

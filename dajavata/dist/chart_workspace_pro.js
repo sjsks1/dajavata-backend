@@ -341,6 +341,9 @@
             btn.addEventListener('click', () => {
                 ws.activeFlagFilter = btn.getAttribute('data-cwp-flag-filter') || 'all';
                 mountFlagFilterBar();
+                if (window.ChartScanner && typeof window.ChartScanner.refreshStockList === 'function') {
+                    window.ChartScanner.refreshStockList();
+                }
                 decorateStockListFlags();
             });
         });
@@ -370,28 +373,81 @@
                 btn.addEventListener('click', () => {
                     ws.activeQuickFilter = btn.getAttribute('data-cwp-qf') || 'all';
                     mountFlagFilterBar();
+                    if (window.ChartScanner && typeof window.ChartScanner.refreshStockList === 'function') {
+                        window.ChartScanner.refreshStockList();
+                    }
                     decorateStockListFlags();
                 });
             });
         }
     }
 
-    function matchesQuickFilter(code, itemEl) {
-        if (ws.activeQuickFilter === 'all') return true;
+    let _poolMapRef = null;
+    let _poolMapLen = -1;
+    let _poolByCode = new Map();
+    function getGlobalStockObjByCode(code) {
         const pool = Array.isArray(window.allStocks) ? window.allStocks : [];
-        const stObj = pool.find(s => s && String(s.code || '').trim().toUpperCase() === code) || null;
-        const txt = (itemEl && itemEl.textContent) || '';
-        const pctMatch = txt.match(/([+-]?\d+(?:\.\d+)?)%/);
+        if (pool !== _poolMapRef || pool.length !== _poolMapLen) {
+            _poolMapRef = pool;
+            _poolMapLen = pool.length;
+            _poolByCode = new Map();
+            for (let i = 0; i < pool.length; i++) {
+                const s = pool[i];
+                if (!s || !s.code) continue;
+                const k = String(s.code).trim().toUpperCase();
+                if (k && !_poolByCode.has(k)) _poolByCode.set(k, s);
+            }
+        }
+        return _poolByCode.get(code) || null;
+    }
+
+    function matchesQuickFilter(code, itemEl, stockHint = null) {
+        if (ws.activeQuickFilter === 'all') return true;
+        const stObj = getGlobalStockObjByCode(code);
+        const txt = itemEl
+            ? (itemEl.textContent || '')
+            : (stockHint ? `${stockHint.name || ''} ${stockHint.signalText || ''} ${stockHint.strategyName || ''} ${stockHint.theme || ''} ${stockHint.tradeAmount || ''}` : '');
+        const pctMatch = itemEl ? txt.match(/([+-]?\d+(?:\.\d+)?)%/) : null;
         const domChg = pctMatch ? parseFloat(pctMatch[1]) : NaN;
-        const day1 = stObj && Number.isFinite(Number(stObj.day1)) ? Number(stObj.day1) : domChg;
+        const hintChg = stockHint
+            ? (stockHint.dailyChangeRate !== undefined && stockHint.dailyChangeRate !== null && stockHint.dailyChangeRate !== ''
+                ? Number(stockHint.dailyChangeRate)
+                : (stockHint.changeRate !== undefined && stockHint.changeRate !== null && stockHint.changeRate !== '' ? Number(stockHint.changeRate) : NaN))
+            : NaN;
+        const day1 = (stObj && stObj.day1 !== null && stObj.day1 !== undefined && stObj.day1 !== '' && Number.isFinite(Number(stObj.day1)))
+            ? Number(stObj.day1)
+            : (Number.isFinite(hintChg) ? hintChg : domChg);
 
         if (ws.activeQuickFilter === 'near_high52') {
-            if (stObj && stObj.high52 !== null && stObj.high52 !== undefined && stObj.high52 !== '' && Number.isFinite(Number(stObj.high52))) return Number(stObj.high52) <= 5.5;
-            if (stObj && stObj.neglect52 !== null && stObj.neglect52 !== undefined && stObj.neglect52 !== '' && Number.isFinite(Number(stObj.neglect52))) return Number(stObj.neglect52) <= 5.5;
+            // [v246 P2-02] Strict exact 0~5.0% boundary (never 5.5%)
+            const rawP = Number((stObj && stObj.current_price) || (stockHint && stockHint.price) || 0);
+            const rawH52 = Number((stObj && (stObj.high52_price || stObj.w52_high)) || 0);
+            if (rawP > 0 && rawH52 > 0) {
+                const dist = 100 * (rawH52 - rawP) / rawH52;
+                return dist >= 0 && dist <= 5.0;
+            }
+            if (stObj && stObj.high52 !== null && stObj.high52 !== undefined && stObj.high52 !== '' && Number.isFinite(Number(stObj.high52))) {
+                const d = Number(stObj.high52);
+                return d >= 0 && d <= 5.0;
+            }
+            if (stObj && stObj.neglect52 !== null && stObj.neglect52 !== undefined && stObj.neglect52 !== '' && Number.isFinite(Number(stObj.neglect52))) {
+                const d = Number(stObj.neglect52);
+                return d >= 0 && d <= 5.0;
+            }
             return /52주\s*신고가|전고점\s*돌파/.test(txt);
         }
         if (ws.activeQuickFilter === 'near_low52') {
-            if (stObj && stObj.low52 !== null && stObj.low52 !== undefined && stObj.low52 !== '' && Number.isFinite(Number(stObj.low52))) return Math.abs(Number(stObj.low52)) <= 10.5;
+            // [v246 P2-02] Strict exact 0~10.0% boundary (never 10.5%)
+            const rawP = Number((stObj && stObj.current_price) || (stockHint && stockHint.price) || 0);
+            const rawL52 = Number((stObj && (stObj.low52_price || stObj.w52_low)) || 0);
+            if (rawP > 0 && rawL52 > 0) {
+                const dist = 100 * (rawP - rawL52) / rawL52;
+                return dist >= 0 && dist <= 10.0;
+            }
+            if (stObj && stObj.low52 !== null && stObj.low52 !== undefined && stObj.low52 !== '' && Number.isFinite(Number(stObj.low52))) {
+                const d = Math.abs(Number(stObj.low52));
+                return d <= 10.0;
+            }
             return /바닥|저점|과매도/.test(txt);
         }
         if (ws.activeQuickFilter === 'big_move5') {
@@ -399,6 +455,7 @@
         }
         if (ws.activeQuickFilter === 'large_cap') {
             if (stObj && stObj.marcap !== null && stObj.marcap !== undefined && stObj.marcap !== '' && Number.isFinite(Number(stObj.marcap))) return Number(stObj.marcap) >= 3e12;
+            if (stockHint && Number(stockHint.marcap) > 0) return Number(stockHint.marcap) >= 3e12;
             const capMatch = txt.match(/시총\s*([\d.]+)\s*조/);
             return !!(capMatch && parseFloat(capMatch[1]) >= 3.0);
         }
@@ -406,6 +463,18 @@
             return /쌍끌이|외인|기관|강세|매수|돌파/.test(txt);
         }
         return true;
+    }
+
+    function matchesListFiltersForStock(stock) {
+        if (!stock || !stock.code) return true;
+        const code = String(stock.code).trim().toUpperCase();
+        if (ws.activeFlagFilter !== 'all') {
+            const ux = getUx();
+            const flags = ux ? ux.getFlags() : {};
+            const flag = flags[code] || 'none';
+            if (flag !== ws.activeFlagFilter) return false;
+        }
+        return matchesQuickFilter(code, null, stock);
     }
 
     function cycleStockFlag(code) {
@@ -417,6 +486,9 @@
         const nextColor = FLAG_ORDER[nextIdx];
         ux.setFlag(key, nextColor);
         mountFlagFilterBar();
+        if (window.ChartScanner && typeof window.ChartScanner.refreshStockList === 'function') {
+            window.ChartScanner.refreshStockList();
+        }
         decorateStockListFlags();
         renderTabStrip();
     }
@@ -949,12 +1021,24 @@
     function applyRatioModeFromCompare(detail) {
         const st = getScannerState();
         if (!st || !st.chartInstance || !st.candlestickSeries) return;
+        // [v246 P1-08] Request sequence guard + atomic cleanup on failed/insufficient compare transition
+        if (detail && Number.isFinite(Number(detail.reqSeq))) {
+            const seq = Number(detail.reqSeq);
+            if (ws._lastRatioReqSeq && seq < ws._lastRatioReqSeq) return;
+            ws._lastRatioReqSeq = seq;
+        }
+        if (detail && detail.failed) {
+            st._cwpLastCompareRaw = null;
+            clearRatioModeState(st, true);
+            return;
+        }
         const basis = (detail && detail.basis) || st.compareBasis || 'abs';
-        const cmpRaw = (detail && detail.raw) || st._cwpLastCompareRaw || [];
-        const cmpSym = (detail && detail.symbol) || st.compareSymbol || '';
+        const cmpRaw = (detail && Array.isArray(detail.raw)) ? detail.raw : (st._cwpLastCompareRaw || []);
+        const cmpSym = (detail && detail.symbol !== undefined) ? detail.symbol : (st.compareSymbol || '');
         const cmpLbl = (detail && detail.label) || st.lastCompareLabel || cmpSym;
 
         if (basis !== 'ratio' || !cmpSym || !Array.isArray(cmpRaw) || cmpRaw.length < 5) {
+            if (detail && detail.symbol === '') st._cwpLastCompareRaw = null;
             clearRatioModeState(st, true);
             return;
         }
@@ -3201,6 +3285,8 @@
             }
         },
         isRatioMode: () => !!ws.ratioActive,
+        hasActiveListFilters: () => (ws.activeFlagFilter !== 'all' || ws.activeQuickFilter !== 'all'),
+        matchesListFilters: (stock) => matchesListFiltersForStock(stock),
         computeRenkoCandles,
         toggleLaser() {
             if (ws.laserActive) stopLaserMode();

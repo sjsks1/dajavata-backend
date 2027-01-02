@@ -757,6 +757,48 @@ assert d_out["allSolid618"] == [], f"Forced solid broken: {d_out}"
 assert len(v245_ui_res["bad"]) == 0 and v245_ui_res["minCr"] >= 4.5, f"WCAG pill contrast failure: {v245_ui_res}"
 print(f"[PASS] {'Fib Ext Dash(3-st) + WCAG AA':34s} {v245_ui_res['checked']} theme×color pairs minCR={v245_ui_res['minCr']:.2f}:1 OK")
 
+# Verify v246 P1-05/P1-06/P1-07/P2-09 pure functions extracted directly from chart_scanner.js
+m_ret_s = cs_src_text.find("function getFibRetLevelDash(")
+m_ret_e = cs_src_text.find("const FIB_RET_LEVELS = [")
+m_bt_s = cs_src_text.find("function runSignalBacktestOnCandles(")
+m_bt_e = cs_src_text.find("function renderBtInlineDetailHtml(")
+m_rp_s = cs_src_text.find("function computeCausalReplayMfeMae(")
+m_rp_e = cs_src_text.find("function recordReplayTrade(")
+assert m_ret_s > 0 and m_bt_s > 0 and m_rp_s > 0, "v246 math helpers not found in chart_scanner.js"
+v246_math_probe = cs_src_text[m_ret_s:m_ret_e] + "\n" + cs_src_text[m_bt_s:m_bt_e] + "\n" + cs_src_text[m_rp_s:m_rp_e] + """
+const cs = Array.from({length: 40}, (_, i) => ({ time: i, open: 100, high: 101, low: 99, close: 100 }));
+Object.assign(cs[6], { open: 220, high: 225, low: 200, close: 205 });
+Object.assign(cs[11], { open: 90, high: 90, low: 86, close: 87 });
+const btRuin = runSignalBacktestOnCandles(cs, [5, 10], 8, 4, 15, 'short', {});
+const mSame = computeCausalReplayMfeMae(cs, 'long', 100, 100, 5, 5, '수동 청산');
+const fullLoss = [
+  { time: '2025-01-01', open: 2987000, high: 3000000, low: 2900000, close: 2987000 },
+  { time: '2025-01-02', open: 2000000, high: 2050000, low: 1100000, close: 1132373 }
+];
+const pp = {
+  events: [
+    { type: 'open', barIdx: 0, side: 'long', entry: 2987000 },
+    { type: 'close', barIdx: 1, entryIdx: 0, side: 'long', entry: 2987000, exitPx: 1132373, reason: '종료 자동 청산' }
+  ]
+};
+recomputeReplayPaperAt(pp, fullLoss, 1);
+const retDash = {
+  mix5: getFibRetLevelDash({}, 0.5),
+  mix618: getFibRetLevelDash({}, 0.618),
+  allD: getFibRetLevelDash({ dashed: true }, 0.618),
+  allS: getFibRetLevelDash({ dashed: false }, 0.5)
+};
+console.log(JSON.stringify({ btRuin, mSame, ppEq: pp.eq, ppMdd: pp.maxDd, retDash }));
+"""
+v246_proc = subprocess.run(["node", "-e", v246_math_probe], capture_output=True, text=True, check=True)
+v246_m = json.loads(v246_proc.stdout)
+bt_r = v246_m["btRuin"]
+assert bt_r["blownUp"] is True and bt_r["trades"] == 1 and abs(bt_r["cumRet"] - (-100.0)) < 1e-6 and abs(bt_r["mdd"] - 100.0) < 1e-6 and bt_r["tradeLog"][0]["ret"] == -120.0 and bt_r["unfundedSignalsCount"] == 1, f"P1-07 ruin stop failed: {bt_r}"
+assert v246_m["mSame"]["mfePct"] == 0 and v246_m["mSame"]["maePct"] == 0, f"P1-05 same-close MFE/MAE failed: {v246_m['mSame']}"
+assert abs(v246_m["ppEq"] - 37.91) < 0.02 and abs(v246_m["ppMdd"] - 62.09) < 0.02, f"P1-06 un-clamped equity/MDD failed: {v246_m}"
+assert v246_m["retDash"] == {"mix5": [4, 3], "mix618": [], "allD": [4, 3], "allS": []}, f"P2-09 Fib Ret dash failed: {v246_m['retDash']}"
+print(f"[PASS] {'v246 Ruin/MFE/MDD/FibRetDash':34s} ruin=0(-100%), sameClose=0/0%, loss=37.91/MDD 62.09% OK")
+
 
 # --- Part 5: Backend Timezone, Ticker Normalization & XSS Sanitizer Fuzzing ---
 print("\n=== Part 5: Backend Timezone, Ticker & XSS Security Invariants ===")

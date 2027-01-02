@@ -926,6 +926,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         if (best && best.list && best.list.length > 50) {
             window.allStocks = best.list;
+            try { window.dispatchEvent(new CustomEvent('dajavata:all-stocks-ready', { detail: { count: best.list.length } })); } catch (e) {}
             if (window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.applyToGlobalPools === 'function') {
                 const allLiveQuotes = typeof window.DajavataLiveQuotes.getAllQuotes === 'function'
                     ? window.DajavataLiveQuotes.getAllQuotes()
